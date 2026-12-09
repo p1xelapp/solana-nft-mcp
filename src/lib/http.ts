@@ -984,6 +984,9 @@ export function plainReason(err: unknown): { sentence: string; code: string | nu
   };
   if (/^public Solana RPC is not answering right now/.test(msg)) {
     const paused = /HTTP 429|asked for a (?:\d+ s )?pause|rate limit/.test(msg);
+    // Every endpoint refusing TLS is about this machine's connection, not the
+    // endpoints being busy, and the sentence says so.
+    if (/Every endpoint refused the TLS connection/.test(msg)) return { sentence: "every Solana endpoint asked refused the secure (TLS) connection from this machine", code: listCode() };
     return { sentence: `none of the Solana endpoints asked answered${paused ? ", and at least one asked for a pause after too many requests" : ""}`, code: listCode() };
   }
   const listed = OWN_FAILURE_WITH_LIST.exec(msg);

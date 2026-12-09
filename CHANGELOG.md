@@ -83,6 +83,11 @@ Money, custody and venues
   `get_asset` never shows a 0 SOL or USDC-as-SOL price, `find_in_group` picks
   the cheapest listing whatever order rows arrive in, and the OpenSea floor
   listing no longer delays collection stats.
+- `verify_claim` with claim ownership reads an owner address that has no
+  account and is not a program-derived address as someone else's wallet
+  (contradicted), the same rule the floor checks use.
+- When every RPC endpoint refuses the secure connection from this machine,
+  the answer says so instead of calling the public endpoint busy.
 - Magic Eden's collection profile route is paused on its own when it
   throttles, without pausing the directory walk, stats or listings; the
   answer says the profile was not read instead of dropping its links quietly,

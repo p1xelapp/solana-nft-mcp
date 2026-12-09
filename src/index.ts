@@ -467,6 +467,9 @@ function explain(err: unknown, tool = ""): { headline: string; next: string; kin
       case "bad-input":
         return { kind: "bad-input", headline: "That input is not in a form the tool can use.", next: "Use a full Solana address, a Magic Eden symbol, or a marketplace link; identify accepts any of them." };
       case "chain-unavailable":
+        if (/Every endpoint refused the TLS connection/.test(msg)) {
+          return { kind: "upstream-unavailable", headline: "Every Solana endpoint refused the secure (TLS) connection from this machine.", next: "That points at this machine's network (a proxy, firewall or blocked address), not at what you asked. Try another network, or set SOLANA_RPC_URL to an RPC this machine can reach." };
+        }
         return { kind: "upstream-unavailable", headline: "The public Solana endpoint did not answer just now (their service, not your setup).", next: "Try again in a minute. For heavy use, set SOLANA_RPC_URL to an RPC of your own; ownership history needs one that keeps transaction history." };
       case "upstream-unavailable":
         return { kind: "upstream-unavailable", headline: "A data source did not answer cleanly just now (their service, not your setup).", next: "Try again in a minute, or call get_source_status to see which sources are answering." };
@@ -3370,7 +3373,7 @@ registerTool(
           metadataFallback = {
             status: "ok",
             // An allowlisted gateway address, escaped so it can only be an address.
-            url: safeHttpsUrl(fb.url, { max: 300 }) ?? "",
+            url: safeHttpsUrl(fb.url, { max: 2_000 }) ?? "",
             fieldsFilled,
             ...(fb.name ? { name: fb.name } : {}),
             ...(fb.image ? { image: fb.image } : {}),
@@ -3380,7 +3383,9 @@ registerTool(
           };
         }
       } else if (!haveImage) {
-        metadataFallback = { status: fb.status, url: safeHttpsUrl(fb.url, { max: 300 }) ?? fb.url, reason: fb.reason };
+        // A refused or failed address is shown escaped or not at all: a raw href
+        // over the length cap kept ")[Claim](" intact.
+        metadataFallback = { status: fb.status, url: safeHttpsUrl(fb.url, { max: 2_000 }) ?? (/^https?:/i.test(fb.url) ? "" : fb.url), reason: fb.reason };
       }
     }
     const itemLabel = (core?.kind === "asset" && core.name) || indexed?.name || market?.name || mint;

@@ -68,6 +68,9 @@ await check("when every RPC endpoint refuses TLS, the answer says so", async () 
   const r = await call("tls", "get_asset_trust", { mint: MINT });
   assert.equal(r.isError, true);
   assert.match(`${r.data.detail ?? ""} ${r.data.message ?? ""}`, /refused the TLS connection/);
+  // The words a person reads say it too, not only the structured detail.
+  assert.match(String(r.data.message ?? ""), /refused the secure \(TLS\) connection/);
+  assert.doesNotMatch(String(r.data.message ?? ""), /their service, not your setup/);
 });
 
 await check("chainScan summaries do not carry the caller's direction-override characters", async () => {
