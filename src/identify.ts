@@ -199,8 +199,10 @@ const B58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
  */
 const isSignatureShape = (s: string): boolean => /^[1-9A-HJ-NP-Za-km-z]{64,88}$/.test(s) && base58ByteLength(s) === 64;
 const EVM_ADDRESS = /^0x[0-9a-fA-F]{40}$/;
-const NAME_SERVICE = /^[^\s/@:]{1,63}(?:\.[^\s/@:]{1,63})*\.sol$/i;
-const ENS_NAME = /^[^\s/@:]{1,63}(?:\.[^\s/@:]{1,63})*\.eth$/i;
+// Labels exclude the dot, so each dot can only be a separator: with the dot
+// inside the label class too, "!.!.!.…" backtracked exponentially.
+const NAME_SERVICE = /^[^\s/@:.]{1,63}(?:\.[^\s/@:.]{1,63}){0,8}\.sol$/i;
+const ENS_NAME = /^[^\s/@:.]{1,63}(?:\.[^\s/@:.]{1,63}){0,8}\.eth$/i;
 const PERSONAL_PHRASE = /^my\s+(?:wallet|nfts?|cards?|candy\s+cards?|mlb\s+cards?|dc\s+cards?|collectibles?|items?|packs?|collections?)$/i;
 
 /**

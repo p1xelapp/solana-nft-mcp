@@ -132,7 +132,7 @@ const realFetch = globalThis.fetch;
   try {
     await check("rpcHealth reports TLS cause code (ERR_SSL_TLSV1_ALERT_ACCESS_DENIED) instead of bare fetch failed", async () => {
       const health = await sol.rpcHealth(4_000);
-      const pub = health.find((r) => r.endpoint.includes("solana-rpc.publicnode.com"));
+      const pub = health.find((r) => /\(solana-rpc\.publicnode\.com\)$|^solana-rpc\.publicnode\.com$/.test(r.endpoint) || r.endpoint === "publicnode (solana-rpc.publicnode.com)");
       assert.ok(pub && pub.ok === false, "publicnode should report ok: false");
       assert.match(pub.note, /TLS connection refused \(ERR_SSL_TLSV1_ALERT_ACCESS_DENIED\)/);
       const leo = health.find((r) => r.ok === true);
