@@ -12,17 +12,26 @@
  * silently shortened list.
  */
 
+import { UpstreamUnavailableError } from "./errors.js";
+
 /** A page must be an array of objects. Anything else is an outage or an API change. */
 export function objectRows<T>(source: string, what: string, batch: unknown): T[] {
   if (!Array.isArray(batch)) {
-    throw new Error(`${source} returned an unexpected shape for ${what} (outage or API change)`);
+    throw new UpstreamUnavailableError(`${source} returned an unexpected shape for ${what} (outage or API change)`, {
+      headline: `${source} sent back an unexpected response shape for ${what}, so this server stopped rather than guess.`,
+      next: "Try again in a minute. If it keeps happening, call get_source_status to see which sources are answering.",
+    });
   }
   const rows: unknown[] = batch;
   for (let i = 0; i < rows.length; i++) {
     const row: unknown = rows[i];
     if (row === null || typeof row !== "object" || Array.isArray(row)) {
-      throw new Error(
+      throw new UpstreamUnavailableError(
         `${source} returned a malformed row in ${what} (row ${i} is ${row === null ? "null" : Array.isArray(row) ? "an array" : typeof row}, not an object) - an outage or an API change, not an empty result`,
+        {
+          headline: `${source} sent back malformed data for ${what}, so this server stopped rather than return a partial list.`,
+          next: "Try again in a minute. If it keeps happening, call get_source_status to see which sources are answering.",
+        },
       );
     }
   }
@@ -39,8 +48,12 @@ export function objectRows<T>(source: string, what: string, batch: unknown): T[]
  */
 export function assertPageSize(source: string, what: string, rows: unknown[], requested: number): void {
   if (rows.length > requested) {
-    throw new Error(
+    throw new UpstreamUnavailableError(
       `${source} returned ${rows.length} rows for ${what} when ${requested} were requested - the marketplace is not honouring its own page size, so the page was refused rather than processed`,
+      {
+        headline: `${source} sent back more rows than requested for ${what}, so this server refused the page.`,
+        next: "Try again in a minute, or call get_source_status to check source health.",
+      },
     );
   }
 }

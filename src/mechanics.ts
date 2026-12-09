@@ -877,17 +877,35 @@ export const MECHANICS: MechanicsEntry[] = [
     title: "Candy Digital: what the wallet says versus what the collection says",
     venue: "candy",
     plain:
-      "Candy announced wallet claiming on 2026-10-30 and marketplace connections on 2026-11-06. On 2026-11-08 all 401 registered collections had a burn-only oracle check: holder burns were refused, but transfers no longer consulted it. Each collection still carried a permanent transfer delegate. These are dated observations, not a promise that a trade will work. Use get_asset_trust on the card for its current rules and any asset-level override.",
+      "Candy announced wallet claiming on 2026-10-30 and marketplace connections on 2026-11-06. On 2026-11-08 all 401 registered collections carried a burn-only oracle check and a permanent transfer delegate; by 2026-12-09 UTC all 401 also carried an update delegate, and sampled cards carried an unfrozen permanent freeze delegate held by Candy's update key. Candy used its transfer delegate on 2026-11-20 to move an asset without the holder signing. Use get_asset_trust on the card for its current rules.",
     pitfall:
-      "A refused burn does not mean transfers are refused. Wallet access, marketplace support, oracle events and permanent delegates are separate checks. An advertised ask is not proof that a sale will succeed; get_asset_trust reports only the rules it could read at that moment.",
+      "A refused burn does not mean transfers are refused, and an unfrozen card can still be frozen or moved by Candy's delegates without the holder's signature. Wallet access, marketplace support, oracle events and permanent delegates are separate checks. get_asset_trust reports only the rules it could read at that moment.",
     documented:
-      "Candy's November 6 guide says its wallet connects to OpenSea, Magic Eden and Tensor through WalletConnect; its October 22 post describes the new wallets as MoonPay-powered. Wallet permissions do not remove collection-level delegates.",
+      "Candy's November 6 guide says its wallet connects to OpenSea, Magic Eden and Tensor through WalletConnect; its October 22 post describes the new wallets as MoonPay-powered. Wallet permissions do not remove collection-level or asset-level delegates.",
     observed:
-      "On 2026-11-08, 401 collection accounts registered only burn against oracle FsrQuCFEGaokcnFtaSAM2zdczrPcRzcWeDHqZjzQu8ox at offset 36. At slot 466835054 its results were create rejected, transfer pass, burn rejected, update rejected; only registered events apply. Each collection carried Royalties and PermanentTransferDelegate. Other controls must be read on the asset. This supersedes the October 26 transfer-and-burn observation.",
+      "On 2026-11-08 and again on 2026-12-09 UTC, all 401 registered collection accounts under 7wixESeixiY4f2A6JaDKNewNoiip9Tk9s5u1dze7nRwL registered only burn against oracle FsrQuCFEGaokcnFtaSAM2zdczrPcRzcWeDHqZjzQu8ox at offset 36 (create rejected, transfer pass, burn rejected, update rejected), and carried Royalties (10% allow-list) and PermanentTransferDelegate (update authority). The 2026-12-09 UTC read also found UpdateDelegate (9MN6anZoSNGUv2sp1LSqn2hGaoQCBCDgm8ZRkJpL4Csy) on all 401; the 2026-11-08 read did not. Across 156 sampled assets in 39 collections on 2026-12-09 UTC, all 156 carried unfrozen PermanentFreezeDelegate (update authority) and Attributes. On 2026-11-20T16:44:40Z (slot 471808834, tx 1UWnGtX9QKR4ZQ2jJxEuLgiyxRY9s1xbkhtV9UABFJi2pim3eTMARzE9fMFGukkhT9kdQh7ptbBgkMygejGwZUF), 7wixESei... called UpdatePluginV1 and TransferV1 with permanent_transfer_delegate ForceApprove; the holder, 35WqraVSyFDpgFKyAS6ed5ZEHRazA2ak6dVWbNwNG3gv (holder since a 2026-10-28 transfer), did not sign. Returning-user CreateV2 mints continued through 2026-12-09 UTC (1,430,698 minted / 1,421,038 live across the 401 collections).",
     verified: true,
     source: "https://blog.candy.io/how-to-connect-your-candy-wallet-to-opensea-and-magic-eden/",
     sourceRead: "2026-11-08",
-    keywords: ["candy", "candy digital", "mlb", "self custody", "permanent delegate", "clawback", "wallet", "moonpay", "frozen", "trading paused", "can i sell"],
+    keywords: ["candy", "candy digital", "mlb", "self custody", "permanent delegate", "permanent freeze", "freeze delegate", "update delegate", "take-back", "takeback", "clawback", "wallet", "moonpay", "frozen", "trading paused", "can i sell", "remint"],
+  },
+  {
+    id: "venue-candy-buyback",
+    category: "venue",
+    title: "Candy Digital ICON buybacks transfer cards rather than burning or selling them",
+    venue: "candy",
+    plain:
+      "Candy's MLB ICON buyback (announced 2026-11-29, running through 2026-12-11 or a $50,000 cap) trades ICONs back for off-chain Candy Credits. On chain (2026-12-09), bought-back cards move by direct Metaplex Core TransferV1 to one wallet holding no SOL, with no burn and no SOL or SPL payment. The post says sold-back ICONs become Candy's property; that this wallet is Candy's is read from the transactions. This server never records a buyback transfer as a market sale.",
+    pitfall:
+      "Because bought-back items are transferred rather than burned, they still count in supply (2026 MLB Base Series ICONs read numMinted equal to currentSize on 2026-12-09) while holdings concentrate into the receiving wallet. If an old marketplace listing remains after a card moves to an unfunded wallet, the listing is stale and unbuyable; check custody against the chain rather than trusting a venue's floor.",
+    documented:
+      "Candy's November 29 announcement states MLB ICONs can be sold back for Candy Credits ($0.50 per 2026 ICON, $0.25 per legacy ICON) until December 11, 2026 or until $50,000 is claimed; listed items must be delisted first and sold items leave the holder's wallet.",
+    observed:
+      "On 2026-12-09, 64 sampled buyback transactions across six Candy MLB ICON collections used gas-sponsored durable-nonce TransferV1 instructions moving one to eight Core assets per transaction to unfunded Ed25519 address 8nD7stModHb7crpUWq3Q1mwDxHmciDa2gbLwKcKp7v7f with zero SOL or SPL payment and zero burns. The same day (slot 479257291), Candy's oracle FsrQuCFEGaokcnFtaSAM2zdczrPcRzcWeDHqZjzQu8ox still rejected burns and allowed transfers.",
+    verified: true,
+    source: "https://blog.candy.io/sell-it-back-introducing-the-candy-icon-buyback/",
+    sourceRead: "2026-12-09",
+    keywords: ["candy", "buyback", "sell it back", "icon buyback", "mlb icon", "icon", "icons", "mlb", "candy credits", "credits", "delist", "supply", "holder count", "holders", "burn", "transfer"],
   },
   {
     id: "venue-candy-royalty-allowlist",

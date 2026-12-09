@@ -301,6 +301,12 @@ export function summarizeActivity(
     if (type === "bid") bids++;
     // "buy" and "buyNow" name the same fill on this API.
     if (type === "buyNow" || type === "buy") {
+      if (e.buyer === wallet && e.seller === wallet) {
+        selfFills++;
+        continue;
+      }
+      const side = e.buyer === wallet ? "buy" : e.seller === wallet ? "sell" : null;
+      if (!side) continue;
       const rawPrice = (e as { price?: unknown }).price;
       const settled = (e as { unsettled?: boolean }).unsettled !== true;
       // An 800 USDC purchase arrives with `price` 6.73, a SOL equivalent at
@@ -312,20 +318,16 @@ export function summarizeActivity(
       // side paid or received: the trade counts, the figure is not money.
       const quoted = solPaid && tensorRelayQuote(e) !== null;
       // A payment record naming SOL at a scale SOL does not have is malformed:
-      // the trade counts on its side, its amount in no total.
-      const parsed = solPaid && !quoted && !pay.malformed ? usablePrice(rawPrice) : null;
-      if (solPaid && !quoted && (pay.malformed || (parsed === null && rawPrice !== null && rawPrice !== undefined))) malformedPrices++;
+      // the trade counts on its side, its amount in no total. When splPrice
+      // names wrapped SOL, its decoded amount is authoritative.
+      const parsed = solPaid && !quoted && !pay.malformed ? (pay.paymentToken !== null ? pay.priceSol : usablePrice(rawPrice)) : null;
+      if (solPaid && !quoted && (pay.malformed || (parsed === null && (pay.paymentToken !== null || (rawPrice !== null && rawPrice !== undefined))))) malformedPrices++;
       // A row whose two copies disagreed about the amount or a side is a trade
       // that happened for an amount we cannot state, exactly like a missing
       // price: the side is counted, the money is not.
       if (!settled && parsed !== null) unsettledTrades++;
       const price = settled ? parsed : null;
-      if (e.buyer === wallet && e.seller === wallet) {
-        selfFills++;
-        continue;
-      }
-      const side = e.buyer === wallet ? "buy" : e.seller === wallet ? "sell" : null;
-      if (side && !solPaid) {
+      if (!solPaid) {
         nonSolTrades++;
         // Spending in USDC is spending: it is totalled in its own currency
         // rather than named only as an example of what was left out.
@@ -442,18 +444,25 @@ export function summarizeActivity(
       `${events.length} event(s), ${lists} of them listings. Widen the window or read get_wallet_holdings for what it actually holds.`;
   }
 
-  // The same predicate the loop uses: a self-fill is not a purchase, and it
-  // was being reported as the first one.
-  const firstBuy = chrono.find(
-    (e) =>
-      (e.type === "buyNow" || e.type === "buy") &&
-      e.buyer === wallet &&
-      e.seller !== wallet &&
-      mePayment(e).kind === "sol" &&
-      tensorRelayQuote(e) === null &&
-      usablePrice(e.price) !== null &&
-      (e as { unsettled?: boolean }).unsettled !== true,
-  );
+  // The same predicate the loop uses: a self-fill is not a purchase, and a
+  // malformed or relayed SOL row carries no usable purchase price.
+  const solBuyAmount = (e: MeWalletActivity): number | null => {
+    if ((e.type !== "buyNow" && e.type !== "buy") || e.buyer !== wallet || e.seller === wallet) return null;
+    if ((e as { unsettled?: boolean }).unsettled === true) return null;
+    const pay = mePayment(e);
+    if (pay.kind !== "sol" || pay.malformed || tensorRelayQuote(e) !== null) return null;
+    return pay.paymentToken !== null ? pay.priceSol : usablePrice(e.price);
+  };
+  let firstBuy: MeWalletActivity | undefined;
+  let firstBuyPrice: number | null = null;
+  for (const e of chrono) {
+    const p = solBuyAmount(e);
+    if (p !== null) {
+      firstBuy = e;
+      firstBuyPrice = p;
+      break;
+    }
+  }
   const firstBuyCol = firstBuy?.collectionSymbol ?? firstBuy?.collection ?? null;
 
   const caveats = [
@@ -546,12 +555,12 @@ export function summarizeActivity(
       note: "Sale minus purchase using Magic Eden's reported amounts for items bought and sold inside the window. These amounts can include fees or royalties; net proceeds were not checked. Amounts are shown to lamport resolution (9 decimals); wins and losses are decided on the unrounded difference. unmeasuredCycles are resales that closed but could not be priced or ordered; they are outside every figure here.",
     },
     behaviour: { boughtThenSoldPct, medianHoldDays: medianHold, label, why },
-    firstBuyInWindow: firstBuy
+    firstBuyInWindow: firstBuy && firstBuyPrice !== null
       ? {
           mint: venueAddress(firstBuy.tokenMint),
           collection: firstBuyCol ? clean(firstBuyCol) : null,
           time: iso(firstBuy.blockTime),
-          priceSol: round(firstBuy.price ?? 0),
+          priceSol: round(firstBuyPrice),
         }
       : null,
     caveats,
@@ -565,6 +574,8 @@ export interface OpenSeaWalletView {
   truncated: boolean;
   bought: number;
   sold: number;
+  /** Sales where this wallet was both buyer and seller. Kept separate from bought and sold. */
+  selfFills: number;
   transfersIn: number;
   transfersOut: number;
   /** Items that arrived by plain transfer with no sale recorded for them: gift, airdrop, self-transfer, or a trade elsewhere. */
@@ -599,6 +610,7 @@ export function summarizeOpenSeaEvents(wallet: string, rawEvents: OsAccountEvent
   }
   let bought = 0;
   let sold = 0;
+  let selfFills = 0;
   let tin = 0;
   let tout = 0;
   const collections: Record<string, number> = {};
@@ -611,8 +623,11 @@ export function summarizeOpenSeaEvents(wallet: string, rawEvents: OsAccountEvent
   const itemlessSaleTxs = new Set<string>();
   for (const e of events) {
     if (e.event_type === "sale") {
-      if (e.buyer === wallet) bought++;
-      if (e.seller === wallet) sold++;
+      if (e.buyer === wallet && e.seller === wallet) selfFills++;
+      else {
+        if (e.buyer === wallet) bought++;
+        if (e.seller === wallet) sold++;
+      }
       if (e.transaction && e.nft?.identifier) saleKeys.add(`${e.transaction}\u0000${e.nft.identifier}`);
       else if (e.transaction) itemlessSaleTxs.add(e.transaction);
     }
@@ -668,6 +683,7 @@ export function summarizeOpenSeaEvents(wallet: string, rawEvents: OsAccountEvent
     truncated,
     bought,
     sold,
+    selfFills,
     transfersIn: tin,
     transfersOut: tout,
     receivedWithoutSale: received.slice(0, 25),
@@ -695,7 +711,7 @@ export function summarizeOpenSeaEvents(wallet: string, rawEvents: OsAccountEvent
 export function openSeaSalesAgainstMagicEden(
   osEvents: readonly OsAccountEvent[],
   meEvents: readonly MeWalletActivity[],
-): { sameFillsAsMagicEden?: number; currencyDisagreesWithMagicEden?: number; sameFillsNote?: string } {
+): { sameFillsAsMagicEden?: number; currencyDisagreesWithMagicEden?: number; magicEdenSolDisputed?: number; sameFillsNote?: string } {
   const key = (sig: unknown, mint: unknown, buyer: unknown, seller: unknown): string | null =>
     [sig, mint, buyer, seller].every((v) => typeof v === "string" && v !== "") ? [sig, mint, buyer, seller].join("\u0000") : null;
   const meByKey = new Map<string, MeWalletActivity[]>();
@@ -712,20 +728,28 @@ export function openSeaSalesAgainstMagicEden(
   }
   let same = 0;
   let disagree = 0;
+  let meSolDisputed = 0;
   for (const [k, rows] of osByKey) {
     const twins = meByKey.get(k);
     if (rows.length !== 1 || twins?.length !== 1) continue;
     same++;
-    const osCurrency = classifyPaymentToken(rows[0]!.payment?.token_address, rows[0]!.payment?.symbol, "OpenSea").currency;
-    if (osCurrency !== null && osCurrency !== mePayment(twins[0]).currency) disagree++;
+    const osPay = classifyPaymentToken(rows[0]!.payment?.token_address, rows[0]!.payment?.symbol, "OpenSea");
+    const mePay = mePayment(twins[0]);
+    const osDisagrees = (osPay.currency !== null && osPay.currency !== mePay.currency) || (osPay.kind === "other-token" && mePay.currency === "SOL");
+    if (osDisagrees) disagree++;
+    // Magic Eden reads as SOL and OpenSea names another token by address: here
+    // it is Magic Eden's figure that is in doubt, not OpenSea's label.
+    if (osDisagrees && mePay.currency === "SOL" && osPay.kind === "other-token") meSolDisputed++;
   }
   if (same === 0) return {};
   return {
     sameFillsAsMagicEden: same,
     ...(disagree ? { currencyDisagreesWithMagicEden: disagree } : {}),
+    ...(meSolDisputed ? { magicEdenSolDisputed: meSolDisputed } : {}),
     sameFillsNote:
       `${same} of OpenSea's sale events here are the same fills (transaction, item, buyer and seller) as rows in Magic Eden's feed above: one sale each, which both blocks count.` +
-      (disagree ? ` OpenSea names a different currency from Magic Eden's row for ${disagree} of them (it labels Magic Eden's USDC fills SOL); this block gives no amounts, and Magic Eden's rows say what was paid.` : ""),
+      (disagree - meSolDisputed > 0 ? ` OpenSea names a different currency from Magic Eden's row for ${disagree - meSolDisputed} of them (it labels Magic Eden's USDC fills SOL); this block gives no amounts, and Magic Eden's rows say what was paid.` : "") +
+      (meSolDisputed ? ` For ${meSolDisputed} of them Magic Eden's row reads as SOL while OpenSea names another token by its address, so the SOL amount Magic Eden gives for those, which is in the Magic Eden totals above, is not established; verify_claim with claim sale reads what the transaction moved.` : ""),
   };
 }
 

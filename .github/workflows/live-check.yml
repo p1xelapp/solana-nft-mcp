@@ -29,6 +29,10 @@ jobs:
         with:
           persist-credentials: false
 
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+
       # Setup is SEPARATE from the source check, and named so, because this
       # workflow's whole purpose is to send exactly one email: "a real source
       # broke". An npm registry outage failing `npm ci` used to turn the run
@@ -69,11 +73,14 @@ jobs:
         id: live
         run: |
           set -o pipefail
-          node test/live.mjs | tee live-output.txt
-          verdict="$(grep '^RESULT: ' live-output.txt | tail -1)"
-          echo "verdict=${verdict:-RESULT: UNKNOWN (no verdict line printed)}" >> "$GITHUB_OUTPUT"
+          status=0
+          node test/live.mjs | tee live-output.txt || status=$?
+          verdict="$(grep '^RESULT: ' live-output.txt | tail -1 | tr -d '\r\n' || true)"
+          verdict="${verdict:-RESULT: UNKNOWN (no verdict line printed)}"
+          echo "verdict=${verdict}" >> "$GITHUB_OUTPUT"
           echo "### Live source check" >> "$GITHUB_STEP_SUMMARY"
-          echo "\`${verdict:-RESULT: UNKNOWN (no verdict line printed)}\`" >> "$GITHUB_STEP_SUMMARY"
+          printf '```\n%s\n```\n' "$verdict" >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
 
       - name: Report the verdict
         if: always() && steps.live.outcome != 'skipped'

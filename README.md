@@ -37,8 +37,13 @@ counts cannot drift from the code: `npm test` fails if they do.
 
 Node 22 or newer. Two ways to run it.
 
-**From npm, no clone.** Wherever a client asks for a command, give it `npx` with the arguments
-`-y solana-nft-mcp`. This starts the published version. To run this checkout, use the source setup below.
+**From npm, no clone.** Install once globally for the fastest startup (~1 s; avoids `npx` download latency on clients with tight startup timeouts):
+
+```bash
+npm install -g solana-nft-mcp
+```
+
+Then give any client the command `solana-nft-mcp` with empty args `[]`. Or run directly through `npx` without installing globally by passing `npx` with arguments `-y solana-nft-mcp`:
 
 ```bash
 claude mcp add solana-nft -- npx -y solana-nft-mcp
@@ -74,7 +79,7 @@ claude mcp add --transport stdio solana-nft -- node "/absolute/path/to/dist/inde
 {"mcpServers":{"solana-nft":{"command":"node","args":["/absolute/path/to/dist/index.js"]}}}
 ```
 
-**VS Code with Copilot.** In the Copilot harness, add to the workspace root's `.mcp.json`.
+**VS Code with Copilot.** Add to the workspace root's `.mcp.json` (or `.vscode/mcp.json` using `"servers"` instead of `"mcpServers"`).
 
 ```json
 {"mcpServers":{"solana-nft":{"type":"stdio","command":"node","args":["/absolute/path/to/dist/index.js"],"tools":["*"]}}}
@@ -92,12 +97,22 @@ claude mcp add --transport stdio solana-nft -- node "/absolute/path/to/dist/inde
 {"mcpServers":{"solana-nft":{"command":"node","args":["/absolute/path/to/dist/index.js"]}}}
 ```
 
-**Codex CLI.** Add to `~/.codex/config.toml`.
+**Codex CLI.** Run this, or add the block below to `~/.codex/config.toml`:
+
+```sh
+codex mcp add solana-nft -- node "/absolute/path/to/dist/index.js"
+```
 
 ```toml
 [mcp_servers.solana-nft]
 command = "node"
 args = ["/absolute/path/to/dist/index.js"]
+```
+
+**Google Antigravity (agy CLI and IDE).** Run this, or add the same entry under `mcpServers` in `~/.gemini/config/mcp_config.json`:
+
+```sh
+agy mcp add solana-nft node "/absolute/path/to/dist/index.js"
 ```
 
 **Zed.** Add to Zed's settings JSON.
@@ -160,6 +175,16 @@ environment):
 In the Claude Desktop extension the same options are in the extension's settings, so there is
 no config file to edit. What the server sends, to whom, and how it stores its key are listed
 in [PRIVACY.md](https://github.com/p1xelapp/solana-nft-mcp/blob/main/PRIVACY.md).
+
+## First five questions to ask
+
+If you just connected the server and want to try it right away, start with any of these five questions:
+
+1. **Identify something you pasted:** "What is this address or link?" (paste any Solana wallet, mint, collection address, transaction signature, or marketplace URL).
+2. **Check a collection's market and supply:** "What is the current floor, listed count, and on-chain supply for Absolute Batman (2024) #1?"
+3. **Check recent paid sales, not just asks:** "What have 2022 Leadoff ICONs actually sold for recently, and what currency were they paid in?"
+4. **Inspect what a wallet holds:** "What collectibles are in this wallet, and does it usually flip or hold?" (paste any public Solana wallet address).
+5. **Check whether an item can move or be taken back:** "Before I buy this card, check its custody rules and whether an oracle or permanent delegate can block transfers." (paste the item's mint address).
 
 ## Ask it anything
 
@@ -240,11 +265,15 @@ purpose: everything they would carry is reachable by a tool the assistant calls 
 
 Candy announced its new site and wallet for November 18. Its
 [storefront terms](https://candy.io/terms), read November 19, place secondary
-sales on third-party marketplaces. On 2026-11-19 all 401 registered collections
-carried burn-only oracle checks; the oracle still refused holder burns, while
-transfers no longer consulted it. Use `get_asset_trust` on the card for the live
-answer. A wallet migration is a transfer, not proof of a sale. Wallet indexes can
-retain the old owner; `get_asset` checks current Core ownership against account bytes.
+sales on third-party marketplaces. On 2026-12-09 UTC all 401 registered
+collections carried burn-only oracle checks (holder burns refused; transfers
+not consulted), a permanent transfer delegate and an update delegate, and
+sampled cards carried an unfrozen permanent freeze delegate held by Candy's
+update key; Candy also used its transfer delegate on 2026-11-20 to move an
+asset without the holder signing. Use `get_asset_trust` on the card for the
+live answer. A wallet migration, take-back or buyback is not proof of a
+secondary market sale. Wallet indexes can retain the old owner; `get_asset`
+checks current Core ownership against account bytes.
 
 - Buying, selling, listing and signing are absent. No code exists for them.
 - Provenance and trust decoding cover Metaplex Core only. Legacy SPL and compressed NFTs are

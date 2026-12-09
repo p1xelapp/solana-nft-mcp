@@ -218,9 +218,10 @@ venue("mmm3XBJg5gk8XJxEKBvdgptZz6SgK4tXvn36sodowMc", {
   name: "Magic Eden pools",
   ix: {
     sol_mpl_core_fulfill_buy: { kind: "sale", seller: 0, buyer: 1, itemToAlso: [4], layout: "published" },
-    // No real fulfill_sell has been read (2026-11-15), so its slots name a
-    // sale and its money without a verdict resting on them.
-    sol_mpl_core_fulfill_sell: { kind: "sale", buyer: 0, seller: 1, sellerAlso: [5], layout: "published-unchecked" },
+    // Verified against live mainnet transaction 5jYyrV4M (2026-12-08): buyer 0,
+    // seller 1, payment legs match MMM's program log (total_price 2,300,000,
+    // royalty 115,000, fee 46,000).
+    sol_mpl_core_fulfill_sell: { kind: "sale", buyer: 0, seller: 1, sellerAlso: [5], layout: "observed" },
     mpl_core_deposit_sell: { kind: "escrow-move" },
     mpl_core_withdraw_sell: { kind: "escrow-move" },
     mpl_core_wrap: { kind: "escrow-move" },
@@ -430,6 +431,7 @@ interface Parsed {
   slot: number | null;
   signature: string | null;
   failed: boolean;
+  permanentDelegateForced: boolean;
 }
 
 const KNOWN_VERSIONS = new Set<string | number>(["legacy", 0, 1]);
@@ -564,7 +566,10 @@ function parse(raw: unknown): Parsed | string {
     }
   }
   const slot = typeof tx.slot === "number" && Number.isSafeInteger(tx.slot) ? tx.slot : null;
-  return { keys, pre, post, fee, nodes, tokenAccounts, tokenPre, tokenPost, blockTime: usableBlockTime(tx.blockTime), slot, signature, failed };
+  const permanentDelegateForced =
+    Array.isArray(meta.logMessages) &&
+    meta.logMessages.some((l) => typeof l === "string" && /permanent_transfer_delegate\.rs:\d+:ForceApprove/i.test(l));
+  return { keys, pre, post, fee, nodes, tokenAccounts, tokenPre, tokenPost, blockTime: usableBlockTime(tx.blockTime), slot, signature, failed, permanentDelegateForced };
 }
 
 const coreDisc = (n: Node): number | null => {
@@ -813,6 +818,7 @@ function unaccountedBeside(
   basis: NonNullable<ChainSale["priceBasis"]>,
   named: Set<string>,
   sale: { seller: string; buyer: string; venue: string; instruction: string },
+  allowedDelists?: Set<number>,
 ): string | null {
   const nodes = p.nodes;
   const vn = nodes[v]!;
@@ -844,6 +850,7 @@ function unaccountedBeside(
       return `Instruction ${position} of this transaction (${describeInstruction(n)}) is not part of ${ofSale}, and this sale's figures come from balance changes, which any other instruction can move, so what was paid for the item cannot be told.`;
     }
     if (n.programId === vn.programId && table[anchorHex(n) ?? ""]?.companion) continue;
+    if (allowedDelists?.has(t)) continue;
     if (fundsOnlyItself(nodes, t)) continue;
     const hit = [...touchedBy(nodes, t)].find((a) => parties.has(a));
     if (!hit) continue;
@@ -943,16 +950,38 @@ export function decodeSale(raw: unknown, item: string, expectSignature?: string)
   const defOf = (v: number | null) => (v === null ? undefined : VENUES[nodes[v]!.programId]!.table[anchorHex(nodes[v]!) ?? ""]);
   const pick = mine[mine.length - 1]!;
   const notes: string[] = [];
+  const allowedDelists = new Set<number>();
   if (mine.length > 1) {
     const last = venueOf(pick.i);
+    const lastDef = defOf(last);
     const earlierAreListings = mine.slice(0, -1).every(({ i }) => {
       const v = venueOf(i);
       return v !== null && last !== null && nodes[v]!.programId === nodes[last]!.programId && defOf(v)?.kind === "listing";
     });
-    if (!(defOf(last)?.kind === "sale" && earlierAreListings)) {
-      return { ...out, status: "cannot-tell", itemsMoved, reason: `The item moved ${mine.length} times in this one transaction, and the moves are not a listing followed by its fill, so which move was a sale cannot be told.` };
+    const saleSeller = last !== null && lastDef?.kind === "sale" && lastDef.seller !== undefined ? present(nodes[last]!.accounts[lastDef.seller]) : null;
+    const earlierDelists: number[] = [];
+    const earlierAreDelistings =
+      last !== null &&
+      lastDef?.kind === "sale" &&
+      saleSeller !== null &&
+      mine.slice(0, -1).every(({ n, i }) => {
+        const dv = venueOf(i);
+        if (dv === null || nodes[dv]!.parent !== null || defOf(dv)?.kind !== "delisting") return false;
+        if (present(n.accounts[4]) !== saleSeller) return false;
+        const dvSubtree = nodes.map((_, idx) => idx).filter((idx) => within(nodes, idx, dv));
+        if (legsOf(p, dvSubtree).length > 0) return false;
+        earlierDelists.push(dv);
+        return true;
+      });
+    if (!(lastDef?.kind === "sale" && (earlierAreListings || earlierAreDelistings))) {
+      return { ...out, status: "cannot-tell", itemsMoved, reason: `The item moved ${mine.length} times in this one transaction, and the moves are not a listing or delisting followed by its fill, so which move was a sale cannot be told.` };
     }
-    notes.push("The item was listed and sold in this same transaction, which is how an accepted offer is filled.");
+    if (earlierAreDelistings) {
+      for (const dv of earlierDelists) allowedDelists.add(dv);
+      notes.push("The item was delisted and sold in this same transaction, which is how a listed item is sold into an offer or pool.");
+    } else {
+      notes.push("The item was listed and sold in this same transaction, which is how an accepted offer is filled.");
+    }
   }
   const t = pick.n;
   const collection = present(t.accounts[1]);
@@ -981,6 +1010,19 @@ export function decodeSale(raw: unknown, item: string, expectSignature?: string)
       return { ...shared, status: "cannot-tell", reason: "The item was transferred directly, with no marketplace program, and the receiver paid the sender in the same transaction. That is how a private sale looks, but no venue recorded it, so it is neither confirmed nor ruled out as a sale here." };
     }
     const who = present(t.accounts[3]) ? `authority ${authority}` : `its owner ${payer}`;
+    if (p.permanentDelegateForced) {
+      // The log is per transaction and does not name the holder, so this says
+      // what the delegate could do, not whether the holder also signed.
+      return {
+        ...shared,
+        status: "not-a-sale",
+        kind: "direct-transfer",
+        reason:
+          itemsMoved > 1
+            ? `The item was moved directly by ${authority ? `authority ${authority}` : "an authority the transfer does not name"}, and Metaplex Core logged a permanent transfer delegate ForceApprove in this transaction (that delegate can move items without the holder's approval), together with ${itemsMoved - 1} other item(s), with no marketplace program and no payment: a delegate transfer, not a sale.`
+            : `The item was moved directly by ${authority ? `authority ${authority}` : "an authority the transfer does not name"}, and Metaplex Core logged a permanent transfer delegate ForceApprove in this transaction (that delegate can move items without the holder's approval), with no marketplace program and no payment: a delegate transfer, not a sale.`,
+      };
+    }
     return {
       ...shared,
       status: "not-a-sale",
@@ -1156,7 +1198,7 @@ export function decodeSale(raw: unknown, item: string, expectSignature?: string)
     return { ...sale, currency, price: null, priceRaw: null, sellerReceived: null, noPriceReason: noPrice, status: "sale", notes, reason: `${aVenue} sale of this item (${def.name}). ${noPrice}` };
   }
   // Every other instruction of the transaction, before any figure is given.
-  const beside = unaccountedBeside(p, v, money.basis, new Set([...namedByVenue, ...sellerSide, buyer, newOwner]), { seller, buyer, venue: venueInfo.venue.name, instruction: def.name });
+  const beside = unaccountedBeside(p, v, money.basis, new Set([...namedByVenue, ...sellerSide, buyer, newOwner]), { seller, buyer, venue: venueInfo.venue.name, instruction: def.name }, allowedDelists);
   if (beside) return { ...sale, status: "cannot-tell", notes, reason: beside };
   const dec = decimals.dec;
   const { cur, sellerRaw, grossRaw } = money;
@@ -1331,12 +1373,17 @@ async function settleAbsence(d: ChainSale, tx: unknown, item: string, signal?: A
 /** The decoder's answer for one transaction of an item's history, in the shape the history rows carry. */
 export function provenanceDecode(tx: unknown, mint: string, signature: string): sol.ProvenanceDecode {
   const d = decodeSale(tx, mint, signature);
+  const incompleteRecord =
+    d.status === "cannot-tell" &&
+    typeof d.reason === "string" &&
+    /no recorded inner instructions|skips a level of the call stack|has no program/i.test(d.reason);
   return {
     status: d.status,
     ...(d.kind ? { kind: d.kind } : {}),
     ...(d.venue ? { venue: d.venue } : {}),
     ...(d.instruction ? { instruction: d.instruction } : {}),
     ...(d.layout ? { layout: d.layout } : {}),
+    ...(incompleteRecord ? { incompleteRecord: true, reason: d.reason } : {}),
     ...(d.status === "sale"
       ? {
           price: d.price ?? null,

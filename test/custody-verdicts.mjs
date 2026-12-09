@@ -26,6 +26,9 @@ const ME_POOLS = "mmm3XBJg5gk8XJxEKBvdgptZz6SgK4tXvn36sodowMc";
 const TENSOR = "TSWAPaqyCSx2KABk68Shruf4rp7CxcNi8hAsbdwmHbN";
 const TENSOR_AMM = "TAMM6ub33ij1mbetoMyVBLeKY5iP41i4UPUJQGkhfsg";
 const ESCROW = "1BWutmTvYPwDtmw9abTkS4Ssr8no61spGAvW1X6NDix";
+// Off-curve PDA address (derived by Tensor ListCore on chain, 2026-12-09) that
+// has no account on chain in this stub, so its role cannot be determined.
+const OFF_CURVE_PDA = "D5gvz4Vp27vaWkNRYPuXBozt8sYimtj2QnqcgUcmApvM";
 const UNKNOWN_PROGRAM = key("some-program");
 
 // What the stubbed chain holds: item -> owner, and owner account -> owning program.
@@ -71,7 +74,7 @@ async function verdict({ owner, program, seller, venue, failPrograms = false }) 
   n++;
   const mint = key(`mint-${n}`);
   const sellerKey = seller === null ? null : key(`seller-${n}`);
-  const ownerKey = owner === "seller" ? sellerKey : owner === "escrow" ? ESCROW : owner === "burned" ? "burned" : key(`owner-${n}`);
+  const ownerKey = owner === "seller" ? sellerKey : owner === "escrow" ? ESCROW : owner === "off-curve-pda" ? OFF_CURVE_PDA : owner === "burned" ? "burned" : key(`owner-${n}`);
   itemOwner.set(mint, ownerKey);
   if (program) ownerProgram.set(ownerKey, program);
   failProgramRead = failPrograms;
@@ -88,10 +91,13 @@ try {
   const moved = await verdict({ owner: "wallet", program: SYSTEM });
   assert.equal(moved.state, "not-backed");
   assert.equal(moved.reason, "moved");
-  const noSol = await verdict({ owner: "wallet-without-an-account" });
-  assert.equal(noSol.state, "not-checked", "an address with no account does not identify the owner's role");
+  const noSolWallet = await verdict({ owner: "wallet-without-an-account" });
+  assert.equal(noSolWallet.state, "not-backed", "an unfunded on-curve Ed25519 address cannot be a program escrow");
+  assert.equal(noSolWallet.reason, "moved");
+  const noSolPda = await verdict({ owner: "off-curve-pda" });
+  assert.equal(noSolPda.state, "not-checked", "an off-curve address with no account does not identify the owner's role");
   assert.equal((await verdict({ owner: "burned" })).reason, "burned");
-  ok("held by the seller, in escrow, moved to a wallet and burned each get their verdict");
+  ok("held by the seller, in escrow, moved to a funded or unfunded wallet, off-curve no-account PDA and burned each get their verdict");
 
   const unread = await verdict({ owner: "listing-account", program: OPENSEA, failPrograms: true });
   assert.equal(unread.state, "unread", `a failed second read gave ${unread.state}: ${unread.why}`);

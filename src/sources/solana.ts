@@ -148,6 +148,17 @@ export function isMagicEdenProgram(program: string): boolean {
   return MAGIC_EDEN_PROGRAMS.has(program);
 }
 
+const TENSOR_PROGRAMS = new Set([
+  "TCMPhJdwDryooaGtiocG1u3xcYbRpiJzb283XfCZsDp",
+  "TSWAPaqyCSx2KABk68Shruf4rp7CxcNi8hAsbdwmHbN",
+  TENSOR_AMM_PROGRAM,
+]);
+
+/** True for Tensor's marketplace and pool programs, whose accounts can hold a listed or pooled item. */
+export function isTensorProgram(program: string): boolean {
+  return TENSOR_PROGRAMS.has(program);
+}
+
 // Be polite to the free endpoints: one request per 350ms per HOST, and retry
 // 429/5xx with a real backoff - the public RPC rate-limits bursts hard. The
 // gate is keyed by origin and shared with the DAS reads in das.ts, because a
@@ -191,6 +202,17 @@ function endpoints(): RpcEndpoint[] {
     requireSecureEndpoint("SOLANA_RPC_URL", custom);
   }
   return custom ? [{ id: "your SOLANA_RPC_URL", url: custom }, ...PUBLIC_RPC_ENDPOINTS] : [...PUBLIC_RPC_ENDPOINTS];
+}
+
+/** True when a fetch failure is a deterministic TLS/certificate handshake refusal rather than transient load. */
+function isDeterministicTlsError(e: unknown): boolean {
+  const err = e as { code?: unknown; message?: unknown; cause?: { code?: unknown; message?: unknown } } | null;
+  const rawCode = err?.cause?.code ?? err?.code;
+  const code = typeof rawCode === "string" ? rawCode : "";
+  if (/^(?:ERR_SSL_|ERR_TLS_|CERT_|UNABLE_TO_VERIFY_|DEPTH_ZERO_SELF_SIGNED|SELF_SIGNED_CERT)/i.test(code)) return true;
+  const m1 = typeof err?.message === "string" ? err.message : "";
+  const m2 = typeof err?.cause?.message === "string" ? err.cause.message : "";
+  return /tlsv1 alert|ssl routines|certificate|handshake failure/i.test(`${m1} ${m2}`);
 }
 
 /**
@@ -248,6 +270,22 @@ const ATTEMPTS_PER_ENDPOINT = 2;
 // ignored entirely when it would leave nothing to try.
 const COOLDOWN_MS = 60_000;
 const cooldown = new Map<string, number>();
+
+/** Extract a TLS or socket cause code hidden under fetch's generic "fetch failed" error. */
+function transportErrorInfo(err: unknown): { text: string; isTls: boolean } {
+  const msg = err instanceof Error ? err.message : String(err);
+  const cause = err instanceof Error ? (err as { cause?: unknown }).cause : undefined;
+  const code = cause && typeof cause === "object" && typeof (cause as { code?: unknown }).code === "string"
+    ? (cause as { code: string }).code
+    : null;
+  if (code && /^(?:ERR_SSL_|CERT_|UNABLE_TO_VERIFY|DEPTH_ZERO_SELF_SIGNED|SELF_SIGNED_CERT)/i.test(code)) {
+    return { text: `TLS connection refused (${code})`, isTls: true };
+  }
+  if (code && /^[A-Z0-9_]+$/.test(code) && !msg.includes(code)) {
+    return { text: `${msg} (${code})`, isTls: false };
+  }
+  return { text: msg, isTls: false };
+}
 
 // A 429 is a request to stay away, not a failure to retry 1.5 s later. The
 // pause the endpoint names is kept apart from the failure cooldown above:
@@ -357,6 +395,7 @@ async function rpc<T>(method: string, params: unknown[], trace?: RpcTrace, pin?:
   const problems: string[] = [];
   let cursorUnknown = false;
   let versionBehind = false;
+  let methodUnsupported = 0;
   /** Endpoints asked, and how many refused the transaction's format without naming one. */
   let endpointsAsked = 0;
   let unnamedRefusals = 0;
@@ -364,6 +403,7 @@ async function rpc<T>(method: string, params: unknown[], trace?: RpcTrace, pin?:
   /** Endpoints whose last answer was an overload code, and the last such answer. */
   let busyEndpoints = 0;
   let busyMessage = "";
+  let tlsFailures = 0;
   for (const ep of list) {
     const wasCooling = isCooling(ep);
     const pausedFor = originPauseLeftMs(ep.url);
@@ -473,6 +513,13 @@ async function rpc<T>(method: string, params: unknown[], trace?: RpcTrace, pin?:
             if (version === null) throw new VersionUnnamedAtEndpoint(msg);
             throw new TransactionVersionError(msg, version);
           }
+          // Account-scan methods such as getProgramAccounts were deprecated in
+          // Agave 4.5 (November 2026) and may be absent on newer or restricted
+          // nodes (-32601 Method not found) while another configured endpoint
+          // still serves them via an indexer. Move on instead of stopping here.
+          if (j.error.code === METHOD_NOT_FOUND && SCAN_METHODS.has(method)) {
+            throw new MethodUnsupportedAtEndpoint(own ? `provider error ${code}` : `${code}: ${upstreamMessage(j.error.message)}`);
+          }
           // A history page asked to continue from a signature this node has
           // never seen. Since Agave 4.0 that is -32020 rather than an empty
           // page (read on mainnet-beta 2026-11-14), and it says nothing about
@@ -523,13 +570,17 @@ async function rpc<T>(method: string, params: unknown[], trace?: RpcTrace, pin?:
         // time went to a source that was not answering. A cursor or format
         // refusal is an answer, and a 429 was counted where it arrived.
         if (e instanceof BusyAtEndpoint && e.code === -32429) noteSourceUse(sourceName(ep.url), { rateLimited: 1 });
-        else if (!(e instanceof CursorUnknownAtEndpoint) && !(e instanceof RateLimitedEndpoint) && !(e instanceof VersionBehindAtEndpoint) && !(e instanceof VersionUnnamedAtEndpoint) && !(e instanceof EndpointError && /^HTTP 429\b/.test(e.message))) noteSourceUse(sourceName(ep.url), { failed: 1 });
+        else if (!(e instanceof CursorUnknownAtEndpoint) && !(e instanceof RateLimitedEndpoint) && !(e instanceof VersionBehindAtEndpoint) && !(e instanceof VersionUnnamedAtEndpoint) && !(e instanceof MethodUnsupportedAtEndpoint) && !(e instanceof EndpointError && /^HTTP 429\b/.test(e.message))) noteSourceUse(sourceName(ep.url), { failed: 1 });
         if (e instanceof CursorUnknownAtEndpoint) cursorUnknown = true;
         if (e instanceof RateLimitedEndpoint) break;
         // An overloaded public node is not asked twice; the next one is. Thrown
         // straight out instead, one overloaded moment on 19 Nov 2026 made a
         // real sale "unverifiable" that the same request confirmed 167 ms later.
         if (e instanceof BusyAtEndpoint) break;
+        if (e instanceof MethodUnsupportedAtEndpoint) {
+          methodUnsupported++;
+          break;
+        }
         // Asking the same node again gets the same refusal; the next one may serve it.
         if (e instanceof VersionBehindAtEndpoint) {
           versionBehind = true;
@@ -538,6 +589,13 @@ async function rpc<T>(method: string, params: unknown[], trace?: RpcTrace, pin?:
         if (e instanceof VersionUnnamedAtEndpoint) {
           unnamedRefusals++;
           unnamedRefusal = e.message;
+          break;
+        }
+        // A TLS refusal (for example tlsv1 alert access denied) will not clear
+        // 1.5 s later on the same host: rotate to the next endpoint at once
+        // and put this one on cooldown.
+        if (isDeterministicTlsError(e) || isTerminalTransportError(e)) {
+          if (isDeterministicTlsError(e)) tlsFailures++;
           break;
         }
       }
@@ -551,7 +609,7 @@ async function rpc<T>(method: string, params: unknown[], trace?: RpcTrace, pin?:
     // A busy moment is not a broken endpoint either: putting all three public
     // endpoints on a minute's cooldown after one overloaded read demoted the
     // only one that keeps history.
-    if (!(lastErr instanceof RateLimitedEndpoint) && !(lastErr instanceof CursorUnknownAtEndpoint) && !(lastErr instanceof VersionBehindAtEndpoint) && !(lastErr instanceof VersionUnnamedAtEndpoint) && !(lastErr instanceof BusyAtEndpoint)) cooldown.set(ep.id, Date.now() + COOLDOWN_MS);
+    if (!(lastErr instanceof RateLimitedEndpoint) && !(lastErr instanceof CursorUnknownAtEndpoint) && !(lastErr instanceof VersionBehindAtEndpoint) && !(lastErr instanceof VersionUnnamedAtEndpoint) && !(lastErr instanceof MethodUnsupportedAtEndpoint) && !(lastErr instanceof BusyAtEndpoint)) cooldown.set(ep.id, Date.now() + COOLDOWN_MS);
     // Our own error classes carry text written here. Anything else is the
     // runtime's or the endpoint's, and for the person's own endpoint that text
     // can quote the URL, key and all, so only its kind is relayed.
@@ -560,7 +618,7 @@ async function rpc<T>(method: string, params: unknown[], trace?: RpcTrace, pin?:
       ep.id === "your SOLANA_RPC_URL" && !ours
         ? `could not be read (${lastErr instanceof Error ? lastErr.name : "error"}; the message is not relayed, because it can contain your endpoint's URL)`
         : lastErr instanceof Error
-          ? lastErr.message
+          ? transportCause(lastErr)
           : String(lastErr);
     problems.push(`${label(ep)}${wasCooling ? " (tried as a last resort after a recent failure)" : ""} ${why}`);
   }
@@ -588,6 +646,11 @@ async function rpc<T>(method: string, params: unknown[], trace?: RpcTrace, pin?:
   if (unnamedRefusals > 0 && !versionBehind) {
     throw new ChainUnavailableError(`no Solana endpoint asked would serve this transaction in a format the request allowed (${problems.join("; ")})`);
   }
+  if (endpointsAsked > 0 && methodUnsupported === endpointsAsked) {
+    throw new ChainUnavailableError(
+      `none of the Solana RPC endpoints asked serves ${method} (deprecated in Agave 4.5, November 2026; ${problems.join("; ")}). Point SOLANA_RPC_URL at an indexer-backed endpoint that supports it, or rely on the bundled registry.`,
+    );
+  }
   // Every endpoint asked said it was overloaded: the reason is that, in the
   // node's own words, rather than "none answered".
   if (endpointsAsked > 0 && busyEndpoints === endpointsAsked) throw new ChainUnavailableError(busyMessage);
@@ -597,15 +660,48 @@ async function rpc<T>(method: string, params: unknown[], trace?: RpcTrace, pin?:
       next: "Ask again in a while. Setting SOLANA_RPC_URL to an up-to-date endpoint avoids it.",
     });
   }
+  const causeNote =
+    endpointsAsked > 0 && tlsFailures === endpointsAsked
+      ? "Every endpoint refused the TLS connection from this machine, not a problem with what you asked."
+      : "That is the free public RPC being busy or unreachable from this machine, not a problem with what you asked.";
   throw new ChainUnavailableError(
-    `public Solana RPC is not answering right now. Every endpoint ${HISTORY_METHODS.has(method) ? "that keeps transaction history " : ""}was tried and none returned a result ` +
-      `(${problems.join("; ")}). That is the free public RPC being busy, not a problem with what you asked. ` +
+    // The cause first: callers cap this text, and after the endpoint list the
+    // "every endpoint refused TLS" sentence was cut every time.
+    `public Solana RPC is not answering right now. ${causeNote} Every endpoint ${HISTORY_METHODS.has(method) ? "that keeps transaction history " : ""}was tried and none returned a result ` +
+      `(${problems.join("; ")}). ` +
       `Set SOLANA_RPC_URL to any endpoint you prefer - this server still needs no key of its own.`,
   );
 }
 
 /** This endpoint is not answering: retry it, then move to the next one. */
 class EndpointError extends Error {}
+
+// TLS and certificate refusals only. A missing DNS name reaches Node as
+// ENOTFOUND, which Windows also reports while offline, so it keeps its retry.
+const TERMINAL_TRANSPORT_CODE = /^(?:ERR_SSL_|ERR_TLS_|CERT_|DEPTH_ZERO_SELF_SIGNED_CERT|UNABLE_TO_VERIFY_LEAF_SIGNATURE)/;
+
+function errorCauseCode(e: unknown): string | null {
+  if (!(e instanceof Error)) return null;
+  const cause = (e as { cause?: unknown }).cause;
+  if (cause && typeof cause === "object" && "code" in cause && typeof (cause as { code?: unknown }).code === "string") {
+    return (cause as { code: string }).code;
+  }
+  return "code" in e && typeof (e as { code?: unknown }).code === "string" ? (e as { code: string }).code : null;
+}
+
+function isTerminalTransportError(e: unknown): boolean {
+  const code = errorCauseCode(e);
+  return code !== null && TERMINAL_TRANSPORT_CODE.test(code);
+}
+
+function transportCause(e: Error): string {
+  const code = errorCauseCode(e);
+  const cause = (e as { cause?: unknown }).cause;
+  const causeMsg = cause instanceof Error && cause.message ? cause.message : null;
+  const detail = code && causeMsg && !causeMsg.includes(code) ? `${code}: ${causeMsg}` : code ?? causeMsg;
+  if (!detail || e.message.includes(detail)) return upstreamMessage(e.message);
+  return upstreamMessage(`${e.message} (${detail})`);
+}
 
 /** The node's code for "the signature this page should continue from is unknown to me". */
 const CURSOR_UNKNOWN = -32020;
@@ -642,6 +738,13 @@ class BusyAtEndpoint extends EndpointError {
     super(msg);
   }
 }
+
+/** JSON-RPC code for an unsupported or removed RPC method (e.g. getProgramAccounts on nodes without account scans). */
+const METHOD_NOT_FOUND = -32601;
+/** Account-scan RPC methods deprecated in Agave 4.5 where one endpoint may refuse -32601 while another still answers. */
+const SCAN_METHODS = new Set(["getProgramAccounts"]);
+/** One endpoint does not serve an account-scan method: move on to the next endpoint without cooling this one. */
+class MethodUnsupportedAtEndpoint extends EndpointError {}
 
 /** The node's code for "this transaction is in a format newer than the request allows". */
 const TX_VERSION_UNSUPPORTED = -32015;
@@ -884,7 +987,7 @@ export async function rpcHealth(timeoutMs = 6_000, signal?: AbortSignal): Promis
         slot: null,
         note: ep.url === process.env.SOLANA_RPC_URL?.trim()
           ? "your SOLANA_RPC_URL did not answer; provider text withheld"
-          : upstreamMessage(e instanceof Error ? e.message : String(e)) || "did not answer",
+          : upstreamMessage(transportErrorInfo(e).text) || "did not answer",
       });
     }
   }
@@ -923,6 +1026,69 @@ export function base58Encode(bytes: Uint8Array): string {
   return out;
 }
 
+// Ed25519 curve parameters (p = 2^255 - 19, d = -121665/121666 mod p).
+// Solana's Pubkey::create_program_address rejects points on the Ed25519 curve,
+// so any 32-byte address lying on the curve cannot be a program-derived address.
+const ED25519_P = (1n << 255n) - 19n;
+const edMod = (a: bigint): bigint => ((a % ED25519_P) + ED25519_P) % ED25519_P;
+const edPow = (base: bigint, exp: bigint): bigint => {
+  let r = 1n;
+  let b = edMod(base);
+  let e = exp;
+  while (e > 0n) {
+    if (e & 1n) r = (r * b) % ED25519_P;
+    b = (b * b) % ED25519_P;
+    e >>= 1n;
+  }
+  return r;
+};
+const ED25519_D = edMod(-121665n * edPow(121666n, ED25519_P - 2n));
+
+function base58Decode32(address: string): Uint8Array | null {
+  if (!isBase58Address(address)) return null;
+  let num = 0n;
+  for (const ch of address) {
+    const idx = ALPHABET.indexOf(ch);
+    if (idx < 0) return null;
+    num = num * 58n + BigInt(idx);
+  }
+  const bytes: number[] = [];
+  while (num > 0n) {
+    bytes.push(Number(num & 0xffn));
+    num >>= 8n;
+  }
+  bytes.reverse();
+  let zeros = 0;
+  for (const ch of address) {
+    if (ch === "1") zeros++;
+    else break;
+  }
+  if (zeros + bytes.length !== 32) return null;
+  const out = new Uint8Array(32);
+  out.set(bytes, zeros);
+  return out;
+}
+
+/**
+ * True when a 32-byte Solana address decompresses to a point on the Ed25519
+ * curve. Solana program-derived addresses (PDAs) are strictly off-curve, so an
+ * unfunded on-curve address (no account on chain) is a regular keypair wallet,
+ * not a smart-contract escrow or authority PDA.
+ */
+export function isOnEd25519Curve(address: string): boolean {
+  const b = base58Decode32(address);
+  if (!b) return false;
+  let y = 0n;
+  for (let i = 0; i < 32; i++) y |= BigInt(b[i]! & (i === 31 ? 0x7f : 0xff)) << BigInt(8 * i);
+  if (y >= ED25519_P) return false;
+  const y2 = (y * y) % ED25519_P;
+  const u = edMod(y2 - 1n);
+  const v = edMod(ED25519_D * y2 + 1n);
+  const x2 = edMod(u * edPow(v, ED25519_P - 2n));
+  if (x2 === 0n) return (b[31]! & 0x80) === 0;
+  return edPow(x2, (ED25519_P - 1n) >> 1n) === 1n;
+}
+
 /** Cheap shape check for tool inputs - full validity is proven by the RPC call. */
 export function isBase58Address(s: string): boolean {
   return /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(s);
@@ -950,6 +1116,8 @@ export interface CoreAsset {
   owner: string;
   collection: string | null;
   name: string;
+  /** On-chain metadata URI from AssetV1 bytes, when present and readable. */
+  uri?: string;
   /** Set when the asset is in no collection and names an address as its own update authority. The minter typed it; nobody signed for it. */
   updateAuthority?: string;
   /** What the name carried before it was cleaned, when it looked crafted. */
@@ -977,9 +1145,14 @@ function accountName(raw: string): { name: string; nameFlags?: string[] } {
   return { name: r.value, ...(r.suspicious ? { nameFlags: r.flags } : {}) };
 }
 
-function readString(buf: Buffer, off: number): { value: string; next: number } {
+/** Names stay under 1000 bytes on every real layout; a URI can be a long data: URI holding the whole metadata JSON. */
+const MAX_URI_BYTES = 64 * 1024;
+
+function readString(buf: Buffer, off: number, maxLen = 1000): { value: string; next: number } {
+  if (off + 4 > buf.length) throw new Error("truncated string length");
   const len = buf.readUInt32LE(off);
-  if (len > 1000) throw new Error("implausible string length (wrong layout)");
+  if (len > maxLen) throw new Error("implausible string length (wrong layout)");
+  if (off + 4 + len > buf.length) throw new Error("truncated string bytes");
   return { value: buf.toString("utf8", off + 4, off + 4 + len), next: off + 4 + len };
 }
 
@@ -1004,21 +1177,37 @@ export function decodeCoreAccount(b64: string): CoreAsset | CoreCollection | nul
       let collection: string | null = null;
       let updateAuthority: string | undefined;
       if (tag === 1 || tag === 2) {
+        if (off + 32 > buf.length) return null;
         const addr = base58Encode(buf.subarray(off, off + 32));
         if (tag === 2) collection = addr; // UpdateAuthority::Collection
         else updateAuthority = addr; // UpdateAuthority::Address
         off += 32;
+      } else if (tag !== 0) {
+        return null;
       }
-      const { value: name } = readString(buf, off);
+      const n = readString(buf, off);
+      // Read uri when enough bytes follow (sliced reads such as 33-byte owner
+      // slices do not reach here; full AssetV1 accounts always carry uri).
+      // The uri is optional extra: a long or odd one must never cost the owner,
+      // which decoded fine before uri was read at all.
+      let uri: string | undefined;
+      if (n.next + 4 <= buf.length) {
+        try {
+          uri = readString(buf, n.next, MAX_URI_BYTES).value;
+        } catch {
+          uri = undefined;
+        }
+      }
       // The name is whatever the minter typed. Neutralise it here, at the point
       // it stops being bytes and becomes text a model will read.
-      return { kind: "asset", owner, collection, ...accountName(name), ...(updateAuthority ? { updateAuthority } : {}) };
+      return { kind: "asset", owner, collection, ...accountName(n.value), ...(uri !== undefined ? { uri } : {}), ...(updateAuthority ? { updateAuthority } : {}) };
     }
     if (key === 5) {
       const updateAuthority = base58Encode(buf.subarray(1, 33));
       const off = 33;
       const n = readString(buf, off);
-      const u = readString(buf, n.next);
+      const u = readString(buf, n.next, MAX_URI_BYTES);
+      if (u.next + 8 > buf.length) return null;
       const numMinted = buf.readUInt32LE(u.next);
       const currentSize = buf.readUInt32LE(u.next + 4);
       return { kind: "collection", updateAuthority, ...accountName(n.value), uri: u.value, numMinted, currentSize };
@@ -1445,6 +1634,12 @@ export interface ProvenanceEvent {
   firstOwner?: string;
   /** On a `transferred` row whose recipient is the collection's update authority AT THE TIME OF THIS READ. The address says who received it, not why. */
   toIssuer?: true;
+  /** On a decoded `transferred` row: the effective authority that authorized TransferV1 (slot 3, or slot 2 payer when slot 3 is omitted). */
+  authorizedBy?: string;
+  /** On a decoded non-marketplace `transferred` row: true when transaction signers prove `authorizedBy` moved the item without the previous holder's signature (delegate or permanent transfer delegate). */
+  withoutOwnerSignature?: true;
+  /** On a non-marketplace `transferred` row: Metaplex Core logged a permanent transfer delegate ForceApprove in this transaction. Says the delegate's authority could move it; whether the holder ALSO signed is only claimed by withoutOwnerSignature. */
+  forcedByPermanentDelegate?: true;
   /** On a `transferred` row the sale decoder proved to be a sale: the venue, the money and the parties, from this transaction's own instructions. */
   sale?: ProvenanceSale;
 }
@@ -1474,6 +1669,10 @@ export interface ProvenanceDecode {
   buyer?: string;
   selfFill?: boolean;
   noPriceReason?: string;
+  /** True when the transaction reply itself was incomplete for a marketplace sale instruction (e.g. stripped inner instructions). */
+  incompleteRecord?: boolean;
+  /** Decoder explanation when `incompleteRecord` is true. */
+  reason?: string;
 }
 
 /** The decoded sale on a provenance row, in the field names the sale rows use. */
@@ -1565,13 +1764,34 @@ interface ParsedTx {
     loadedAddresses?: { writable?: string[]; readonly?: string[] };
   } | null;
   transaction: {
+    signatures?: string[];
     message: {
       instructions: ParsedInstruction[];
-      accountKeys: { pubkey: string; source?: string }[];
+      accountKeys: { pubkey: string; signer?: boolean; source?: string }[];
       addressTableLookups?: unknown[];
       transactionConfig?: Record<string, unknown>;
     };
   };
+}
+
+/** A null or incomplete getTransaction reply carried out of the cache so it is reported as an unread gap and never kept for an hour. */
+class UnkeptTx extends Error {
+  constructor(readonly tx: ParsedTx | null) {
+    super("transaction reply not cached");
+  }
+}
+
+/** True when a transaction reply has the minimum envelope required to be cached and decoded safely. */
+function isUsableTxReply(tx: ParsedTx | null): tx is ParsedTx {
+  return Boolean(
+    tx &&
+      tx.meta &&
+      typeof tx.meta === "object" &&
+      tx.meta.err !== undefined &&
+      READABLE_TRANSACTION_VERSIONS.has(tx.version) &&
+      Array.isArray(tx.transaction?.message?.instructions) &&
+      Array.isArray(tx.meta.innerInstructions),
+  );
 }
 
 /** A signature walk cut short by an unknown cursor: carried out of the cache so it is used once and never kept. */
@@ -1735,6 +1955,10 @@ export async function getProvenance(
     const events: ProvenanceEvent[] = [];
     /** Transfers whose recipient is an account Magic Eden's own programs brought into the transaction. */
     const recipientIsMeAccount = new Set<ProvenanceEvent>();
+    /** Provenance rows paired with the transaction's signer set, for detecting transfers authorized without the previous owner's signature. */
+    const rowSigners = new Map<ProvenanceEvent, Set<string>>();
+    /** Transfer rows whose transaction logs recorded mpl-core PermanentTransferDelegate ForceApprove (forced transfer without owner signature). */
+    const rowForceApprove = new Set<ProvenanceEvent>();
     /** The sale decoder's answer for the transaction a transfer row belongs to, on its last transfer of the asset. */
     const decodedRows = new Map<ProvenanceEvent, ProvenanceDecode>();
     // A signature the RPC could not return, or one carrying neither logs nor a
@@ -1766,12 +1990,22 @@ export async function getProvenance(
       // A block time Date cannot represent is a null time on this row, not a
       // RangeError that throws the whole trail away.
       const time = isoFromBlockTime(sig.blockTime);
-      // Confirmed transactions are immutable, so a cached one is the same bytes
-      // whichever node served it; only the reads that actually go out are
-      // pinned.
-      const { data: tx } = await cached(`tx:${sig.signature}`, 3_600_000, () =>
-        anchored((config) => getParsedTransaction<ParsedTx>(sig.signature, { config, trace, pin }), {}),
-      );
+      // Confirmed transactions are immutable, so a valid cached one is the same
+      // bytes whichever node served it. A null reply (such as a non-archival
+      // fallback) or a malformed/incomplete envelope is never kept in cache so
+      // a subsequent fresh read can recover cleanly.
+      let tx: ParsedTx | null;
+      try {
+        const hit = await cached(`tx:${sig.signature}`, 3_600_000, async () => {
+          const got = await anchored((config) => getParsedTransaction<ParsedTx>(sig.signature, { config, trace, pin }), {});
+          if (!isUsableTxReply(got)) throw new UnkeptTx(got);
+          return got;
+        });
+        tx = hit.data;
+      } catch (e) {
+        if (e instanceof UnkeptTx) tx = e.tx;
+        else throw e;
+      }
       if (!tx?.meta) {
         unreadable++;
         events.push(hole(sig.signature, time, "unreadable", 1, "this transaction could not be read from the endpoint; whatever it did to the asset is unknown, and anything read in order across it must start over"));
@@ -1798,16 +2032,26 @@ export async function getProvenance(
         );
         continue;
       }
+      if (tx.meta.err === undefined) {
+        unreadable++;
+        events.push(hole(sig.signature, time, "unreadable", 1, "this transaction came back without an execution status (meta.err); whether it succeeded and what it did to the asset is unknown"));
+        continue;
+      }
       if (tx.meta.err) continue; // failed transaction: nothing happened on chain
+      if (!Array.isArray(tx.transaction?.message?.instructions) || !Array.isArray(tx.meta.innerInstructions)) {
+        unreadable++;
+        events.push(hole(sig.signature, time, "unreadable", 1, "this transaction came back without its instruction or inner-instruction lists; any transfer inside it is missing from the reply, so what it did to the asset is unknown"));
+        continue;
+      }
 
       // EXECUTION order: each top-level instruction followed by the inner
       // instructions it invoked. Listing every outer instruction and then
       // every inner one put a CPI transfer after an unrelated later
       // instruction, and two transfers of the same asset in one transaction
       // came out in the wrong order - the final owner read as the intermediary.
-      const outer = Array.isArray(tx.transaction?.message?.instructions) ? tx.transaction.message.instructions : [];
+      const outer = tx.transaction.message.instructions;
       const inner = new Map<number, ParsedInstruction[]>();
-      for (const group of Array.isArray(tx.meta.innerInstructions) ? tx.meta.innerInstructions : []) {
+      for (const group of tx.meta.innerInstructions) {
         const at = typeof group?.index === "number" ? group.index : -1;
         const list = Array.isArray(group?.instructions) ? group.instructions : [];
         if (at >= 0) inner.set(at, [...(inner.get(at) ?? []), ...list]);
@@ -1875,6 +2119,7 @@ export async function getProvenance(
       }
 
       const logSaysTransfer = logs.some((l) => typeof l === "string" && l.includes("Instruction: Transfer"));
+      const logSaysPermanentDelegateForceApprove = logs.some((l) => typeof l === "string" && /permanent_transfer_delegate\.rs:\d+:ForceApprove/i.test(l));
 
       // EVERY Core instruction on this asset that cannot be decoded is a hole,
       // whatever else the transaction carried. Requiring all of them to be
@@ -1912,6 +2157,13 @@ export async function getProvenance(
       /** Rows for this transaction in EXECUTION order; pushed reversed below so the final reverse restores it. */
       const rows: ProvenanceEvent[] = [];
       const structural = new Set([mint, account.collection ?? "", CORE_PROGRAM, SYSTEM_PROGRAM, LOG_WRAPPER]);
+      const txSigners = new Set<string>(
+        Array.isArray(tx.transaction?.message?.accountKeys)
+          ? tx.transaction.message.accountKeys
+              .filter((k) => k && k.signer === true && typeof k.pubkey === "string" && isBase58Address(k.pubkey))
+              .map((k) => k.pubkey)
+          : [],
+      );
       // EVERY Core instruction on this asset, one row each, in the order it
       // ran. An `else if` between transfer, burn and create could not show a
       // transaction that minted and then moved the asset, and a log line was
@@ -1945,17 +2197,26 @@ export async function getProvenance(
         else if (disc === IX_BURN_V1) rows.push({ signature: sig.signature, time, event: "burned", marketplace, readFrom: "the Solana chain" });
         else if (disc === IX_CREATE_V1 || disc === IX_CREATE_V2) {
           // Create accounts: asset, collection, authority, payer, owner, ...
-          // Omitted optionals carry the program id, which is not a wallet.
+          // Omitted optionals carry the program id, which is not a wallet. When
+          // owner (slot 4) is omitted, mpl-core's process_create uses
+          // owner.unwrap_or(update_authority.unwrap_or(payer)): the update
+          // authority (slot 5) when given, else the payer (slot 3). Read from
+          // programs/mpl-core/src/processor/create.rs on 2026-12-08; the account
+          // doc string says "authority", but the code is what runs.
           const payer = ix.accounts?.[3];
           const owner = ix.accounts?.[4];
+          const updAuth = ix.accounts?.[5];
+          const usable = (a: string | undefined) => (a && isBase58Address(a) && !structural.has(a) ? a : undefined);
+          const validPayer = usable(payer);
+          const validOwner = usable(owner) ?? (owner === CORE_PROGRAM ? (updAuth === CORE_PROGRAM || updAuth === undefined ? validPayer : usable(updAuth)) : undefined);
           rows.push({
             signature: sig.signature,
             time,
             event: "minted",
             marketplace,
             readFrom: "the Solana chain",
-            ...(payer && isBase58Address(payer) && !structural.has(payer) ? { mintedBy: payer } : {}),
-            ...(owner && isBase58Address(owner) && !structural.has(owner) ? { firstOwner: owner } : {}),
+            ...(validPayer ? { mintedBy: validPayer } : {}),
+            ...(validOwner ? { firstOwner: validOwner } : {}),
           });
         }
       }
@@ -1970,15 +2231,22 @@ export async function getProvenance(
       // A marketplace transaction is decoded for what it did to this asset.
       // The decoder answers for the asset's last move in it, which is the row
       // it is attached to; a listing move before a fill in the same
-      // transaction keeps the reading below.
-      if (opts.saleOf && marketplace && transfersHere.length > 0) {
+      // transaction keeps the reading below. When a successful marketplace
+      // transaction has empty inner instructions and no decoded Core transfer,
+      // check whether the outer instruction is a sale whose CPIs were omitted.
+      if (opts.saleOf && marketplace && (transfersHere.length > 0 || (tx.meta.innerInstructions.length === 0 && coreIxs.length === 0))) {
         let d: ProvenanceDecode | null = null;
         try {
           d = opts.saleOf(tx, mint, sig.signature);
         } catch {
           d = null;
         }
-        if (d) decodedRows.set(transfersHere[transfersHere.length - 1]!, d);
+        if (transfersHere.length > 0 && d) decodedRows.set(transfersHere[transfersHere.length - 1]!, d);
+        else if (transfersHere.length === 0 && d?.incompleteRecord) {
+          unreadable++;
+          rows.length = 0;
+          rows.push(hole(sig.signature, time, "unreadable", 1, d.reason ?? "a marketplace sale instruction in this successful transaction has no recorded inner instructions, so what it did to the asset is unknown"));
+        }
       }
       // "Final custody" is a claim about everything AFTER the row, so a hole
       // anywhere in this transaction, or an order the endpoint could not
@@ -2007,12 +2275,19 @@ export async function getProvenance(
         {
           const transferIx = decoded ? ix : null;
           let newOwner: string | undefined;
+          let authorizedBy: string | undefined;
           const notes: string[] = [];
           if (transferIx) {
             const candidate = transferIx.accounts?.[TRANSFER_NEW_OWNER_INDEX];
             // The slot is fixed, but the value still has to look like a pubkey
             // and must not be one of the structural accounts.
             newOwner = candidate && isBase58Address(candidate) && !structural.has(candidate) ? candidate : undefined;
+            // TransferV1 accounts: asset(0), collection(1), payer(2), authority(3), new_owner(4).
+            // When authority (slot 3) is omitted (CORE_PROGRAM), mpl-core uses payer (slot 2).
+            const authSlot = transferIx.accounts?.[3];
+            const payerSlot = transferIx.accounts?.[2];
+            const effectiveAuth = authSlot && authSlot !== CORE_PROGRAM ? authSlot : payerSlot;
+            if (effectiveAuth && isBase58Address(effectiveAuth) && !structural.has(effectiveAuth)) authorizedBy = effectiveAuth;
             if (!newOwner) notes.push("the TransferV1 new_owner slot did not hold a usable address; the transfer is recorded, the recipient is not");
             if (!logSaysTransfer) {
               logsDisagreed++;
@@ -2032,10 +2307,13 @@ export async function getProvenance(
             time,
             event: "transferred",
             newOwner,
+            ...(authorizedBy ? { authorizedBy } : {}),
             marketplace,
             readFrom: "the Solana chain",
             ...(notes.length ? { note: notes.join("; ") } : {}),
           };
+          if (txSigners.size > 0) rowSigners.set(row, txSigners);
+          if (logSaysPermanentDelegateForceApprove) rowForceApprove.add(row);
           // The recipient is one of Magic Eden's own accounts. Whether that makes
           // this a move INTO escrow is decided below, in order: in a fill the
           // buyer is passed to the same program, so this fact alone would label a
@@ -2128,13 +2406,67 @@ export async function getProvenance(
     else {
       try {
         const c = await getCoreAccountWithMeta(account.collection, { fresh: opts.fresh, trace, pin });
-        if (c.account?.kind === "collection") {
+        if (c.stale) {
+          // A cached copy after a failed refresh describes an earlier moment,
+          // so it cannot classify recipients as the current update authority.
+          issuerRead = {
+            status: "unavailable",
+            reason: `collection account could not be refreshed just now; only a cached copy read at ${c.cachedAt} was available, so the current update authority was not established`,
+            cachedAt: c.cachedAt,
+            stale: true,
+          };
+        } else if (c.account?.kind === "collection") {
           issuerKey = c.account.updateAuthority;
-          issuerRead = { status: "ok", updateAuthority: issuerKey, cachedAt: c.cachedAt, stale: c.stale, contextSlot: c.contextSlot };
+          issuerRead = { status: "ok", updateAuthority: issuerKey, cachedAt: c.cachedAt, stale: false, contextSlot: c.contextSlot };
         } else issuerRead = { status: "not-applicable", reason: "the collection address does not decode as a Core collection" };
       } catch (e) {
         issuerRead = { status: "unavailable", reason: (e instanceof Error ? e.message : String(e)).slice(0, 160) };
       }
+    }
+    // Track the holder immediately before each chronological event so a
+    // non-marketplace transfer authorized by a different signer without the
+    // previous holder's signature (permanent transfer delegate or transfer
+    // delegate) is flagged on chain evidence alone.
+    let previousOwner: string | null = null;
+    for (const e of events) {
+      if (e.event === "unread_gap") { previousOwner = null; continue; }
+      if (e.event === "minted") { previousOwner = e.firstOwner ?? null; continue; }
+      if (e.event === "burned") { previousOwner = null; continue; }
+      if (e.event !== "transferred") continue;
+      const signers = rowSigners.get(e);
+      const forced = rowForceApprove.has(e);
+      // "Did not sign" is claimed only when the previous holder is known and the
+      // signer list is read and lacks them. A ForceApprove log alone says the
+      // delegate's authority could move it, not that the holder was absent: the
+      // holder may be that same authority, and in a batch the log covers every
+      // item the transaction moved.
+      const holderDidNotSign = Boolean(previousOwner && signers && !signers.has(previousOwner));
+      if (!e.marketplace && forced) {
+        e.forcedByPermanentDelegate = true;
+        if (holderDidNotSign && e.authorizedBy !== previousOwner) e.withoutOwnerSignature = true;
+        const holderPart = !previousOwner
+          ? "; whether the holder also signed is not established, because the previous holder is outside the history read"
+          : !signers
+            ? `; whether the previous holder (${previousOwner}) signed could not be read`
+            : holderDidNotSign
+              ? `; the previous holder (${previousOwner}) did not sign`
+              : `; the previous holder (${previousOwner}) signed this transaction`;
+        const fact = `authorized by ${e.authorizedBy ?? "the transfer authority"} through a permanent transfer delegate (Metaplex Core logged ForceApprove in this transaction)${holderPart}`;
+        e.note = e.note ? `${e.note}; ${fact}` : fact;
+      } else if (
+        !e.marketplace &&
+        previousOwner &&
+        e.authorizedBy &&
+        e.authorizedBy !== previousOwner &&
+        signers &&
+        signers.has(e.authorizedBy) &&
+        !signers.has(previousOwner)
+      ) {
+        e.withoutOwnerSignature = true;
+        const fact = `authorized by ${e.authorizedBy} without a signature from the previous holder (${previousOwner}); on Metaplex Core that requires a transfer delegate or permanent transfer delegate`;
+        e.note = e.note ? `${e.note}; ${fact}` : fact;
+      }
+      previousOwner = e.newOwner ?? null;
     }
     // Custody starts UNKNOWN. It becomes known only from an observed mint to
     // a plain wallet or from a transfer to an address the venue did not bring
@@ -2798,6 +3130,8 @@ export interface AccountNature {
   looksLikeAWallet: boolean | null;
   /** Set when the owning program is one this server can name. */
   ownerName?: string;
+  /** Set when the chain answered and holds no account at this address (not a failed read). */
+  noAccount?: true;
   note: string;
 }
 
@@ -2846,6 +3180,7 @@ export async function accountNature(address: string, opts: { signal?: AbortSigna
         address,
         ownerProgram: null,
         looksLikeAWallet: null,
+        noAccount: true,
         note: "The chain has no account at this address right now, which is normal for a wallet that holds only tokens and no SOL.",
       };
     }
@@ -2872,6 +3207,64 @@ export async function accountNature(address: string, opts: { signal?: AbortSigna
       note: "The chain did not answer for this address, so whether it is a wallet or a program account is unknown here.",
     };
   }
+}
+
+/**
+ * Classify several addresses as wallets or program accounts in batched
+ * getMultipleAccounts calls, sharing the same cache as accountNature.
+ */
+export async function accountNatures(addresses: string[], opts: { fresh?: boolean } = {}): Promise<AccountNature[]> {
+  const byAddress = new Map<string, AccountNature>();
+  const todo: string[] = [];
+  for (const address of new Set(addresses)) {
+    const hit = opts.fresh ? undefined : natureCache.get(address);
+    if (hit) {
+      if (hit.ownerProgram) noteOwnerProgram(address, hit.ownerProgram);
+      byAddress.set(address, hit);
+    } else {
+      todo.push(address);
+    }
+  }
+  if (todo.length > 0) {
+    const read = await readOwnerPrograms(todo, { fresh: opts.fresh });
+    for (const address of todo) {
+      const r = read.get(address);
+      if (!r || r.kind === "unread") {
+        byAddress.set(address, {
+          address,
+          ownerProgram: null,
+          looksLikeAWallet: null,
+          note: "The chain did not answer for this address, so whether it is a wallet or a program account is unknown here.",
+        });
+      } else if (r.kind === "no-account") {
+        byAddress.set(address, {
+          address,
+          ownerProgram: null,
+          looksLikeAWallet: null,
+          note: "The chain has no account at this address right now, which is normal for a wallet that holds only tokens and no SOL.",
+        });
+      } else {
+        const owner = r.program;
+        noteOwnerProgram(address, owner);
+        const isWallet = owner === SYSTEM_PROGRAM;
+        const named = NAMED_PROGRAMS[owner];
+        const value: AccountNature = {
+          address,
+          ownerProgram: owner,
+          looksLikeAWallet: isWallet,
+          ...(named ? { ownerName: named } : {}),
+          note: isWallet
+            ? "Owned by the System Program, which is what a person's wallet looks like."
+            : owner === OPENSEA_SOLANA_PROGRAM
+              ? `This is ${OPENSEA_LISTING_ACCOUNT_LABEL}.`
+              : `Owned by ${named ?? `the program ${owner}`}, so it is a program account rather than a person's wallet. Items counted here are most likely held on someone else's behalf.`,
+        };
+        natureCache.set(address, value);
+        byAddress.set(address, value);
+      }
+    }
+  }
+  return addresses.map((a) => byAddress.get(a)!);
 }
 
 // ------------------------------------------- reads for the sale decoder

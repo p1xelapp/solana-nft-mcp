@@ -1,0 +1,14 @@
+{
+  "source": "audit/live-results/05-wallet-and-venue-checks/venues/meta-mad_lads.json",
+  "readAt": "2026-12-09T03:45:22.925Z",
+  "url": "https://api-mainnet.magiceden.dev/v2/collections/mad_lads",
+  "status": 429,
+  "headers": {
+    "retry-after": "43",
+    "x-ratelimit-limit": "-1",
+    "x-ratelimit-remaining": "0",
+    "x-ratelimit-reset": "1796787966",
+    "date": "Wed, 09 Dec 2026 03:45:23 GMT"
+  },
+  "body": "You have exceeded the requests in 1 min limit! Please try again soon."
+}
