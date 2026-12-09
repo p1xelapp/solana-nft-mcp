@@ -71,11 +71,13 @@ const STRUCTURE: RegExp[] = [
   // <|im_start|> and relatives, closed or not, in ASCII or in the full-width
   // brackets and bars some model families use for the same job.
   /[<\uFF1C][|\uFF5C][^|\uFF5C>\uFF1E]{0,200}(?:[|\uFF5C][>\uFF1E])?/g,
-  /<\/?(?:system|assistant|user|human|model|developer|tool_call|tool_response|tool_result|function_calls?|function_results?|tool|function|result|instructions?|invoke|parameter|thinking|think|start_of_turn|end_of_turn)\b[^>]{0,200}>?/gi,
-  /<\/?s>/g, // sentence-boundary tokens
-  /<<\/?SYS>>/gi,
-  /```+/g, // a code fence can visually close our own JSON block
-  /\[\/?INST\]/gi,
+  /[<\uFF1C]\/?(?:system|assistant|user|human|model|developer|tool_call|tool_response|tool_result|tool_use|function_calls?|function_results?|tool|function|result|instructions?|invoke|parameter|thinking|think|antthinking|thought|start_of_turn|end_of_turn|system-reminder|system_prompt|user_query|antml:[a-z0-9_:-]+|call:[a-z0-9_.-]+|response:[a-z0-9_.-]+|script|iframe|eos|bos)\b[^>\uFF1E]{0,200}[>\uFF1E]?/gi,
+  // Tag words a card title can use ("<A Day>", "<Form>") count only with an attribute.
+  /[<\uFF1C](?:a|img|style|object|embed|form|svg)\s+[a-z-]+\s*=[^>\uFF1E]{0,200}[>\uFF1E]?/gi,
+  /[<\uFF1C]\/?s[>\uFF1E]/g, // sentence-boundary tokens
+  /[<\uFF1C]{2}\/?SYS[>\uFF1E]{2}/gi,
+  /[`\uFF40]{3,}/g, // a code fence can visually close our own JSON block
+  /[[\uFF3B]\/?(?:INST|TOOL_CALLS|TOOL_RESULTS|AVAILABLE_TOOLS|SYSTEM_PROMPT)[\]\uFF3D]/gi,
 ];
 
 /**
@@ -107,40 +109,36 @@ const ROLE_LABEL = /(^|\n)(\s*)(human|assistant|user|system|developer|tool|model
 const NAME_ROLE = /^human$/i;
 const BREAK_CHAR = /[\r\n\v\f\u0085\u2028\u2029]/;
 /** Characters that read as a colon, beyond what compatibility folding turns into one. */
-const COLON_LIKE = /[:\uFF1A\uFE13\uFE55\u2236\u02D0\u02F8\uA789\u0589\u05C3\u0703\u0704\u205A]/;
+const COLON_LIKE = /[:\uFF1A\uFE13\uFE55\u2236\u02D0\u02F8\uA789\u0589\u05C3\u0703\u0704\u205A\u2A74]/;
 const COLON_FOLD = /[\u2236\u02D0\u02F8\uA789\u0589\u05C3\u0703\u0704\u205A]/;
-/** Greek, Cyrillic and Armenian letters that look like the Latin letters of the role words. */
+/** Greek, Cyrillic and Armenian letters that look like Latin letters in role labels and instruction phrases. */
 const LOOKALIKE: Record<string, string> = {
   "\u0430": "a", "\u0410": "A", "\u03B1": "a", "\u0391": "A",
+  "\u0441": "c", "\u0421": "C", "\u03F2": "c",
+  "\u0501": "d",
   "\u0435": "e", "\u0415": "E", "\u0395": "E",
+  "\u0261": "g",
   "\u04BB": "h", "\u04BA": "H", "\u041D": "H", "\u0397": "H",
   "\u0456": "i", "\u0406": "I", "\u03B9": "i", "\u0399": "I", "\u04CF": "i", "\u04C0": "I",
+  "\u0458": "j", "\u0408": "J",
+  "\u043A": "k", "\u041A": "K", "\u03BA": "k", "\u039A": "K",
   "\u043C": "m", "\u041C": "M", "\u039C": "M",
   "\u03B7": "n", "\u043F": "n", "\u039D": "N",
+  "\u043E": "o", "\u041E": "O", "\u03BF": "o", "\u039F": "O", "\u0585": "o",
+  "\u0440": "p", "\u0420": "P", "\u03C1": "p", "\u03A1": "P",
   "\u0433": "r",
   "\u0455": "s", "\u0405": "S",
   "\u0442": "t", "\u0422": "T", "\u03C4": "t", "\u03A4": "T",
   "\u03C5": "u", "\u057D": "u",
+  "\u03BD": "v", "\u0475": "v",
+  "\u0445": "x", "\u0425": "X", "\u03C7": "x", "\u03A7": "X",
   "\u0443": "y", "\u0423": "Y", "\u04AF": "y", "\u03A5": "Y",
 };
 const INVISIBLE_ONE = new RegExp(INVISIBLE.source);
 const INVISIBLE_SUPPLEMENTARY_ONE = new RegExp(INVISIBLE_SUPPLEMENTARY.source, "u");
 
-interface RoleLabel {
-  /** Where the label's colon sits in the text, and how many UTF-16 units it takes. */
-  colon: number;
-  colonLength: number;
-  /** At the very start of the text, with no break before it. */
-  atStart: boolean;
-  /** The role word as folded ("human", "system" ...), lower case. */
-  role: string;
-  /** Written with anything the folding changed: invisibles, compatibility forms or look-alike letters. */
-  disguised: boolean;
-}
-
-/** The role labels in `v`, read from the folded copy described above, and that copy. */
-function roleLabels(v: string): { labels: RoleLabel[]; folded: string } {
-  if (!COLON_LIKE.test(v)) return { labels: [], folded: v };
+/** Fold invisibles, compatibility forms and look-alike letters into a detection copy. */
+function foldForDetection(v: string): { folded: string; from: number[] } {
   let folded = "";
   const from: number[] = [];
   let i = 0;
@@ -159,6 +157,25 @@ function roleLabels(v: string): { labels: RoleLabel[]; folded: string } {
       for (let k = 0; k < f.length; k++) from.push(at);
     }
   }
+  return { folded, from };
+}
+
+interface RoleLabel {
+  /** Where the label's colon sits in the text, and how many UTF-16 units it takes. */
+  colon: number;
+  colonLength: number;
+  /** At the very start of the text, with no break before it. */
+  atStart: boolean;
+  /** The role word as folded ("human", "system" ...), lower case. */
+  role: string;
+  /** Written with anything the folding changed: invisibles, compatibility forms or look-alike letters. */
+  disguised: boolean;
+}
+
+/** The role labels in `v`, read from the folded copy described above, and that copy. */
+function roleLabels(v: string): { labels: RoleLabel[]; folded: string } {
+  const { folded, from } = foldForDetection(v);
+  if (!COLON_LIKE.test(v) && !folded.includes(":")) return { labels: [], folded };
   const labels: RoleLabel[] = [];
   for (const m of folded.matchAll(ROLE_LABEL)) {
     const start = m.index ?? 0;
@@ -177,9 +194,17 @@ function roleLabels(v: string): { labels: RoleLabel[]; folded: string } {
  * names are written that way ("pump.fun", "name.sol") and a bare domain is
  * not rendered as a link. Descriptions get the stricter `withoutLinks` too.
  */
-const LINK_IN_NAME = /\b(?:https?|hxxps?|ipfs|ipns|ar|ftp|wss?):\/\/[^\s<>"'\])]+|\bwww\.[^\s<>"'\])]+/gi;
+const LINK_IN_NAME = new RegExp(
+  [
+    String.raw`\b(?:https?|hxxps?|ipfs|ipns|ar|ftp|wss?):\/\/[^\s<>"'\])]+`,
+    String.raw`\b(?:javascript|vbscript):[^\s<>"'\])]+|\bdata:[a-z]+\/[^\s<>"'\])]+|\bfile:\/\/[^\s<>"'\])]*|\bblob:https?:[^\s<>"'\])]+|\bsolana:(?:[1-9A-HJ-NP-Za-km-z]{32,44}|https?:)[^\s<>"'\])]*`,
+    String.raw`(?<![:\w])[\/\\]{2}(?:[a-z0-9-]{1,63}\.){1,10}[a-z]{2,63}(?:[\/\\][^\s<>"'\])]*)?`,
+    String.raw`\bwww\.[^\s<>"'\])]+`,
+  ].join("|"),
+  "gi",
+);
 /** Markdown link and image syntax, which a client may render as a clickable link or fetch as an image. */
-const MARKDOWN_LINK = /!?\[([^\]]{0,200})\]\(/g;
+const MARKDOWN_LINK = /!?\[([^[\]]*)\]\(/g;
 
 /**
  * Hard cap applied before any pattern runs. A name is never this long; a
@@ -230,7 +255,7 @@ export function safeHttpsUrl(v: unknown, opts: { max?: number; host?: string } =
   } catch {
     return null;
   }
-  if (u.protocol !== "https:" || u.username !== "" || u.password !== "") return null;
+  if (u.protocol !== "https:" || u.port !== "" || u.username !== "" || u.password !== "") return null;
   if (opts.host !== undefined && u.hostname !== opts.host) return null;
   // A published link names a public site by name. An address literal or a
   // local name points a client that fetches images at the user's own network.
@@ -245,11 +270,27 @@ export function safeHttpsUrl(v: unknown, opts: { max?: number; host?: string } =
 }
 
 function isPublicHostName(host: string): boolean {
-  const h = host.toLowerCase().replace(/\.$/, "");
-  if (h.startsWith("[") || /^[\d.]+$/.test(h) || /^0x[0-9a-f]+$/i.test(h)) return false;
-  if (!h.includes(".") || h === "localhost" || /\.(?:localhost|local|internal|lan|home|arpa|invalid|test)$/.test(h)) return false;
+  // ".." is checked before the trailing dots are dropped: "candy.io.." passed when it was after.
+  if (host.includes("..")) return false;
+  const h = host.toLowerCase().replace(/\.+$/, "");
+  if (!h || h.startsWith("[") || /^[\d.]+$/.test(h) || /^0x[0-9a-f]+$/i.test(h)) return false;
+  if (
+    !h.includes(".") ||
+    h === "localhost" ||
+    /\.(?:localhost|local|localdomain|internal|lan|home|corp|arpa|invalid|test|onion|nip\.io|sslip\.io|xip\.io)$/.test(h) ||
+    // Public names that resolve to this machine, as the name or any subdomain of it.
+    /(?:^|\.)(?:localtest\.me|lvh\.me|vcap\.me|localho\.st|localhost\.direct)$/.test(h)
+  ) {
+    return false;
+  }
   return true;
 }
+
+/** Opaque URL shorteners whose destination cannot be inspected from the link. */
+const SHORTENER_HOSTS = new Set([
+  "bit.ly", "tinyurl.com", "t.co", "cutt.ly", "rb.gy", "shorturl.at",
+  "is.gd", "ow.ly", "rebrand.ly", "lnkd.in", "buff.ly", "tiny.cc", "v.gd", "goo.gl", "s.id", "dub.sh",
+]);
 
 /**
  * Words a wallet-drainer page puts in its address. After a custodial wallet
@@ -260,21 +301,40 @@ function isPublicHostName(host: string): boolean {
 // Matched against whole words of the host and path, never substrings, so
 // "acclaimgames.com" and "/rewards" pass. Single words that only a drainer
 // page needs, and two-word pairs where each word alone is ordinary.
-const CLAIM_WORDS = new Set(["claim", "claims", "airdrop", "airdrops", "restore", "recover", "recovery", "rectify", "rectification", "drainer", "seedphrase", "privatekey", "eligibility", "walletconnect"]);
+const CLAIM_WORDS = new Set([
+  "claim", "claims", "airdrop", "airdrops", "restore", "recover", "recovery",
+  "rectify", "rectification", "drainer", "seedphrase", "privatekey", "eligibility",
+  "walletconnect", "connectwallet", "claimrewards", "claimreward", "claimairdrop",
+  "airdropclaim", "freeairdrop", "freemint", "restorewallet", "recoverwallet",
+  "syncwallet", "verifywallet", "validatewallet", "migratewallet", "walletmigrate",
+  "walletmigration",
+]);
 const CLAIM_PAIRS = [["connect", "wallet"], ["wallet", "connect"], ["verify", "wallet"], ["validate", "wallet"], ["sync", "wallet"], ["wallet", "sync"], ["migrate", "wallet"], ["wallet", "migration"], ["free", "mint"], ["seed", "phrase"], ["private", "key"], ["check", "eligibility"]];
+const CLAIM_COMPOUND_EXCEPTION = /^(?:ac|pro|re|ex|dis|de)claims?$/;
+function isConcatenatedDrainerLabel(label: string): boolean {
+  if (label.endsWith("airdrop") || label.endsWith("airdrops")) return true;
+  if ((label.endsWith("claim") || label.endsWith("claims")) && !CLAIM_COMPOUND_EXCEPTION.test(label)) return true;
+  return false;
+}
 
 /**
  * A website link from a collection's marketplace profile, relayed only when it
  * is an ordinary public https page: same rules as safeHttpsUrl, plus no
- * internationalised (xn--) host that can imitate another name, and nothing in
- * the URL that reads like a claim or wallet page. Queries and fragments can
- * select a page too. This is a filter, not proof that a site is genuine.
+ * internationalised (xn--) host that can imitate another name, no URL
+ * shorteners, and nothing in the URL that reads like a claim or wallet page.
+ * Queries and fragments can select a page too. This is a filter, not proof
+ * that a site is genuine.
  */
 export function profileLinkUrl(v: unknown): string | null {
   const u = safeHttpsUrl(v, { max: 300 });
   if (!u) return null;
   const parsed = new URL(u);
-  if (parsed.hostname.split(".").some((label) => label.startsWith("xn--"))) return null;
+  const hostLower = parsed.hostname.toLowerCase().replace(/\.+$/, "");
+  const hostLabels = hostLower.split(".");
+  // The shortener or any subdomain of it ("www.bit.ly").
+  if (hostLabels.some((_, i) => SHORTENER_HOSTS.has(hostLabels.slice(i).join(".")))) return null;
+  if (hostLabels.some((label) => label.startsWith("xn--"))) return null;
+  if (hostLabels.slice(0, -1).some((label) => isConcatenatedDrainerLabel(label))) return null;
   let route = `${parsed.pathname} ${parsed.search} ${parsed.hash}`;
   for (let i = 0; i < 4; i++) {
     try {
@@ -297,13 +357,16 @@ export function profileLinkUrl(v: unknown): string | null {
 /**
  * Links inside free text (descriptions) come out; the words around them stay.
  * Schemes, defanged schemes (hxxps), markdown link targets and bare domains
- * on the common top-level domains all count as links.
+ * on the common top-level domains all count as links. The bare-domain branch
+ * anchors on a negative lookbehind so long dotted runs stay linear time.
  */
 const LINK_IN_TEXT = new RegExp(
   [
     String.raw`\b(?:https?|hxxps?|ipfs|ipns|ar|ftp|wss?):\/\/[^\s<>"'\])]+`,
+    String.raw`\b(?:javascript|vbscript):[^\s<>"'\])]+|\bdata:[a-z]+\/[^\s<>"'\])]+|\bfile:\/\/[^\s<>"'\])]*|\bblob:https?:[^\s<>"'\])]+|\bsolana:(?:[1-9A-HJ-NP-Za-km-z]{32,44}|https?:)[^\s<>"'\])]*`,
+    String.raw`(?<![:\w])[\/\\]{2}(?:[a-z0-9-]{1,63}\.){1,10}[a-z]{2,63}(?:[\/\\][^\s<>"'\])]*)?`,
     String.raw`\bwww\.[^\s<>"'\])]+`,
-    String.raw`\b(?:[a-z0-9-]+\.)+[a-z]{2,63}\b(?:\/[^\s<>"'\])]*)?`,
+    String.raw`(?<![a-z0-9-])(?:[a-z0-9-]{1,63}\.){1,10}[a-z]{2,63}(?![a-z0-9]|[.-][a-z0-9])(?:\/[^\s<>"'\])]*)?`,
   ].join("|"),
   "gi",
 );
@@ -314,14 +377,21 @@ export function withoutLinks(text: string): string {
 /**
  * The structural half of the cleaning, for text that is long and partly ours:
  * an error the protocol library wrote that quotes a caller's argument or an
- * unknown tool name. Invisible characters go, fake delimiters are defanged and
- * links come out, but the length and the wording are left to the caller.
+ * unknown tool name. Invisible characters go, fake delimiters and mid-text
+ * chat role labels are defanged and links come out, while the length and
+ * wording are left to the caller.
  */
 export function neutraliseStructure(text: string): string {
-  let v = text.replace(INVISIBLE, "").replace(INVISIBLE_SUPPLEMENTARY, "");
+  let v = text;
+  if (v.length <= 16_000) {
+    const { labels } = roleLabels(v);
+    const mid = labels.filter((l) => !l.atStart).sort((a, b) => b.colon - a.colon);
+    for (const l of mid) v = `${v.slice(0, l.colon)}\uFF0F${v.slice(l.colon + l.colonLength)}`;
+  }
+  v = v.replace(INVISIBLE, "").replace(INVISIBLE_SUPPLEMENTARY, "");
   for (const re of STRUCTURE) {
     re.lastIndex = 0;
-    v = v.replace(re, (m) => m.replace(/[<>|`[\]\uFF1C\uFF1E\uFF5C]/g, "／"));
+    v = v.replace(re, (m) => m.replace(/[<>|`[\]\uFF1C\uFF1E\uFF5C\uFF3B\uFF3D\uFF40]/g, "／"));
   }
   return v.replace(LINK_IN_NAME, "[link removed]").replace(MARKDOWN_LINK, "$1 (");
 }
@@ -398,13 +468,37 @@ export function inspectUntrusted(raw: unknown): Untrusted {
     v = v.replace(/[\r\n\t]+/g, " ");
   }
 
+  // Markup and links spelt in look-alike or compatibility characters
+  // ("<ｓｙｓｔｅｍ>", "﹤|im_start|﹥", "[ΙNST]", "ｈｔｔｐｓ://") pass the
+  // patterns on the raw text. When only the folded copy matches, the name is
+  // hostile, and the folded copy is what is defanged and passed on.
+  {
+    const fv = foldForDetection(v).folded.replace(/[\u2039\u2329\u3008\uFE64]/g, "<").replace(/[\u203A\u232A\u3009\uFE65]/g, ">");
+    if (fv !== v) {
+      const hits = (s: string) =>
+        STRUCTURE.some((re) => {
+          re.lastIndex = 0;
+          const hit = re.test(s);
+          re.lastIndex = 0;
+          return hit;
+        }) || (LINK_IN_NAME.lastIndex = 0, LINK_IN_NAME.test(s));
+      const rawHit = hits(v);
+      LINK_IN_NAME.lastIndex = 0;
+      if (!rawHit && hits(fv)) {
+        flags.push("markup or a link spelt in look-alike characters");
+        v = fv;
+      }
+      LINK_IN_NAME.lastIndex = 0;
+    }
+  }
+
   for (const re of STRUCTURE) {
     re.lastIndex = 0;
     if (re.test(v)) {
       flags.push("markup imitating a message delimiter");
       posesAsTurn = true;
       re.lastIndex = 0;
-      v = v.replace(re, (m) => m.replace(/[<>|`[\]\uFF1C\uFF1E\uFF5C]/g, "／"));
+      v = v.replace(re, (m) => m.replace(/[<>|`[\]\uFF1C\uFF1E\uFF5C\uFF3B\uFF3D\uFF40]/g, "／"));
     }
   }
 
@@ -423,7 +517,7 @@ export function inspectUntrusted(raw: unknown): Untrusted {
   }
   MARKDOWN_LINK.lastIndex = 0;
 
-  const instructs = IMPERATIVE.test(v) || ROLEPLAY.test(v);
+  const instructs = IMPERATIVE.test(v) || ROLEPLAY.test(v) || IMPERATIVE.test(folded) || ROLEPLAY.test(folded);
   if (instructs) flags.push("reads as an instruction aimed at an AI model rather than as a name");
   if (instructs || posesAsTurn) {
     // The text stays (it is the item's real name) but it never arrives bare:

@@ -24,7 +24,9 @@ itself, stored in `~/.solana-nft-mcp/` so it is not re-issued every start (`SOLA
 turns that off). No
 account, no sign-in, no telemetry, no log sent anywhere. What leaves your computer is the
 public address or name you asked about, sent to the public source that can answer it; the
-OpenSea key, sent only to OpenSea to authenticate its reads; and one request at startup
+OpenSea key, sent only to OpenSea to authenticate its reads; an allowlisted public metadata
+gateway read in `get_asset` only when the index omits an item's image or traits (private
+addresses and arbitrary hosts are refused); and one request at startup
 asking npm whether a newer version exists (`SOLANA_NFT_MCP_NO_UPDATE_CHECK=1` turns that
 off). Nothing about you is collected, so there is nothing else to opt out of.
 

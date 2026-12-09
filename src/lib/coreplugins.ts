@@ -43,7 +43,7 @@
  */
 
 import { base58Encode } from "../sources/solana.js";
-import { clean, safeHttpsUrl } from "./untrusted.js";
+import { clean, profileLinkUrl } from "./untrusted.js";
 
 const PLUGIN_NAMES = [
   "Royalties",
@@ -245,6 +245,8 @@ function skipBase(r: Reader): { kind: "asset" | "collection"; updateAuthorityIsN
     if (ua === 1 || ua === 2) {
       const addr = r.pubkey();
       if (ua === 2) collection = addr;
+    } else if (ua !== 0) {
+      throw new Error(`unknown UpdateAuthority tag ${ua}`);
     }
     r.str(); // name
     r.str(); // uri
@@ -285,8 +287,11 @@ function pluginData(type: number, r: Reader): Record<string, unknown> | undefine
       }
       return { percent: basisPoints / 100, creators, ruleSet };
     }
-    case 1: case 5: case 16: case 17: // Freeze / PermanentFreeze / FreezeExecute / PermanentFreezeExecute
-      return { frozen: r.u8() === 1 };
+    case 1: case 5: case 16: case 17: { // Freeze / PermanentFreeze / FreezeExecute / PermanentFreezeExecute
+      const flag = r.u8();
+      if (flag !== 0 && flag !== 1) throw new Error(`invalid boolean byte ${flag}`);
+      return { frozen: flag === 1 };
+    }
     case 4: { // UpdateDelegate
       const n = r.u32(); const extra: string[] = [];
       for (let i = 0; i < n && i < 32; i++) extra.push(r.pubkey());
@@ -304,7 +309,7 @@ function pluginData(type: number, r: Reader): Record<string, unknown> | undefine
       const maxSupply = r.option(() => r.u32());
       const name = r.option(() => r.str());
       const uri = r.option(() => r.str());
-      return { maxSupply, name: name === null ? null : clean(name).slice(0, 120), uri: safeHttpsUrl(uri, { max: 300 }) };
+      return { maxSupply, name: name === null ? null : clean(name).slice(0, 120), uri: profileLinkUrl(uri) };
     }
     default: return undefined;
   }
@@ -533,7 +538,13 @@ export function deriveTrust(
   // check that uses the same oracle base address.
   const assetOracleEvents = new Map<string, Set<string>>();
   for (const e of assetExt) {
-    if (e.oracleBase) assetOracleEvents.set(e.oracleBase, new Set(e.checks.map((c) => c.event)));
+    if (!e.oracleBase) continue;
+    let set = assetOracleEvents.get(e.oracleBase);
+    if (!set) {
+      set = new Set<string>();
+      assetOracleEvents.set(e.oracleBase, set);
+    }
+    for (const c of e.checks) set.add(c.event);
   }
   const externals = [
     ...assetExt.map((e) => ({ ...e, inheritedFromCollection: false })),
@@ -563,15 +574,18 @@ export function deriveTrust(
     out.oracleChecks.push({ account: e.oracle.account, inheritedFromCollection: e.inheritedFromCollection, events, reading });
     if (reading.state === "unread") { if (events.length) unreadExternal++; continue; }
     for (const ev of events) {
-      if (ev === "execute") continue;
-      const refuses = reading.state === "answered" ? reading.results![ev as keyof NonNullable<OracleReading["results"]>] === "rejected" : true;
+      const refuses = reading.state === "answered"
+        ? ev === "execute"
+          ? false
+          : reading.results![ev as keyof NonNullable<OracleReading["results"]>] === "rejected"
+        : true;
       if (!refuses) continue;
       blocked.add(ev);
       blockedVia.add(e.inheritedFromCollection);
       if (reading.state !== "answered") failing.push(`${ev}: ${ORACLE_FAILS[reading.state]}`);
     }
   }
-  out.blockedByOracle = ["transfer", "burn", "update", "create"].filter((ev) => blocked.has(ev));
+  out.blockedByOracle = ["transfer", "burn", "update", "create", "execute"].filter((ev) => blocked.has(ev));
   const notes = [asset.decodeNote, collection?.decodeNote ? `collection: ${collection.decodeNote}` : undefined].filter(Boolean);
   if (notes.length) out.decodeNote = notes.join("; ");
 
@@ -606,8 +620,23 @@ export function deriveTrust(
     if (heldByOther(pfd)) out.ownerIsNotSoleController = true;
   }
   const fd = has("FreezeDelegate");
-  if (fd?.data?.frozen === true) { out.frozen = true; out.warnings.push(`Frozen (owner-approved freeze delegate: ${fd.authority}). Usually staking or an active listing; the holder cannot move it until thawed.${forceApproved}`); }
-  if (heldByOther(fd)) out.ownerIsNotSoleController = true;
+  if (fd) {
+    if (fd.data?.frozen === true) { out.frozen = true; out.warnings.push(`Frozen (owner-approved freeze delegate: ${fd.authority}). Usually staking or an active listing; the holder cannot move it until thawed.${forceApproved}`); }
+    else if (heldByOther(fd)) out.warnings.push(`Freeze delegate approved to ${fd.authority}: that party can lock this asset in place. Normal while staked or listed; check it is revoked when no longer needed.`);
+    if (heldByOther(fd)) out.ownerIsNotSoleController = true;
+  }
+  const pfe = has("PermanentFreezeExecute");
+  if (pfe) {
+    if (pfe.data?.frozen === true) out.warnings.push(`Asset-signer execution is FROZEN by a permanent freeze-execute delegate (${pfe.authority})${where(pfe)}: the asset's signer PDA cannot execute instructions until thawed.`);
+    else if (heldByOther(pfe)) out.warnings.push(`Permanent freeze-execute delegate held by ${pfe.authority}${where(pfe)}: that party can freeze or thaw instructions executed by this asset's signer PDA at any time.`);
+    if (heldByOther(pfe)) out.ownerIsNotSoleController = true;
+  }
+  const fe = has("FreezeExecute");
+  if (fe) {
+    if (fe.data?.frozen === true) out.warnings.push(`Asset-signer execution is frozen (freeze-execute delegate: ${fe.authority})${where(fe)}: the asset's signer PDA cannot execute instructions until thawed.`);
+    else if (heldByOther(fe)) out.warnings.push(`Freeze-execute delegate approved to ${fe.authority}${where(fe)}: that party can freeze instructions executed by this asset's signer PDA.`);
+    if (heldByOther(fe)) out.ownerIsNotSoleController = true;
+  }
   const td = has("TransferDelegate");
   if (heldByOther(td)) { out.warnings.push(`Transfer delegate approved to ${td!.authority}: they can transfer it once. Normal while listed on a marketplace; check it is revoked after delisting.`); out.ownerIsNotSoleController = true; }
   const bd = has("BurnDelegate");
@@ -662,6 +691,17 @@ export function deriveTrust(
   else if (asset.updateAuthorityIsNone) out.assurances.push("The asset's update authority is None: nobody can change its name or URI.");
   else if (contextIncomplete) out.warnings.push("Some rules were unread. Whether the update authority can change the item's name or metadata URI is unknown.");
   else out.warnings.push("The update authority can request a change to the on-chain name or metadata URI. Other rules can refuse that update.");
+  const ud = has("UpdateDelegate");
+  if (ud && !has("ImmutableMetadata")) {
+    const extras = Array.isArray(ud.data?.additionalDelegates) ? (ud.data.additionalDelegates as string[]) : [];
+    const parties = [
+      ...(ud.authority !== "none" ? [ud.authority] : []),
+      ...extras.map((a) => `address ${a}`),
+    ];
+    if (parties.length > 0) {
+      out.warnings.push(`Update delegate held by ${parties.join(", ")}${where(ud)}: those delegate(s) can also request updates to metadata or attributes alongside the update authority.`);
+    }
+  }
   if (has("AddBlocker")) out.assurances.push("Add-blocker present: new authority-managed plugins are blocked, but owner-managed plugins can still be added. Existing plugin settings remain subject to their own update rules.");
   const ed = has("Edition");
   if (ed?.data) out.assurances.push(`On-chain edition number ${String(ed.data.edition)}. The program stores this number but does not enforce uniqueness.${ed.authority === "none" ? " Its authority is None, so the number cannot be changed." : " Its plugin authority can change the number."}`);
@@ -679,6 +719,7 @@ export function deriveTrust(
     if (blocked.has("burn")) effects.push("a burn by the holder fails");
     if (blocked.has("update")) effects.push("a metadata update fails");
     if (blocked.has("create")) effects.push("creating new items under it fails");
+    if (blocked.has("execute")) effects.push("executing instructions through the asset's signer PDA fails");
     // Permanent delegates are force-approved before any oracle is asked
     // (mpl-core validate_asset_permissions), so the issuer's own moves pass.
     const exceptions: string[] = [];

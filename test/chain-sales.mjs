@@ -592,12 +592,13 @@ await check("every sale layout a verdict rests on has a real transaction of its 
   const verdictLayouts = saleLayouts().filter((l) => l.layout === "published" || l.layout === "observed");
   assert.ok(verdictLayouts.length > 0);
   for (const l of verdictLayouts) assert.ok(seen.has(`${l.program}:${l.discriminator}`), `${l.venue} ${l.instruction} is marked ${l.layout} and no saved transaction is one`);
-  // The two read from published code alone give a sale and no verdict.
+  // Tensor buy_core_spl is read from published code alone and gives no verdict.
   const spl = decodeSale(asTensorSplBuy(), ITEM.A3SuTWZ4, sig("A3SuTWZ4"));
   assert.equal(spl.status, "sale", spl.reason);
   assert.equal(spl.venue, "Tensor");
   assert.equal(spl.layout, "published-unchecked");
-  assert.equal(saleLayouts().find((l) => l.venue === "Magic Eden pools" && l.instruction === "sol_mpl_core_fulfill_sell").layout, "published-unchecked");
+  // Magic Eden pools sol_mpl_core_fulfill_sell now has a saved mainnet transaction (5jYyrV4M, 2026-12-08).
+  assert.equal(saleLayouts().find((l) => l.venue === "Magic Eden pools" && l.instruction === "sol_mpl_core_fulfill_sell").layout, "observed");
   // Control: OpenSea's real buy_core_spl stands on the transaction it was read from.
   assert.equal(decode("A3SuTWZ4").layout, "observed");
 });

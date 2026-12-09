@@ -10,10 +10,10 @@ import { cached, fetchJson, HttpError, OversizedBodyError, rateLimiter, StopErro
 import { clean, safeHttpsUrl } from "../lib/untrusted.js";
 import { USER_AGENT } from "../lib/version.js";
 import { appendAll, assertPageSize, finitePositive, isCollectionSymbol, objectRows } from "../lib/shapes.js";
-import { NotFoundError, EscrowError } from "../lib/errors.js";
+import { NotFoundError, EscrowError, UpstreamUnavailableError } from "../lib/errors.js";
 import { isoFromBlockTime, usableBlockTime } from "../lib/time.js";
 import { mePayment, tensorRelayQuote, TENSOR_RELAY_NOTE, TENSOR_RELAY_SOURCE } from "../lib/reconcile.js";
-import { saleRowFlags } from "../market.js";
+import { isSelfFill, saleRowFlags } from "../market.js";
 import { isBase58Address, venueAddress } from "./solana.js";
 
 const BASE = "https://api-mainnet.magiceden.dev/v2";
@@ -38,10 +38,16 @@ const PAUSE_MAX_MS = 60 * 60_000;
 
 /** "/collections/mad_lads/stats?x=1" and "/collections/other/stats" share "collections/stats". */
 function routeKind(path: string): string {
-  // "/tokens/<mint>" and "/collections/<symbol>" are one kind each, not one
-  // per item: the item is the middle of the path, never part of the kind.
+  // "/collections" (directory walk), "/collections/<symbol>" (collection profile)
+  // and "/collections/<symbol>/stats" are separate route kinds so heavy throttling
+  // on the profile route cannot pause directory walks, stats or listings.
   const parts = (path.split("?")[0] ?? "").split("/").filter(Boolean);
-  return parts.length <= 2 ? (parts[0] ?? "") : `${parts[0]}/${parts[parts.length - 1]}`;
+  if (parts.length <= 1) return parts[0] ?? "";
+  // Only the profile route gets its own kind; "/tokens/<mint>" and
+  // "/marketplace/popular_collections" stay "tokens" and "marketplace", the
+  // names get_source_status shows.
+  if (parts.length === 2) return parts[0] === "collections" ? "collections/item" : (parts[0] ?? "");
+  return `${parts[0]}/${parts[parts.length - 1]}`;
 }
 
 /** The latest moment any Magic Eden route asked readers to wait until, or null. Read by the status tool. */
@@ -50,7 +56,21 @@ export function mePausedUntil(): string | null {
   return latest > Date.now() ? new Date(latest).toISOString() : null;
 }
 
-async function me<T>(path: string, signal?: AbortSignal, opts: { background?: boolean } = {}): Promise<T> {
+/** Active per-route Magic Eden pauses so status can name which route paused without implying a host-wide stop. */
+export function mePausedRoutes(): { route: string; until: string }[] {
+  const now = Date.now();
+  const out: { route: string; until: string }[] = [];
+  for (const [route, until] of pausedUntil) {
+    if (until > now) out.push({ route, until: new Date(until).toISOString() });
+  }
+  return out;
+}
+
+async function me<T>(
+  path: string,
+  signal?: AbortSignal,
+  opts: { background?: boolean; retries?: number; timeoutMs?: number; pauseDefaultMs?: number } = {},
+): Promise<T> {
   const kind = routeKind(path);
   const remaining = (pausedUntil.get(kind) ?? 0) - Date.now();
   if (remaining > 0) {
@@ -62,10 +82,16 @@ async function me<T>(path: string, signal?: AbortSignal, opts: { background?: bo
       const left = (pausedUntil.get(kind) ?? 0) - Date.now();
       if (left > 0) throw new StopError("Magic Eden asked readers to pause", left);
     };
-    return await fetchJson<T>("Magic Eden", `${BASE}${path}`, { headers: HEADERS }, { gate: pausedGate, signal, background: opts.background });
+    return await fetchJson<T>("Magic Eden", `${BASE}${path}`, { headers: HEADERS }, {
+      gate: pausedGate,
+      signal,
+      background: opts.background,
+      ...(opts.retries !== undefined ? { retries: opts.retries } : {}),
+      ...(opts.timeoutMs !== undefined ? { timeoutMs: opts.timeoutMs } : {}),
+    });
   } catch (e) {
     if (e instanceof HttpError && e.status === 429) {
-      const wait = Math.min(Math.max(e.retryAfterMs ?? PAUSE_DEFAULT_MS, 1_000), PAUSE_MAX_MS);
+      const wait = Math.min(Math.max(e.retryAfterMs ?? opts.pauseDefaultMs ?? PAUSE_DEFAULT_MS, 1_000), PAUSE_MAX_MS);
       pausedUntil.set(kind, Math.max(pausedUntil.get(kind) ?? 0, Date.now() + wait));
     }
     throw e;
@@ -106,7 +132,10 @@ function readStats(symbol: string, opts: { fresh?: boolean; signal?: AbortSignal
   return cached(`me:stats:${symbol}`, 60_000, async (producer) => {
     const data = await me<MeStats>(`/collections/${encodeURIComponent(symbol)}/stats`, producer);
     if (typeof data?.symbol !== "string" || data.symbol.toLowerCase() !== symbol.toLowerCase()) {
-      throw new Error("Magic Eden's stats did not identify the requested symbol. Its figures could not be checked.");
+      throw new UpstreamUnavailableError("Magic Eden's stats did not identify the requested symbol. Its figures could not be checked.", {
+        headline: "Magic Eden returned a stats response that did not identify the requested collection.",
+        next: "Try again in a minute, or call get_source_status to check whether Magic Eden is answering normally.",
+      });
     }
     return data;
   }, opts);
@@ -166,7 +195,10 @@ export async function symbolKnowledge(symbol: string, opts: { signal?: AbortSign
       let stats: MeStats | null = null;
       try {
         const read = await readStats(symbol, { signal: producer });
-        if (read.stale) throw new Error("Magic Eden's stats could not be refreshed to check this symbol.");
+        if (read.stale) throw new UpstreamUnavailableError("Magic Eden's stats could not be refreshed to check this symbol.", {
+          headline: "Magic Eden did not answer just now, so this symbol could not be verified.",
+          next: "Try again in a minute, or call get_source_status to check whether Magic Eden is answering.",
+        });
         stats = read.data;
       } catch (e) {
         if (!(e instanceof HttpError && e.status === 404)) throw e;
@@ -265,9 +297,15 @@ interface MeCollectionMeta {
   website?: string;
 }
 
+// Magic Eden throttles /collections/<symbol> (profile metadata) far harder than
+// /stats or /listings (observed returning 429 consistently on 2026-12-08 while
+// stats and listings answered 200). Fail fast with no retries and pause only
+// this route for 5 minutes so optional profile links never stall market calls.
+const META_PAUSE_DEFAULT_MS = 5 * 60_000;
+
 export async function collectionMeta(symbol: string) {
   const { data } = await cached(`me:meta:${symbol}`, 3_600_000, () =>
-    me<MeCollectionMeta>(`/collections/${encodeURIComponent(symbol)}`),
+    me<MeCollectionMeta>(`/collections/${encodeURIComponent(symbol)}`, undefined, { retries: 0, pauseDefaultMs: META_PAUSE_DEFAULT_MS }),
   );
   return data;
 }
@@ -339,7 +377,7 @@ function paymentFields(a: { price?: unknown; priceInfo?: unknown }): {
  * row stays a sale and its figure moves to a field that says what it is; null
  * for any other row. One rule for the collection and the per-item readers.
  */
-function tensorRelayFields(marketplace: string, pay: { currency: string | null }, a: { source?: unknown; price?: unknown }) {
+function tensorRelayFields(marketplace: string, pay: { currency: string | null }, a: { source?: unknown; price?: unknown; priceInfo?: unknown }) {
   const quote = marketplace === TENSOR_RELAY_SOURCE && pay.currency === "SOL" ? tensorRelayQuote(a) : null;
   return quote === null ? null : { relayedFrom: "tensor" as const, tensorQuoteSol: quote, priceIs: "Tensor's quote as Magic Eden relayed it, not what anyone paid" };
 }
@@ -587,47 +625,91 @@ export async function token(mint: string): Promise<(MeToken & { stale: boolean; 
  * 2026-11-10).
  */
 export async function tokenSales(mint: string, opts: { signal?: AbortSignal; maxPages?: number } = {}) {
-  const batch: MeActivity[] = [];
+  const seenActivities = new Set<string>();
+  const seenFills = new Set<string>();
+  const futureCutoff = Date.now() + FUTURE_TOLERANCE_MS;
+  type TokenSaleRow = {
+    signature: string;
+    time: string;
+    priceSol: number | null;
+    price: number | null;
+    currency: string | null;
+    buyer: string | null;
+    seller: string | null;
+    marketplace: string;
+    [k: string]: unknown;
+  };
+  const sales: TokenSaleRow[] = [];
+  let selfFills = 0;
+  let eventsRead = 0;
   let pagesRead = 0;
   let reachedEnd = false;
+  let repeatedPage = false;
+
+  const parseSale = (a: MeActivity): TokenSaleRow | null => {
+    if (a.type !== "buyNow" && a.type !== "buy") return null;
+    if (a.tokenMint !== undefined && a.tokenMint !== mint) return null;
+    const pay = paymentFields(a);
+    const marketplace = typeof a.source === "string" && VENUE_LABEL.test(a.source) ? a.source : "magiceden";
+    const relay = tensorRelayFields(marketplace, pay, a);
+    const signature = typeof a.signature === "string" && TX_SIGNATURE.test(a.signature) ? a.signature : null;
+    const time = isoFromBlockTime(a.blockTime);
+    const price = relay ? null : pay.price;
+    const validPrice = finitePositive(price) !== null || (relay !== null && finitePositive(relay.tensorQuoteSol) !== null);
+    if (signature === null || !validPrice || time === null || Date.parse(time) > futureCutoff) return null;
+    return {
+      signature,
+      time,
+      priceSol: relay ? null : pay.priceSol,
+      price,
+      currency: pay.currency,
+      ...pay.extra,
+      ...(relay ?? {}),
+      buyer: typeof a.buyer === "string" && isBase58Address(a.buyer) ? a.buyer : null,
+      seller: typeof a.seller === "string" && isBase58Address(a.seller) ? a.seller : null,
+      marketplace,
+    };
+  };
+
   for (let p = 0; p < (opts.maxPages ?? 5); p++) {
     const rows = page<MeActivity>("token activities", await me<unknown>(`/tokens/${encodeURIComponent(mint)}/activities?offset=${p * 100}&limit=100`, opts.signal));
     assertPageSize("Magic Eden", "token activities", rows, 100);
     pagesRead++;
-    batch.push(...rows);
-    if (rows.length < 100) {
+    // Only an empty page reports the end of the feed; Magic Eden has served
+    // short pages mid-feed and more rows on the next offset.
+    if (rows.length === 0) {
       reachedEnd = true;
       break;
     }
-    if (rows.some((a) => a.type === "buyNow" || a.type === "buy")) break;
+    eventsRead += rows.length;
+    let addedActivities = 0;
+    for (const a of rows) {
+      const actId = typeof a.signature === "string" && a.signature ? `${a.signature}:${a.tokenMint ?? ""}:${a.type ?? ""}` : null;
+      if (actId !== null) {
+        if (seenActivities.has(actId)) continue;
+        seenActivities.add(actId);
+      }
+      addedActivities++;
+      const parsed = parseSale(a);
+      if (!parsed) continue;
+      const fillId = `${parsed.signature}:${mint}`;
+      if (seenFills.has(fillId)) continue;
+      seenFills.add(fillId);
+      // A self-fill (same wallet as buyer and seller) moves no ownership
+      // between two parties and does not count as a sale between strangers.
+      if (isSelfFill(parsed.buyer, parsed.seller)) {
+        selfFills++;
+        continue;
+      }
+      sales.push(parsed);
+    }
+    if (addedActivities === 0) {
+      repeatedPage = true;
+      break;
+    }
+    if (sales.length > 0) break;
   }
-  const futureCutoff = Date.now() + FUTURE_TOLERANCE_MS;
-  const sales = batch
-    .filter((a) => a.type === "buyNow" || a.type === "buy")
-    .filter((a) => a.tokenMint === undefined || a.tokenMint === mint)
-    .map((a) => {
-      // A USDC sale is a sale: it counts as a fill, priced in USDC, and its
-      // SOL-equivalent `price` is never presented as SOL paid.
-      const pay = paymentFields(a);
-      const marketplace = typeof a.source === "string" && VENUE_LABEL.test(a.source) ? a.source : "magiceden";
-      // The collection feed's rule: a relayed Tensor fill still counts as a
-      // sale here, with its figure under its own name and no price.
-      const relay = tensorRelayFields(marketplace, pay, a);
-      return {
-        signature: typeof a.signature === "string" && TX_SIGNATURE.test(a.signature) ? a.signature : null,
-        time: isoFromBlockTime(a.blockTime),
-        priceSol: relay ? null : pay.priceSol,
-        price: relay ? null : pay.price,
-        currency: pay.currency,
-        ...pay.extra,
-        ...(relay ?? {}),
-        buyer: typeof a.buyer === "string" && isBase58Address(a.buyer) ? a.buyer : null,
-        seller: typeof a.seller === "string" && isBase58Address(a.seller) ? a.seller : null,
-        marketplace,
-      };
-    })
-    .filter((s) => s.signature !== null && (finitePositive(s.price) !== null || ("tensorQuoteSol" in s && finitePositive(s.tensorQuoteSol) !== null)) && s.time !== null && Date.parse(s.time) <= futureCutoff);
-  return { mint, sales, eventsRead: batch.length, pagesRead, reachedEnd, readAt: new Date().toISOString(), source: "magiceden" as const };
+  return { mint, sales, selfFills, eventsRead, pagesRead, reachedEnd, ...(repeatedPage ? { repeatedPage } : {}), readAt: new Date().toISOString(), source: "magiceden" as const };
 }
 
 /** Wallet holdings as Magic Eden sees them (indexed collections only). */
@@ -654,7 +736,12 @@ export async function walletTokens(wallet: string, limit: number) {
     throw e;
   }
   const { data, stale, cachedAt } = hit;
-  if (!Array.isArray(data)) throw new Error("Magic Eden returned an unexpected wallet shape");
+  if (!Array.isArray(data)) {
+    throw new UpstreamUnavailableError("Magic Eden returned an unexpected wallet shape", {
+      headline: "Magic Eden sent back an unexpected response shape for wallet holdings, so this server stopped rather than guess.",
+      next: "Try again in a minute, or call get_source_status to check source health.",
+    });
+  }
   // A null or non-object row is not a holding. It used to end the answer with
   // the runtime's "Cannot read properties of null"; it is dropped and counted.
   const rows = data.filter((t): t is MeToken => t !== null && typeof t === "object");
@@ -1151,15 +1238,30 @@ export interface CollectionAttributesRead {
  * `floor` here is lamports while `price` on the sibling endpoints is SOL.
  * Converting once, here, keeps that trap in one place.
  */
-export async function collectionAttributes(symbol: string): Promise<CollectionAttributesRead> {
-  const { data, stale, cachedAt } = await cached(`me:cattr:${symbol}`, 300_000, () =>
-    me<{ results?: { symbol?: string; availableAttributes?: unknown } }>(
-      `/collections/${encodeURIComponent(symbol)}/attributes`,
-    ),
+export async function collectionAttributes(
+  symbol: string,
+  opts: { retries?: number; timeoutMs?: number; signal?: AbortSignal } = {},
+): Promise<CollectionAttributesRead> {
+  const { data, stale, cachedAt } = await cached(
+    `me:cattr:${symbol}`,
+    300_000,
+    (producer) =>
+      me<{ results?: { symbol?: string; availableAttributes?: unknown } }>(
+        `/collections/${encodeURIComponent(symbol)}/attributes`,
+        producer,
+        {
+          ...(opts.retries !== undefined ? { retries: opts.retries } : {}),
+          ...(opts.timeoutMs !== undefined ? { timeoutMs: opts.timeoutMs } : {}),
+        },
+      ),
+    { signal: opts.signal },
   );
   // This endpoint wraps its array; a missing wrapper is an outage, not "no traits".
   if (!data || typeof data !== "object" || !data.results) {
-    throw new Error(`Magic Eden returned an unexpected shape for ${symbol} attributes (outage or API change)`);
+    throw new UpstreamUnavailableError(`Magic Eden returned an unexpected shape for ${symbol} attributes (outage or API change)`, {
+      headline: "Magic Eden sent back an unexpected response for collection traits, so this server stopped rather than guess.",
+      next: "Try again in a minute, or call get_source_status to check source health.",
+    });
   }
   const rows = page<MeAvailableAttribute>("collection attributes", data.results.availableAttributes ?? []);
   return {

@@ -16,6 +16,7 @@
  * of an answer is named as missing, exactly as it was before any of this.
  */
 
+import { randomBytes } from "node:crypto";
 import { homedir } from "node:os";
 import fs from "node:fs";
 import path from "node:path";
@@ -89,7 +90,7 @@ const countedGate = async (signal?: AbortSignal, opts?: Parameters<typeof gate>[
 // for a year). Key ISSUE has its own cooldown below; this one is for reads.
 let nextReadAfter = 0;
 const READ_PAUSE_DEFAULT_MS = 60_000;
-const READ_PAUSE_MAX_MS = 24 * 60 * 60_000;
+const READ_PAUSE_MAX_MS = 60 * 60_000;
 /** Test seam: forget a read pause. */
 export function clearReadPauseForTests(): void {
   nextReadAfter = 0;
@@ -220,6 +221,7 @@ function loadStoredKey(): StoredKey | null {
     }
     const parsed = JSON.parse(text) as Partial<StoredKey>;
     if (typeof parsed.key === "string" && parsed.key && parsed.key.length <= MAX_KEY_LENGTH && typeof parsed.expiresAt === "string" && Number.isFinite(Date.parse(parsed.expiresAt))) {
+      registerSecret(parsed.key, MIN_NAMED_SECRET_LENGTH);
       memoryKey = {
         key: parsed.key,
         issuedAt: typeof parsed.issuedAt === "string" ? parsed.issuedAt : new Date(0).toISOString(),
@@ -248,26 +250,17 @@ function loadStoredKey(): StoredKey | null {
  * ~/.solana-nft-mcp" would never look for that.
  */
 function storeKey(k: StoredKey): boolean {
-  const tmp = `${keyFile()}.${process.pid}.tmp`;
+  const tmp = `${keyFile()}.${process.pid}.${randomBytes(8).toString("hex")}.tmp`;
   let created = false;
   try {
     fs.mkdirSync(keyDir(), { recursive: true, mode: 0o700 });
     if (fs.lstatSync(keyDir()).isSymbolicLink()) return false;
-    // Written to a private temporary file and renamed into place. Writing
-    // the destination in place followed whatever the name pointed at: a
-    // hard link or a symlink planted there would have had the key written
-    // through it into an unrelated file. A rename replaces the directory
-    // entry and follows nothing.
-    //
-    // Remove anything already sitting at the temporary name, then create it
-    // exclusively: "wx" is O_CREAT|O_EXCL, which fails rather than writing the
-    // key through a symlink somebody pre-planted there. The destination rename
-    // already follows nothing; this closes the same hole on the way in.
-    try {
-      fs.unlinkSync(tmp);
-    } catch {
-      /* nothing there, which is the normal case */
-    }
+    // Written to a private, random temporary file and renamed into place.
+    // Writing the destination in place followed whatever the name pointed at:
+    // a hard link or a symlink planted there would have had the key written
+    // through it into an unrelated file. A rename replaces the directory entry
+    // and follows nothing; "wx" (O_CREAT|O_EXCL) closes the same hole on the
+    // way in without touching any pre-existing path.
     fs.writeFileSync(tmp, `${JSON.stringify(k, null, 2)}\n`, { mode: 0o600, flag: "wx" });
     created = true;
     // writeFile only applies the mode when it CREATES; a looser umask would
@@ -434,6 +427,9 @@ export function openSeaState(): OpenSeaState {
     }
     return { enabled: true, source: "env", expiresAt: null, persisted: null, pausedUntil, note: "using the OPENSEA_API_KEY set in this server's environment" };
   }
+  // Register any key already sitting on disk even when auto-keys are off, so
+  // it can never leak into a reply or error message.
+  const stored = loadStoredKey();
   if (autoKeysOff()) {
     return {
       enabled: false,
@@ -447,7 +443,6 @@ export function openSeaState(): OpenSeaState {
       note: "off - automatic key issue is disabled by SOLANA_NFT_MCP_NO_AUTO_KEYS=1. Set OPENSEA_API_KEY to turn OpenSea back on.",
     };
   }
-  const stored = loadStoredKey();
   if (usable(stored)) {
     const where =
       persisted === false
@@ -1354,8 +1349,11 @@ export async function bestListing(slug: string) {
   const mint = venueAddress(row.svm_order?.asset_id) ?? venueAddress(row.asset?.identifier);
   if (!mint) return null;
   const p = row.price?.current;
+  const currency = ticker(p?.currency);
   const amount = paymentAmount({ quantity: p?.value, decimals: p?.decimals, symbol: p?.currency });
-  return { mint, maker: venueAddress(row.svm_order?.maker), price: amount.price, currency: ticker(p?.currency), stale, cachedAt };
+  const scale = amount.price !== null ? decimalsProblem(currency, p?.decimals) : null;
+  const price = !scale && amount.price !== null && amount.price > 0 ? amount.price : null;
+  return { mint, maker: venueAddress(row.svm_order?.maker), price, currency, stale, cachedAt };
 }
 
 interface OsHolder {
