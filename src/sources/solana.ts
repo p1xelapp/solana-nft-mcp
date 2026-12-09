@@ -21,6 +21,8 @@
  * winners, 0 untraced.
  */
 
+import { createHash } from "node:crypto";
+import { CC_PROGRAMS } from "../lib/phygital.js";
 import { AbortedError, cached, originGate, readBoundedJson, OversizedBodyError, sleep, assertOnline, combineSignals, requireSecureEndpoint, retryAfterMs, pauseOrigin, originPauseLeftMs, plainReason, sourceName } from "../lib/http.js";
 import { noteSourceUse, runWithSignal, withAmbient } from "../lib/context.js";
 import { clean, inspectUntrusted } from "../lib/untrusted.js";
@@ -131,6 +133,9 @@ const PROGRAM_DESCRIPTIONS: Record<string, string> = {
   TSWAPaqyCSx2KABk68Shruf4rp7CxcNi8hAsbdwmHbN: "Tensor's pool program (TSwap)",
   TCMPhJdwDryooaGtiocG1u3xcYbRpiJzb283XfCZsDp: "Tensor's marketplace program (TComp)",
   [TENSOR_AMM_PROGRAM]: "Tensor's AMM pool program (TAMM), whose pools keep the items they trade in accounts it owns",
+  // An item held by one of these cannot be bought through another venue's
+  // listing: the swap holds traded cards in escrow until the swap settles.
+  ...CC_PROGRAMS,
 };
 
 /** A marketplace program's description, or null. */
@@ -1270,6 +1275,86 @@ export async function getAccountRaw(address: string, signal?: AbortSignal): Prom
   if (info.value === null) return null;
   if (!sliceOf(info.value)) throw new Error("Solana RPC returned unreadable account bytes");
   return { data: info.value.data[0], owner: info.value.owner, slot };
+}
+
+/** Metaplex Token Metadata program, which owns every Token Metadata and programmable NFT's metadata account. */
+export const TOKEN_METADATA_PROGRAM = "metaqbxxUerdq28cj1RbAWkYQm3ybzjb6a8bt518x1s";
+
+/** Solana's program-derived address for these seeds, as find_program_address computes it, or null. */
+export function findProgramAddress(seeds: Uint8Array[], programId: string): string | null {
+  const program = base58Decode32(programId);
+  if (!program) return null;
+  for (let bump = 255; bump >= 0; bump--) {
+    const h = createHash("sha256");
+    for (const s of seeds) h.update(s);
+    h.update(Uint8Array.of(bump));
+    h.update(program);
+    h.update("ProgramDerivedAddress");
+    const candidate = base58Encode(h.digest());
+    if (!isOnEd25519Curve(candidate)) return candidate;
+  }
+  return null;
+}
+
+/**
+ * The collection a Token Metadata (or programmable) NFT names in its own
+ * metadata account, with the account's verified flag. Only the collection's
+ * authority can set that flag, so unlike the asset index's grouping, which
+ * the public index serves with no verified field at all, it cannot be written
+ * by whoever minted the token. Null when the mint has no metadata account or
+ * names no collection; throws when the account cannot be read or parsed.
+ */
+export async function tokenMetadataCollection(mint: string, signal?: AbortSignal): Promise<{ key: string; verified: boolean } | null> {
+  const mintBytes = base58Decode32(mint);
+  if (!mintBytes) return null;
+  const pda = findProgramAddress([Buffer.from("metadata"), base58Decode32(TOKEN_METADATA_PROGRAM)!, mintBytes], TOKEN_METADATA_PROGRAM);
+  if (!pda) return null;
+  const acct = await getAccountRaw(pda, signal);
+  if (!acct) return null;
+  if (acct.owner !== TOKEN_METADATA_PROGRAM) throw new Error("the metadata address is not owned by the Token Metadata program");
+  const b = Buffer.from(acct.data, "base64");
+  let o = 0;
+  const need = (n: number) => {
+    if (o + n > b.length) throw new Error("metadata account ended early");
+  };
+  need(65);
+  if (b[0] !== 4) throw new Error("not a Token Metadata metadata account");
+  if (!Buffer.from(b.subarray(33, 65)).equals(Buffer.from(mintBytes))) throw new Error("metadata account names another mint");
+  o = 65;
+  for (let i = 0; i < 3; i++) {
+    need(4);
+    const len = b.readUInt32LE(o);
+    o += 4;
+    if (len > 1_000) throw new Error("metadata string too long");
+    need(len);
+    o += len;
+  }
+  need(3);
+  o += 2; // seller fee basis points
+  if (b[o++] === 1) {
+    need(4);
+    const n = b.readUInt32LE(o);
+    o += 4;
+    if (n > 5) throw new Error("too many creators");
+    need(n * 34);
+    o += n * 34;
+  }
+  need(2);
+  o += 2; // primary sale happened, is mutable
+  for (let i = 0; i < 2; i++) {
+    // edition nonce, then token standard: each an optional one-byte value
+    need(1);
+    if (b[o++] === 1) {
+      need(1);
+      o += 1;
+    }
+  }
+  need(1);
+  if (b[o++] !== 1) return null;
+  need(33);
+  const verified = b[o] === 1;
+  const key = base58Encode(b.subarray(o + 1, o + 33));
+  return { key, verified };
 }
 
 export interface CoreAccountRead {
@@ -3120,6 +3205,9 @@ const NAMED_PROGRAMS: Record<string, string> = {
   M2mx93ekt1fmXSVkTrUL9xVFHkmME8HTUi5Cyc5aF7K: "Magic Eden's order book program",
   mmm3XBJg5gk8XJxEKBvdgptZz6SgK4tXvn36sodowMc: "Magic Eden's pool program (MMM)",
   [OPENSEA_SOLANA_PROGRAM]: "OpenSea's Solana protocol program",
+  // Collector Crypt's marketplace, swap, buyback and gacha programs
+  // (docs.collectorcrypt.com/official-addresses, read 2026-12-09).
+  ...CC_PROGRAMS,
 };
 
 export interface AccountNature {
