@@ -942,6 +942,88 @@ export const MECHANICS: MechanicsEntry[] = [
     keywords: ["collector crypt", "vault", "redeem", "withdraw", "burn", "physical", "graded", "slab"],
   },
   {
+    id: "venue-collector-crypt-insured-value",
+    category: "venue",
+    title: "Collector Crypt insured value - a reference figure, not a price",
+    venue: "collectorcrypt",
+    plain:
+      "Each Collector Crypt card carries an Insured Value trait in US dollars. It is the reference figure Collector Crypt assigns to the physical card, and Collector Crypt updates it off chain, so the copy the chain's asset index holds can lag the card's live metadata. It is not what anyone paid and not an appraisal.",
+    pitfall:
+      "Quoting the insured value as the card's market price, or comparing it to a SOL ask without saying one is a dollar reference set by the issuer and the other a seller's ask.",
+    documented:
+      "Jupiter's instant buyback page calls insured value a reference value assigned by Collector Crypt.",
+    observed:
+      "On 2026-12-09 one card's Insured Value read 37 in the chain's asset index and 22 in its live metadata JSON on Arweave.",
+    verified: true,
+    source: "https://docs.jup.ag/user-docs/trade/gacha/instant-buyback",
+    sourceRead: "2026-12-09",
+    keywords: ["collector crypt", "insured value", "fair market value", "reference value", "card value", "price"],
+  },
+  {
+    id: "venue-collector-crypt-buyback",
+    category: "venue",
+    title: "Collector Crypt instant buyback - selling a card back for stablecoins",
+    venue: "collectorcrypt",
+    plain:
+      "Within three days of a gacha pull, a card can be sold back for 85 to 93 percent of its insured value, paid in USDC, USDT, JupUSD or CASH. A signed quote lasts ten minutes, and in one transaction the card goes to the buyback side and the buyback program pays out. It is a sale back at a set share, not a market sale.",
+    pitfall:
+      "Reading a buyback as a market sale at market price, or as a burn. The card changes hands and stays vaulted; Collector Crypt's terms say the buyback is provided by third parties, not by the company.",
+    documented:
+      "Buyback program CcBuyM7sDhedBGLZxivBvgZVdqzrQAG66KYHgnTTEpLF; quotes valid for 600 seconds; the rate is a share of insured value at pull time. Collector Crypt's terms (revised 2026-06-09) say instant buyback is provided by third parties, not by the company itself.",
+    verified: true,
+    source: "https://docs.collectorcrypt.com/gacha/cc-buyback",
+    sourceRead: "2026-12-09",
+    keywords: ["collector crypt", "buyback", "instant buyback", "sell back", "usdc", "gacha"],
+  },
+  {
+    id: "venue-collector-crypt-gacha",
+    category: "venue",
+    title: "Collector Crypt gacha packs - a paid random draw from the vault",
+    venue: "collectorcrypt",
+    plain:
+      "A gacha pack is paid in USDC (50 or 250 dollars) and draws a random vaulted card. The draw uses an on-chain randomness program, and the card then arrives as a plain transfer with a memo, so on chain it looks like a gift, not a purchase. Some low draws are sold back automatically.",
+    pitfall:
+      "Calling the card's arrival a sale or an airdrop. The payment and the delivery are separate transactions, so the price paid is the pack's, not the card's.",
+    documented:
+      "Payment goes to GachaNgyXTU3zFogQ8Z5jR2BLXs8215X2AtEH18VxJq3; draws use ccvrfu3fSpbnPLiUqdWAt85Zn9nq96ekwGTbHqGtdgQ, moved to five-minute batches in November 2026.",
+    verified: true,
+    source: "https://docs.collectorcrypt.com/gacha/vrf",
+    sourceRead: "2026-12-09",
+    keywords: ["collector crypt", "gacha", "pack", "pull", "random", "vrf", "draw"],
+  },
+  {
+    id: "venue-collector-crypt-marketplace",
+    category: "venue",
+    title: "Collector Crypt's own marketplace and swaps - USDC, on chain, outside Magic Eden's feed",
+    venue: "collectorcrypt",
+    plain:
+      "Collector Crypt runs its own marketplace program, escrowless and priced in USDC, and a swap program for peer-to-peer trades held in escrow. Magic Eden lists the same cards, priced in SOL. A sale on Collector Crypt's marketplace is not in Magic Eden's sales feed, so Magic Eden's figures miss it.",
+    pitfall:
+      "Adding Magic Eden's SOL floor to a USDC figure from Collector Crypt's market, or treating Magic Eden's sales count as all of the card's trading.",
+    documented:
+      "Marketplace program CcmRKTuZCGJBWQwMHvDYApBRvSZNHqGJXkznqpDTSQUr (escrowless, USDC, 2 percent default fee); swap program CCSwaptcDXtfjyRMYBqavqBwiW162yXFAJrXN53UuENC.",
+    verified: true,
+    source: "https://docs.collectorcrypt.com/marketplace/program",
+    sourceRead: "2026-12-09",
+    keywords: ["collector crypt", "marketplace", "usdc", "swap", "escrow", "where to buy"],
+  },
+  {
+    id: "venue-collector-crypt-collections",
+    category: "venue",
+    title: "Collector Crypt keeps two collections, and both can be frozen by the issuer",
+    venue: "collectorcrypt",
+    plain:
+      "Collector Crypt cards sit in two Solana collections: an older Token Metadata one of programmable NFTs, which are frozen by design and move only through the program, and a Metaplex Core one that also holds compressed items. On the Core collection the update authority holds permanent transfer, burn and freeze delegates.",
+    pitfall:
+      "Treating a card from one collection as fake because it is not in the other, or forgetting the issuer's delegates: on chain they can move, freeze or burn any card in the Core collection, and only Collector Crypt's terms (breach, security or legal reasons) limit their use.",
+    documented:
+      "Collections CCryptWBYktukHDQ2vHGtVcmtjXxYzvw8XNVY64YN2Yf and CCryptUfeFSZ3Fgc9FLeKrhLVAP67FSqi1GuVoj9CRac, update authority DQPERZ9e86pNJ4mhUnCEP8V75yxZofsipoVrRWT5Wdxd.",
+    verified: true,
+    source: "https://docs.collectorcrypt.com/official-addresses",
+    sourceRead: "2026-12-09",
+    keywords: ["collector crypt", "collection", "core", "programmable", "frozen", "permanent delegate", "official address"],
+  },
+  {
     id: "venue-panini",
     category: "venue",
     title: "Panini is not on Solana",

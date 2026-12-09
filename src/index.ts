@@ -47,6 +47,7 @@ import { NotFoundError, WrongKindError, AmbiguousError, BadInputError, TypedErro
 import { checkForUpdate, updateNotice } from "./lib/update.js";
 import { ANSWER_BUDGET_BYTES, fitRows, omit } from "./lib/fit.js";
 import { readSafeMetadataUri } from "./lib/metadata-uri.js";
+import { collectorCryptCard, isCollectorCryptCollection } from "./lib/phygital.js";
 import { findSymbolByName } from "./direct-symbol.js";
 import { HttpError, BusyError, AbortedError, OversizedBodyError, plainReason } from "./lib/http.js";
 import { runWithSignal, ambientSignal, runMeasured, queuedMs, type SourceUse } from "./lib/context.js";
@@ -3389,7 +3390,41 @@ registerTool(
       }
     }
     const itemLabel = (core?.kind === "asset" && core.name) || indexed?.name || market?.name || mint;
-    const assetSummary = core?.kind === "asset"
+    // A Collector Crypt token stands for a graded card in a vault: its grade,
+    // cert and insured value are in its traits, read here into one block. The
+    // traits are the minter's text, so every string is cleaned.
+    // Membership has to be proven. The asset index's grouping is a claim any
+    // minter can write (the public index serves it with no verified field),
+    // and it gave a scam token an official-looking card with a dollar figure
+    // of its choosing. The proof is the token's own metadata account, whose
+    // collection flag only the collection's authority can set, or the Core
+    // account's collection, or Magic Eden filing it under collector_crypt.
+    const indexClaimsCollectorCrypt = isCollectorCryptCollection(indexed?.collection);
+    let metadataProvesCollectorCrypt = false;
+    if (indexClaimsCollectorCrypt && indexed?.collectionVerified !== true && !core && !indexed?.zeroSupply) {
+      const onChain = await sol.tokenMetadataCollection(mint).catch(() => null);
+      metadataProvesCollectorCrypt = onChain?.verified === true && isCollectorCryptCollection(onChain.key);
+    }
+    const isCollectorCrypt =
+      (indexClaimsCollectorCrypt && (indexed?.collectionVerified === true || metadataProvesCollectorCrypt)) ||
+      isCollectorCryptCollection(core?.kind === "asset" ? core.collection : null) ||
+      market?.collection === "collector_crypt";
+    const rawCard = isCollectorCrypt
+      ? collectorCryptCard(indexed && indexed.attributes.length > 0 ? indexed.attributes : (market?.attributes ?? []))
+      : null;
+    const burnedBySupply = !core && !coreRead?.burned && indexed?.zeroSupply === true && !indexStale;
+    const cleanedCard = rawCard
+      ? (Object.fromEntries(Object.entries(rawCard).map(([k, v]) => [k, typeof v === "string" && k !== "insuredValueNote" && k !== "redeemNote" ? clean(v) : v])) as typeof rawCard)
+      : null;
+    // A burned token's vault and status traits describe the card as it was
+    // when last written, not where it is now; they are left out rather than
+    // shown beside a summary saying the token is gone.
+    const card = cleanedCard && burnedBySupply
+      ? { ...cleanedCard, vault: null, status: null, burnedNote: "The token has zero supply, so vault and status are left out: the traits that remain describe the card as last written, not where it is now." }
+      : cleanedCard;
+    const assetSummary = burnedBySupply
+      ? `${itemLabel}: the chain's asset index, read just now, reports zero supply, so no one holds this token now${isCollectorCrypt || indexClaimsCollectorCrypt ? `. ${isCollectorCrypt ? "It is a Collector Crypt token" : "The asset index lists it under Collector Crypt's collection (that listing could not be verified once the token was burned)"}, and on Collector Crypt zero supply is how a redemption looks (burning the token is how a holder asks for the physical card), but other burns are not told apart here; get_asset_provenance or the burn transaction says which` : ""}.`
+      : core?.kind === "asset"
       ? `${itemLabel}: ${coreRead?.stale ? "cached " : ""}on-chain owner is ${core.owner}${heldIn === "magic-eden-escrow" ? " (Magic Eden escrow)" : heldIn === "opensea-listing-account" ? " (OpenSea listing account)" : ""}${market?.listed ? `, shown listed on Magic Eden${market.priceSol !== null ? ` at ${market.priceSol} SOL` : ""}` : ""}. ${ownerAgreement ?? "Use get_asset_trust for custody rules or get_asset_provenance for transfer history."}`
       : coreRead?.burned
         ? `${itemLabel} was burned on chain (one-byte stub); nobody owns it now. Use get_asset_provenance for its prior history.`
@@ -3459,6 +3494,7 @@ registerTool(
           }
         : undefined,
       ownerAgreement,
+      ...(card ? { card } : {}),
       ...(metadataFallback ? { metadataFallback } : {}),
       checkByHand: explorerLinks(mint),
       market: meToken && market ? { ...market, stale: meToken.stale, cachedAt: meToken.cachedAt } : undefined,

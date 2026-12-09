@@ -1,5 +1,26 @@
 # Changelog
 
+## Unreleased
+
+Collector Crypt
+
+- `get_asset` reads a Collector Crypt card from its traits into one `card` block:
+  grading company, grade, cert number, Collector Crypt ID, set, year, vault,
+  status and insured value, the last named as Collector Crypt's own dollar
+  reference, which its metadata updates off chain and the index can lag.
+  The card block appears only when membership is proven: the token's own
+  metadata account names the collection as verified (read on chain, since the
+  public index sends no verified flag), its Core account names it, or Magic
+  Eden files it under collector_crypt. A token that only claims the
+  collection gets none.
+- A Collector Crypt card with zero supply on chain reads as redeemed (burning
+  the token is how the physical card is shipped), not as owned by its last
+  holder; any token with zero supply now says so in the summary.
+- Both Collector Crypt collections are known (Token Metadata and Metaplex Core),
+  its marketplace, swap, buyback and gacha programs are named wherever an account
+  they own appears, and `explain_mechanics` covers insured value, instant
+  buyback, gacha packs, its USDC marketplace and its two collections.
+
 ## 1.19.0 - 2026-11-15
 
 ### 2026-12-08
