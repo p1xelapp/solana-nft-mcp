@@ -12,7 +12,7 @@
  */
 
 /** The failure kinds the public error layer can word specifically. */
-export type FailureKind = "not-found" | "wrong-kind" | "escrow" | "unsupported" | "bad-input" | "chain-unavailable";
+export type FailureKind = "not-found" | "wrong-kind" | "escrow" | "unsupported" | "bad-input" | "chain-unavailable" | "upstream-unavailable";
 
 /**
  * The two sentences a person reads, written where the failure is understood.
@@ -90,6 +90,13 @@ export class AmbiguousError extends TypedError {
 export class ChainUnavailableError extends TypedError {
   constructor(msg: string) {
     super(msg, "chain-unavailable");
+  }
+}
+
+/** An upstream data source failed, timed out, or returned an unreadable shape. */
+export class UpstreamUnavailableError extends TypedError {
+  constructor(msg: string, wording?: Wording) {
+    super(msg, "upstream-unavailable", wording);
   }
 }
 

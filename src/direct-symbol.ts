@@ -102,7 +102,7 @@ const MISS_TTL_MS = 10 * 60_000;
 const misses = new BoundedMap<{ conflict?: DirectConflict }>(2_000, MISS_TTL_MS);
 
 const conflictNote = (name: string, c: DirectConflict): string =>
-  `Magic Eden has a collection under the symbol "${c.symbol}", which is exactly what "${name}" slugifies to, but the marketplace calls it ` +
+  `Magic Eden has a collection under the symbol "${c.symbol}", which is exactly what "${clean(name)}" slugifies to, but the marketplace calls it ` +
   `"${c.venueName}". That is either a rebrand or a different collection wearing the symbol, and this server will not choose for you: ` +
   `if "${c.venueName}" is the one you meant, pass the symbol "${c.symbol}" directly.`;
 
@@ -241,7 +241,7 @@ export async function findSymbolByName(name: string, opts: { signal?: AbortSigna
       found: true,
       provisional: true,
       symbol,
-      venueName: name,
+      venueName: clean(name),
       note:
         `Magic Eden has a collection under the symbol "${symbol}", which is exactly what this name slugifies to. ` +
         `Nothing is listed under it, so the marketplace's own name for it could not be read and was not confirmed; treat this as provisional.`,

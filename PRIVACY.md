@@ -14,11 +14,12 @@ name) to the service that can answer it, and to nobody else:
 | Solana RPC and asset index | `api.mainnet-beta.solana.com`, `solana-rpc.publicnode.com`, `solana.leorpc.com`, or the endpoint you set in `SOLANA_RPC_URL` / `DAS_RPC_URL` | Any question answered from the chain | The addresses being read |
 | Magic Eden | `api-mainnet.magiceden.dev` | Listings, floors, sales, wallet activity | Collection symbols, mint and wallet addresses |
 | OpenSea | `api.opensea.io` | Stats, listings and sales that OpenSea carries | Collection slugs, mint and wallet addresses, and an API key |
+| Public metadata gateways (fallback only) | `arweave.net`, `ar-io.net`, `gateway.irys.xyz`, `uploader.irys.xyz`, `permaweb.candy.io`, `ipfs.io`, `shdw-drive.genesysgo.net`, and subdomains of `arweave.net`, `ar-io.net` and `permaweb.candy.io` | Only in `get_asset` when the index omits an item's image or traits and its on-chain URI uses an allowlisted HTTPS gateway (private/reserved IPs and other hosts are refused) | The item's on-chain metadata path |
 | npm registry | `registry.npmjs.org` | Once at start | A request for this package's latest version number. No identifier is added |
 
 Each of those services sees your IP address and HTTP request headers. Marketplace data
-reads and the update check name this package and its version in the user-agent; chain reads
-and key issuance use the runtime's user-agent. What they keep is covered by their own policies. Your
+reads, asset-index (DAS) reads, metadata gateway reads and the update check name this package
+and its version in the user-agent; raw Solana RPC reads and key issuance use the runtime's user-agent. What they keep is covered by their own policies. Your
 questions, the assistant's answers and your chat never go to any of them: only the addresses
 and names a tool call needs.
 

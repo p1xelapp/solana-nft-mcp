@@ -230,11 +230,17 @@ async function untradedFromMarketplace(
   if (latest) {
     // A Tensor fill Magic Eden relays is still a sale, but its figure is
     // Tensor's quote, not what was paid, so it is named as that.
-    const quote = "tensorQuoteSol" in latest ? latest.tensorQuoteSol : undefined;
+    const quote = "tensorQuoteSol" in latest && typeof latest.tensorQuoteSol === "number" ? latest.tensorQuoteSol : undefined;
+    const otherUnit =
+      latest.currency !== null
+        ? latest.currency
+        : "paidInOtherToken" in latest && latest.paidInOtherToken
+          ? `units of another token${typeof latest.paymentToken === "string" ? ` (${latest.paymentToken})` : ""}`
+          : "units of an unestablished currency";
     const money =
       quote !== undefined
         ? `, a Tensor fill Magic Eden relays, at Tensor's quote of ${quote} SOL as Magic Eden passed it on, which is not what anyone paid`
-        : ` for ${latest.price} ${latest.currency ?? "in a currency that is not established"}`;
+        : ` for ${latest.price} ${otherUnit}`;
     return {
       ...base,
       reproduce,
@@ -254,18 +260,21 @@ async function untradedFromMarketplace(
       ],
     };
   }
+  const selfFillNote = read.selfFills > 0
+    ? ` (${read.selfFills} self-fill(s), where buyer and seller were the same wallet, were ignored because a self-fill is not a sale between two parties)`
+    : "";
   return {
     ...base,
     reproduce,
     verdict: "unverifiable",
     explanation:
-      `${mint} is not a Metaplex Core asset, so its history is not decoded from the chain here, and Magic Eden's activity for it shows no recorded sale ` +
-      `in the ${read.eventsRead} event(s) read${read.reachedEnd ? ", which is all it returned" : ` (the newest ${read.pagesRead} page(s) only, so older sales can sit beyond them)`}. One marketplace with no record of a sale is not proof the item never sold.`,
+      `${mint} is not a Metaplex Core asset, so its history is not decoded from the chain here, and Magic Eden's activity for it shows no recorded sale between two parties ` +
+      `in the ${read.eventsRead} event(s) read${selfFillNote}${read.reachedEnd ? ", which is all it returned" : ` (the newest ${read.pagesRead} page(s) only, so older sales can sit beyond them)`}. One marketplace with no record of a sale is not proof the item never sold.`,
     evidence: [
       {
         source: `Magic Eden token activity for ${mint}`,
-        method: "Sale rows in the marketplace's activity feed for this mint.",
-        observed: `0 sales in ${read.eventsRead} event(s) read at ${read.readAt}`,
+        method: "Sale rows in the marketplace's activity feed for this mint, excluding self-fills.",
+        observed: `0 sales${read.selfFills > 0 ? ` (${read.selfFills} self-fill(s) excluded)` : ""} in ${read.eventsRead} event(s) read at ${read.readAt}`,
       },
     ],
     caveats: ["get_recent_sales on the item's collection shows the fills the marketplaces recorded, and get_asset names the collection."],
@@ -464,18 +473,69 @@ async function verifyOwnership(mint: string, wallet: string): Promise<Omit<Verif
       `For a Metaplex Core asset that field IS the owner - there is no separate token account to consult.`,
   };
 
-  let acct: Awaited<ReturnType<typeof sol.getCoreAccount>> = null;
+  let acctRead: Awaited<ReturnType<typeof sol.getCoreAccountWithMeta>> | null = null;
   let readError: { sentence: string; code: string | null } | undefined;
   let endpointPinned = "no endpoint was contacted for this read";
   try {
     // Pinned even though this is a single read: the result records WHICH node
     // said it, so a reader who disagrees knows whom they are disagreeing with,
     // and a mid-read failure restarts cleanly instead of silently rotating.
-    const walk = await sol.pinnedWalk((pin) => sol.getCoreAccount(mint, { fresh: true, pin }));
-    acct = walk.value;
+    const walk = await sol.pinnedWalk((pin) => sol.getCoreAccountWithMeta(mint, { fresh: true, pin }));
+    acctRead = walk.value;
     endpointPinned = walk.endpointPinned;
   } catch (e) {
     readError = plainReason(e);
+  }
+  if (acctRead?.burned) {
+    return {
+      ...base,
+      verdict: "contradicted",
+      explanation: `Contradicted: ${mint} is a burned Metaplex Core stub (1 zero byte owned by the Metaplex Core program). The asset was destroyed on chain and has no current owner, so ${wallet} does not own it.`,
+      evidence: [
+        {
+          source: `Solana account ${mint}`,
+          method: "Metaplex Core account bytes (getAccountInfo, base64).",
+          observed: "1-byte zero stub owned by CoREENxT6tW1HoK8ypY1SxRMZTcVPm7R94rH4PZNhX7d (burned Core asset)",
+        },
+        {
+          source: `Solana RPC endpoint ${endpointPinned}`,
+          method: "The endpoint this read was pinned to, so the answer names the node whose state it describes.",
+          observed: `read from ${endpointPinned}`,
+        },
+      ],
+      caveats: ["Use get_asset_provenance to see who held the item before it was burned."],
+    };
+  }
+  if (acctRead?.group) {
+    return {
+      ...base,
+      verdict: "unverifiable",
+      explanation: `${mint} is a Metaplex Core group, not an individual asset, so it has no item owner to check.`,
+      evidence: [
+        {
+          source: `Solana account ${mint}`,
+          method: "Metaplex Core account bytes (getAccountInfo, base64).",
+          observed: "Metaplex Core group account (not an AssetV1 item)",
+        },
+      ],
+      caveats: ["A Core group lists other accounts and has an update authority rather than a holder."],
+    };
+  }
+  const acct = acctRead?.account ?? null;
+  if (acct?.kind === "collection") {
+    return {
+      ...base,
+      verdict: "unverifiable",
+      explanation: `${mint} is a Metaplex Core collection ("${acct.name}"), not an individual asset, so it has no item owner to check (its update authority is ${acct.updateAuthority}).`,
+      evidence: [
+        {
+          source: `Solana account ${mint}`,
+          method: "Metaplex Core CollectionV1 account decoded from bytes.",
+          observed: `collection "${acct.name}", updateAuthority = ${acct.updateAuthority}`,
+        },
+      ],
+      caveats: ["Pass an individual asset mint address to verify ownership of a collectible."],
+    };
   }
   if (!acct || acct.kind !== "asset") {
     return {
@@ -550,11 +610,31 @@ async function verifyOwnership(mint: string, wallet: string): Promise<Omit<Verif
       ],
     };
   }
+  // No account at the owner address, and the address is on the ed25519
+  // curve, so it is a key, not a program-derived escrow: someone else's
+  // wallet holds the item. The floor checks read it the same way.
+  if (nature?.noAccount && sol.isOnEd25519Curve(acct.owner)) {
+    return {
+      ...base,
+      verdict: "contradicted",
+      explanation: `Contradicted: the asset is currently owned by ${acct.owner}, not ${wallet}. That address has no account on chain and is not a program-derived address, so no marketplace or program holds the item there on ${wallet}'s behalf.`,
+      evidence,
+      caveats,
+    };
+  }
   if (nature?.looksLikeAWallet !== true) {
+    const programLabel = nature?.ownerProgram ? sol.knownProgram(nature.ownerProgram) : null;
+    const ownerDesc = nature?.ownerProgram
+      ? programLabel
+        ? `That account belongs to ${programLabel} (${nature.ownerProgram}).`
+        : `That account belongs to program ${nature.ownerProgram}.`
+      : nature?.noAccount
+        ? "There is no account at that address on chain, and it is a program-derived address, so a program may hold the item there."
+        : "Its owning program could not be established.";
     return {
       ...base,
       verdict: "unverifiable",
-      explanation: `The Core account names ${acct.owner} as owner. ${nature?.ownerProgram ? `That account belongs to program ${nature.ownerProgram}.` : "Its owning program could not be established."} Whether it holds the item on behalf of ${wallet} is unknown.`,
+      explanation: `The Core account names ${acct.owner} as owner. ${ownerDesc} Whether it holds the item on behalf of ${wallet} is unknown.`,
       evidence,
       caveats: [...caveats, "Use get_asset_provenance to trace how the item reached its current holder."],
     };
@@ -1039,19 +1119,19 @@ async function route(args: {
   const { claim, subject, value, wallet, item, currency } = args;
   switch (claim) {
     case "sale":
-      if (!isSignature(subject)) throw new BadInputError("sale claims take the transaction signature as `subject` (base58 that decodes to 64 bytes, usually 87 or 88 characters)");
-      if (!item) throw new BadInputError("sale claims need `item` - the address of the item said to be sold");
+      if (!isSignature(subject)) throw new BadInputError("Sale claims take the transaction signature as subject (base58 that decodes to 64 bytes, usually 87 or 88 characters).");
+      if (!item) throw new BadInputError("Sale claims need item: the address of the item said to be sold.");
       return verifySale(subject, item, value, currency);
     case "supply":
-      if (value === undefined) throw new BadInputError("supply claims need `value` - the number being claimed");
+      if (value === undefined) throw new BadInputError("Supply claims need value: the number being claimed.");
       return verifySupply(subject, value);
     case "never-traded":
       return verifyUntraded(subject);
     case "ownership":
-      if (!wallet) throw new BadInputError("ownership claims need `wallet` - the address said to own it");
+      if (!wallet) throw new BadInputError("Ownership claims need wallet: the address said to own it.");
       return verifyOwnership(subject, wallet);
     case "floor":
-      if (value === undefined) throw new BadInputError("floor claims need `value` - the price being claimed, in SOL");
+      if (value === undefined) throw new BadInputError("Floor claims need value: the price being claimed, in SOL.");
       return verifyFloor(subject, value);
   }
 }

@@ -307,9 +307,12 @@ export async function sourceStatus(deps: { rpcHealth?: typeof rpcHealth } = {}):
   const osAfter = os.openSeaState();
   const osRow = rows.find((r) => r.id === "opensea-v2");
   if (osRow) osRow.credential = { source: osAfter.source, expiresAt: osAfter.expiresAt, persisted: osAfter.persisted ?? null, pausedUntil: osAfter.pausedUntil ?? null };
-  const mePause = me.mePausedUntil();
+  const mePaused = me.mePausedRoutes();
   const meRow = rows.find((r) => r.id === "magiceden-v2");
-  if (meRow && mePause) meRow.note = `${meRow.note} Magic Eden asked readers to pause on at least one kind of request; that kind is not asked again before ${mePause}, and other kinds still are.`;
+  if (meRow && mePaused.length > 0) {
+    const desc = mePaused.map((p) => `${p.route} until ${p.until}`).join(", ");
+    meRow.note = `${meRow.note} Magic Eden asked readers to pause on specific route(s) (${desc}); those routes are not asked again until then, and other routes still are.`;
+  }
   clearTimeout(deadline);
   controller.abort();
 

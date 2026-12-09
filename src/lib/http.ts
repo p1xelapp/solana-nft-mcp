@@ -11,7 +11,7 @@
 import { inspectUntrusted } from "./untrusted.js";
 import { noteQueued, noteSourceUse, runWithSignal, withAmbient } from "./context.js";
 import { redactSecrets } from "./secrets.js";
-import { BadInputError } from "./errors.js";
+import { BadInputError, UpstreamUnavailableError } from "./errors.js";
 
 export interface CacheHit<T> {
   data: T;
@@ -671,11 +671,17 @@ export async function fetchRetry(
       if (res.status === 429) {
         await res.body?.cancel().catch(() => undefined);
         const wait = retryAfterMs(res.headers.get("retry-after"));
-        // A server asking for more than 30s is telling us to go away, not to
-        // retry: stop rather than hammer it early. The pause it asked for
-        // travels with the error, so a caller with its own cooldown (the key
-        // issuer) can honour it instead of guessing.
-        if (wait > 30_000) throw new StopError(`HTTP 429 (rate limited; server asked for a ${Math.round(wait / 1000)}s pause)`, wait);
+        const limitRaw = res.headers.get("x-ratelimit-limit");
+        const quotaBlocked = limitRaw !== null && limitRaw.trim() !== "" && Number.isFinite(Number(limitRaw)) && Number(limitRaw) <= 0;
+        // A server asking for more than 30s, or advertising a zero/negative
+        // rate limit for this endpoint, is refusing requests rather than asking
+        // for a quick retry: stop immediately so callers do not stall.
+        if (wait > 30_000 || quotaBlocked) {
+          const detail = quotaBlocked
+            ? `HTTP 429 (rate limited, and this endpoint advertised a request limit of ${limitRaw.trim()}, so it was not retried${wait > 0 ? `, retry-after ${Math.round(wait / 1000)}s` : ""})`
+            : `HTTP 429 (rate limited; server asked for a ${Math.round(wait / 1000)}s pause)`;
+          throw new StopError(detail, wait);
+        }
         throw new RetryableError(`HTTP 429 (rate limited)`, true, wait);
       }
       if (res.status >= 500) {
@@ -684,7 +690,10 @@ export async function fetchRetry(
       }
       return res;
     } catch (e) {
-      if (e instanceof StopError) throw new HttpError(e.message, 429, "rate limited", e.retryAfterMs);
+      // A stop with no pause named leaves the pause to the caller's default:
+      // 0 here read as "pause for 0 s", and Magic Eden's route pause clamped
+      // it to 1 s and went straight back to a route that had refused.
+      if (e instanceof StopError) throw new HttpError(e.message, 429, "rate limited", e.retryAfterMs || undefined);
       // A redirect is final: retrying asks the same host for the same hop.
       if (e instanceof RedirectRefused) throw new HttpError(e.message, e.status, "redirect refused");
       // Shed load and oversized bodies are both final answers: retrying adds
@@ -898,8 +907,12 @@ export async function fetchJson<T>(
   try {
     return await readBoundedJson<T>(res, source);
   } catch (e) {
-    if (e instanceof OversizedBodyError) throw e;
-    throw new Error(`${source} returned non-JSON (upstream outage or shape change)`);
+    // A timeout or a cancel mid-body is a timeout, not a format change.
+    if (e instanceof OversizedBodyError || e instanceof AbortedError || (e instanceof Error && (e.name === "AbortError" || e.name === "TimeoutError"))) throw e;
+    throw new UpstreamUnavailableError(`${source} returned non-JSON (upstream outage or shape change)`, {
+      headline: `${source} sent back data this server could not read (a non-JSON reply), so the answer stopped there rather than guess.`,
+      next: "Try again in a minute, or call get_source_status to see which sources are answering.",
+    });
   }
 }
 
@@ -919,6 +932,7 @@ export class HttpError extends Error {
 
 /** Plain words for what a Solana JSON-RPC error code means, for the ones a reader meets. */
 const RPC_CODE_SENTENCE: Record<string, string> = {
+  "-32601": "the Solana endpoint does not serve that RPC method",
   "-32603": "the Solana endpoint reported an internal error, which on a public endpoint usually means it is overloaded",
   "-32005": "the Solana endpoint said it was behind or busy",
   "-32429": "the Solana endpoint asked for a pause after too many requests",
@@ -970,6 +984,9 @@ export function plainReason(err: unknown): { sentence: string; code: string | nu
   };
   if (/^public Solana RPC is not answering right now/.test(msg)) {
     const paused = /HTTP 429|asked for a (?:\d+ s )?pause|rate limit/.test(msg);
+    // Every endpoint refusing TLS is about this machine's connection, not the
+    // endpoints being busy, and the sentence says so.
+    if (/Every endpoint refused the TLS connection/.test(msg)) return { sentence: "every Solana endpoint asked refused the secure (TLS) connection from this machine", code: listCode() };
     return { sentence: `none of the Solana endpoints asked answered${paused ? ", and at least one asked for a pause after too many requests" : ""}`, code: listCode() };
   }
   const listed = OWN_FAILURE_WITH_LIST.exec(msg);

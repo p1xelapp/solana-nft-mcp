@@ -95,7 +95,24 @@ export async function custodyOfListings(
       };
     }
     if (p.kind === "no-account") {
-      return { state: "not-checked", why: `there is no account at the item's owner address ${short(owner)}, so its role in this listing is unknown` };
+      // On Solana, program-derived addresses are strictly off the Ed25519
+      // curve, and program-owned accounts carry rent-exempt lamports. An
+      // address with no account on chain that lies on the Ed25519 curve is an
+      // unfunded keypair wallet (for example a receiving or buyback wallet
+      // holding no SOL), never a smart-contract escrow. An off-curve address
+      // with no account could still be an unfunded PDA, so it stays unchecked.
+      if (!sol.isOnEd25519Curve(owner)) {
+        return { state: "not-checked", why: `there is no account at the item's off-curve owner address ${short(owner)}, so its role in this listing is unknown` };
+      }
+      if (typeof r.seller !== "string" || r.seller.length === 0) {
+        return { state: "not-checked", why: "the listing names no seller, so the chain owner could not be compared with one" };
+      }
+      return {
+        state: "not-backed",
+        reason: "moved",
+        chainOwner: owner,
+        why: `the item was moved to another wallet (${short(owner)}, which has no account on chain and is not a program-derived address, so no marketplace escrow holds it there); the seller no longer holds it, so this listing cannot be bought`,
+      };
     }
     const inOpenSea = p.program === sol.OPENSEA_SOLANA_PROGRAM;
     if (inOpenSea && venue === "opensea") {

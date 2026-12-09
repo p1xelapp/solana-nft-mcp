@@ -1,0 +1,821 @@
+{
+  "note": "Verbatim minimal excerpts captured from Solana mainnet and Candy permaweb gateway on 2026-12-09 UTC.",
+  "usdcDas": {
+    "sourceFile": "03-non-candy-corpus/das-asset-003-EPjFWdd5.json",
+    "readAt": "2026-12-09T02:40:48.343Z",
+    "result": {
+      "interface": "Custom",
+      "id": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+      "content": {
+        "$schema": "https://schema.metaplex.com/nft1.0.json",
+        "json_uri": "https://raw.githubusercontent.com/solana-labs/token-list/main/assets/mainnet/EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v/logo.png",
+        "files": [
+          {
+            "uri": "https://raw.githubusercontent.com/solana-labs/token-list/main/assets/mainnet/EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v/logo.png",
+            "mime": "image/png"
+          }
+        ],
+        "metadata": {
+          "name": "USD Coin",
+          "symbol": "USDC"
+        },
+        "links": {
+          "image": "https://raw.githubusercontent.com/solana-labs/token-list/main/assets/mainnet/EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v/logo.png"
+        },
+        "category": "image"
+      },
+      "authorities": [
+        {
+          "address": "2wmVCSfPxGPjrnMMn7rchp4uaeoTqN39mXFC2zhPdri9",
+          "scopes": [
+            "full"
+          ]
+        }
+      ],
+      "compression": {
+        "eligible": false,
+        "compressed": false,
+        "data_hash": "",
+        "creator_hash": "",
+        "asset_hash": "",
+        "tree": "",
+        "seq": 0,
+        "leaf_id": 0
+      },
+      "grouping": [],
+      "royalty": {
+        "royalty_model": "creators",
+        "target": null,
+        "percent": 0,
+        "basis_points": 0,
+        "primary_sale_happened": false,
+        "locked": false
+      },
+      "creators": [],
+      "ownership": {
+        "frozen": false,
+        "delegated": false,
+        "delegate": null,
+        "ownership_model": "token",
+        "owner": "2w4A1eGyjRutakyFdmVyBiLPf98qKxNTC2LpuwhaCruZ"
+      },
+      "supply": {
+        "print_max_supply": 0,
+        "print_current_supply": 0,
+        "edition_nonce": 252
+      },
+      "mutable": true,
+      "burnt": false,
+      "token_info": {
+        "supply": 8851811706428936,
+        "decimals": 6,
+        "token_program": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+        "mint_authority": "BJE5MMbqXjVwjAF7oxwPYXnTXDyspzZyt4vwenNw5ruG",
+        "freeze_authority": "7dGbd2QZcCKcTndnHcTL8q7SMVXAkp688NTQYwrRCrar"
+      }
+    }
+  },
+  "degenApeDas": {
+    "sourceFile": "03-non-candy-corpus/das-asset-076-2Dp817hv.json",
+    "readAt": "2026-12-09T02:42:05.683Z",
+    "result": {
+      "interface": "Custom",
+      "id": "2Dp817hvmGok5Qj8XZe8DGfxjoXUN4qDuUJovXg7baGE",
+      "content": {
+        "$schema": "https://schema.metaplex.com/nft1.0.json",
+        "json_uri": "https://arweave.net/znVKSde2lv3NN6KGaMLLAKAyEEQv5VPMhYnHY4EHtYI",
+        "files": [
+          {
+            "uri": "https://arweave.net/Pyycsd7ad3kO1fcCzQZlNRfpeV-BcJH8GK0fbPmwanA",
+            "mime": "image/png"
+          },
+          {
+            "uri": "https://arweave.net/Pyycsd7ad3kO1fcCzQZlNRfpeV-BcJH8GK0fbPmwanA?ext=png",
+            "mime": "image/png"
+          }
+        ],
+        "metadata": {
+          "attributes": [
+            {
+              "value": "Blue",
+              "trait_type": "Background"
+            },
+            {
+              "value": "Blue / Blue",
+              "trait_type": "Fur / Skin"
+            },
+            {
+              "value": "Football Helmet",
+              "trait_type": "Head"
+            },
+            {
+              "value": "Sandwich",
+              "trait_type": "Mouth"
+            },
+            {
+              "value": "No Traits",
+              "trait_type": "Teeth"
+            },
+            {
+              "value": "Tie-Dye T-Shirt",
+              "trait_type": "Clothing"
+            },
+            {
+              "value": "No Traits",
+              "trait_type": "Eyewear"
+            },
+            {
+              "value": 1,
+              "trait_type": "generation",
+              "display_type": "number"
+            },
+            {
+              "value": 3395,
+              "trait_type": "sequence",
+              "display_type": "number"
+            }
+          ],
+          "description": "Deep in the heart of Dingus Forest echoes the sleepless cries of a troop of 10,000 apes. These aren\u2019t just regular apes, however. These are degenerate apes.",
+          "name": "Degen Ape #3395",
+          "symbol": "DAPE"
+        },
+        "links": {
+          "image": "https://arweave.net/Pyycsd7ad3kO1fcCzQZlNRfpeV-BcJH8GK0fbPmwanA",
+          "external_url": ""
+        },
+        "category": "image"
+      },
+      "authorities": [
+        {
+          "address": "DC2mkgwhy56w3viNtHDjJQmc7SGu2QX785bS4aexojwX",
+          "scopes": [
+            "full"
+          ]
+        }
+      ],
+      "compression": {
+        "eligible": false,
+        "compressed": false,
+        "data_hash": "",
+        "creator_hash": "",
+        "asset_hash": "",
+        "tree": "",
+        "seq": 0,
+        "leaf_id": 0
+      },
+      "grouping": [
+        {
+          "group_key": "collection",
+          "group_value": "DSwfRF1jhhu6HpSuzaig1G19kzP73PfLZBPLofkw6fLD"
+        }
+      ],
+      "royalty": {
+        "royalty_model": "creators",
+        "target": null,
+        "percent": 0.042,
+        "basis_points": 420,
+        "primary_sale_happened": true,
+        "locked": false
+      },
+      "creators": [
+        {
+          "address": "9BKWqDHfHZh9j39xakYVMdr6hXmCLHH5VfCpeq2idU9L",
+          "share": 39,
+          "verified": false
+        },
+        {
+          "address": "9FYsKrNuEweb55Wa2jaj8wTKYDBvuCG3huhakEj96iN9",
+          "share": 25,
+          "verified": false
+        },
+        {
+          "address": "HNGVuL5kqjDehw7KR63w9gxow32sX6xzRNgLb8GkbwCM",
+          "share": 25,
+          "verified": false
+        },
+        {
+          "address": "7FzXBBPjzrNJbm9MrZKZcyvP3ojVeYPUG2XkBPVZvuBu",
+          "share": 10,
+          "verified": false
+        },
+        {
+          "address": "DC2mkgwhy56w3viNtHDjJQmc7SGu2QX785bS4aexojwX",
+          "share": 1,
+          "verified": true
+        }
+      ],
+      "ownership": {
+        "frozen": false,
+        "delegated": false,
+        "delegate": null,
+        "ownership_model": "single",
+        "owner": "9zxD9HCeTxMcCk96zPeq8ZGLVM5f1i5sSa4noz33WQJk"
+      },
+      "supply": {
+        "print_max_supply": 0,
+        "print_current_supply": 0,
+        "edition_nonce": 253
+      },
+      "mutable": false,
+      "burnt": false,
+      "token_info": {
+        "supply": 1,
+        "decimals": 0,
+        "token_program": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+        "mint_authority": "3TFSAHPKhN2uAMKzDtmwMq8vjQJvzDyX5iTkdqYDVzxx",
+        "freeze_authority": "3TFSAHPKhN2uAMKzDtmwMq8vjQJvzDyX5iTkdqYDVzxx",
+        "balance": 1,
+        "associated_token_address": "BwsyGR4YhXoBB2YSuL1CejTnxMnmrC7aF8dXxDKHs6jG"
+      }
+    }
+  },
+  "jupdropDas": {
+    "sourceFile": "03-non-candy-corpus/das-asset-096-N3dzbsi1.json",
+    "readAt": "2026-12-09T02:42:26.885Z",
+    "result": {
+      "interface": "V1_NFT",
+      "id": "N3dzbsi1i9BWESgcs1sXbq1Kfwzp497b2Qqd2iRqJM5",
+      "content": {
+        "$schema": "https://schema.metaplex.com/nft1.0.json",
+        "json_uri": "https://ipfs.io/ipfs/QmcQNrcmbUyaeRa1nGzpTqx1JdKjFfmqKqubG5AS8q3CLN",
+        "files": [
+          {
+            "uri": "https://ipfs.io/ipfs/QmQajRhXkzVqdGZptB3Q7s5LV1uWv4n5W4hmAaTxrEwQHx",
+            "mime": "image/png"
+          },
+          {
+            "uri": "https://example.com/nft/jp_cosmic_pioneer.png",
+            "mime": "image/png"
+          }
+        ],
+        "metadata": {
+          "attributes": [
+            {
+              "value": "Galactic Dawn",
+              "trait_type": "Background"
+            },
+            {
+              "value": "Star-Reflective Chrome",
+              "trait_type": "Spacesuit"
+            },
+            {
+              "value": "Celestial Gleam",
+              "trait_type": "Visor Shine"
+            },
+            {
+              "value": "Twilight Vapor",
+              "trait_type": "Atmosphere"
+            }
+          ],
+          "description": "Check out our s\u200bite jup\u200bnode.\u200bcom",
+          "name": "Jupdrop #3",
+          "symbol": "",
+          "token_standard": "NonFungible"
+        },
+        "links": {
+          "external_url": "",
+          "image": "https://ipfs.io/ipfs/QmQajRhXkzVqdGZptB3Q7s5LV1uWv4n5W4hmAaTxrEwQHx"
+        },
+        "category": "image"
+      },
+      "authorities": [
+        {
+          "address": "DtRDa2AVipzvmAM4UAMDY9yeVsGtHxZnkxQ8MewkXnU1",
+          "scopes": [
+            "full"
+          ]
+        }
+      ],
+      "compression": {
+        "eligible": false,
+        "compressed": true,
+        "data_hash": "2hNKSs1KzWT8Q9UZhFBvtUJXP1N5tSZGdtB5ZdHkC37y",
+        "creator_hash": "DexZRuaVDQj7kAtVPPm2V3SSf8c9ZGJts1fb2vmgX1UG",
+        "asset_hash": "3oFcvQ8MSzUX9n7eDSik4HSkhoZrzHb2hfm8GNGEpSYe",
+        "tree": "aLiyihZAwcYZ5JqruY6jmR1vsgJVKSgqAnYzpq6iDh1",
+        "seq": 2428199,
+        "leaf_id": 2426251
+      },
+      "grouping": [
+        {
+          "group_key": "collection",
+          "group_value": "9L2a5NLqtNbqqeybJHzikQAnhrTGDyaFbGr1ubNvQcg4"
+        }
+      ],
+      "royalty": {
+        "royalty_model": "creators",
+        "target": null,
+        "percent": 0.055,
+        "basis_points": 550,
+        "primary_sale_happened": false,
+        "locked": false
+      },
+      "creators": [
+        {
+          "address": "4594YWQWqMwdW9oY5e6YBppDa1cYK1X45UisPSFrBuQt",
+          "share": 100,
+          "verified": false
+        }
+      ],
+      "ownership": {
+        "frozen": false,
+        "delegated": false,
+        "delegate": null,
+        "ownership_model": "single",
+        "owner": "712BXwEfMDdDjNGGmsnryUExVX8kioSHJHaDqgp8A1gb"
+      },
+      "supply": {
+        "print_max_supply": 0,
+        "print_current_supply": 0,
+        "edition_nonce": null
+      },
+      "mutable": true,
+      "burnt": false
+    }
+  },
+  "jupiverseDas": {
+    "sourceFile": "03-non-candy-corpus/das-asset-086-6vojdHAY.json",
+    "readAt": "2026-12-09T02:42:16.286Z",
+    "result": {
+      "interface": "V1_NFT",
+      "id": "6vojdHAYoo4di6XUq7chX5DPryd1H3Kw6joZJK6mMSch",
+      "content": {
+        "$schema": "https://schema.metaplex.com/nft1.0.json",
+        "json_uri": "https://raw.githubusercontent.com/ebro222111/1333333333/refs/heads/main/metadata.json",
+        "files": [
+          {
+            "uri": "https://raw.githubusercontent.com/ebro222111/1333333333/refs/heads/main/Picsart_25-11-23_18-22-37-494.png",
+            "mime": "image/png"
+          }
+        ],
+        "metadata": {
+          "description": "An exclusive digital collectible from the $JUР for swaps. Unlock unique benefits and join the pack",
+          "name": "Jupiverse #738",
+          "symbol": "OIA",
+          "token_standard": "NonFungible"
+        },
+        "links": {
+          "external_url": "",
+          "image": "https://raw.githubusercontent.com/ebro222111/1333333333/refs/heads/main/Picsart_25-11-23_18-22-37-494.png"
+        }
+      },
+      "authorities": [
+        {
+          "address": "7k8FJaFSspco4fStsMtM45DWTzqPbxMQ5qjRENJggyih",
+          "scopes": [
+            "full"
+          ]
+        }
+      ],
+      "compression": {
+        "eligible": false,
+        "compressed": true,
+        "data_hash": "Yk5UkKikC24Zt14vFfDXUcTidmH2zm7eEWqmw7SEg9T",
+        "creator_hash": "EKDHSGbrGztomDfuiV4iqiZ6LschDJPsFiXjZ83f92Md",
+        "asset_hash": "Am4YRbFPuhCQdLdFaDysdq1x4hdLMmdTzBNdYBrDPG93",
+        "tree": "5TYT7EAzT9XszzAo4ki6wKhzk3Zu4RJobt5ioV76yKrn",
+        "seq": 908980,
+        "leaf_id": 847935
+      },
+      "grouping": [],
+      "royalty": {
+        "royalty_model": "creators",
+        "target": null,
+        "percent": 0,
+        "basis_points": 0,
+        "primary_sale_happened": false,
+        "locked": false
+      },
+      "creators": [],
+      "ownership": {
+        "frozen": false,
+        "delegated": false,
+        "delegate": null,
+        "ownership_model": "single",
+        "owner": "Rj7pom1kMkC2vXkTsCxh4iVfzYh3x9Jmv7nFDdSDaZ5"
+      },
+      "supply": {
+        "print_max_supply": 0,
+        "print_current_supply": 0,
+        "edition_nonce": 253
+      },
+      "mutable": false,
+      "burnt": false
+    }
+  },
+  "daddyDas": {
+    "sourceFile": "03-non-candy-corpus/das-asset-098-ViUw81UY.json",
+    "readAt": "2026-12-09T02:42:29.003Z",
+    "result": {
+      "interface": "V1_NFT",
+      "id": "ViUw81UYcJqJjWGVJqNbxcS2kx5Aze3tkARV9d8Kjom",
+      "content": {
+        "$schema": "https://schema.metaplex.com/nft1.0.json",
+        "json_uri": "https://arweave.net/CNg80zZ5Siw_iyQ7ftOxB8J9xqnsyxoLNMrylWZPdlQ",
+        "files": [
+          {
+            "uri": "https://i.ibb.co/yQ7LGSP/cloud2kemd.jpg",
+            "mime": "image/jpeg"
+          }
+        ],
+        "metadata": {
+          "attributes": [
+            {
+              "value": "Visit the domain to receive 5000 $CLOUD",
+              "trait_type": "Info"
+            },
+            {
+              "value": "Grey",
+              "trait_type": "Background"
+            },
+            {
+              "value": "Cloud",
+              "trait_type": "Type"
+            },
+            {
+              "value": 5338,
+              "max_value": 50000,
+              "trait_type": "Rarity Rank",
+              "display_type": "number"
+            }
+          ],
+          "description": "",
+          "name": "Daddy",
+          "symbol": "PIXEL",
+          "token_standard": "NonFungible"
+        },
+        "links": {
+          "image": "https://i.ibb.co/yQ7LGSP/cloud2kemd.jpg",
+          "external_url": "cloudrop.online"
+        },
+        "category": "image"
+      },
+      "authorities": [
+        {
+          "address": "EsoBrJmeuwdCK1ruuKnj6DgBq5NJes8pPu4NYwdPxJR3",
+          "scopes": [
+            "full"
+          ]
+        }
+      ],
+      "compression": {
+        "eligible": false,
+        "compressed": true,
+        "data_hash": "AYhUtmUAYrrtCnkdQpTAuG9WGTRQCsq8NPQ5FZMpT4i9",
+        "creator_hash": "6gsW9qFbKigFp1gFtMjo92NxL5Wd7gxo9eiFFgE9jPWD",
+        "asset_hash": "B256wnn6qC7NsktbBVVyJU1itD66UMUcVBgGJevJTz4V",
+        "tree": "9uDz9YbaWRZSebYkKMvLvhTHz2XU8dYr9NyZd1VeKP6T",
+        "seq": 7034,
+        "leaf_id": 7032
+      },
+      "grouping": [],
+      "royalty": {
+        "royalty_model": "creators",
+        "target": null,
+        "percent": 0.05,
+        "basis_points": 500,
+        "primary_sale_happened": true,
+        "locked": false
+      },
+      "creators": [
+        {
+          "address": "FwSbBiWbXBgVvRvZ4FqXQ6qAxmTZaWRNabuH9j6n1Jie",
+          "share": 100,
+          "verified": false
+        }
+      ],
+      "ownership": {
+        "frozen": false,
+        "delegated": true,
+        "delegate": "9fkF9XbuJohcpUagYYdHumdMLj8rNsBW4njTVvLQxDKN",
+        "ownership_model": "single",
+        "owner": "712BXwEfMDdDjNGGmsnryUExVX8kioSHJHaDqgp8A1gb"
+      },
+      "supply": {
+        "print_max_supply": 0,
+        "print_current_supply": 0,
+        "edition_nonce": null
+      },
+      "mutable": true,
+      "burnt": false
+    }
+  },
+  "takebackTx": {
+    "sourceFile": "02-candy-items-and-takebacks/tx-takeback-20-1UWnGtX9QK.json",
+    "readAt": "2026-12-09T02:37:13.103Z",
+    "result": {
+      "blockTime": 1795193080,
+      "meta": {
+        "computeUnitsConsumed": 24937,
+        "costUnits": 27486,
+        "err": null,
+        "fee": 10000,
+        "innerInstructions": [],
+        "logMessages": [
+          "Program CoREENxT6tW1HoK8ypY1SxRMZTcVPm7R94rH4PZNhX7d invoke [1]",
+          "Program log: Instruction: UpdatePlugin",
+          "Program log: programs/mpl-core/src/plugins/lifecycle.rs:348:Base:Approved",
+          "Program log: programs/mpl-core/src/plugins/lifecycle.rs:741:Approve",
+          "Program CoREENxT6tW1HoK8ypY1SxRMZTcVPm7R94rH4PZNhX7d consumed 14265 of 400000 compute units",
+          "Program CoREENxT6tW1HoK8ypY1SxRMZTcVPm7R94rH4PZNhX7d success",
+          "Program CoREENxT6tW1HoK8ypY1SxRMZTcVPm7R94rH4PZNhX7d invoke [1]",
+          "Program log: Instruction: Transfer",
+          "Program log: programs/mpl-core/src/plugins/internal/permanent/permanent_transfer_delegate.rs:46:ForceApprove",
+          "Program log: programs/mpl-core/src/plugins/lifecycle.rs:733:ForceApprove",
+          "Program CoREENxT6tW1HoK8ypY1SxRMZTcVPm7R94rH4PZNhX7d consumed 10672 of 385735 compute units",
+          "Program CoREENxT6tW1HoK8ypY1SxRMZTcVPm7R94rH4PZNhX7d success"
+        ],
+        "postBalances": [
+          4472850592,
+          200026397,
+          2331720,
+          3342640,
+          2282884,
+          1,
+          0
+        ],
+        "postTokenBalances": [],
+        "preBalances": [
+          4472860592,
+          200026397,
+          2331720,
+          3342640,
+          2282884,
+          1,
+          0
+        ],
+        "preTokenBalances": [],
+        "rewards": [],
+        "status": {
+          "Ok": null
+        }
+      },
+      "slot": 471808834,
+      "transaction": {
+        "message": {
+          "accountKeys": [
+            {
+              "pubkey": "2K9BZnuiNb5Vr1LRqXz6FUrJqu2P5CWviNUm3e1uF7UU",
+              "signer": true,
+              "source": "transaction",
+              "writable": true
+            },
+            {
+              "pubkey": "7wixESeixiY4f2A6JaDKNewNoiip9Tk9s5u1dze7nRwL",
+              "signer": true,
+              "source": "transaction",
+              "writable": false
+            },
+            {
+              "pubkey": "8sdy1BcrkWy4Q6S2w1cAjzp5jdgAxNpqVYTpmE7tnD8B",
+              "signer": false,
+              "source": "transaction",
+              "writable": true
+            },
+            {
+              "pubkey": "YTAPbbkLY6cqskMCtBfQXtN1x1a8smiKiM99svzQAvX",
+              "signer": false,
+              "source": "transaction",
+              "writable": true
+            },
+            {
+              "pubkey": "CoREENxT6tW1HoK8ypY1SxRMZTcVPm7R94rH4PZNhX7d",
+              "signer": false,
+              "source": "transaction",
+              "writable": false
+            },
+            {
+              "pubkey": "11111111111111111111111111111111",
+              "signer": false,
+              "source": "transaction",
+              "writable": false
+            },
+            {
+              "pubkey": "jiY25VMssADHZJep2K2TqiePDNiwKdx7jbnP9YZPhua",
+              "signer": false,
+              "source": "transaction",
+              "writable": false
+            }
+          ],
+          "addressTableLookups": [],
+          "instructions": [
+            {
+              "accounts": [
+                "8sdy1BcrkWy4Q6S2w1cAjzp5jdgAxNpqVYTpmE7tnD8B",
+                "YTAPbbkLY6cqskMCtBfQXtN1x1a8smiKiM99svzQAvX",
+                "2K9BZnuiNb5Vr1LRqXz6FUrJqu2P5CWviNUm3e1uF7UU",
+                "7wixESeixiY4f2A6JaDKNewNoiip9Tk9s5u1dze7nRwL",
+                "11111111111111111111111111111111",
+                "CoREENxT6tW1HoK8ypY1SxRMZTcVPm7R94rH4PZNhX7d"
+              ],
+              "data": "32Gf",
+              "programId": "CoREENxT6tW1HoK8ypY1SxRMZTcVPm7R94rH4PZNhX7d",
+              "stackHeight": 1
+            },
+            {
+              "accounts": [
+                "8sdy1BcrkWy4Q6S2w1cAjzp5jdgAxNpqVYTpmE7tnD8B",
+                "YTAPbbkLY6cqskMCtBfQXtN1x1a8smiKiM99svzQAvX",
+                "2K9BZnuiNb5Vr1LRqXz6FUrJqu2P5CWviNUm3e1uF7UU",
+                "7wixESeixiY4f2A6JaDKNewNoiip9Tk9s5u1dze7nRwL",
+                "jiY25VMssADHZJep2K2TqiePDNiwKdx7jbnP9YZPhua",
+                "CoREENxT6tW1HoK8ypY1SxRMZTcVPm7R94rH4PZNhX7d",
+                "CoREENxT6tW1HoK8ypY1SxRMZTcVPm7R94rH4PZNhX7d"
+              ],
+              "data": "24o",
+              "programId": "CoREENxT6tW1HoK8ypY1SxRMZTcVPm7R94rH4PZNhX7d",
+              "stackHeight": 1
+            }
+          ],
+          "recentBlockhash": "5gQ13WDo4EMDumTeMnacZRg9D2WuhujSAwqjcttf2LWb"
+        },
+        "signatures": [
+          "1UWnGtX9QKR4ZQ2jJxEuLgiyxRY9s1xbkhtV9UABFJi2pim3eTMARzE9fMFGukkhT9kdQh7ptbBgkMygejGwZUF",
+          "5YyddY97jFEAy9VPWL8K6WMCLVTXLT4s9sJUPGTMWXxF6CDSeedmJZ1ovU82Kh1BDfBLURudVaNNytWMvr9Uouzr"
+        ]
+      },
+      "transactionIndex": 546,
+      "version": 0
+    }
+  },
+  "allStarCollection": {
+    "sourceFile": "01-candy-collections-and-rules/collections-full-batch-03.json",
+    "readAt": "2026-12-09T02:31:15.248Z",
+    "address": "YTAPbbkLY6cqskMCtBfQXtN1x1a8smiKiM99svzQAvX",
+    "value": {
+      "data": [
+        "BWcq67u3oNqxVqMWEDgrhCylYT/z/59DqSuNVGg2d5V3HAAAADIwMjYgTUxCIEFsbC1TdGFyIEdhbWUgSUNPTnM/AAAAaHR0cHM6Ly9hcndlYXZlLm5ldC82UjlFQ1g2LUpTc2llMFhTNTBESkFMeV9oYUd3akdJWGFLc3BpaGkwQzJr5WkAANVpAAADtQEAAAAAAAAA6AMDAAAAmq58ENpfgTbSSLqveP7wtLyfgsUFeHyjCXlsKEpQK9kh3Wj53ZlH8acgDu5IwkM7iiB3HF47OqZ8LHICv9gaIF8hjTBX91D0H+ooG/Wvp4qOHw99+4sVGT1VzYlL3WkeRBoiAQQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAUhn4magdT/hPtZPS7fipCsGzqzQlj33yM+pQMCsb0uBrXvsXXXgDRsGPph9YgZDlmBxGaNZR1nrXPDbjEYD99brMR2gEr7/5bye60r7/5EK+fQbS4mAluzttPc2FCvjAcB3QqHH4wqZgFqaFdretAwoEHQVdhwRcDmOZpCzRNIgk8AAiQAAAAAAAAABAAAAAAEAwAAAAAClQAAAAAAAAAHAoQBAAAAAAAABAN8FPcXPtUgxvxyixPYHJzG8JTOvnyEjB3iPAXckcLM4LABAAAAAAAAAQAAAAECAQEAAAACBAAAAIUBAAAAAAAAAAA=",
+        "base64"
+      ],
+      "executable": false,
+      "lamports": 3342640,
+      "owner": "CoREENxT6tW1HoK8ypY1SxRMZTcVPm7R94rH4PZNhX7d",
+      "rentEpoch": 18446744073709552000,
+      "space": 530
+    }
+  },
+  "candyMetadataJson": {
+    "sourceFile": "05-metadata-uris/meta-05-g0-7tPw8No3-permaweb.candy.io.json",
+    "readAt": "2026-12-09T02:59:11.457Z",
+    "url": "https://permaweb.candy.io/wFYPftzB9qj2TCkWZIJOnRVc-FBj9lKsnXdtle8doDs",
+    "redirectedTo": "https://ybla67w4yh3kr5smfelgjasotukvz6cqmp3ffle5o5wzl3y5ua5q.permaweb.candy.io/wFYPftzB9qj2TCkWZIJOnRVc-FBj9lKsnXdtle8doDs?",
+    "reply": {
+      "name": "Absolute Batman (2024-) #1 (131/600)",
+      "brand": "DC",
+      "image": "https://arweave.net/dl4i0FQdbFBOr_3pqTlYs5VoDgo-k9sQGT81JpLjAxc",
+      "rarity": "RARE",
+      "symbol": "CANDY",
+      "attributes": [
+        {
+          "value": "Bruce Wayne",
+          "trait_type": "Character"
+        },
+        {
+          "value": "Scott Snyder",
+          "trait_type": "Writer"
+        },
+        {
+          "value": "Nick Dragotta",
+          "trait_type": "Penciler"
+        },
+        {
+          "value": "Nick Dragotta",
+          "trait_type": "Inker"
+        },
+        {
+          "value": "Mitch Gerads",
+          "trait_type": "Cover Artist"
+        },
+        {
+          "value": "Frank Martin",
+          "trait_type": "Colorist"
+        },
+        {
+          "value": "Modern",
+          "trait_type": "RarityDriver"
+        },
+        {
+          "value": "Comic",
+          "trait_type": "Type"
+        },
+        {
+          "value": "Collectible",
+          "trait_type": "Item Type"
+        },
+        {
+          "value": 1704067200,
+          "trait_type": "Created",
+          "display_type": "date"
+        },
+        {
+          "value": "RARE",
+          "trait_type": "Rarity"
+        },
+        {
+          "value": "131/600",
+          "trait_type": "Serial Number"
+        }
+      ],
+      "properties": {
+        "files": [
+          {
+            "uri": "https://arweave.net/dl4i0FQdbFBOr_3pqTlYs5VoDgo-k9sQGT81JpLjAxc",
+            "role": "image",
+            "tags": [
+              "card-front"
+            ],
+            "type": "image/png",
+            "paths": [
+              {
+                "uri": "https://arweave.net/dl4i0FQdbFBOr_3pqTlYs5VoDgo-k9sQGT81JpLjAxc",
+                "type": "gateway_direct"
+              },
+              {
+                "uri": "https://permaweb.candy.io/dl4i0FQdbFBOr_3pqTlYs5VoDgo-k9sQGT81JpLjAxc",
+                "type": "gateway_candy"
+              },
+              {
+                "uri": "ar://dl4i0FQdbFBOr_3pqTlYs5VoDgo-k9sQGT81JpLjAxc",
+                "type": "ar_url"
+              }
+            ],
+            "thumbnail": {
+              "uri": "https://arweave.net/bdI94ysPStxpBODRKcjyWPKJ5Yphs274JbTboziA6JI",
+              "type": "image/jpeg",
+              "paths": [
+                {
+                  "uri": "https://arweave.net/bdI94ysPStxpBODRKcjyWPKJ5Yphs274JbTboziA6JI",
+                  "type": "gateway_direct"
+                },
+                {
+                  "uri": "https://permaweb.candy.io/bdI94ysPStxpBODRKcjyWPKJ5Yphs274JbTboziA6JI",
+                  "type": "gateway_candy"
+                },
+                {
+                  "uri": "ar://bdI94ysPStxpBODRKcjyWPKJ5Yphs274JbTboziA6JI",
+                  "type": "ar_url"
+                }
+              ]
+            }
+          }
+        ],
+        "badges": [],
+        "category": "image",
+        "candy_sku": "4fb9452d-148b-4a7a-bd45-d6b21abccb57",
+        "unlockables": [
+          {
+            "cbz": {
+              "uri": "https://arweave.net/c7ODBirn4FZECE-K8TKAM_V0E9trXlQ0KITyZVnbfkE",
+              "type": "application/vnd.comicbook+zip",
+              "paths": [
+                {
+                  "uri": "https://arweave.net/c7ODBirn4FZECE-K8TKAM_V0E9trXlQ0KITyZVnbfkE",
+                  "type": "gateway_direct"
+                },
+                {
+                  "uri": "https://permaweb.candy.io/c7ODBirn4FZECE-K8TKAM_V0E9trXlQ0KITyZVnbfkE",
+                  "type": "gateway_candy"
+                },
+                {
+                  "uri": "ar://c7ODBirn4FZECE-K8TKAM_V0E9trXlQ0KITyZVnbfkE",
+                  "type": "ar_url"
+                }
+              ]
+            },
+            "json": {
+              "uri": "https://arweave.net/kOHsh5khd-TtW0eeICIpg7-Rgsf7cOI8ey7YTWo631I",
+              "type": "application/json",
+              "paths": [
+                {
+                  "uri": "https://arweave.net/kOHsh5khd-TtW0eeICIpg7-Rgsf7cOI8ey7YTWo631I",
+                  "type": "gateway_direct"
+                },
+                {
+                  "uri": "https://permaweb.candy.io/kOHsh5khd-TtW0eeICIpg7-Rgsf7cOI8ey7YTWo631I",
+                  "type": "gateway_candy"
+                },
+                {
+                  "uri": "ar://kOHsh5khd-TtW0eeICIpg7-Rgsf7cOI8ey7YTWo631I",
+                  "type": "ar_url"
+                }
+              ]
+            },
+            "kind": "comic",
+            "tags": [
+              "comic"
+            ]
+          }
+        ],
+        "edition_size": 600,
+        "candy_item_id": "c969f1d3-9467-49f3-aab0-83829ffc9929",
+        "serial_number": 131,
+        "candy_collection_id": "bd7fa572-be77-465a-83c5-fd0057167ef5"
+      },
+      "description": "Without the mansion…without the money…without the butler…what\u2019s left is the Absolute Dark Knight!\n\n**Original Print Date:** October 9, 2024\n",
+      "external_url": "https://candy.io/item/c969f1d3-9467-49f3-aab0-83829ffc9929",
+      "subcollections": "Absolute Batman (2024-) #1 > Comics",
+      "collection_name": "Absolute Batman (2024-) #1",
+      "seller_fee_basis_points": 1000
+    }
+  }
+}

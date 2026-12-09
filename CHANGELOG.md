@@ -2,6 +2,130 @@
 
 ## 1.19.0 - 2026-11-15
 
+### 2026-12-08
+
+Chain truth and provenance
+
+- Incomplete `getTransaction` replies (missing `meta.err`, missing instruction
+  or inner-instruction lists, or successful marketplace sales with empty inner
+  instructions) now become `unread_gap` rows with `historyComplete: false`, and
+  null or incomplete transaction replies are no longer cached across fresh reads.
+- `getProvenance` no longer trusts a stale cached collection account to set
+  `issuerRead.status = "ok"` or `toIssuer = true`.
+- `verify_claim` (`ownership`) now returns `contradicted` for 1-byte burned
+  Metaplex Core stubs and names Core groups and collections accurately.
+- Core account and plugin decoding now enforces string bounds, decodes `uri`,
+  rejects unknown `UpdateAuthority` tags and invalid freeze bytes, warns on
+  unfrozen third-party `FreezeDelegate`, decodes `FreezeExecute`,
+  `PermanentFreezeExecute` and `UpdateDelegate`, merges multiple asset oracles
+  sharing an address, and keeps oracle `execute` rejections.
+- `getProvenance` records `authorizedBy` on `TransferV1`, takes `CreateV1`
+  and `CreateV2` `firstOwner` from slot 4, else the update authority (slot 5),
+  else the payer, as mpl-core's `process_create` does, and flags
+  non-marketplace delegate transfers made without the holder's signature.
+  A `PermanentTransferDelegate` `ForceApprove` log sets
+  `forcedByPermanentDelegate`; "without the holder's signature" is claimed
+  only when the previous holder is known and absent from the signers.
+  `decodeSale` names forced permanent-delegate moves as delegate transfers,
+  not sales.
+- A Core asset whose metadata URI is long (a `data:` URI) still decodes; the
+  URI is read separately and dropped if it cannot be read.
+- `getProgramAccounts` now rotates past JSON-RPC `-32601` (Agave 4.5
+  account-scan deprecation, anza-xyz/agave PR 17045, merged 2026-11-24,
+  removal planned for 5.0) across RPC endpoints and reports the deprecation
+  clearly if every endpoint refuses. Deterministic TLS handshake refusals also
+  rotate immediately to the next RPC endpoint and keep the TLS error code
+  rather than reporting only "fetch failed".
+- `get_asset`, `get_wallet_holdings` and `get_collection_holders` now name
+  Tensor marketplace and pool accounts instead of leaving them unidentified or
+  `not-checked`.
+
+Asset index, spam detection, metadata fallback and Candy notes
+
+- DAS normalization now classifies `interface: "Custom"` SPL tokens using
+  `token_info`, so SPL fungibles such as USDC resolve as `fungible` and classic
+  pre-`tokenStandard` SPL NFTs such as Degenerate Ape Academy resolve as
+  `token-metadata` instead of `other`.
+- Airdrop spam classification now strips invisible format characters and
+  checks the descriptions of unverified compressed items for a word that mixes
+  Latin with Cyrillic or Greek letters and for phishing domains, catching
+  scams that keep a benign name. Multilingual prose and symbols such as an
+  ohm sign are not flagged.
+- `get_asset` adds a narrow, bounded fallback to an item's on-chain metadata
+  URI (allowlisted public Arweave/IPFS/Shadow gateways only, HTTPS with DNS
+  checks refusing private and reserved IPs, 256 KiB and 5 s caps, no lookup in
+  offline mode) when the index omits its image or traits, labelling the basis
+  in `metadataFallback`. A refused URI is cleaned and shortened before it is
+  shown.
+- Candy Digital mechanics, README and privacy docs reflect the 2026-12-09 UTC
+  chain read across all 401 collections and 156 sampled assets (asset-level
+  `PermanentFreezeDelegate`, collection-level `UpdateDelegate`, 2026-11-20
+  `PermanentTransferDelegate` take-back without holder signature, continuing
+  `CreateV2` mints, and the November-December 2026 MLB ICON buyback notice).
+
+Money, custody and venues
+
+- A listing whose item now sits in a wallet with no account on chain (an
+  address that cannot be a program escrow) counts as not backed. On
+  2026-12-09 that took bought-back Candy ICONs out of the floor on 8 of 20
+  Candy collections, where the quoted floor had been up to 6.3 times too low.
+- The Candy ICON buyback is explained in `explain_mechanics`: cards move by
+  plain transfer to one receiving wallet, nothing is burned or paid on chain,
+  and no buyback transfer is counted as a sale.
+- A Magic Eden listing cancelled and sold into a pool in the same
+  transaction now decodes as a sale to the lamport; pool sells
+  (`sol_mpl_core_fulfill_sell`) are checked against a live transaction.
+- Self-fills stay out of every total in every currency, wrapped SOL is read
+  as SOL only when its two price fields agree, zero amounts are no amounts,
+  and a fill whose currency OpenSea and Magic Eden disagree on is left out of
+  SOL figures in both sales tools.
+- `get_trending` falls back to OpenSea when Magic Eden is throttled,
+  `get_asset` never shows a 0 SOL or USDC-as-SOL price, `find_in_group` picks
+  the cheapest listing whatever order rows arrive in, and the OpenSea floor
+  listing no longer delays collection stats.
+- `verify_claim` with claim ownership reads an owner address that has no
+  account and is not a program-derived address as someone else's wallet
+  (contradicted), the same rule the floor checks use.
+- When every RPC endpoint refuses the secure connection from this machine,
+  the answer says so instead of calling the public endpoint busy.
+- Magic Eden's collection profile route is paused on its own when it
+  throttles, without pausing the directory walk, stats or listings; the
+  answer says the profile was not read instead of dropping its links quietly,
+  and `get_source_status` names the paused route.
+
+Safety and privacy
+
+- Configured and stored keys are registered for redaction before the first
+  message is read, and error `structuredContent` and echoed arguments are
+  cleaned.
+- Text from minters is checked again after folding look-alike and
+  compatibility characters, recognises more model families' turn markers,
+  and removes dangerous link schemes. Bare domains in descriptions are still
+  removed at the end of a sentence, and long dotted input no longer takes
+  seconds.
+- Relayed links refuse odd ports, names that resolve to this machine,
+  listed shorteners and claim-style hosts; SECURITY.md says these are lists,
+  not a guarantee. Arweave images are matched by gateway host, not substring.
+- An OpenSea read pause is capped at the hour SECURITY.md promises, the key
+  file is written through a random exclusive temp file, and a timeout while a
+  body is still arriving is reported as a timeout.
+
+Answers for every kind of user
+
+- Answers open with a plain summary, including the floor and whether it was
+  checked on chain. Validation errors name the field and what it needs
+  instead of the parser's wording.
+- Pasting a `.eth` name, an Ethereum address, a Candy or magiceden.us link,
+  fullwidth text or "my wallet" gets a clear next step. A name two
+  collections share is reported as ambiguous everywhere, and real collections
+  named like addresses or ending in `.eth`/`.sol` are still found.
+- Large `get_recent_sales` replies give a value shared by most rows once
+  (`collector_crypt` at limit 50 went from about 97 KB to 58 KB) without
+  dropping a row or changing what any row says.
+- Upstream outages read as outages, with what to try next, rather than as a
+  generic error.
+- README adds verified one-line setups for Codex and Google Antigravity.
+
 ### 2026-11-19, evening
 
 Slow answers now say why. An answer that took 8 s or more, or met a source

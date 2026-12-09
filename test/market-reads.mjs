@@ -78,15 +78,15 @@ async function session(preload, env, run) {
 }
 await session("market-reads-preload.mjs", {}, async call => {
   const search = collection => call("find_in_group", { collections: [collection], lowestOnly: true, pagesPerCollection: 1 });
-  await check("a missing owner account leaves a Core listing's custody open", async () => {
+  await check("an unfunded on-curve Ed25519 owner proves a Core listing moved instead of leaving custody open", async () => {
     const symbol = "2022_candy_celebratory_collection";
     const floor = (await call("get_floor_prices", { symbols: [symbol] })).floors[0];
-    assert.equal(floor.floorCheck.status, "not-checked");
-    assert.equal(floor.floorCheck.staleBelowFloor, 3);
-    assert.equal(floor.listingValidityChecked, false);
+    assert.equal(floor.floorCheck.status, "none-backed");
+    assert.equal(floor.floorCheck.staleBelowFloor, 5);
+    assert.equal(floor.floorSol, null);
+    assert.equal(floor.listingValidityChecked, true);
     const receipt = await call("verify_claim", { claim: "floor", subject: symbol, value: 0.2 });
     assert.equal(receipt.verdict, "unverifiable");
-    assert.match(receipt.explanation, /no account/);
     assert.doesNotMatch(receipt.explanation, /this collection is not Metaplex Core/i);
   });
   await check("a moved serial cannot set the group's floor or win its serial search", async () => {

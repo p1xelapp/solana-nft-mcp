@@ -456,6 +456,12 @@ export const WIRED_SOURCES: readonly SourceEntry[] = SOURCES.filter((s) => s.wir
  * stays first so today's behaviour is unchanged, and the others exist only to
  * catch it being busy. A user's own SOLANA_RPC_URL is inserted ahead of all of
  * these by src/sources/solana.ts.
+ *
+ * Note: Agave 4.5 (anza-xyz/agave PR 17045, merged 2026-11-24) deprecated account-scan RPC methods
+ * (including getProgramAccounts, used only by on-chain collection discovery
+ * under known issuer keys), with removal planned in Agave 5.0. When an
+ * endpoint answers -32601 for getProgramAccounts, solana.ts rotates to the
+ * next endpoint and surfaces a clear unavailable reason if none serves it.
  */
 export const PUBLIC_RPC_ENDPOINTS: readonly { id: string; url: string; keepsHistory: boolean }[] = [
   { id: "rpc-mainnet-beta", url: "https://api.mainnet-beta.solana.com", keepsHistory: true },

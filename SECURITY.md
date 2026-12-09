@@ -40,9 +40,10 @@ does not describe them:
 Whichever key is in use, it is sent only to `api.opensea.io`, and never across
 a redirect: every request this server makes refuses a 3xx answer rather than
 following it, so a header cannot be carried to a host a redirect names. Every
-credential
-this process has sent is registered, and every string that leaves the process
-for a client, a model or a log goes through that registry, and the tool
+configured credential (`OPENSEA_API_KEY`, credentials inside `SOLANA_RPC_URL`
+or `DAS_RPC_URL`, and any stored key file read at startup) and every credential
+this process sends is registered from startup, and every string that leaves the
+process for a client, a model or a log goes through that registry, and the tool
 boundary scrubs the whole serialised result as a last gate. Redaction can
 only catch spellings it knows, and a provider can echo a key in any encoding,
 so the error body of a request that carried a key is not relayed at all, only
@@ -54,19 +55,25 @@ Error text the MCP SDK writes itself (a bad argument, an unknown method) is
 capped at 2,000 characters and redacted on its way out, and a tool call whose
 arguments hold more than 512 elements is refused before validation walks them.
 
-Links are relayed only as ordinary public https pages: an address literal, a
-local name, a look-alike international domain, or a profile link whose
-address reads like a claim or wallet page is withheld and the answer says so.
+Links are relayed only as ordinary public https pages on the standard port:
+an address literal, a non-standard port, a local name or one of the known
+wildcard names that resolve to this machine, a look-alike international domain,
+a URL shortener on a fixed list, or a profile or MasterEdition link whose address
+reads like a claim or wallet page is withheld and the answer says so. These are
+lists, not a guarantee: a new shortener or a drainer page with an ordinary name
+still passes. All URLs returned in tool output (images, websites,
+metadata URIs) come from third-party metadata or marketplace profiles and are
+never presented as vetted or official.
 Web addresses inside a collection's description are replaced with "[link
-removed]" (full URLs, defanged ones, markdown links and bare domains on the
-common endings), and a profile's X handle is passed on only when it is a
-handle. Names, traits and upstream error text lose anything with a scheme or
-a `www.` prefix and any markdown link or image syntax, and the answer says a
-link was removed. A bare domain in a name is left alone, because real names
-are written that way ("pump.fun", "name.sol"), so a name can still mention a
-site in plain text. An image address has its brackets and parentheses
-percent-escaped, so it cannot close one markdown link and open another.
-Nothing this server
+removed]" (full URLs, dangerous URI schemes, defanged ones, markdown links and
+bare domains), and a profile's X handle is passed on only when it is a
+handle. Names, traits and upstream error text lose anything with a scheme,
+protocol-relative prefix or a `www.` prefix and any markdown link or image syntax,
+and the answer says a link was removed. A bare domain in a name is left alone,
+because real names are written that way ("pump.fun", "name.sol"), so a name can
+still mention a site in plain text. An image address has its brackets and
+parentheses percent-escaped, so it cannot close one markdown link and open
+another. Nothing this server
 returns asks anyone to connect a wallet or sign anything, and while a
 custodian is moving its users to new wallets, as Candy did in October 2026, a
 page that does should be treated as hostile.

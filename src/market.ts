@@ -555,6 +555,8 @@ export interface SalesSummary {
     poolFills: number;
     /** Tensor fills Magic Eden relays (venue "tensortrade"). Counted in sales, outside every SOL figure: their figure is a quote. */
     tensorRelayed: number;
+    /** Fills Magic Eden labels SOL that OpenSea names another currency for. Counted in sales, outside every SOL figure. */
+    currencyDisputed?: number;
     /** Transactions that carried more than one item sale. */
     multiItemTransactions: number;
     /** Sales far above the other sales in the window, with the numbers. Flagged, never dropped. */
@@ -623,10 +625,14 @@ export function summarizeSales(
   let paidInOtherCurrency = 0;
   /** Every completed sale in the window. `price` is null when it cannot be a SOL figure. */
   const sales: { price: number | null; e: MeCollectionActivity; at: number | null; self: boolean }[] = [];
+  let currencyDisputed = 0;
   for (const e of deduped.events) {
     const bt = usableBlockTime(e.blockTime);
-    // An event whose copies disagreed cannot support a money figure.
-    const settled = (e as { unsettled?: boolean }).unsettled !== true;
+    // An event whose copies disagreed cannot support a money figure, and
+    // neither can one whose currency another feed disputes (see get_collection_sales).
+    const disputed = (e as { currencyDisputed?: boolean }).currencyDisputed === true;
+    if (disputed) currencyDisputed++;
+    const settled = (e as { unsettled?: boolean }).unsettled !== true && !disputed;
     const self = isSelfFill(e.buyer, e.seller);
     if (self) selfFills++;
     if (e.source === "mmm") poolFills++;
@@ -639,8 +645,12 @@ export function summarizeSales(
       const key = pay.paymentToken ?? "unknown";
       const row = otherPaid.get(key) ?? { currency: pay.currency, paymentToken: pay.paymentToken, sales: 0, amount: 0, amountsUnread: 0 };
       row.sales++;
-      if (settled && pay.amount !== null) row.amount = round(row.amount + pay.amount);
-      else row.amountsUnread++;
+      // A self-fill moves an item between one wallet's two hands; its amount
+      // is no evidence of what anyone paid, in any currency.
+      if (!self) {
+        if (settled && pay.amount !== null) row.amount = round(row.amount + pay.amount);
+        else row.amountsUnread++;
+      }
       otherPaid.set(key, row);
       sales.push({ price: null, e, at: bt, self });
       continue;
@@ -663,9 +673,11 @@ export function summarizeSales(
     // A price is only money when it is a finite number above zero. A negative
     // or non-finite one is a malformed row, counted and named, never folded
     // into a total where it would subtract from volume or poison it with NaN.
+    // When splPrice explicitly names SOL (wrapped SOL), its decoded amount is
+    // authoritative over the top-level price field.
     const priceGiven = (e as { price?: unknown }).price;
-    const price = usablePrice(priceGiven);
-    if (price === null && priceGiven !== null && priceGiven !== undefined) malformedPrices++;
+    const price = pay.paymentToken !== null ? pay.priceSol : usablePrice(priceGiven);
+    if (price === null && (pay.paymentToken !== null || (priceGiven !== null && priceGiven !== undefined))) malformedPrices++;
     // A self-fill moved an item between one wallet's two hands; its price is
     // no evidence of what anyone paid, the same rule the wallet view applies.
     const usable = settled && !self ? price : null;
@@ -765,6 +777,11 @@ export function summarizeSales(
   if (deduped.metadataConflicts) {
     notes.push(
       `${deduped.metadataConflicts} repeated event(s) disagreed only about metadata (item name, marketplace label or block time). The price both copies agreed on is still counted; only the changed field is in doubt.`,
+    );
+  }
+  if (currencyDisputed) {
+    notes.push(
+      `${currencyDisputed} fill(s) carry no currency on Magic Eden, which reads as SOL, while OpenSea names another currency for the same fill. They are counted as sales and left out of every SOL figure until one of the two is shown to be right.`,
     );
   }
   if (malformedPrices) {
@@ -918,6 +935,7 @@ export function summarizeSales(
       selfFills,
       poolFills,
       tensorRelayed,
+      ...(currencyDisputed ? { currencyDisputed } : {}),
       multiItemTransactions,
       farAboveRecentRange: farList.slice(0, 10),
       note: notes.join(" "),
@@ -1545,13 +1563,14 @@ export function breakdownByName(
       unnamed++;
       continue;
     }
-    const settled = (e as { unsettled?: boolean }).unsettled !== true;
+    const settled = (e as { unsettled?: boolean }).unsettled !== true && (e as { currencyDisputed?: boolean }).currencyDisputed !== true;
     // The summary's money rules: a sale paid in USDC carries only a SOL
     // equivalent, a relayed Tensor fill carries a quote, and a self-fill's
     // price is nobody's payment. All of them stay sales.
     const pay = mePayment(e);
     const solPaid = pay.kind === "sol" && !pay.malformed && tensorRelayQuote(e) === null;
-    const price = settled && solPaid && !isSelfFill(e.buyer, e.seller) ? usablePrice(e.price) : null;
+    const solAmount = pay.paymentToken !== null ? pay.priceSol : usablePrice(e.price);
+    const price = settled && solPaid && !isSelfFill(e.buyer, e.seller) ? solAmount : null;
     const row = acc.get(nm) ?? { name: nm, currency: "SOL", sales: 0, pricedSales: 0, volumeSol: 0, highestSol: null, lowestSol: null };
     row.sales++;
     if (price !== null) {

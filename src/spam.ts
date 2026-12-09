@@ -31,13 +31,17 @@ export interface SpamVerdict {
 
 export interface SpamCandidate {
   name?: string | null;
+  description?: string | null;
   compressed?: boolean | null;
   collection?: string | null;
   collectionVerified?: boolean | null;
 }
 
-/** A web address in an item's name: the click the drop exists to buy. */
-const WEB_ADDRESS = /\b(?:https?:\/\/|www\.)|\b[a-z0-9-]{3,}\.(?:com|net|org|io|xyz|app|fun|site|link|live|gift|cash|club|vip|top|pro|shop)\b/i;
+/** Invisible format characters commonly inserted to split phishing domains in descriptions. */
+const INVISIBLE = /[\u200B-\u200F\u2060\uFEFF]/g;
+
+/** A web address in an item's name or unverified compressed description: the click the drop exists to buy. */
+const WEB_ADDRESS = /\b(?:https?:\/\/|www\.)|\b[a-z0-9-]{3,}\.(?:com|net|org|io|xyz|app|fun|site|link|live|gift|cash|club|vip|top|pro|shop|cc)\b/i;
 
 /**
  * Claim bait, in two strengths.
@@ -70,13 +74,24 @@ export function hasHomoglyphs(name: string): boolean {
 }
 
 /**
+ * True when ONE word mixes Latin letters with Cyrillic or Greek ones ("$JUР").
+ * A description is prose: a Ukrainian sentence with an English title in it, a
+ * "470 Ω resistor" or "the Λ series" mix scripts across words and are not
+ * disguises, so the whole-text test used for names would flag real items.
+ */
+export function hasMixedScriptWord(text: string): boolean {
+  return text.split(/[\s.,;:!?()[\]{}"'«»/\\|-]+/u).some((w) => /[a-z]/i.test(w) && /[Ѐ-ӿͰ-Ͽ]/.test(w));
+}
+
+/**
  * Judge one item. `compressed` matters because minting a compressed asset into
  * a stranger's wallet costs a fraction of a cent, which is what makes mass
  * drops worth sending at all - but on its own it proves nothing, so it only
  * ever appears alongside a naming signal.
  */
 export function classifyAirdrop(item: SpamCandidate): SpamVerdict {
-  const name = typeof item.name === "string" ? item.name : "";
+  const name = typeof item.name === "string" ? item.name.replace(INVISIBLE, "") : "";
+  const desc = typeof item.description === "string" ? item.description.replace(INVISIBLE, "") : "";
   const signals: string[] = [];
   let strong = 0;
   let weak = 0;
@@ -99,6 +114,20 @@ export function classifyAirdrop(item: SpamCandidate): SpamVerdict {
   if (WEAK_BAIT.test(name)) {
     signals.push("the name uses giveaway language");
     weak++;
+  }
+  // Unverified compressed items can keep a benign name while hiding homoglyph
+  // disguises or phishing domains in the description (often split by
+  // zero-width spaces). Compressed only: that is where the cheap mass
+  // airdrops live, and real unverified art often has multilingual prose.
+  if (desc && item.collectionVerified !== true && item.compressed === true) {
+    if (hasMixedScriptWord(desc)) {
+      signals.push("a word in the description mixes Latin letters with lookalikes from another alphabet");
+      strong++;
+    }
+    if (WEB_ADDRESS.test(desc)) {
+      signals.push("the description contains a web address");
+      strong++;
+    }
   }
   // One strong signal decides; giveaway language on its own does not, because
   // real collections ship things called reward packs. The cheap-to-mint
@@ -130,7 +159,7 @@ export function summariseAirdrops(verdicts: SpamVerdict[]): SpamSummary {
     likelySpam,
     examined: verdicts.length,
     rest: verdicts.length - likelySpam,
-    rule: "An item is labelled when its NAME sells something: a web address, a reward to claim, a token amount, or Latin letters mixed with lookalikes from another alphabet.",
+    rule: "An item is labelled when its name (or, for unverified items, its description) sells a click or disguises text: a web address, a reward to claim, a token amount, or Latin letters mixed with lookalikes from another alphabet.",
     note:
       "Labelled, never removed - every item is still in the list with its reasons. This is a judgement about names, so check any item before acting on the label, " +
       "and read the remainder as what is left after the labels rather than as a verified list of real holdings.",

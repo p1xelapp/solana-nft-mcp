@@ -1,0 +1,668 @@
+{
+  "_note": "Captured live replies from 2026-12-08 (UTC 2026-12-09T03:55Z-04:12Z) in audit/live-results/01-live-metadata-and-links/ and 02-upstream-headers-and-redirects/upstream-headers.json.",
+  "meProfile429": {
+    "sourceFile": "audit/live-results/01-live-metadata-and-links/me-collection-profiles.json",
+    "readAt": "2026-12-09T03:55:58.132Z",
+    "url": "https://api-mainnet.magiceden.dev/v2/collections/mad_lads",
+    "status": 429,
+    "retryAfter": "9",
+    "body": "You have exceeded the requests in 1 min limit! Please try again soon."
+  },
+  "meStatsOk": {
+    "sourceFile": "audit/live-results/02-upstream-headers-and-redirects/upstream-headers.json",
+    "readAt": "2026-12-09T04:12:45.962Z",
+    "url": "https://api-mainnet.magiceden.dev/v2/collections/mad_lads/stats",
+    "status": 200,
+    "body": {
+      "symbol": "mad_lads",
+      "floorPrice": 8300000000,
+      "listedCount": 159,
+      "avgPrice24hr": 8717266666.833334,
+      "volume7d": 534442620007.99994
+    }
+  },
+  "meListingsSample": [
+    {
+      "sourceFile": "audit/live-results/01-live-metadata-and-links/me-collection-listings.json",
+      "readAt": "2026-12-09T03:55:59.234Z",
+      "symbol": "mad_lads",
+      "row": {
+        "pdaAddress": "7RVXbsQiAWFbX8AZBTWaMwb2z135UunSnZkNraRE4WAW",
+        "auctionHouse": "E8cU1WiRWjanGxmn96ewBgk9vPTcL6AEZ1t6F6fkgUWe",
+        "tokenAddress": "99jXzkyuJs3pc7h5KDi9BxibSokSxgKGEeHyzMd9nTDp",
+        "tokenMint": "6L75SkY2iQ1mCV3KkBwT5RtEYutBCCZVvaV2v9aFF42q",
+        "seller": "BsJ4FGthcvYeE4BZi9D1pbwsPSibkv9AtR2VFpCic5YS",
+        "sellerReferral": "autMW8SgBkVYeBgqYiTuJZnkvDZMVU2MHJh9Jh7CSQ2",
+        "tokenSize": 1,
+        "price": 8.3,
+        "priceInfo": {
+          "solPrice": {
+            "rawAmount": "8300000000",
+            "address": "So11111111111111111111111111111111111111112",
+            "decimals": 9
+          }
+        },
+        "rarity": {
+          "howrare": {
+            "rank": 8090
+          },
+          "moonrank": {
+            "rank": 7902,
+            "absolute_rarity": 7902,
+            "crawl": {}
+          },
+          "meInstant": {
+            "rank": 7911
+          }
+        },
+        "extra": {
+          "img": "https://madlads.s3.us-west-2.amazonaws.com/images/9207.png"
+        },
+        "expiry": -1,
+        "token": {
+          "mintAddress": "6L75SkY2iQ1mCV3KkBwT5RtEYutBCCZVvaV2v9aFF42q",
+          "owner": "BsJ4FGthcvYeE4BZi9D1pbwsPSibkv9AtR2VFpCic5YS",
+          "supply": 1,
+          "collection": "mad_lads",
+          "collectionName": "Mad Lads",
+          "name": "Mad Lads #9207",
+          "updateAuthority": "2RtGg6fsFiiF1EQzHqbd66AhW7R5bWeQGpTbv2UMkCdW",
+          "primarySaleHappened": true,
+          "sellerFeeBasisPoints": 420,
+          "image": "https://madlads.s3.us-west-2.amazonaws.com/images/9207.png",
+          "externalUrl": "https://madlads.com",
+          "attributes": [
+            {
+              "trait_type": "Gender",
+              "value": "Male"
+            },
+            {
+              "trait_type": "Type",
+              "value": "Light"
+            },
+            {
+              "trait_type": "Expression",
+              "value": "Smile"
+            },
+            {
+              "trait_type": "Hat",
+              "value": "Gambler"
+            },
+            {
+              "trait_type": "Eyes",
+              "value": "Brown"
+            },
+            {
+              "trait_type": "Clothing",
+              "value": "Detective"
+            },
+            {
+              "trait_type": "Background",
+              "value": "Green"
+            }
+          ],
+          "properties": {
+            "files": [
+              {
+                "id": "portrait",
+                "uri": "https://madlads.s3.us-west-2.amazonaws.com/images/9207.png",
+                "type": "image/png"
+              },
+              {
+                "id": "rug",
+                "uri": "https://arweave.net/qJ5B6fx5hEt4P7XbicbJQRyTcbyLaV-OQNA1KjzdqOQ/9207.png",
+                "type": "image/png"
+              }
+            ],
+            "category": "image",
+            "creators": [
+              {
+                "share": 100,
+                "address": "2RtGg6fsFiiF1EQzHqbd66AhW7R5bWeQGpTbv2UMkCdW"
+              }
+            ],
+            "collection": {
+              "name": "Mad Lads",
+              "family": "MAD"
+            }
+          },
+          "price": 8.3,
+          "listStatus": "listed",
+          "tokenAddress": "99jXzkyuJs3pc7h5KDi9BxibSokSxgKGEeHyzMd9nTDp",
+          "priceInfo": {
+            "solPrice": {
+              "rawAmount": "8300000000",
+              "address": "So11111111111111111111111111111111111111112",
+              "decimals": 9
+            }
+          }
+        },
+        "listingSource": "M2"
+      }
+    },
+    {
+      "sourceFile": "audit/live-results/01-live-metadata-and-links/me-collection-listings.json",
+      "readAt": "2026-12-09T04:08:14.085Z",
+      "symbol": "gold_series_auction_1_candy_digital",
+      "row": {
+        "pdaAddress": "61Tsyc72vDj7uozcRLvW1YVv1PAWAgUgSbVkHYXN7Kyz",
+        "auctionHouse": "E8cU1WiRWjanGxmn96ewBgk9vPTcL6AEZ1t6F6fkgUWe",
+        "tokenAddress": "7tenQTW92up64vH4j5nX3EzqyGd4KJv3tJw57wPdqxRz",
+        "tokenMint": "7tenQTW92up64vH4j5nX3EzqyGd4KJv3tJw57wPdqxRz",
+        "seller": "AmcgLy6GF54iTMY9pkArkURdWXPZaFMMT2dmnTzLqBic",
+        "sellerReferral": "autMW8SgBkVYeBgqYiTuJZnkvDZMVU2MHJh9Jh7CSQ2",
+        "tokenSize": 1,
+        "price": 0.175,
+        "priceInfo": {
+          "solPrice": {
+            "rawAmount": "175000000",
+            "address": "So11111111111111111111111111111111111111112",
+            "decimals": 9
+          }
+        },
+        "rarity": {},
+        "extra": {
+          "img": "https://arweave.net/ZgtzOeas3IPPi2ljGyNyUy9A8cVcGQVHiSQDbOJN9z4"
+        },
+        "expiry": -1,
+        "token": {
+          "mintAddress": "7tenQTW92up64vH4j5nX3EzqyGd4KJv3tJw57wPdqxRz",
+          "owner": "AmcgLy6GF54iTMY9pkArkURdWXPZaFMMT2dmnTzLqBic",
+          "supply": 1,
+          "collection": "gold_series_auction_1_candy_digital",
+          "collectionName": "2026 MLB Gold Series ICONS - Candy Digital",
+          "name": "Kyle Schwarber (13/25)",
+          "updateAuthority": "8BvHMsQZ2vihNBWFw3NcLYdpJzKsuz3kSrJUUwC5Lx4K",
+          "primarySaleHappened": false,
+          "sellerFeeBasisPoints": 1000,
+          "image": "https://arweave.net/ZgtzOeas3IPPi2ljGyNyUy9A8cVcGQVHiSQDbOJN9z4",
+          "animationUrl": "https://arweave.net/zaVhPmk1uaHoWi5nRou6y6R2weHYGHIvncMY7Vt5_io",
+          "externalUrl": "https://candy.io/item/6ad3cd43-0e97-5570-a437-3aec9224f140",
+          "attributes": [
+            {
+              "trait_type": "Player Name",
+              "value": "Kyle Schwarber"
+            },
+            {
+              "trait_type": "AVG",
+              "value": 0.252
+            },
+            {
+              "trait_type": "HR",
+              "value": 33
+            },
+            {
+              "trait_type": "RBI",
+              "value": 62
+            },
+            {
+              "trait_type": "OBP",
+              "value": 0.365
+            },
+            {
+              "trait_type": "SLG",
+              "value": 0.545
+            },
+            {
+              "trait_type": "TB",
+              "value": 210
+            },
+            {
+              "trait_type": "R",
+              "value": 63
+            },
+            {
+              "trait_type": "SB",
+              "value": 2
+            },
+            {
+              "trait_type": "AB",
+              "value": 385
+            },
+            {
+              "trait_type": "H",
+              "value": 97
+            },
+            {
+              "trait_type": "2B",
+              "value": 12
+            },
+            {
+              "trait_type": "3B",
+              "value": 1
+            },
+            {
+              "trait_type": "BB",
+              "value": 65
+            },
+            {
+              "trait_type": "OPS",
+              "value": "0.910"
+            },
+            {
+              "trait_type": "G",
+              "value": 4
+            },
+            {
+              "trait_type": "WAR",
+              "value": 2.5
+            },
+            {
+              "trait_type": "Height",
+              "value": "5′ 10″"
+            },
+            {
+              "trait_type": "Weight",
+              "value": "229"
+            },
+            {
+              "trait_type": "Height / Weight",
+              "value": "5′ 10″ / 229"
+            },
+            {
+              "trait_type": "Age",
+              "value": 33
+            },
+            {
+              "trait_type": "Hometown",
+              "value": "Middletown, OH"
+            },
+            {
+              "trait_type": "Player Number",
+              "value": "#12"
+            },
+            {
+              "trait_type": "Position",
+              "value": "Left Field"
+            },
+            {
+              "trait_type": "Position Abbr.",
+              "value": "LF"
+            },
+            {
+              "trait_type": "Team",
+              "value": "Philadelphia Phillies"
+            },
+            {
+              "trait_type": "Pro Debut",
+              "value": "06/16/2015"
+            },
+            {
+              "trait_type": "Item Type",
+              "value": "Collectible"
+            },
+            {
+              "trait_type": "Created",
+              "value": 1785992364
+            },
+            {
+              "trait_type": "Rarity",
+              "value": "RARE"
+            },
+            {
+              "trait_type": "Serial Number",
+              "value": "13/25"
+            }
+          ],
+          "properties": {
+            "files": [
+              {
+                "uri": "https://arweave.net/zaVhPmk1uaHoWi5nRou6y6R2weHYGHIvncMY7Vt5_io",
+                "role": "animation",
+                "tags": [
+                  "shimmy_mp4"
+                ],
+                "type": "video/mp4",
+                "paths": [
+                  {
+                    "uri": "https://arweave.net/zaVhPmk1uaHoWi5nRou6y6R2weHYGHIvncMY7Vt5_io",
+                    "type": "gateway_direct"
+                  },
+                  {
+                    "uri": "https://permaweb.candy.io/zaVhPmk1uaHoWi5nRou6y6R2weHYGHIvncMY7Vt5_io",
+                    "type": "gateway_candy"
+                  },
+                  {
+                    "uri": "ar://zaVhPmk1uaHoWi5nRou6y6R2weHYGHIvncMY7Vt5_io",
+                    "type": "ar_url"
+                  }
+                ]
+              },
+              {
+                "uri": "https://arweave.net/ZgtzOeas3IPPi2ljGyNyUy9A8cVcGQVHiSQDbOJN9z4",
+                "role": "image",
+                "tags": [
+                  "front"
+                ],
+                "type": "image/png",
+                "paths": [
+                  {
+                    "uri": "https://arweave.net/ZgtzOeas3IPPi2ljGyNyUy9A8cVcGQVHiSQDbOJN9z4",
+                    "type": "gateway_direct"
+                  },
+                  {
+                    "uri": "https://permaweb.candy.io/ZgtzOeas3IPPi2ljGyNyUy9A8cVcGQVHiSQDbOJN9z4",
+                    "type": "gateway_candy"
+                  },
+                  {
+                    "uri": "ar://ZgtzOeas3IPPi2ljGyNyUy9A8cVcGQVHiSQDbOJN9z4",
+                    "type": "ar_url"
+                  }
+                ]
+              },
+              {
+                "uri": "https://arweave.net/Ohosr2u5KOj8OgG3sV7s4wyIXtMPB1VVdNgv-y7oNgQ",
+                "role": "asset",
+                "tags": [
+                  "frame"
+                ],
+                "type": "image/png",
+                "paths": [
+                  {
+                    "uri": "https://arweave.net/Ohosr2u5KOj8OgG3sV7s4wyIXtMPB1VVdNgv-y7oNgQ",
+                    "type": "gateway_direct"
+                  },
+                  {
+                    "uri": "https://permaweb.candy.io/Ohosr2u5KOj8OgG3sV7s4wyIXtMPB1VVdNgv-y7oNgQ",
+                    "type": "gateway_candy"
+                  },
+                  {
+                    "uri": "ar://Ohosr2u5KOj8OgG3sV7s4wyIXtMPB1VVdNgv-y7oNgQ",
+                    "type": "ar_url"
+                  }
+                ]
+              },
+              {
+                "uri": "https://arweave.net/oLxP_kY21dG3o7oQ2x_8-hArFbp8cJvJD6lkrtoAqHQ",
+                "role": "asset",
+                "tags": [
+                  "back"
+                ],
+                "type": "image/png",
+                "paths": [
+                  {
+                    "uri": "https://arweave.net/oLxP_kY21dG3o7oQ2x_8-hArFbp8cJvJD6lkrtoAqHQ",
+                    "type": "gateway_direct"
+                  },
+                  {
+                    "uri": "https://permaweb.candy.io/oLxP_kY21dG3o7oQ2x_8-hArFbp8cJvJD6lkrtoAqHQ",
+                    "type": "gateway_candy"
+                  },
+                  {
+                    "uri": "ar://oLxP_kY21dG3o7oQ2x_8-hArFbp8cJvJD6lkrtoAqHQ",
+                    "type": "ar_url"
+                  }
+                ]
+              }
+            ],
+            "badges": [],
+            "category": "video",
+            "candy_sku": "506a8ef1-937f-400c-a1ad-a294917f51e3",
+            "unlockables": [],
+            "edition_size": 25,
+            "candy_item_id": "6ad3cd43-0e97-5570-a437-3aec9224f140",
+            "serial_number": 13,
+            "candy_collection_id": "585eccc1-c256-4377-b82b-8fab9451a5d5"
+          },
+          "isCompressed": false,
+          "price": 0.175,
+          "listStatus": "listed",
+          "tokenAddress": "7tenQTW92up64vH4j5nX3EzqyGd4KJv3tJw57wPdqxRz",
+          "priceInfo": {
+            "solPrice": {
+              "rawAmount": "175000000",
+              "address": "So11111111111111111111111111111111111111112",
+              "decimals": 9
+            }
+          }
+        },
+        "listingSource": "M2"
+      }
+    }
+  ],
+  "dasAssetSample": {
+    "sourceFile": "audit/live-results/01-live-metadata-and-links/das-assets.json",
+    "readAt": "2026-12-09T04:12:19.161Z",
+    "result": {
+      "interface": "MplCoreAsset",
+      "id": "5eEj95egk28LLieVkEnGcE5JnwhZ4Z6Vnmi3ooua3J91",
+      "content": {
+        "$schema": "https://schema.metaplex.com/nft1.0.json",
+        "json_uri": "https://arweave.net/Y0K8uBnG1e7TxrVBlglN_GC5hvDx0FyXAi43LNfJpzE",
+        "files": [
+          {
+            "uri": "https://arweave.net/_pi3cWoIg5VSY_ByrpD9rYAtcYGa_1RxwkOnuIOfK0E",
+            "mime": "image/png"
+          },
+          {
+            "uri": "https://arweave.net/9hSyi92Mvg4gh4BxodmAP4hxZTx0_WfVb0M1j368YEY",
+            "mime": "image/png"
+          },
+          {
+            "uri": "https://arweave.net/9HyW0Tj8Xfl7LaL2QUgDdxKZnj017TxYeJjZMBl4Rsg",
+            "mime": "video/mp4"
+          },
+          {
+            "uri": "https://arweave.net/BTWXRoFCa-LaajumDc6vJdR7e49fZ9jkv2ZPTnxgEqM",
+            "mime": "image/png"
+          }
+        ],
+        "metadata": {
+          "attributes": [
+            {
+              "value": "Nico Hoerner",
+              "trait_type": "Player Name"
+            },
+            {
+              "value": 0.233,
+              "trait_type": "AVG"
+            },
+            {
+              "value": 4,
+              "trait_type": "HR"
+            },
+            {
+              "value": 38,
+              "trait_type": "RBI"
+            },
+            {
+              "value": 0.305,
+              "trait_type": "OBP"
+            },
+            {
+              "value": 0.326,
+              "trait_type": "SLG"
+            },
+            {
+              "value": 122,
+              "trait_type": "TB"
+            },
+            {
+              "value": 37,
+              "trait_type": "R"
+            },
+            {
+              "value": 14,
+              "trait_type": "SB"
+            },
+            {
+              "value": 374,
+              "trait_type": "AB"
+            },
+            {
+              "value": 87,
+              "trait_type": "H"
+            },
+            {
+              "value": 23,
+              "trait_type": "2B"
+            },
+            {
+              "value": 0,
+              "trait_type": "3B"
+            },
+            {
+              "value": 36,
+              "trait_type": "BB"
+            },
+            {
+              "value": 0.631,
+              "trait_type": "OPS"
+            },
+            {
+              "value": 93,
+              "trait_type": "G"
+            },
+            {
+              "value": 1.3,
+              "trait_type": "WAR"
+            },
+            {
+              "value": "5′ 10″",
+              "trait_type": "Height"
+            },
+            {
+              "value": "200",
+              "trait_type": "Weight"
+            },
+            {
+              "value": "5′ 10″ / 200",
+              "trait_type": "Height / Weight"
+            },
+            {
+              "value": 29,
+              "trait_type": "Age"
+            },
+            {
+              "value": "Oakland, CA",
+              "trait_type": "Hometown"
+            },
+            {
+              "value": "#2",
+              "trait_type": "Player Number"
+            },
+            {
+              "value": "Second Base",
+              "trait_type": "Position"
+            },
+            {
+              "value": "2B",
+              "trait_type": "Position Abbr."
+            },
+            {
+              "value": "Chicago Cubs",
+              "trait_type": "Team"
+            },
+            {
+              "value": "09/09/2019",
+              "trait_type": "Pro Debut"
+            },
+            {
+              "value": "Collectible",
+              "trait_type": "Item Type"
+            },
+            {
+              "value": 1783973739,
+              "trait_type": "Created",
+              "display_type": "date"
+            },
+            {
+              "value": "CORE",
+              "trait_type": "Rarity"
+            },
+            {
+              "value": "168/250",
+              "trait_type": "Serial Number"
+            }
+          ],
+          "description": "",
+          "name": "Nico Hoerner (168/250)",
+          "symbol": ""
+        },
+        "links": {
+          "external_url": "https://candy.io/item/c6c20548-6ca1-50c4-8e19-886dd37bdcf7",
+          "image": "https://arweave.net/_pi3cWoIg5VSY_ByrpD9rYAtcYGa_1RxwkOnuIOfK0E",
+          "animation_url": "https://arweave.net/9HyW0Tj8Xfl7LaL2QUgDdxKZnj017TxYeJjZMBl4Rsg"
+        },
+        "category": "video"
+      },
+      "authorities": [
+        {
+          "address": "7wixESeixiY4f2A6JaDKNewNoiip9Tk9s5u1dze7nRwL",
+          "scopes": [
+            "full"
+          ]
+        }
+      ],
+      "compression": {
+        "eligible": false,
+        "compressed": false,
+        "data_hash": "",
+        "creator_hash": "",
+        "asset_hash": "",
+        "tree": "",
+        "seq": 0,
+        "leaf_id": 0
+      },
+      "grouping": [
+        {
+          "group_key": "collection",
+          "group_value": "JkJA4yUBweFQdKAWNDhoFj8zHMZrQ1uZEYfjbkc3p8n"
+        }
+      ],
+      "royalty": {
+        "royalty_model": "creators",
+        "target": null,
+        "percent": 0,
+        "basis_points": 0,
+        "primary_sale_happened": false,
+        "locked": false
+      },
+      "creators": [],
+      "ownership": {
+        "frozen": false,
+        "delegated": false,
+        "delegate": null,
+        "ownership_model": "single",
+        "owner": "6N4Wju4qsUG7DHnbdcFXUw1cLqX5T4WV9tXQQ7KwoogR"
+      },
+      "mutable": true,
+      "burnt": false,
+      "plugins": {
+        "attributes": {
+          "data": {
+            "attribute_list": [
+              {
+                "key": "serial_number",
+                "value": "168"
+              }
+            ]
+          },
+          "index": 1,
+          "offset": 171,
+          "authority": {
+            "type": "UpdateAuthority",
+            "address": null
+          }
+        },
+        "permanent_freeze_delegate": {
+          "data": {
+            "frozen": false
+          },
+          "index": 0,
+          "offset": 169,
+          "authority": {
+            "type": "UpdateAuthority",
+            "address": null
+          }
+        }
+      },
+      "mpl_core_info": {
+        "plugins_json_version": 1
+      },
+      "external_plugins": [],
+      "is_agent": false,
+      "asset_signer": "4QfLHp25yzh7iAvromyraCqbuff3yq3vSeWgrPeev3rV"
+    }
+  }
+}

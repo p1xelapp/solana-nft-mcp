@@ -433,8 +433,12 @@ export const TENSOR_RELAY_SOURCE = "tensortrade";
  * sale is counted, its figure is shown under its own name, and it is left out
  * of every SOL figure.
  */
-export function tensorRelayQuote(row: { source?: unknown; price?: unknown } | null | undefined): number | null {
-  return row?.source === TENSOR_RELAY_SOURCE ? positive(row.price) : null;
+export function tensorRelayQuote(row: { source?: unknown; price?: unknown; priceInfo?: unknown } | null | undefined): number | null {
+  if (row?.source !== TENSOR_RELAY_SOURCE) return null;
+  const direct = positive(row.price);
+  if (direct !== null) return direct;
+  const pay = mePayment(row);
+  return pay.kind === "sol" && !pay.malformed ? pay.priceSol : null;
 }
 
 export const TENSOR_RELAY_NOTE =
@@ -463,16 +467,24 @@ export function mePayment(row: { price?: unknown; priceInfo?: unknown } | null |
   const rawGiven = typeof s.rawAmount === "string" ? s.rawAmount : typeof s.rawAmount === "number" ? String(s.rawAmount) : null;
   const tooLong = rawGiven !== null && /^\d+$/.test(rawGiven) && !rawUnitsFit(rawGiven);
   const malformed = scale ?? (tooLong ? "an amount longer than any token can hold" : null);
-  const amount = malformed ? null : unitsToAmount(s.rawAmount, s.decimals);
+  const parsed = malformed ? null : unitsToAmount(s.rawAmount, s.decimals);
+  // Zero units is not a payment amount, matching the top-level price guard.
+  const amount = parsed !== null && parsed > 0 ? parsed : null;
   const bad = malformed ? { malformed: `splPrice: ${malformed}` } : {};
   if (c.kind === "sol") {
+    // A wrapped-SOL splPrice was never seen in captured feeds, and Magic Eden's
+    // sibling solPrice field is mis-scaled on most rows, so when the row also
+    // carries a SOL price the two must agree before the splPrice is trusted.
+    const top = positive(row?.price);
+    const disagrees = !malformed && amount !== null && top !== null && Math.abs(amount - top) > Math.max(1e-9, top * 1e-6);
+    const problem = malformed ?? (disagrees ? `an amount of ${amount} that does not match the row's SOL price of ${top}` : null);
     return {
       ...c,
-      amount,
-      priceSol: amount,
+      amount: disagrees ? null : amount,
+      priceSol: disagrees ? null : amount,
       priceSolEquivalent: null,
-      ...bad,
-      ...(malformed ? { note: `Magic Eden names SOL as the payment but gives ${malformed}, so the amount cannot be read and the sale is left out of every SOL figure.` } : {}),
+      ...(problem ? { malformed: `splPrice: ${problem}` } : {}),
+      ...(problem ? { note: `Magic Eden names SOL as the payment but gives ${problem}, so the amount cannot be read and the sale is left out of every SOL figure.` } : {}),
     };
   }
   if (c.kind === "stablecoin") {

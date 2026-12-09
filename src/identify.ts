@@ -28,7 +28,7 @@ import * as das from "./sources/das.js";
 import { splMintAuthority } from "./lib/coreplugins.js";
 import { REGISTRY, searchRegistry, type RegistryEntry } from "./registry.js";
 import { collectionIssuer, currentIssuerKeys, describeIssuerKey, knownIssuer, tableCollectionsOf, type CollectionIssuer } from "./issuers.js";
-import { resolveName, symbolForCollectionName, collectionNameKey, findLookalikes, LOOKALIKE_WARNING, type Lookalike } from "./names.js";
+import { resolveName, symbolForCollectionName, collectionNameKey, findLookalikes, nameForSymbol, LOOKALIKE_WARNING, type Lookalike } from "./names.js";
 import { findSymbolByName } from "./direct-symbol.js";
 import { HttpError } from "./lib/http.js";
 import { BadInputError, NotFoundError, WrongKindError, type Wording } from "./lib/errors.js";
@@ -146,6 +146,8 @@ export interface Identification {
     | "ambiguous"
     | "unknown";
   summary: string;
+  /** Set when the query is ambiguous or underspecified: one direct question with the concrete choices or what to paste next. */
+  followUpQuestion?: string;
   /** Set when the query was a marketplace or explorer link: which part of it was used. The link itself is never opened. */
   link?: { host: string; partUsed: string; usedAs: "address" | "transaction-signature" | "symbol or slug"; note: string };
   /** Set when the query mixes alphabets or changes under Unicode folding: the spelling a copy uses. */
@@ -197,7 +199,11 @@ const B58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
  */
 const isSignatureShape = (s: string): boolean => /^[1-9A-HJ-NP-Za-km-z]{64,88}$/.test(s) && base58ByteLength(s) === 64;
 const EVM_ADDRESS = /^0x[0-9a-fA-F]{40}$/;
-const NAME_SERVICE = /^[^\s/@:]{1,63}\.sol$/i;
+// Labels exclude the dot, so each dot can only be a separator: with the dot
+// inside the label class too, "!.!.!.…" backtracked exponentially.
+const NAME_SERVICE = /^[^\s/@:.]{1,63}(?:\.[^\s/@:.]{1,63}){0,8}\.sol$/i;
+const ENS_NAME = /^[^\s/@:.]{1,63}(?:\.[^\s/@:.]{1,63}){0,8}\.eth$/i;
+const PERSONAL_PHRASE = /^my\s+(?:wallet|nfts?|cards?|candy\s+cards?|mlb\s+cards?|dc\s+cards?|collectibles?|items?|packs?|collections?)$/i;
 
 /**
  * How many bytes a base58 string decodes to, or null when it is not base58.
@@ -255,6 +261,16 @@ export function wrongShape(raw: string): WrongShape | null {
       },
     };
   }
+  if (ENS_NAME.test(q)) {
+    const shown = clean(q).slice(0, 70);
+    return {
+      kind: "other-chain-address",
+      wording: {
+        headline: `"${shown}" is an Ethereum Name Service name (a .eth domain) on Ethereum, not a Solana address. This server reads Solana only, so nothing was looked up.`,
+        next: "Paste a Solana wallet, item mint, or collection address (32 to 44 base58 characters), a marketplace link, or a Solana collection name instead.",
+      },
+    };
+  }
   if (NAME_SERVICE.test(q)) {
     const shown = clean(q).slice(0, 70);
     return {
@@ -280,6 +296,20 @@ export function wrongShape(raw: string): WrongShape | null {
   return null;
 }
 
+/**
+ * wrongShape, except that a real collection wins. The bundled directory holds
+ * 538 Magic Eden symbols that decode to 32 bytes and 35 that decode to 33, and
+ * collections named like "LaserCat397.eth" and "Pixeltoy.sol"; refusing those
+ * by shape refused collections the baseline answered. An Ethereum address and
+ * a transaction signature are never a collection, so those are always refused.
+ */
+export function wrongShapeUnlessCollection(raw: string): WrongShape | null {
+  const shape = wrongShape(raw);
+  const q = raw.trim();
+  if (!shape || shape.kind === "transaction-signature" || EVM_ADDRESS.test(q)) return shape;
+  return nameForSymbol(q) !== null || nameForSymbol(q.toLowerCase()) !== null || symbolForCollectionName(q) !== null ? null : shape;
+}
+
 // --------------------------------------------------------------- links
 //
 // The error text tells people identify accepts a marketplace link, and it
@@ -288,7 +318,7 @@ export function wrongShape(raw: string): WrongShape | null {
 // fetched - the page at the other end is somebody else's text.
 
 /** Hosts whose paths carry a collection symbol, a slug, an address or a signature as their last segment. */
-const LINK_HOSTS = ["magiceden.io", "opensea.io", "solscan.io", "solana.fm", "explorer.solana.com", "xray.helius.xyz", "tensor.trade"];
+const LINK_HOSTS = ["magiceden.io", "magiceden.us", "opensea.io", "solscan.io", "solana.fm", "explorer.solana.com", "xray.helius.xyz", "tensor.trade", "candy.io"];
 
 export type LinkReading =
   | { ok: true; host: string; part: string; usedAs: "address" | "transaction-signature" | "symbol or slug"; devnetNote?: string }
@@ -334,7 +364,7 @@ export function readLink(q: string): LinkReading | null {
   const base = { ok: true as const, host: shownHost, part: last, ...(devnetNote ? { devnetNote } : {}) };
   if (isSignatureShape(last)) return { ...base, usedAs: "transaction-signature" };
   if (sol.isBase58Address(last) && base58ByteLength(last) === 32) return { ...base, usedAs: "address" };
-  if (/^[a-z0-9_\-.]{2,80}$/i.test(last) && !/^\.+$/.test(last)) return { ...base, usedAs: "symbol or slug" };
+  if (host !== "candy.io" && /^[a-z0-9_\-.]{2,80}$/i.test(last) && !/^\.+$/.test(last)) return { ...base, usedAs: "symbol or slug" };
   return {
     ok: false,
     wording: {
@@ -485,7 +515,37 @@ export async function identify(query: string): Promise<Identification> {
   // anything else; it is never opened.
   const link = readLink(raw);
   if (link && !link.ok) return settledByShape(raw, "unknown", link.wording, [], "low");
-  const q = link?.ok ? link.part : raw;
+  const qRaw = link?.ok ? link.part : raw;
+  // Compatibility folding ("Ｍａｄ Ｌａｄｓ") only when the text as typed is not
+  // already a name or symbol: 78 directory names change under it, and
+  // "Pixel Bulldog Collection™" stopped matching itself.
+  const knownAsTyped = symbolForCollectionName(qRaw) !== null || nameForSymbol(qRaw) !== null || nameForSymbol(qRaw.toLowerCase()) !== null;
+  const q = knownAsTyped ? qRaw : qRaw.normalize("NFKC");
+  // Folding that changed the text is itself a sign of a disguised spelling,
+  // including an address with a fullwidth character in it.
+  const foldedChanged = q !== qRaw;
+  const hadDisguised = foldedChanged || (!looksLikeAddress(qRaw) && disguisedSpelling(clean(qRaw)));
+  if (!link?.ok && PERSONAL_PHRASE.test(q) && symbolForCollectionName(q) === null) {
+    const shown = clean(q);
+    const isWallet = /\bwallet\b/i.test(q);
+    const followUpQuestion = isWallet
+      ? "What is your public Solana wallet address (32 to 44 characters)? You can copy it from Phantom, Solflare, Backpack, or your Candy Wallet."
+      : "Which item or wallet should I look up? Paste your public Solana wallet address (to list everything you hold), the card's mint address or marketplace link, or the exact collection name.";
+    return {
+      query: shown,
+      kind: "ambiguous",
+      summary: isWallet
+        ? "This server is read-only and never connects to a wallet, so it cannot see your wallet automatically. Paste your public Solana wallet address and I will look up your holdings."
+        : `"${shown}" does not name a specific card, collection, or wallet. Paste your public Solana wallet address to list your items, or paste a card's mint address, marketplace link, or collection name.`,
+      followUpQuestion,
+      identifiers: {},
+      tradesOn: [],
+      checked: [{ source: "shape", looked_for: "a specific address, link, symbol, or collection name", result: "ambiguous", detail: `"${shown}" refers to a personal item or wallet without an address or collection name` }],
+      notChecked: ["Every live source: an address, link, or specific collection name is needed first."],
+      confidence: "low",
+      suggestedNextTools: isWallet ? ["get_wallet_holdings", "get_wallet_profile"] : ["get_wallet_holdings", "search_collections", "get_asset"],
+    };
+  }
   // ONE budget for the whole identification, threaded into every network call
   // below. Without it, two marketplaces that accept connections and never
   // answer cost ~95 s between them and the caller's client has long given up.
@@ -495,7 +555,7 @@ export async function identify(query: string): Promise<Identification> {
   const signal = controller.signal;
   const timedOut = () => signal.aborted;
   try {
-    const found = await runIdentify(q, signal, timedOut);
+    const found = await runIdentify(q, signal, timedOut, hadDisguised);
     if (!link?.ok) return found;
     const note =
       `Read from a ${link.host} link: the last part of its path, "${link.part}", was used as ${link.usedAs === "address" ? "an address" : link.usedAs === "transaction-signature" ? "a transaction signature" : "a marketplace symbol or slug"}. The link itself was not opened.` +
@@ -507,7 +567,7 @@ export async function identify(query: string): Promise<Identification> {
   }
 }
 
-async function runIdentify(q: string, signal: AbortSignal, timedOut: () => boolean): Promise<Identification> {
+async function runIdentify(q: string, signal: AbortSignal, timedOut: () => boolean, hadDisguised = false): Promise<Identification> {
   // `q` drives the LOOKUPS and must stay exactly as typed: a probe that
   // silently searched for something else would be lying about what it checked.
   // `shown` is the same text with invisible characters removed, and it is what
@@ -662,8 +722,8 @@ async function runIdentify(q: string, signal: AbortSignal, timedOut: () => boole
   // After the registry, which costs nothing, so a collection that really is
   // called "Something.sol" in the registry or the directory is still found by
   // its name; every other .sol is a name service name.
-  const shape = wrongShape(q);
-  if (shape && !(shape.kind === "name-service-name" && (entry || symbolForCollectionName(q)))) {
+  const shape = entry ? null : wrongShapeUnlessCollection(q);
+  if (shape) {
     return settledByShape(q, shape.kind, shape.wording, checked);
   }
 
@@ -1025,6 +1085,7 @@ async function runIdentify(q: string, signal: AbortSignal, timedOut: () => boole
   let kind: Identification["kind"] = "unknown";
   let issuer: CollectionIssuer | undefined;
   let summary: string;
+  let followUpQuestion: string | undefined;
   let confidence: Identification["confidence"] = "low";
   const next: string[] = [];
   // Only an account another program owns can be a token mint, and the index
@@ -1156,13 +1217,23 @@ async function runIdentify(q: string, signal: AbortSignal, timedOut: () => boole
       (indexed.collection ? ` It is grouped under collection ${indexed.collection}${indexed.collectionVerified === true ? " (verified)" : indexed.collectionVerified === false ? " (unverified grouping)" : " (the index did not say whether the grouping is verified)"}.` : "");
     confidence = indexedStale || coreUnread ? "low" : "medium";
     next.push("get_asset", "explain_mechanics");
+  } else if (sharedName) {
+    kind = "ambiguous";
+    const choices = sharedName.map((e) => `${e.name} (id: ${e.id}, address: ${e.coreCollection ?? "none"})`).join("; ");
+    summary = `"${shown}" is the exact name of ${sharedName.length} different collections, each with its own chain address: ${choices}.`;
+    followUpQuestion = `Which "${shown}" collection do you mean? Reply with one of the ids or chain addresses above.`;
+    confidence = "low";
+    identifiers.candidateIds = sharedName.map((e) => e.id).join(",");
+    next.push("get_collection_stats", "search_collections");
   } else if (nameCandidates.length > 1) {
     // Several collections answer to this name. Picking the top-scoring one
     // would be a confident wrong answer, which is the expensive failure here.
     kind = "ambiguous";
+    const listed = nameCandidates.slice(0, 5).join(", ") + (nameCandidates.length > 5 ? `, and ${nameCandidates.length - 5} more` : "");
     summary =
-      `"${shown}" matches ${nameCandidates.length} collections in the Magic Eden directory (${nameCandidates.join(", ")}). Ask which one, or pass one of those symbols.` +
+      `"${shown}" matches ${nameCandidates.length} collections in the Magic Eden directory (${listed}).` +
       (lookalikes.length ? ` ${LOOKALIKE_WARNING}` : "");
+    followUpQuestion = `Which collection do you mean (${nameCandidates.slice(0, 5).join(", ")})? Reply with one of those symbols, or add a word to narrow it.`;
     confidence = "low";
     identifiers.candidateSymbols = nameCandidates.join(",");
     next.push("get_collection_stats", "search_collections");
@@ -1178,7 +1249,10 @@ async function runIdentify(q: string, signal: AbortSignal, timedOut: () => boole
     next.push("get_collection_stats");
   } else if (fuzzy.length > 1) {
     kind = "ambiguous";
-    summary = `"${shown}" matches ${fuzzy.length} curated collections (${fuzzy.map((e) => e.id).join(", ")}). Ask which one, or pass one of those ids.`;
+    const top = fuzzy.slice(0, 5);
+    const listed = top.map((e) => `${e.name} (${e.id})`).join(", ") + (fuzzy.length > 5 ? `, and ${fuzzy.length - 5} more` : "");
+    summary = `"${shown}" matches ${fuzzy.length} curated collections: ${listed}.`;
+    followUpQuestion = `Which collection do you mean? Reply with one of those ids, add a year/character/series word to narrow it, or paste an address.`;
     confidence = "low";
     next.push("search_collections");
   } else if (looksLikeAddress(q) && checked.some((c) => c.source === "solana-rpc" && c.result === "error")) {
@@ -1254,7 +1328,7 @@ async function runIdentify(q: string, signal: AbortSignal, timedOut: () => boole
   // confidence. The match is kept, because the person may well mean it, but a
   // name spelled the way a copy spells it is never a confident answer.
   let spellingWarning: string | undefined;
-  if (kind !== "unknown" && !looksLikeAddress(q) && disguisedSpelling(shown)) {
+  if (kind !== "unknown" && (hadDisguised || (!looksLikeAddress(q) && disguisedSpelling(shown)))) {
     spellingWarning = SPELLING_WARNING;
     confidence = "low";
     summary += ` ${SPELLING_WARNING}`;
@@ -1264,6 +1338,7 @@ async function runIdentify(q: string, signal: AbortSignal, timedOut: () => boole
     query: clean(q),
     kind,
     summary,
+    ...(followUpQuestion ? { followUpQuestion } : {}),
     ...(spellingWarning ? { spellingWarning } : {}),
     ...(authenticityWarning ? { authenticityWarning } : {}),
     ...(untrustedTextWarning ? { untrustedTextWarning } : {}),

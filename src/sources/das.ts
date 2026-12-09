@@ -24,7 +24,7 @@ import { clean, safeHttpsUrl } from "../lib/untrusted.js";
 import { USER_AGENT } from "../lib/version.js";
 import { objectRows } from "../lib/shapes.js";
 import { isBase58Address } from "./solana.js";
-import { DasUnsupported } from "../lib/errors.js";
+import { DasUnsupported, UpstreamUnavailableError } from "../lib/errors.js";
 import { registerUrlCredentials, redactSecrets } from "../lib/secrets.js";
 
 /**
@@ -193,7 +193,16 @@ async function call<T>(method: string, params: Record<string, unknown>, signal?:
   // An endpoint that does not serve the method has no opinion about the
   // asset, so absence needs every endpoint that DOES serve it to say missing.
   if (missingAsset.length > 0 && missingAsset.length + withoutTheMethod.length === all.length) throw new AssetMissingError("The asset index returned an explicit missing-asset response.");
-  throw new Error(`${SOURCE} did not answer (${last}). That is the free public endpoint being busy, not a problem with what you asked; the other sources still work.`);
+  throw new UpstreamUnavailableError(
+    `${SOURCE} did not answer (${last}). That is the asset index being busy or unreachable, not a problem with what you asked; the other sources still work.`,
+    {
+      // The headline is emitted as written, so it carries none of the
+      // endpoint's own text; that stays in the detail, which is cleaned. Not
+      // "public" either: the endpoint that failed may be the user's own.
+      headline: "The Solana asset index (DAS) did not answer just now.",
+      next: "Your address is fine; try again in a minute, set DAS_RPC_URL to another DAS provider, or use get_collection_stats / get_asset for chain and marketplace data.",
+    },
+  );
 }
 
 export interface DasCapability {
@@ -319,6 +328,10 @@ export interface DasAsset {
    * model, so both halves are neutralised and bounded, and a row missing a
    * trait name is dropped rather than keyed on "".
    */
+  /** Optional item description from index metadata (cleaned and bounded). */
+  description?: string;
+  /** On-chain or index metadata JSON URI (HTTPS only). */
+  metadataUri?: string;
   attributes: DasTrait[];
   /**
    * Traits the index served that are NOT in `attributes`: past the row cap.
@@ -406,22 +419,32 @@ const CENSUS_DEADLINE_MS = 60_000;
 const endpointNames = (): string => endpoints().map((e) => e.id).join(", ");
 
 const deadlinePassed = (what: string, ms = READ_DEADLINE_MS): Error =>
-  new Error(
+  new AbortedError(
     `${SOURCE} did not finish ${what} within ${ms / 1000} s (${endpointNames()}), so the read was abandoned. That is the endpoint not answering, not a problem with what you asked; the other sources still work.`,
   );
 
-function standardOf(iface: string, compressed: boolean, token?: RawAsset["token_info"]): DasAsset["standard"] {
+function standardOf(iface: string, compressed: boolean, token?: RawAsset["token_info"], hasMetadata = false): DasAsset["standard"] {
   if (compressed || iface === "MplBubblegumV2") return "compressed";
   if (iface === "MplCoreAsset") return "metaplex-core";
   if (iface === "MplCoreCollection") return "metaplex-core-collection";
   if (iface === "MplCoreGroup") return "metaplex-core-group";
   if (token?.token_program === "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb") {
-    if (iface === "FungibleToken" || iface === "FungibleAsset" || (token.decimals ?? 0) > 0) return "fungible";
+    if (iface === "FungibleToken" || iface === "FungibleAsset" || (token.decimals ?? 0) > 0 || (typeof token.supply === "number" && token.supply > 1)) return "fungible";
     return "token-2022";
   }
   if (iface === "ProgrammableNFT") return "programmable-nft";
   if (iface === "V1_NFT" || iface === "LEGACY_NFT" || iface === "V2_NFT") return "token-metadata";
   if (iface === "FungibleToken" || iface === "FungibleAsset") return "fungible";
+  // The public DAS endpoint returns interface "Custom" for both SPL fungibles
+  // (for example USDC) and older pre-tokenStandard SPL Token Metadata NFTs
+  // (for example Degenerate Ape Academy). Classify from token_info when
+  // present; leave Custom records without token_info as "other".
+  if (token && (iface === "Custom" || iface === "unknown")) {
+    if ((token.decimals ?? 0) > 0 || (typeof token.supply === "number" && token.supply > 1)) return "fungible";
+    if (hasMetadata && token.token_program === "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA" && (token.decimals === 0 || token.decimals === undefined) && (token.supply === 0 || token.supply === 1)) {
+      return "token-metadata";
+    }
+  }
   return "other";
 }
 
@@ -516,7 +539,7 @@ function normalise(a: RawAsset, endpoint: string, readAt: string): DasAsset {
   const traits = normaliseTraits(a.content?.metadata?.attributes);
   const iface = typeof a.interface === "string" && KNOWN_INTERFACES.has(a.interface) ? a.interface : "unknown";
   const compressed = a.compression?.compressed === true;
-  const standard = standardOf(iface, compressed, a.token_info);
+  const standard = standardOf(iface, compressed, a.token_info, Boolean(a.content?.json_uri || a.content?.metadata?.name));
   const zeroSupply = (standard === "token-2022" || standard === "token-metadata" || standard === "programmable-nft")
     && a.token_info?.decimals === 0 && a.token_info.supply === 0;
   // `grouping` has been observed as an object rather than an array; .find on
@@ -544,6 +567,8 @@ function normalise(a: RawAsset, endpoint: string, readAt: string): DasAsset {
       : typeof a.royalty?.percent === "number"
         ? a.royalty.percent * 100
         : null;
+  const description = str((a.content?.metadata as { description?: unknown } | undefined)?.description)?.slice(0, 400) ?? null;
+  const metadataUri = https((a.content as { json_uri?: unknown } | undefined)?.json_uri);
   return {
     id: typeof a.id === "string" ? a.id : "",
     interface: iface,
@@ -552,6 +577,8 @@ function normalise(a: RawAsset, endpoint: string, readAt: string): DasAsset {
     name: str(a.content?.metadata?.name),
     symbol: str(a.content?.metadata?.symbol),
     image: https(a.content?.links?.image),
+    ...(description ? { description } : {}),
+    ...(metadataUri ? { metadataUri } : {}),
     attributes: traits.rows,
     attributesOmitted: traits.omitted,
     collection: addr(collection?.group_value),
@@ -602,6 +629,23 @@ function normalise(a: RawAsset, endpoint: string, readAt: string): DasAsset {
  * of each other in size, so the id is the only cheap way to tell two of them
  * apart. Read from the text of the link; the link is never opened.
  */
+/** Known Arweave/Irys gateway base domains, matched strictly by exact host or subdomain. */
+const ARWEAVE_GATEWAY_DOMAINS = [
+  "arweave.net",
+  "arweave.dev",
+  "arweave.live",
+  "ar-io.net",
+  "ar-io.dev",
+  "irys.xyz",
+  "g8way.io",
+  "permaweb.io",
+  "permaweb.candy.io",
+];
+function isArweaveGatewayHost(host: string): boolean {
+  const h = host.toLowerCase().replace(/\.+$/, "");
+  return ARWEAVE_GATEWAY_DOMAINS.some((d) => h === d || h.endsWith(`.${d}`));
+}
+
 export function arweaveId(url: string | null | undefined): string | null {
   if (typeof url !== "string" || url.length === 0 || url.length > 4096) return null;
   let text = url;
@@ -617,7 +661,7 @@ export function arweaveId(url: string | null | undefined): string | null {
   if (ar) return ar[1]!;
   const gateway = /https?:\/\/([a-z0-9.-]+)\/([A-Za-z0-9_-]{43})(?![A-Za-z0-9_-])/gi;
   for (let m = gateway.exec(text); m; m = gateway.exec(text)) {
-    if (/arweave|irys|permaweb|ar-io/i.test(m[1]!)) return m[2]!;
+    if (isArweaveGatewayHost(m[1]!)) return m[2]!;
   }
   return null;
 }
@@ -1029,7 +1073,7 @@ export async function getAssetNames(
       const id = chunk[idx];
       if (!id || !raw || typeof raw !== "object" || raw.id !== id) return;
       const iface = typeof raw.interface === "string" ? raw.interface : "unknown";
-      names.set(id, { name: str(raw.content?.metadata?.name), standard: standardOf(iface, raw.compression?.compressed === true, raw.token_info) });
+      names.set(id, { name: str(raw.content?.metadata?.name), standard: standardOf(iface, raw.compression?.compressed === true, raw.token_info, Boolean(raw.content?.json_uri || raw.content?.metadata?.name)) });
     });
   }
   return { names, stale, unresolved: unique.length - names.size + omitted, omitted };
