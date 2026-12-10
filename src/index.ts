@@ -4827,7 +4827,7 @@ registerTool(
       let serialsChecked = 0;
       for (let i = 0; i < parsed.length && chosen.length < limit; i += 100) {
         const chunk = parsed.slice(i, i + 100);
-        const cs = await custodyOfListings(chunk.map(({ l }) => ({ mint: l.tokenMint, seller: l.seller })), { explainOwners: 100 });
+        const cs = await custodyOfListings(chunk.map(({ l }) => ({ mint: l.tokenMint, seller: l.seller, tokenAccount: l.tokenAddress })), { explainOwners: 100 });
         serialsChecked += chunk.length;
         chunk.forEach((x, j) => {
           const c = cs[j]!;
@@ -4997,7 +4997,7 @@ registerTool(
     // listing whose seller no longer holds the item leaves the deals and the
     // trait floors and is reported on its own; one the chain could not be
     // read for stays, marked, because "unknown" is not "stale".
-    const custody = await custodyOfListings(traitCheck.rows.map((l) => ({ mint: l.tokenMint, seller: l.seller })), { explainOwners: 100 });
+    const custody = await custodyOfListings(traitCheck.rows.map((l) => ({ mint: l.tokenMint, seller: l.seller, tokenAccount: l.tokenAddress })), { explainOwners: 100 });
     const checkedRows = traitCheck.rows.map((l, i) => ({ l, c: custody[i]! }));
     const liveRows = checkedRows.filter(({ c }) => c.state !== "not-backed");
     const staleRows = checkedRows.filter(({ c }) => c.state === "not-backed");
@@ -5332,7 +5332,7 @@ registerTool(
       // Sort by asking price before custody checks and floor selection so an
       // out-of-order page never sets floorSol from a higher-priced listing.
       listings.sort((a, b) => (usableAsk(a.price) ?? Infinity) - (usableAsk(b.price) ?? Infinity));
-      const custody = await custodyOfListings(listings.map(l => ({ mint: l.tokenMint, seller: l.seller })), { explainOwners: Math.max(100, listings.length) });
+      const custody = await custodyOfListings(listings.map(l => ({ mint: l.tokenMint, seller: l.seller, tokenAccount: l.tokenAddress })), { explainOwners: Math.max(100, listings.length) });
       const available = listings.map((l, i) => ({ l, custody: custody[i]! })).filter(row => row.custody.state !== "not-backed");
       const cheapest = available[0];
       const floor = !stale && cheapest?.custody.state === "backed" && available.every(({ l }) => usableAsk(l.price) !== null)

@@ -1564,6 +1564,46 @@ export async function readAssetOwners(addresses: string[], opts: { fresh?: boole
   return out;
 }
 
+/** The classic SPL Token program and Token-2022: the only owners a token account can have. */
+const SPL_TOKEN_PROGRAMS = new Set(["TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA", "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"]);
+
+export type ListedTokenAccountRead =
+  /** The token account exists, belongs to the mint, and holds `amount` units for `owner`. */
+  | { kind: "account"; owner: string; amount: bigint }
+  /** No account at that address: closed, so it holds nothing. */
+  | { kind: "no-account" }
+  /** An account, but not an SPL token account of this mint. */
+  | { kind: "other"; reason: string }
+  | { kind: "unread"; reason: string };
+
+/**
+ * The token accounts marketplace listings name for non-Core items, read in
+ * one batched call per hundred. A programmable or Token Metadata NFT listed on
+ * Magic Eden names the token account that holds it (the seller's own, Magic
+ * Eden's escrow, or a per-listing account). When that account is gone or
+ * empty, the item has moved, been burned or been redeemed, and the listing
+ * cannot be bought. The per-mint lookup of who holds a token
+ * (getTokenLargestAccounts) is throttled per method on the public endpoint,
+ * so this reads only what the listing names. SPL token account layout: mint
+ * 0-31, owner 32-63, amount 64-71.
+ */
+export async function readListedTokenAccounts(pairs: { tokenAccount: string; mint: string }[]): Promise<Map<string, ListedTokenAccountRead>> {
+  const mintOf = new Map<string, string>();
+  for (const p of pairs) if (isBase58Address(p.tokenAccount) && isBase58Address(p.mint)) mintOf.set(p.tokenAccount, p.mint);
+  return multipleAccounts<ListedTokenAccountRead>(
+    [...mintOf.keys()],
+    72,
+    (address, v) => {
+      if (v === null) return { kind: "no-account" };
+      const s = sliceOf(v);
+      if (!s) return { kind: "unread", reason: "the endpoint answered with an account this server could not read" };
+      if (!SPL_TOKEN_PROGRAMS.has(s.owner) || s.bytes.length < 72) return { kind: "other", reason: "the address the listing names is not an SPL token account" };
+      if (base58Encode(s.bytes.subarray(0, 32)) !== mintOf.get(address)) return { kind: "other", reason: "the token account the listing names holds a different mint" };
+      return { kind: "account", owner: base58Encode(s.bytes.subarray(32, 64)), amount: s.bytes.readBigUInt64LE(64) };
+    },
+    (reason) => ({ kind: "unread", reason }),
+  );
+}
 /**
  * The owning program of each account, read in batches with no data at all.
  * This is what tells a person's wallet (the System Program) from a

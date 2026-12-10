@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+Floors
+
+- Listings of Token Metadata and programmable NFTs are now checked against
+  the chain, not only Metaplex Core items: the token account a Magic Eden
+  listing names is read (one batched call for up to a hundred listings). An
+  account that is closed or empty means the item moved, was burned or was
+  redeemed, and the listing is skipped as stale; the seller's own account or
+  Magic Eden's escrow holding it counts as backed; anything else, such as a
+  pool or a per-listing account, stays unchecked rather than guessed. On
+  2026-12-09 this marked 18 of Collector Crypt's 100 cheapest listings
+  backed and 1 stale.
+
 Collector Crypt
 
 - `get_asset` reads a Collector Crypt card from its traits into one `card` block:
