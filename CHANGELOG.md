@@ -6,13 +6,13 @@ Floors
 
 - Listings of Token Metadata and programmable NFTs are now checked against
   the chain, not only Metaplex Core items: the token account a Magic Eden
-  listing names is read (one batched call for up to a hundred listings). An
-  account that is closed or empty means the item moved, was burned or was
-  redeemed, and the listing is skipped as stale; the seller's own account or
-  Magic Eden's escrow holding it counts as backed; anything else, such as a
-  pool or a per-listing account, stays unchecked rather than guessed. On
-  2026-12-09 this marked 18 of Collector Crypt's 100 cheapest listings
-  backed and 1 stale.
+  order or pool listing names is read at "confirmed" (one batched call for up
+  to a hundred listings). A listing is skipped as stale only when that account
+  is closed or empty and the seller holds no unit of the item in any token
+  account; Magic Eden's escrow holding it, or the seller holding it with a
+  listing delegate set, counts as backed; anything else, such as a pool or a
+  per-listing account, stays unchecked rather than guessed. On 2026-12-09 this
+  marked 16 of Collector Crypt's 100 cheapest listings backed and 1 stale.
 
 Collector Crypt
 

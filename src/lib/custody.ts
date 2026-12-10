@@ -12,8 +12,11 @@
  * A Metaplex Core asset names its owner in its own account bytes, so a listing
  * can be checked for the price of one batched read per hundred rows: the item
  * is either still with the seller (or in the venue's escrow), or it is not.
- * Everything else here is wording. An item that is not Core is never guessed
- * at, and a read that failed is reported as unread, never as either verdict.
+ * A Token Metadata or programmable NFT is judged by the token account a
+ * Magic Eden order or pool listing names, and is called stale only when that
+ * account is closed or empty and the seller holds no unit of the item at all.
+ * Anything else that is not Core is never guessed at, and a read that failed
+ * is reported as unread, never as either verdict.
  */
 import * as sol from "../sources/solana.js";
 import * as me from "../sources/magiceden.js";
@@ -37,7 +40,12 @@ export interface ListingRef {
   seller: string | null | undefined;
   /** The token account the listing names (Magic Eden's tokenAddress). For a Core item it is the item's own address. */
   tokenAccount?: string | null;
+  /** Magic Eden's listingSource: the non-Core token check runs only for its order book (M2) and pools (MMM), the sources whose tokenAddress was measured. */
+  listingSource?: string | null;
 }
+
+/** Stale candidates confirmed with a second read per call; the rest stay unchecked. */
+const NONCORE_STALE_CONFIRMS = 5;
 
 const short = (a: string) => `${a.slice(0, 4)}...${a.slice(-4)}`;
 
@@ -73,13 +81,38 @@ export async function custodyOfListings(
   const cap = Math.max(0, opts.explainOwners ?? 100);
   const programs = cap > 0 && foreign.length > 0 ? await sol.readOwnerPrograms(foreign.slice(0, cap), { fresh: opts.fresh }) : new Map<string, sol.OwnerProgramRead>();
   // Non-Core items: the token account each listing names, read in one batch.
-  const listedAccount = (r: ListingRef, m: string | null) => (m && typeof r.tokenAccount === "string" && r.tokenAccount !== m && sol.isBase58Address(r.tokenAccount) ? r.tokenAccount : null);
+  // Only a mint the SPL token programs own, and only for Magic Eden sources
+  // whose tokenAddress was measured, is judged this way.
+  const listedAccount = (r: ListingRef, m: string | null) => {
+    const o = m ? owners.get(m) : undefined;
+    if (!m || o?.kind !== "not-core" || !sol.isSplTokenProgram(o.ownerProgram)) return null;
+    if (r.listingSource !== "M2" && r.listingSource !== "MMM") return null;
+    return typeof r.tokenAccount === "string" && r.tokenAccount !== m && sol.isBase58Address(r.tokenAccount) ? r.tokenAccount : null;
+  };
   const tokenPairs = rows.flatMap((r, i) => {
     const m = mints[i] ?? null;
-    const ta = owners.get(m ?? "")?.kind === "not-core" ? listedAccount(r, m) : null;
+    const ta = listedAccount(r, m);
     return ta && m ? [{ tokenAccount: ta, mint: m }] : [];
   });
   const tokenAccounts = tokenPairs.length > 0 ? await sol.readListedTokenAccounts(tokenPairs) : new Map<string, sol.ListedTokenAccountRead>();
+  // A closed or empty listed account is only a candidate: the seller may hold
+  // the item in another account, or the read may have lagged a fresh listing.
+  // The seller holding no unit of the mint at "confirmed" settles it; the
+  // first few candidates, cheapest first, are confirmed, and the rest stay
+  // unchecked.
+  const sellerHolds = new Map<string, boolean | null>();
+  let confirms = 0;
+  for (const [i, r] of rows.entries()) {
+    const m = mints[i] ?? null;
+    const ta = listedAccount(r, m);
+    const t = ta ? tokenAccounts.get(ta) : undefined;
+    const candidate = t && (t.kind === "no-account" || (t.kind === "account" && t.amount === 0n));
+    if (!candidate || !m || typeof r.seller !== "string" || confirms >= NONCORE_STALE_CONFIRMS) continue;
+    const key = `${r.seller}|${m}`;
+    if (sellerHolds.has(key)) continue;
+    confirms++;
+    sellerHolds.set(key, await sol.walletHoldsMint(r.seller, m));
+  }
 
   return rows.map((r, i): Custody => {
     const m = mints[i];
@@ -94,13 +127,35 @@ export async function custodyOfListings(
       // Eden holds many live listings, so it gets no verdict.
       const ta = listedAccount(r, m);
       const t = ta ? tokenAccounts.get(ta) : undefined;
-      if (!ta || !t) return { state: "not-checked", nonCore: true, why: "not a Metaplex Core item, and the listing names no token account to check, so whether the seller still holds it was not checked here" };
+      if (!ta || !t) return { state: "not-checked", nonCore: true, why: "not a Metaplex Core item, and no token account from a Magic Eden order or pool listing was available to check, so whether the seller still holds it was not checked here" };
       if (t.kind === "unread") return { state: "unread", why: `the token account this listing names could not be read just now (${t.reason}), so whether the seller still holds the item is unknown` };
       if (t.kind === "no-account" || (t.kind === "account" && t.amount === 0n)) {
-        return { state: "not-backed", reason: "moved", chainOwner: null, why: `the token account this listing names (${short(ta)}) ${t.kind === "no-account" ? "has been closed" : "is empty"}, so the item has moved, been burned or been redeemed; this listing cannot be bought` };
+        const holds = typeof r.seller === "string" ? sellerHolds.get(`${r.seller}|${m}`) : undefined;
+        if (holds === false) {
+          return {
+            state: "not-backed",
+            reason: "moved",
+            chainOwner: null,
+            why: `the token account this listing names (${short(ta)}) ${t.kind === "no-account" ? "is closed" : "is empty"} and the seller holds no unit of this item in any token account (both read at "confirmed"), so the item has moved, been burned or been redeemed and this listing cannot be bought`,
+          };
+        }
+        return {
+          state: "not-checked",
+          nonCore: true,
+          why: holds === true
+            ? "the token account this listing names is closed or empty, but the seller still holds the item in another account, so whether this listing can be bought was not checked"
+            : "the token account this listing names is closed or empty, and whether the seller holds the item elsewhere was not confirmed, so this listing was not judged",
+        };
       }
       if (t.kind === "other") return { state: "not-checked", nonCore: true, why: `${t.reason}, so custody was not checked` };
-      if (typeof r.seller === "string" && t.owner === r.seller) return { state: "backed", heldBy: "seller", chainOwner: t.owner, why: "the seller's own token account still holds the item" };
+      // Held by the seller counts only with a listing delegate set: an item in
+      // the seller's account with no delegate is not being offered through any
+      // program that could fill the order.
+      if (typeof r.seller === "string" && t.owner === r.seller) {
+        return t.delegate && t.amount === 1n
+          ? { state: "backed", heldBy: "seller", chainOwner: t.owner, why: "the seller's own token account still holds the item, with a delegate set for the listing" }
+          : { state: "not-checked", nonCore: true, why: "the seller's own token account holds the item but no listing delegate is set on it, so whether this listing can be filled was not checked" };
+      }
       if (t.owner === sol.MAGIC_EDEN_ESCROW) return { state: "backed", heldBy: "magic-eden-escrow", chainOwner: t.owner, why: "the item sits in a token account of Magic Eden's escrow, where a live Magic Eden listing keeps it" };
       return { state: "not-checked", nonCore: true, why: `the item is in a token account owned by ${short(t.owner)}, which may be a per-listing escrow, so whether this listing can be bought was not checked` };
     }
@@ -262,7 +317,7 @@ export async function checkedFloor(symbol: string, venueFloorSol: number | null,
   if (unpriced > 0) {
     return { ...base, status: "unread", floorSol: venueFloorSol, checked: false, sentence: `Magic Eden returned ${unpriced} listing(s) without a usable asking price. Their order cannot establish the cheapest ask, so its floor was not checked; this is Magic Eden's own figure. Missing prices do not show that items moved or listings are stale.` };
   }
-  const custody = await custodyOfListings(rows.map((l) => ({ mint: l.tokenMint, seller: l.seller, tokenAccount: l.tokenAddress })), { fresh: opts.fresh });
+  const custody = await custodyOfListings(rows.map((l) => ({ mint: l.tokenMint, seller: l.seller, tokenAccount: l.tokenAddress, listingSource: l.listingSource })), { fresh: opts.fresh });
   const listingsRead = rows.flatMap((l, i) =>
     typeof l.tokenMint === "string" && sol.isBase58Address(l.tokenMint)
       ? [{ mint: l.tokenMint, seller: sol.venueAddress(l.seller), priceSol: usableAsk(l.price), custody: custody[i]!.state }]

@@ -1483,13 +1483,14 @@ async function multipleAccounts<T>(
   dataLength: number,
   classify: (address: string, value: unknown) => T,
   unread: (reason: string) => T,
+  opts: { commitment?: "confirmed" } = {},
 ): Promise<Map<string, T>> {
   const out = new Map<string, T>();
   for (let i = 0; i < addresses.length; i += MULTIPLE_ACCOUNTS_MAX) {
     const chunk = addresses.slice(i, i + MULTIPLE_ACCOUNTS_MAX);
     let values: unknown;
     try {
-      const res = await rpc<{ value?: unknown }>("getMultipleAccounts", [chunk, { encoding: "base64", dataSlice: { offset: 0, length: dataLength } }]);
+      const res = await rpc<{ value?: unknown }>("getMultipleAccounts", [chunk, { encoding: "base64", dataSlice: { offset: 0, length: dataLength }, ...(opts.commitment ? { commitment: opts.commitment } : {}) }]);
       values = res && typeof res === "object" ? res.value : undefined;
     } catch (e) {
       // In words: callers place it after "could not be read just now", and
@@ -1568,8 +1569,8 @@ export async function readAssetOwners(addresses: string[], opts: { fresh?: boole
 const SPL_TOKEN_PROGRAMS = new Set(["TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA", "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"]);
 
 export type ListedTokenAccountRead =
-  /** The token account exists, belongs to the mint, and holds `amount` units for `owner`. */
-  | { kind: "account"; owner: string; amount: bigint }
+  /** The token account exists, belongs to the mint, and holds `amount` units for `owner`, with its delegate (if any) and frozen state. */
+  | { kind: "account"; owner: string; amount: bigint; delegate: string | null; frozen: boolean }
   /** No account at that address: closed, so it holds nothing. */
   | { kind: "no-account" }
   /** An account, but not an SPL token account of this mint. */
@@ -1585,24 +1586,66 @@ export type ListedTokenAccountRead =
  * cannot be bought. The per-mint lookup of who holds a token
  * (getTokenLargestAccounts) is throttled per method on the public endpoint,
  * so this reads only what the listing names. SPL token account layout: mint
- * 0-31, owner 32-63, amount 64-71.
+ * 0-31, owner 32-63, amount 64-71, delegate option 72-107, state 108.
+ * Read at "confirmed": the default "finalized" view runs seconds behind a
+ * marketplace, and a listing posted in that gap named an account the read
+ * could not see yet.
  */
 export async function readListedTokenAccounts(pairs: { tokenAccount: string; mint: string }[]): Promise<Map<string, ListedTokenAccountRead>> {
   const mintOf = new Map<string, string>();
   for (const p of pairs) if (isBase58Address(p.tokenAccount) && isBase58Address(p.mint)) mintOf.set(p.tokenAccount, p.mint);
   return multipleAccounts<ListedTokenAccountRead>(
     [...mintOf.keys()],
-    72,
+    109,
     (address, v) => {
       if (v === null) return { kind: "no-account" };
       const s = sliceOf(v);
       if (!s) return { kind: "unread", reason: "the endpoint answered with an account this server could not read" };
-      if (!SPL_TOKEN_PROGRAMS.has(s.owner) || s.bytes.length < 72) return { kind: "other", reason: "the address the listing names is not an SPL token account" };
+      if (!SPL_TOKEN_PROGRAMS.has(s.owner) || s.bytes.length < 109) return { kind: "other", reason: "the address the listing names is not an SPL token account" };
       if (base58Encode(s.bytes.subarray(0, 32)) !== mintOf.get(address)) return { kind: "other", reason: "the token account the listing names holds a different mint" };
-      return { kind: "account", owner: base58Encode(s.bytes.subarray(32, 64)), amount: s.bytes.readBigUInt64LE(64) };
+      const hasDelegate = s.bytes.readUInt32LE(72) === 1;
+      return {
+        kind: "account",
+        owner: base58Encode(s.bytes.subarray(32, 64)),
+        amount: s.bytes.readBigUInt64LE(64),
+        delegate: hasDelegate ? base58Encode(s.bytes.subarray(76, 108)) : null,
+        frozen: s.bytes[108] === 2,
+      };
     },
     (reason) => ({ kind: "unread", reason }),
+    { commitment: "confirmed" },
   );
+}
+
+/** True when the SPL token programs own this account: the mint of a Token Metadata, programmable or Token-2022 item. */
+export function isSplTokenProgram(program: string | null | undefined): boolean {
+  return typeof program === "string" && SPL_TOKEN_PROGRAMS.has(program);
+}
+
+/**
+ * Whether a wallet holds any unit of a mint in any token account, read at
+ * "confirmed" (getTokenAccountsByOwner with a mint filter). The second signal
+ * before a listing is called stale: a closed listed account alone can mean the
+ * read lagged the listing. True, false, or null when it could not be read.
+ */
+export async function walletHoldsMint(wallet: string, mint: string): Promise<boolean | null> {
+  if (!isBase58Address(wallet) || !isBase58Address(mint)) return null;
+  try {
+    const res = await rpc<{ value?: unknown }>("getTokenAccountsByOwner", [wallet, { mint }, { encoding: "base64", commitment: "confirmed", dataSlice: { offset: 64, length: 8 } }]);
+    const value = res && typeof res === "object" ? res.value : undefined;
+    if (!Array.isArray(value)) return null;
+    for (const a of value) {
+      const d = (a as { account?: { data?: unknown } })?.account?.data;
+      const b64 = Array.isArray(d) && typeof d[0] === "string" ? d[0] : null;
+      if (b64 === null) return null;
+      const b = Buffer.from(b64, "base64");
+      if (b.length < 8) return null;
+      if (b.readBigUInt64LE(0) > 0n) return true;
+    }
+    return false;
+  } catch {
+    return null;
+  }
 }
 /**
  * The owning program of each account, read in batches with no data at all.

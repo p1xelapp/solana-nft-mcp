@@ -734,7 +734,8 @@ async function verifyFloor(symbol: string, claimed: number): Promise<Omit<Verifi
   const check = await checkedFloor(symbol, observed, { fresh: true });
   const reproduceChecked =
     `${base.reproduce} Then GET /v2/collections/${symbol}/listings?sort=listPrice&sort_direction=asc&limit=100 and read each listed item's Metaplex Core account ` +
-    `(getMultipleAccounts, bytes 1-33 are the owner): a listing counts only when that owner is the seller or Magic Eden's escrow ${sol.MAGIC_EDEN_ESCROW}.`;
+    `(getMultipleAccounts, bytes 1-33 are the owner): a listing counts only when that owner is the seller or Magic Eden's escrow ${sol.MAGIC_EDEN_ESCROW}. ` +
+    `For a Token Metadata or programmable NFT, read the token account the listing names (tokenAddress; mint 0-31, owner 32-63, amount 64-71) at "confirmed": it counts when it holds the item for that escrow, or for the seller with a delegate set.`;
   // Anything short of a checked floor, including pool and non-Core custody
   // that is deliberately left unread, gives no verdict either way.
   const reproduce = check.status === "not-core" ? base.reproduce : reproduceChecked;
@@ -757,7 +758,7 @@ async function verifyFloor(symbol: string, claimed: number): Promise<Omit<Verifi
   }
   evidence.push({
     source: `Magic Eden collection listings for ${symbol}, each checked against its Solana account`,
-    method: "The cheapest 100 listings, cheapest first; a listing counts only when the item's Core account names the seller or Magic Eden's escrow as its owner.",
+    method: "The cheapest 100 listings, cheapest first; a listing counts only when the item's Core account, or for other standards the token account the listing names, shows the seller or Magic Eden's escrow holding it.",
     observed: `lowest custody-checked ask ${floor} SOL${check.staleBelowFloor ? ` (${check.staleBelowFloor} cheaper stale listing(s) skipped)` : ""}`,
   });
   if (check.staleBelowFloor > 0) caveats.push(`The check excluded ${check.staleBelowFloor} cheaper Magic Eden listing(s) whose custody did not match.`);

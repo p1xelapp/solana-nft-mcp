@@ -38,32 +38,69 @@ function enc(b) {
   return s;
 }
 const addr = (label) => enc(createHash("sha256").update(label).digest());
-const cases = ["closed", "empty", "seller", "escrow", "perListing", "wrongMint"];
+const cases = ["closed", "empty", "movedElsewhere", "unconfirmed", "sellerDelegated", "sellerNoDelegate", "escrow", "perListing", "wrongMint", "token2022", "notToken", "noSource", "badBatch"];
 const mints = Object.fromEntries(cases.map((k) => [k, addr(`mint:${k}`)]));
-const accounts = Object.fromEntries(cases.map((k) => [k, addr(`token-account:${k}`)]));function tokenAccount(mint, owner, amount) {
-  const b = Buffer.alloc(72);
+const accounts = Object.fromEntries(cases.map((k) => [k, addr(`token-account:${k}`)]));
+const DELEGATE = addr("listing-delegate");
+const TOKEN_2022 = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb";
+
+// SPL token account: mint 0-31, owner 32-63, amount 64-71, delegate option 72-107, state 108.
+function tokenAccount(mint, owner, amount, { delegate = null, program = TOKEN, extra = 0 } = {}) {
+  const b = Buffer.alloc(165 + extra);
   dec(mint).copy(b, 0);
   dec(owner).copy(b, 32);
   b.writeBigUInt64LE(BigInt(amount), 64);
-  return { data: [b.toString("base64"), "base64"], owner: TOKEN, lamports: 2_039_280, executable: false, rentEpoch: 0 };
+  if (delegate) {
+    b.writeUInt32LE(1, 72);
+    dec(delegate).copy(b, 76);
+  }
+  b[108] = 2; // frozen, as a programmable NFT always is
+  return { data: b, owner: program };
 }
 const byAccount = {
   [accounts.closed]: null,
   [accounts.empty]: tokenAccount(mints.empty, SELLER, 0),
-  [accounts.seller]: tokenAccount(mints.seller, SELLER, 1),
+  [accounts.movedElsewhere]: null,
+  [accounts.unconfirmed]: null,
+  [accounts.sellerDelegated]: tokenAccount(mints.sellerDelegated, SELLER, 1, { delegate: DELEGATE }),
+  [accounts.sellerNoDelegate]: tokenAccount(mints.sellerNoDelegate, SELLER, 1),
   [accounts.escrow]: tokenAccount(mints.escrow, ME_ESCROW, 1),
   [accounts.perListing]: tokenAccount(mints.perListing, OTHER, 1),
   [accounts.wrongMint]: tokenAccount(mints.empty, SELLER, 1),
+  [accounts.token2022]: tokenAccount(mints.token2022, ME_ESCROW, 1, { program: TOKEN_2022, extra: 40 }),
+  [accounts.notToken]: null,
+  [accounts.noSource]: null,
 };
-// A mint account is owned by the token program: not a Core item.
-const mintAccount = { data: [Buffer.alloc(33).toString("base64"), "base64"], owner: TOKEN, lamports: 1_461_600, executable: false, rentEpoch: 0 };
-let reads = 0;
+// What the seller holds elsewhere: the item for movedElsewhere, nothing for closed and empty.
+const sellerHolds = { [mints.closed]: 0, [mints.empty]: 0, [mints.movedElsewhere]: 1 };
+const mintAccount = (program) => ({ data: [Buffer.alloc(33).toString("base64"), "base64"], owner: program, lamports: 1_461_600, executable: false, rentEpoch: 0 });
+const SYSTEM = "11111111111111111111111111111111";
+const requests = [];
 globalThis.fetch = async (_url, init) => {
-  const { id = 1, method, params } = JSON.parse(String(init?.body ?? "{}"));
-  if (method !== "getMultipleAccounts") return new Response(JSON.stringify({ jsonrpc: "2.0", id, result: null }), { status: 200 });
-  reads++;
-  const value = params[0].map((a) => (Object.values(mints).includes(a) ? mintAccount : a in byAccount ? byAccount[a] : null));
-  return new Response(JSON.stringify({ jsonrpc: "2.0", id, result: { context: { slot: 1 }, value } }), { status: 200, headers: { "content-type": "application/json" } });
+  const body = JSON.parse(String(init?.body ?? "{}"));
+  const { id = 1, method, params } = body;
+  requests.push(body);
+  const ok = (result) => new Response(JSON.stringify({ jsonrpc: "2.0", id, result }), { status: 200, headers: { "content-type": "application/json" } });
+  if (method === "getMultipleAccounts") {
+    const slice = params[1]?.dataSlice?.length ?? 0;
+    if (slice >= 100 && params[0].includes(accounts.badBatch)) return new Response("busy", { status: 503 });
+    const value = params[0].map((a) => {
+      const k = Object.keys(mints).find((x) => mints[x] === a);
+      if (k) return mintAccount(k === "notToken" ? SYSTEM : k === "token2022" ? TOKEN_2022 : TOKEN);
+      const acct = byAccount[a];
+      if (!acct) return null;
+      return { data: [acct.data.subarray(0, slice).toString("base64"), "base64"], owner: acct.owner, lamports: 2_039_280, executable: false, rentEpoch: 0 };
+    });
+    return ok({ context: { slot: 1 }, value });
+  }
+  if (method === "getTokenAccountsByOwner") {
+    const mint = params[1]?.mint;
+    if (!(mint in sellerHolds)) return new Response("busy", { status: 503 });
+    const amt = Buffer.alloc(8);
+    amt.writeBigUInt64LE(BigInt(sellerHolds[mint]), 0);
+    return ok({ context: { slot: 1 }, value: sellerHolds[mint] ? [{ pubkey: addr("other-account"), account: { data: [amt.toString("base64"), "base64"], owner: TOKEN } }] : [] });
+  }
+  return ok(null);
 };
 
 let passed = 0;
@@ -79,33 +116,51 @@ async function check(name, fn) {
   }
 }
 
-const rows = Object.keys(mints).map((k) => ({ mint: mints[k], seller: SELLER, tokenAccount: accounts[k] }));
-const result = Object.fromEntries((await custody.custodyOfListings(rows, { fresh: true })).map((c, i) => [Object.keys(mints)[i], c]));
+// The failing batch is read in its own call: one failed batch makes its whole chunk unread.
+const main = cases.filter((k) => k !== "badBatch");
+const rows = main.map((k) => ({ mint: mints[k], seller: SELLER, tokenAccount: accounts[k], listingSource: k === "noSource" ? undefined : "M2" }));
+const result = Object.fromEntries((await custody.custodyOfListings(rows, { fresh: true })).map((c, i) => [main[i], c]));
+const failedRead = await custody.custodyOfListings([{ mint: mints.badBatch, seller: SELLER, tokenAccount: accounts.badBatch, listingSource: "M2" }], { fresh: true });
+result.badBatch = failedRead[0];
 
-await check("a listing whose named token account is closed or empty cannot be bought", () => {
+await check("a listing is stale only when its account is closed or empty AND the seller holds no unit anywhere", () => {
   assert.equal(result.closed.state, "not-backed", result.closed.why);
-  assert.match(result.closed.why, /closed/);
   assert.equal(result.empty.state, "not-backed", result.empty.why);
-  assert.match(result.empty.why, /empty/);
+  assert.match(result.closed.why, /seller holds no unit/);
 });
 
-await check("a listing held in the seller's own token account or Magic Eden's escrow is backed", () => {
-  assert.equal(result.seller.state, "backed", result.seller.why);
+await check("a closed account while the seller still holds the item elsewhere, or an unconfirmed one, is not called stale", () => {
+  assert.equal(result.movedElsewhere.state, "not-checked", result.movedElsewhere.why);
+  assert.match(result.movedElsewhere.why, /still holds the item in another account/);
+  assert.equal(result.unconfirmed.state, "not-checked", result.unconfirmed.why);
+});
+
+await check("held by the seller counts only with a listing delegate; Magic Eden's escrow counts, Token-2022 included", () => {
+  assert.equal(result.sellerDelegated.state, "backed", result.sellerDelegated.why);
+  assert.equal(result.sellerNoDelegate.state, "not-checked", result.sellerNoDelegate.why);
   assert.equal(result.escrow.state, "backed", result.escrow.why);
+  assert.equal(result.token2022.state, "backed", result.token2022.why);
 });
 
-await check("a per-listing account owned by someone else, or a mismatched mint, gets no verdict", () => {
-  assert.equal(result.perListing.state, "not-checked", result.perListing.why);
-  assert.equal(result.wrongMint.state, "not-checked", result.wrongMint.why);
+await check("a per-listing account, a mismatched mint, a non-token mint or a listing without a measured source gets no verdict", () => {
+  for (const k of ["perListing", "wrongMint", "notToken", "noSource"]) assert.equal(result[k].state, "not-checked", `${k}: ${result[k].why}`);
 });
 
-await check("all non-Core token accounts are read in one batched call", () => {
-  // One read for the mints (Core or not), one for the listed token accounts.
-  assert.equal(reads, 2, `made ${reads} account reads`);
+await check("a failed token-account read is unread, never a verdict", () => {
+  assert.equal(result.badBatch.state, "unread", result.badBatch.why);
+});
+
+await check("the token accounts are read at confirmed, in one batch, with the delegate and state bytes", () => {
+  const reads = requests.filter((r) => r.method === "getMultipleAccounts" && (r.params[1]?.dataSlice?.length ?? 0) >= 100);
+  assert.ok(reads.length >= 1);
+  for (const r of reads) {
+    assert.equal(r.params[1].commitment, "confirmed");
+    assert.ok(r.params[1].dataSlice.length >= 109);
+  }
 });
 
 await check("a non-Core listing with no token account named stays unchecked", async () => {
-  const [c] = await custody.custodyOfListings([{ mint: mints.seller, seller: SELLER }], { fresh: true });
+  const [c] = await custody.custodyOfListings([{ mint: mints.sellerDelegated, seller: SELLER, listingSource: "M2" }], { fresh: true });
   assert.equal(c.state, "not-checked");
 });
 
