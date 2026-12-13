@@ -170,7 +170,7 @@ interface IxDef {
  */
 export type SaleLayout = "published" | "observed" | "inferred" | "published-unchecked";
 interface Venue {
-  name: "Magic Eden" | "Magic Eden pools" | "Tensor" | "Tensor pools" | "OpenSea";
+  name: "Magic Eden" | "Magic Eden pools" | "Tensor" | "Tensor pools" | "OpenSea" | "Collector Crypt";
   ix: Record<string, IxDef>;
 }
 
@@ -265,6 +265,35 @@ venue(sol.TENSOR_AMM_PROGRAM, {
     deposit_sol: { kind: "bid" },
     withdraw_sol: { kind: "bid" },
     tamm_noop: { kind: "log" },
+  },
+});
+// Collector Crypt's own marketplace (docs.collectorcrypt.com/marketplace/program):
+// USDC only, the seller receives price minus a 2 percent fee and the treasury
+// the fee. Slots read from real fills on 2026-12-09, one of each kind: on
+// buy_core the buyer (slot 0) pays and receives the item from the seller
+// (slot 1); on an accepted offer, listed or not, the offer's maker (slot 1)
+// receives the item from the seller (slot 0) and the maker's escrow account
+// pays. The order price is a u64 in USDC units right after the
+// discriminator (24, 120.1 and 52.51 USDC on those fills). The programmable
+// and standard NFT variants are listed as sales the decoder does not read.
+venue("CcmRKTuZCGJBWQwMHvDYApBRvSZNHqGJXkznqpDTSQUr", {
+  name: "Collector Crypt",
+  ix: {
+    buy_core: { kind: "sale", buyer: 0, seller: 1, priceAt: 8, layout: "observed" },
+    accept_offer_for_core: { kind: "sale", seller: 0, buyer: 1, priceAt: 8, layout: "observed" },
+    accept_offer_for_listed_core: { kind: "sale", seller: 0, buyer: 1, priceAt: 8, layout: "observed" },
+    list_core: { kind: "listing" },
+    cancel_core_listing: { kind: "delisting" },
+    update_listing: { kind: "listing" },
+    make_offer: { kind: "bid" },
+    make_offer_n_deposit: { kind: "bid" },
+    update_offer: { kind: "bid" },
+    cancel_offer: { kind: "bid" },
+    cancel_offer_n_withdraw: { kind: "bid" },
+    set_offer_expiry: { kind: "bid" },
+    close_expired_offer: { kind: "bid" },
+    deposit_to_user_escrow: { kind: "bid" },
+    withdraw_from_user_escrow: { kind: "bid" },
   },
 });
 venue(sol.OPENSEA_SOLANA_PROGRAM, {

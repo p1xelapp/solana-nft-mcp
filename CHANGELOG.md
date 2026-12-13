@@ -16,6 +16,12 @@ Floors
 
 Collector Crypt
 
+- Sales on Collector Crypt's own marketplace of Metaplex Core cards are read
+  from the chain: a direct buy and an accepted offer, listed or not, decode to
+  the USDC order price, buyer and seller (120.1 and 52.51 USDC on real fills of
+  2026-12-09; the seller receives the price less a 2 percent fee). A buy whose
+  buyer also pays a gas sponsor in USDC outside the sale stays unread, and the
+  programmable NFT buys are not decoded yet.
 - `get_asset` reads a Collector Crypt card from its traits into one `card` block:
   grading company, grade, cert number, Collector Crypt ID, set, year, vault,
   status and insured value, the last named as Collector Crypt's own dollar

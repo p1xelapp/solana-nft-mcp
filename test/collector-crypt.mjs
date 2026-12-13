@@ -125,5 +125,26 @@ await check("a Collector Crypt card with zero supply reads as redeemed, not as o
   assert.doesNotMatch(r.data.summary, /names .* as owner/);
 });
 
+await check("Collector Crypt marketplace fills of Core cards decode to the USDC price, buyer and seller", async () => {
+  const cs = await load("lib/chain-sales");
+  const fx = (n) => JSON.parse(fs.readFileSync(path.join(here, "fixtures", "collector-crypt-sales-2026-12-09", `${n}.json`), "utf8"));
+  const offer = fx("accept-offer-for-core");
+  const a = cs.decodeSale(offer.tx, offer.item, offer.signature);
+  assert.equal(a.status, "sale", a.reason);
+  assert.equal(a.venue, "Collector Crypt");
+  assert.equal(a.currency.code, "USDC");
+  assert.equal(a.price, 120.1);
+  assert.match(a.reason, /seller received 117\.698/);
+  const listed = fx("accept-offer-for-listed-core");
+  const b = cs.decodeSale(listed.tx, listed.item, listed.signature);
+  assert.equal(b.status, "sale", b.reason);
+  assert.equal(b.price, 52.51);
+  // A buy whose buyer also paid a gas sponsor in USDC outside the sale stays
+  // unread rather than folding that payment into the price.
+  const sponsored = fx("buy-core-gas-sponsored");
+  const c = cs.decodeSale(sponsored.tx, sponsored.item, sponsored.signature);
+  assert.equal(c.status, "cannot-tell", c.reason);
+});
+
 console.log(`collector-crypt: ${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);
