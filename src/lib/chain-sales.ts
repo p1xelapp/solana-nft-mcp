@@ -154,6 +154,12 @@ interface IxDef {
   rentTo?: number;
   /** Byte offset of the order price (u64, in the payment currency's smallest unit) in the instruction data, where real transactions show one. */
   priceAt?: number;
+  /**
+   * The venue publishes the whole payment: the order price at priceAt is paid
+   * out in full, split between the seller and a fee of at most maxFeeBps.
+   * A fill that does not match gets no price.
+   */
+  exactOrder?: { maxFeeBps: number };
   /** Where the slots come from: the venue's published code, real transactions, or neither yet. */
   layout?: SaleLayout;
   /**
@@ -274,14 +280,18 @@ venue(sol.TENSOR_AMM_PROGRAM, {
 // (slot 1); on an accepted offer, listed or not, the offer's maker (slot 1)
 // receives the item from the seller (slot 0) and the maker's escrow account
 // pays. The order price is a u64 in USDC units right after the
-// discriminator (24, 120.1 and 52.51 USDC on those fills). The programmable
-// and standard NFT variants are listed as sales the decoder does not read.
+// discriminator (24, 120.1 and 52.51 USDC on those fills), and the docs fix
+// the whole payment (price = seller's share + a fee of 0 to 200 bps), so a
+// fill that pays anything else gets no price. The programmable and standard
+// NFT variants (buy_pnft, accept_offer_for_pnft and their kin) are not in
+// this table: those items move as tokens, which this decoder does not read,
+// and an unknown instruction is cannot-tell.
 venue("CcmRKTuZCGJBWQwMHvDYApBRvSZNHqGJXkznqpDTSQUr", {
   name: "Collector Crypt",
   ix: {
-    buy_core: { kind: "sale", buyer: 0, seller: 1, priceAt: 8, layout: "observed" },
-    accept_offer_for_core: { kind: "sale", seller: 0, buyer: 1, priceAt: 8, layout: "observed" },
-    accept_offer_for_listed_core: { kind: "sale", seller: 0, buyer: 1, priceAt: 8, layout: "observed" },
+    buy_core: { kind: "sale", buyer: 0, seller: 1, priceAt: 8, exactOrder: { maxFeeBps: 200 }, layout: "observed" },
+    accept_offer_for_core: { kind: "sale", seller: 0, buyer: 1, priceAt: 8, exactOrder: { maxFeeBps: 200 }, layout: "observed" },
+    accept_offer_for_listed_core: { kind: "sale", seller: 0, buyer: 1, priceAt: 8, exactOrder: { maxFeeBps: 200 }, layout: "observed" },
     list_core: { kind: "listing" },
     cancel_core_listing: { kind: "delisting" },
     update_listing: { kind: "listing" },
@@ -1254,6 +1264,23 @@ export function decodeSale(raw: unknown, item: string, expectSignature?: string)
   // does not describe this transaction and the figure is not used.
   if (def.priceAt !== undefined) {
     const orderRaw = u64At(vn.data, def.priceAt);
+    // A venue whose published rule fixes the whole payment (Collector Crypt:
+    // the order price, split between the seller and a fee of at most
+    // maxFeeBps) gets no price unless the payment matches that rule exactly:
+    // any extra payee inside its instruction would otherwise be added to the
+    // price without a word.
+    if (def.exactOrder) {
+      const fee = grossRaw !== null && sellerRaw !== null ? grossRaw - sellerRaw : null;
+      const why =
+        orderRaw === null || orderRaw <= 0n
+          ? `the ${def.name} instruction carries no readable order price`
+          : grossRaw === null || orderRaw !== grossRaw
+            ? `the ${def.name} instruction's order price (${units(orderRaw, dec)}) is not what this fill paid out${grossRaw !== null ? ` (${units(grossRaw, dec)})` : ""}`
+            : fee === null || fee < 0n || fee * 10_000n > grossRaw * BigInt(def.exactOrder.maxFeeBps)
+              ? `what did not reach the seller (${fee === null ? "unknown" : units(fee, dec)}) is more than the ${def.exactOrder.maxFeeBps / 100} percent fee ${venueInfo.venue.name} documents`
+              : null;
+      if (why) return { ...sale, status: "cannot-tell", notes, reason: `${aVenue} fill of this item (${def.name}), but ${why}, so what was paid for the item cannot be told.` };
+    }
     if (orderRaw !== null && orderRaw > 0n) {
       if ((sellerRaw === null || orderRaw >= sellerRaw) && (grossRaw === null || orderRaw <= grossRaw)) result.orderPrice = units(orderRaw, dec);
       else notes.push(`The price written in the ${def.name} instruction (${units(orderRaw, dec)}) lies outside what was paid in this fill, so it is not used.`);

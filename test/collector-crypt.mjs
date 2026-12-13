@@ -134,16 +134,90 @@ await check("Collector Crypt marketplace fills of Core cards decode to the USDC 
   assert.equal(a.venue, "Collector Crypt");
   assert.equal(a.currency.code, "USDC");
   assert.equal(a.price, 120.1);
-  assert.match(a.reason, /seller received 117\.698/);
+  assert.equal(a.orderPrice, 120.1);
+  assert.equal(a.sellerReceived, 117.698);
+  assert.equal(a.buyer, "EHc2K8AJusekJNiK14Qvkbu4nTShWFNFQUgYGQRtzZq7");
+  assert.equal(a.seller, "5eihzwHiduWmGJNhjMP2KizSzN2iJDdzHgw9G1yzjd4V");
   const listed = fx("accept-offer-for-listed-core");
   const b = cs.decodeSale(listed.tx, listed.item, listed.signature);
   assert.equal(b.status, "sale", b.reason);
   assert.equal(b.price, 52.51);
+  assert.equal(b.sellerReceived, 51.4598);
   // A buy whose buyer also paid a gas sponsor in USDC outside the sale stays
   // unread rather than folding that payment into the price.
   const sponsored = fx("buy-core-gas-sponsored");
   const c = cs.decodeSale(sponsored.tx, sponsored.item, sponsored.signature);
   assert.equal(c.status, "cannot-tell", c.reason);
+  assert.match(c.reason, /transferChecked/);
+  // The same buy without the sponsor payment is an ordinary direct buy.
+  const plain = fx("buy-core-gas-sponsored");
+  plain.tx.transaction.message.instructions.splice(1, 1);
+  const d = cs.decodeSale(plain.tx, plain.item, plain.signature);
+  assert.equal(d.status, "sale", d.reason);
+  assert.equal(d.price, 24);
+  assert.equal(d.sellerReceived, 23.52);
+});
+
+await check("a Collector Crypt fill that pays anything but the order price, split with at most a 2% fee, gets no price", async () => {
+  const cs = await load("lib/chain-sales");
+  const fx = (n) => JSON.parse(fs.readFileSync(path.join(here, "fixtures", "collector-crypt-sales-2026-12-09", `${n}.json`), "utf8"));
+  const B58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+  const b58d = (s) => {
+    let n = 0n;
+    for (const ch of s) n = n * 58n + BigInt(B58.indexOf(ch));
+    let h = n.toString(16);
+    if (h.length % 2) h = `0${h}`;
+    const lead = s.length - s.replace(/^1+/, "").length;
+    return Buffer.concat([Buffer.alloc(lead), n === 0n ? Buffer.alloc(0) : Buffer.from(h, "hex")]);
+  };
+  const b58e = (buf) => {
+    let n = BigInt(`0x${buf.toString("hex") || "0"}`);
+    let s = "";
+    while (n > 0n) {
+      s = B58[Number(n % 58n)] + s;
+      n /= 58n;
+    }
+    for (const x of buf) {
+      if (x === 0) s = `1${s}`;
+      else break;
+    }
+    return s;
+  };
+  const setPrice = (ix, v) => {
+    const d = b58d(ix.data);
+    d.writeBigUInt64LE(BigInt(v), 8);
+    ix.data = b58e(d);
+  };
+  const inner = (f, i) => f.tx.meta.innerInstructions.find((x) => x.index === i).instructions;
+  const run = (f) => cs.decodeSale(f.tx, f.item, f.signature);
+
+  // The order price written in the instruction no longer matches what was paid out.
+  const lowPrice = fx("accept-offer-for-core");
+  setPrice(lowPrice.tx.transaction.message.instructions[1], 119_000_000);
+  assert.equal(run(lowPrice).status, "cannot-tell");
+
+  // An extra 10 USDC to a stranger inside the venue's own instruction.
+  const extra = fx("accept-offer-for-core");
+  const legs = inner(extra, 1);
+  const stray = JSON.parse(JSON.stringify(legs[1]));
+  stray.parsed.info.amount = "10000000";
+  stray.parsed.info.destination = "Stranger1111111111111111111111111111111111";
+  legs.push(stray);
+  const e = run(extra);
+  assert.notEqual(e.status, "sale", `extra payee read as a sale of ${e.price}`);
+
+  // A 10% fee instead of the documented 2%: seller 108.09, treasury 12.01.
+  const fat = fx("accept-offer-for-core");
+  const fl = inner(fat, 1);
+  fl[0].parsed.info.amount = "108090000";
+  fl[1].parsed.info.amount = "12010000";
+  assert.equal(run(fat).status, "cannot-tell");
+
+  // The item delivered to someone other than the offer's maker.
+  const astray = fx("accept-offer-for-core");
+  const move = inner(astray, 1).find((n) => n.programId.startsWith("CoRE"));
+  move.accounts[4] = "8373hLiAEXxaJ3oV7SRzx4KHwurEg9rEG98tUPj1sdtX";
+  assert.equal(run(astray).status, "cannot-tell");
 });
 
 console.log(`collector-crypt: ${passed} passed, ${failed} failed`);

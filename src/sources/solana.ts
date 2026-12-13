@@ -73,6 +73,8 @@ const MARKETPLACE_PROGRAMS: Record<string, string> = {
   // Without it a Tensor pool fill read as a plain transfer with no venue.
   [TENSOR_AMM_PROGRAM]: "Tensor pools",
   [OPENSEA_SOLANA_PROGRAM]: "OpenSea",
+  // Collector Crypt's own marketplace; without it its fills read as plain transfers in history.
+  CcmRKTuZCGJBWQwMHvDYApBRvSZNHqGJXkznqpDTSQUr: "Collector Crypt",
 };
 
 /**
