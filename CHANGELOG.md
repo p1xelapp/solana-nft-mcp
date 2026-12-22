@@ -2,6 +2,31 @@
 
 ## Unreleased
 
+Holders and wallets
+
+- `get_collection_holders` reads a Metaplex Core collection of up to 8,000
+  items whole from the items' own accounts, in one request: every owner, all
+  from one slot, with no page limit. Absolute Batman #1 now lists all 2,480
+  items and 585 holders, where the default used to stop at 2,000 rows from the
+  asset index. Trait filters, larger collections and other standards still use
+  the index, and `ownershipVerifiedOnchain` says which one answered.
+- `get_wallet_profile` and `get_wallet_holdings` list a wallet's Metaplex Core
+  items from the chain when Magic Eden or the asset index does not answer,
+  and name what that leaves out. A busy marketplace used to fail the whole
+  profile.
+- A collection too big for the free asset index to list says so, instead of
+  advising a retry that cannot work.
+
+Busy sources
+
+- A transaction older than about two days is no longer reported as not
+  returned because the main public endpoint was pausing and the fallback, which
+  keeps only recent transactions, did not have it. A pause of up to 12 seconds
+  is waited out once.
+- An empty trending list from Magic Eden (every time range, seen on 2026-12-22)
+  is described as the state of its feed, and OpenSea's ranking is pointed to
+  when it was read.
+
 Floors
 
 - Listings of Token Metadata and programmable NFTs are now checked against

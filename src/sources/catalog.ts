@@ -458,8 +458,9 @@ export const WIRED_SOURCES: readonly SourceEntry[] = SOURCES.filter((s) => s.wir
  * these by src/sources/solana.ts.
  *
  * Note: Agave 4.5 (anza-xyz/agave PR 17045, merged 2026-11-24) deprecated account-scan RPC methods
- * (including getProgramAccounts, used only by on-chain collection discovery
- * under known issuer keys), with removal planned in Agave 5.0. When an
+ * (including getProgramAccounts, used by on-chain collection discovery under
+ * known issuer keys and by the holder and wallet census, which falls back to
+ * the asset index), with removal planned in Agave 5.0. When an
  * endpoint answers -32601 for getProgramAccounts, solana.ts rotates to the
  * next endpoint and surfaces a clear unavailable reason if none serves it.
  */

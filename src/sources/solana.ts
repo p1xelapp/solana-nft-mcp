@@ -194,6 +194,9 @@ interface RpcEndpoint {
  */
 const HISTORY_METHODS = new Set(["getSignaturesForAddress"]);
 
+/** The longest rate-limit pause worth waiting out inside one read. The public node asks for about 10 s. */
+const SHORT_PAUSE_MS = 12_000;
+
 /**
  * The endpoints tried for one call, in order. A user's own endpoint goes
  * first; the verified public list is the safety net behind it, so setting
@@ -369,7 +372,7 @@ export async function pinnedWalk<T>(run: (pin: EndpointPin) => Promise<T>): Prom
  * is thrown straight out: rotating would only collect the same answer three
  * more times and cost the user ten seconds.
  */
-async function rpc<T>(method: string, params: unknown[], trace?: RpcTrace, pin?: EndpointPin, signal?: AbortSignal): Promise<T> {
+async function rpc<T>(method: string, params: unknown[], trace?: RpcTrace, pin?: EndpointPin, signal?: AbortSignal, waited = false): Promise<T> {
   // The request this read serves may be cancelled without anyone passing the
   // signal down; the ambient one is joined so the gate wait and the retry
   // sleep below end too, not just the fetch.
@@ -400,6 +403,8 @@ async function rpc<T>(method: string, params: unknown[], trace?: RpcTrace, pin?:
     }
   }
   const problems: string[] = [];
+  /** An endpoint that keeps no history answered null for a transaction: it proves nothing about it. */
+  let prunedNull = false;
   let cursorUnknown = false;
   let versionBehind = false;
   let methodUnsupported = 0;
@@ -465,6 +470,13 @@ async function rpc<T>(method: string, params: unknown[], trace?: RpcTrace, pin?:
           await res.body?.cancel().catch(() => undefined);
           const wait = pauseOrigin(ep.url, asked);
           throw new RateLimitedEndpoint(`HTTP 429: asked for a ${Math.round(wait / 1000)} s pause`);
+        }
+        // publicnode answers an account scan with 403 and "requires a personal
+        // token". The endpoint is healthy for everything else, so it is neither
+        // asked twice nor put on cooldown.
+        if (res.status === 403 && SCAN_METHODS.has(method)) {
+          await res.body?.cancel().catch(() => undefined);
+          throw new MethodUnsupportedAtEndpoint("HTTP 403: does not serve account scans without an account");
         }
         if (!res.ok) {
           await res.body?.cancel().catch(() => undefined);
@@ -554,6 +566,16 @@ async function rpc<T>(method: string, params: unknown[], trace?: RpcTrace, pin?:
           }
         }
         cooldown.delete(ep.id);
+        // publicnode kept about two days of transactions on 2026-12-22 and
+        // answers null for anything older, exactly as for a signature that
+        // never existed. With mainnet-beta pausing, a confirmed sale read as
+        // "no transaction". Such a null is held back while an endpoint that
+        // does keep history is still worth asking.
+        if (method === "getTransaction" && !pin && ep.keepsHistory === false && j.result === null) {
+          prunedNull = true;
+          problems.push(`${label(ep)} keeps only recent transactions and did not have this one`);
+          break;
+        }
         if (pin && !pin.ep) {
           pin.ep = ep;
           pin.label = label(ep);
@@ -607,6 +629,7 @@ async function rpc<T>(method: string, params: unknown[], trace?: RpcTrace, pin?:
         }
       }
     }
+    if (prunedNull && lastErr === undefined) continue;
     if (lastErr instanceof BusyAtEndpoint) {
       busyEndpoints++;
       busyMessage = lastErr.message;
@@ -629,6 +652,19 @@ async function rpc<T>(method: string, params: unknown[], trace?: RpcTrace, pin?:
           : String(lastErr);
     problems.push(`${label(ep)}${wasCooling ? " (tried as a last resort after a recent failure)" : ""} ${why}`);
   }
+  // Old transactions and account scans are served keylessly by one endpoint
+  // only. When it asked for a short pause, that is waited out once instead of
+  // reporting nothing. A longer pause, or a second failure, leaves the answer
+  // as it was: a null every caller words as "not returned", never as "does
+  // not exist", or the failure below.
+  if (!waited && !pin && (prunedNull || SCAN_METHODS.has(method))) {
+    const pause = Math.min(...all.filter((ep) => ep.keepsHistory !== false).map((ep) => originPauseLeftMs(ep.url)));
+    if (Number.isFinite(pause) && pause <= SHORT_PAUSE_MS && (prunedNull || pause > 0)) {
+      await sleep(pause + 50, signal);
+      return rpc<T>(method, params, trace, pin, signal, true);
+    }
+  }
+  if (prunedNull) return null as T;
   // Every endpoint asked refused the format and none named it: that is the
   // transaction, not one node, and the reader reports a format it cannot read.
   if (endpointsAsked > 0 && unnamedRefusals === endpointsAsked) throw new TransactionVersionError(unnamedRefusal, null);
@@ -3452,4 +3488,113 @@ export async function accountNatures(addresses: string[], opts: { fresh?: boolea
  */
 export async function newestSignatures(address: string, limit: number, opts: { trace?: RpcTrace; signal?: AbortSignal } = {}): Promise<unknown> {
   return rpc<unknown>("getSignaturesForAddress", [address, { limit }], opts.trace, undefined, opts.signal);
+}
+
+// ------------------------------------------- every Core item, by collection or by owner
+
+/** Key, owner, update authority and a name of up to 90 bytes; every name in a 2,480-item Candy collection fit (2026-12-22). */
+const CENSUS_SLICE_BYTES = 160;
+/** About 445 bytes of reply per item, so this stays under the 4 MB reply limit. */
+export const CENSUS_MAX_ITEMS = 8_000;
+/** Room for one short rate-limit pause and the read after it. */
+const CENSUS_TIMEOUT_MS = 20_000;
+
+export interface CoreCensusItem {
+  id: string;
+  owner: string;
+  collection: string | null;
+  /** Cleaned. Null when the name runs past the bytes asked for. */
+  name: string | null;
+}
+
+export interface CoreCensus {
+  items: CoreCensusItem[];
+  /** The slot the whole answer describes: every owner is from the same moment. */
+  contextSlot: number | null;
+  endpoint: string | null;
+  stale: boolean;
+  cachedAt: string;
+}
+
+/**
+ * Decode one account-scan answer. Any row that is not a readable Core item
+ * matching what was asked refuses the WHOLE answer: a count with a row quietly
+ * missing is a wrong count.
+ */
+export function decodeCoreCensus(value: unknown, want: { collection?: string; owner?: string }): CoreCensusItem[] {
+  if (!Array.isArray(value)) throw new Error("the account scan returned no list");
+  const seen = new Set<string>();
+  return value.map((row: unknown) => {
+    const r = row as { pubkey?: unknown; account?: unknown } | null;
+    const slice = sliceOf(r?.account);
+    const id = r?.pubkey;
+    if (typeof id !== "string" || !isBase58Address(id) || !slice || slice.owner !== CORE_PROGRAM || slice.bytes.length < 34 || slice.bytes[0] !== 1) {
+      throw new Error("the account scan returned a row that is not a readable Core item");
+    }
+    if (seen.has(id)) throw new Error("the account scan returned the same item twice");
+    seen.add(id);
+    const b = slice.bytes;
+    const owner = base58Encode(b.subarray(1, 33));
+    const tag = b[33]!;
+    if (tag > 2 || (tag !== 0 && b.length < 66)) throw new Error("the account scan returned an item with an unknown layout");
+    const collection = tag === 2 ? base58Encode(b.subarray(34, 66)) : null;
+    if ((want.collection !== undefined && collection !== want.collection) || (want.owner !== undefined && owner !== want.owner)) {
+      throw new Error("the account scan returned an item that was not asked for");
+    }
+    let name: string | null = null;
+    try {
+      name = accountName(readString(b, tag === 0 ? 34 : 66).value).name;
+    } catch {
+      name = null;
+    }
+    return { id, owner, collection, name };
+  });
+}
+
+async function coreCensus(key: string, filter: { offset: number; bytes: string }[], want: { collection?: string; owner?: string }, signal?: AbortSignal): Promise<CoreCensus> {
+  const hit = await cached(
+    key,
+    60_000,
+    async (producer) => {
+      const trace: RpcTrace = {};
+      const r = await rpc<{ context?: { slot?: number }; value?: unknown }>(
+        "getProgramAccounts",
+        [
+          CORE_PROGRAM,
+          {
+            encoding: "base64",
+            commitment: "confirmed",
+            withContext: true,
+            dataSlice: { offset: 0, length: CENSUS_SLICE_BYTES },
+            // Key 1 is AssetV1 ("2" is 1 in base58).
+            filters: [{ memcmp: { offset: 0, bytes: "2" } }, ...filter.map((memcmp) => ({ memcmp }))],
+          },
+        ],
+        trace,
+        undefined,
+        combineSignals(CENSUS_TIMEOUT_MS, producer),
+      );
+      const slot = r?.context?.slot;
+      return { items: decodeCoreCensus(r?.value, want), slot: typeof slot === "number" && Number.isFinite(slot) ? slot : null, endpoint: trace.endpoint ?? null };
+    },
+    { signal },
+  );
+  return { items: hit.data.items, contextSlot: hit.data.slot, endpoint: hit.data.endpoint, stale: hit.stale, cachedAt: hit.cachedAt };
+}
+
+/**
+ * Every item in a Core collection with its owner, from the item accounts
+ * themselves, in one request: 2,480 items in 0.3 s on 2026-12-22, where the
+ * asset index takes three slow pages and can lag. The caller checks the
+ * collection's size against CENSUS_MAX_ITEMS first. Account scans are
+ * deprecated in Agave 4.5, so every caller keeps its asset-index path.
+ */
+export function coreCollectionCensus(collection: string, opts: { signal?: AbortSignal } = {}): Promise<CoreCensus> {
+  // Tag 2 at byte 33 is UpdateAuthority::Collection ("3" is 2 in base58).
+  return coreCensus(`census:collection:${collection}`, [{ offset: 33, bytes: "3" }, { offset: 34, bytes: collection }], { collection }, opts.signal);
+}
+
+/** Every Core item whose account names this wallet as its owner now. Items in a marketplace's escrow are not among them. */
+export function coreWalletCensus(owner: string, opts: { signal?: AbortSignal } = {}): Promise<CoreCensus> {
+  return coreCensus(`census:owner:${owner}`, [{ offset: 1, bytes: owner }], { owner }, opts.signal);
 }

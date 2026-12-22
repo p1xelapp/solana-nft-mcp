@@ -1,0 +1,158 @@
+/**
+ * Holder lists and wallet holdings read from the chain in one request, and
+ * what happens when a source is busy: no network, every upstream synthetic.
+ */
+import assert from "node:assert";
+import fs from "node:fs";
+import path from "node:path";
+import { tmpdir } from "node:os";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { address, assetBytes, CORE } from "./helpers/core-bytes.mjs";
+
+for (const k of ["SOLANA_RPC_URL", "DAS_RPC_URL", "OPENSEA_API_KEY", "SOLANA_NFT_MCP_OFFLINE"]) delete process.env[k];
+const here = path.dirname(fileURLToPath(import.meta.url));
+const root = path.join(here, "..");
+const sol = await import("../dist/sources/solana.js");
+const { REGISTRY } = await import("../dist/registry.js");
+const registered = REGISTRY.find((e) => e.coreCollection && e.meSymbol);
+
+let passed = 0;
+const failures = [];
+const check = async (what, fn) => {
+  try { await fn(); passed++; console.log(`  ok  ${what}`); } catch (e) { failures.push(what); console.log(`  FAIL ${what}\n       ${String(e.message).split("\n").slice(0, 6).join("\n       ")}`); }
+};
+
+const home = fs.mkdtempSync(path.join(tmpdir(), "solana-nft-mcp-census-"));
+const log = path.join(home, "requests.log");
+fs.writeFileSync(log, "");
+const env = { SOLANA_NFT_MCP_TEST_HOME: home, SOLANA_NFT_MCP_TEST_LOG: log, SOLANA_NFT_MCP_TEST_REGISTERED: registered.coreCollection, SOLANA_NFT_MCP_NO_AUTO_KEYS: "1", SOLANA_NFT_MCP_NO_UPDATE_CHECK: "1" };
+for (const k of ["PATH", "Path", "SystemRoot", "COMSPEC"]) if (process.env[k]) env[k] = process.env[k];
+const client = new Client({ name: "chain-census", version: "0" });
+await client.connect(new StdioClientTransport({ command: process.execPath, args: ["--import", pathToFileURL(path.join(here, "helpers", "chain-census-preload.mjs")).href, path.join(root, "dist", "index.js")], env, stderr: "ignore" }));
+const call = async (name, args) => {
+  fs.writeFileSync(log, "");
+  const res = await client.callTool({ name, arguments: args });
+  return { error: res.isError === true, body: res.structuredContent ?? JSON.parse(res.content[0].text), asked: fs.readFileSync(log, "utf8").split("\n").filter(Boolean) };
+};
+const col = (label) => address(`col-${label}`);
+
+await check("a Core collection's holders come whole from the item accounts, without the index", async () => {
+  const { body, asked } = await call("get_collection_holders", { collection: col("whole"), max: 1 });
+  assert.strictEqual(body.ownershipVerifiedOnchain, true);
+  assert.strictEqual(body.matched, 3, "max bounds the index path, not a chain read");
+  assert.strictEqual(body.membershipComplete, true);
+  assert.strictEqual(body.ownersReadAtSlot, 777);
+  assert.deepStrictEqual(body.holders.map((h) => [h.owner, h.held]), [[address("alice"), 2], [address("bob"), 1]]);
+  assert.ok(!asked.includes("getAssetsByGroup"), `asked: ${asked}`);
+  assert.doesNotMatch(body.summary, /not verified/);
+});
+await check("a name filter runs on names read from the chain", async () => {
+  const { body } = await call("get_collection_holders", { collection: col("whole"), namePrefix: "gold pack" });
+  assert.strictEqual(body.matched, 1);
+  assert.strictEqual(body.ownershipVerifiedOnchain, true);
+});
+await check("a trait filter still reads the index and does not claim chain ownership", async () => {
+  const { body, asked } = await call("get_collection_holders", { collection: col("traits"), trait: "Item Type", value: "Pack" });
+  assert.strictEqual(body.matched, 1);
+  assert.strictEqual(body.ownershipVerifiedOnchain, false);
+  assert.ok(asked.includes("getAssetsByGroup"));
+});
+await check("a scan that disagrees with the collection's own count is not called complete", async () => {
+  const { body } = await call("get_collection_holders", { collection: col("drift") });
+  assert.strictEqual(body.ownershipVerifiedOnchain, true);
+  assert.strictEqual(body.membershipComplete, false);
+  assert.ok(body.readThis.some((s) => /INCOMPLETE/.test(s) && /counts 4/.test(s)), JSON.stringify(body.readThis));
+});
+for (const [label, why] of [["refused", /could not be read just now/], ["foreign", /could not be read just now/], ["huge", /more than one chain read carries/]]) {
+  await check(`${label}: the owners fall back to the index, which is said`, async () => {
+    const { body, asked } = await call("get_collection_holders", { collection: col(label) });
+    assert.strictEqual(body.ownershipVerifiedOnchain, false);
+    assert.strictEqual(body.matched, 1);
+    assert.ok(body.readThis.some((s) => why.test(s)), JSON.stringify(body.readThis));
+    if (label === "huge") assert.ok(!asked.includes("getProgramAccounts"), "a collection too big for one reply is never scanned");
+  });
+}
+await check("a wallet profile is answered from the chain when Magic Eden is busy", async () => {
+  const { error, body } = await call("get_wallet_profile", { wallet: address("alice"), includeAge: false, priceTop: 3 });
+  assert.strictEqual(error, false, JSON.stringify(body).slice(0, 300));
+  assert.strictEqual(body.holdings.totalItems, 3);
+  assert.strictEqual(body.holdingsReadFrom, "chain");
+  assert.strictEqual(body.holdings.byCollection[0].collection, registered.meSymbol);
+  assert.strictEqual(body.holdings.byCollection[0].count, 2);
+  assert.match(body.summary, /Metaplex Core item\(s\), read from the chain because Magic Eden did not answer/);
+  assert.ok(body.readThis.some((s) => /not covered/.test(s)));
+});
+await check("wallet holdings list the Core items from the chain when the index is down, and say what is missing", async () => {
+  const { error, body } = await call("get_wallet_holdings", { wallet: address("alice") });
+  assert.strictEqual(error, false, JSON.stringify(body).slice(0, 300));
+  assert.strictEqual(body.chainIndex.count, 3);
+  assert.strictEqual(body.chainIndex.countIsATotal, false, "other standards were not read");
+  assert.match(body.summary, /3 Metaplex Core item\(s\) read from the chain .*other standards are missing/);
+  assert.ok(body.sourceErrors["asset-index"], "the index's own failure is still reported");
+});
+await check("a collection too big for the free index says so instead of advising a retry", async () => {
+  const { error, body } = await call("get_collection_holders", { collection: col("giant") });
+  assert.strictEqual(error, true);
+  assert.match(body.message, /holds 144,802 items/);
+  assert.doesNotMatch(body.next, /try again in a minute/);
+});
+await check("a wallet with no Core items keeps Magic Eden's own failure", async () => {
+  const { error } = await call("get_wallet_profile", { wallet: address("nobody"), includeAge: false });
+  assert.strictEqual(error, true);
+});
+await check("an empty trending list is the feed's state, not a quiet market", async () => {
+  const { body } = await call("get_trending", {});
+  assert.strictEqual(body.count, 0);
+  assert.match(body.summary, /came back empty for 1d; that is its feed, not a quiet market/);
+});
+await client.close();
+
+await check("the decoder refuses a whole scan over one bad, repeated or unasked row", () => {
+  const c = address("c"), o = address("o");
+  const row = (id, owner = o, coll = c, name = "Card") => ({ pubkey: address(id), account: { owner: CORE, data: [assetBytes(owner, coll, name).toString("base64"), "base64"] } });
+  assert.deepStrictEqual(sol.decodeCoreCensus([row("1")], { collection: c }), [{ id: address("1"), owner: o, collection: c, name: "Card" }]);
+  assert.throws(() => sol.decodeCoreCensus([row("1"), row("1")], { collection: c }), /twice/);
+  assert.throws(() => sol.decodeCoreCensus([row("1", o, address("other"))], { collection: c }), /not asked for/);
+  assert.throws(() => sol.decodeCoreCensus([row("1", address("else"))], { owner: o }), /not asked for/);
+  assert.throws(() => sol.decodeCoreCensus([{ pubkey: address("1"), account: { owner: CORE, data: ["AA==", "base64"] } }], {}), /not a readable/);
+  assert.throws(() => sol.decodeCoreCensus(null, {}), /no list/);
+  const long = row("9", o, c, "x".repeat(300));
+  long.account.data[0] = Buffer.from(long.account.data[0], "base64").subarray(0, 160).toString("base64");
+  assert.strictEqual(sol.decodeCoreCensus([long], { collection: c })[0].name, null, "a name cut by the slice is unknown, not shortened");
+});
+
+const transactionRpc = (retryAfter) => {
+  let main = 0;
+  globalThis.fetch = async (url) => {
+    const reply = (result) => new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result }), { status: 200 });
+    if (String(url).startsWith("https://api.mainnet-beta.solana.com")) return ++main === 1 ? new Response("{}", { status: 429, headers: { "retry-after": String(retryAfter) } }) : reply({ slot: 5, meta: { err: null } });
+    return reply(null);
+  };
+  return () => main;
+};
+await check("an old transaction is read once the endpoint with the history is back, not reported missing by one without it", async () => {
+  const asked = transactionRpc(1);
+  assert.deepStrictEqual(await sol.getParsedTransaction("sig"), { slot: 5, meta: { err: null } });
+  assert.strictEqual(asked(), 2);
+});
+await check("an account scan waits out a short pause at the one endpoint that serves it", async () => {
+  let main = 0;
+  globalThis.fetch = async (url) => {
+    if (!String(url).startsWith("https://api.mainnet-beta.solana.com")) return new Response("{}", { status: 403 });
+    return ++main === 1 ? new Response("{}", { status: 429, headers: { "retry-after": "1" } }) : new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: { context: { slot: 9 }, value: [] } }), { status: 200 });
+  };
+  const read = await sol.coreWalletCensus(address("scan-pause"));
+  assert.strictEqual(read.contextSlot, 9);
+});
+await check("a long pause is not waited out", async () => {
+  transactionRpc(50);
+  const t = Date.now();
+  assert.strictEqual(await sol.getParsedTransaction("sig"), null);
+  assert.ok(Date.now() - t < 8_000);
+});
+
+fs.rmSync(home, { recursive: true, force: true });
+console.log(`\nchain-census: ${passed} passed, ${failures.length} failed`);
+process.exit(failures.length ? 1 : 0);
