@@ -919,7 +919,7 @@ async function verifySale(signature: string, item: string, claimed: number | und
       verdict: "contradicted",
       explanation: `Contradicted: the chain shows this transaction is not a sale of ${item}. ${read.reason}`,
       evidence,
-      caveats: ["A transaction signature names one transaction. If the sale happened, it is in another one; get_asset_provenance lists the item's transactions."],
+      caveats: [`A transaction signature names one transaction. If the sale happened, it is in another one; ${read.movedAsToken ? "a Solana explorer lists the transactions of the item's mint" : "get_asset_provenance lists the item's transactions"}.`],
     };
   }
 

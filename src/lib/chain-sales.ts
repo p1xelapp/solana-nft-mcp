@@ -85,6 +85,7 @@ import { isoFromBlockTime, usableBlockTime } from "./time.js";
 import { AbortedError, cached, plainReason } from "./http.js";
 import { NATIVE_SOL, WRAPPED_SOL, classifyPaymentToken, currencyByMint, type KnownCurrency } from "./reconcile.js";
 import { farAboveRange, isSelfFill } from "../market.js";
+import { CC_COLLECTION_LEGACY } from "./phygital.js";
 
 const CORE = sol.CORE_PROGRAM;
 const SYSTEM = "11111111111111111111111111111111";
@@ -92,7 +93,7 @@ const TOKEN_PROGRAMS = new Set(["TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA", "
 const COMPUTE_BUDGET = "ComputeBudget111111111111111111111111111111";
 /**
  * SPL Noop, which records a note and does nothing. A real Collector Crypt buy
- * (2026-12-22) carries one naming the fee payer. Its code on chain has no way
+ * (2026-12-22) carries one naming the fee payer. Its code on chain that day has no way
  * to call another program, and it is passed over only when it made no call,
  * so it cannot have moved a token or taken SOL from a wallet.
  */
@@ -296,7 +297,7 @@ venue(sol.TENSOR_AMM_PROGRAM, {
 // discriminator (24, 120.1 and 52.51 USDC on those fills), and the docs fix
 // the whole payment (price = seller's share + a fee of 0 to 200 bps), so a
 // fill that pays anything else gets no price. The programmable NFT variants
-// were read from five real fills on 2026-12-22 (two buy_pnft, three
+// were read from eight real fills on 2026-12-22 (four buy_pnft, four
 // accept_offer_for_pnft): the same payment rule, with the card moving as a
 // token between the two wallets' own accounts. The standard and compressed
 // variants (buy_nft, buy_cnft and their kin) are not in this table, and an
@@ -487,6 +488,8 @@ interface Parsed {
   tokenAccounts: Map<string, { mint: string; owner: string | null; decimals: number }>;
   /** Token accounts whose owner or mint differs between the balances before and after. */
   tokenRehomed: Set<string>;
+  /** Token accounts with a balance row that names no owner, as every row of 2021 does: a change of owner would not show. */
+  tokenOwnerless: Set<string>;
   tokenPre: Map<string, bigint>;
   tokenPost: Map<string, bigint>;
   blockTime: number | null;
@@ -552,6 +555,7 @@ function parse(raw: unknown): Parsed | string {
 
   const tokenAccounts = new Map<string, { mint: string; owner: string | null; decimals: number }>();
   const tokenRehomed = new Set<string>();
+  const tokenOwnerless = new Set<string>();
   const tokenPre = new Map<string, bigint>();
   const tokenPost = new Map<string, bigint>();
   for (const [list, into] of [[meta.preTokenBalances, tokenPre], [meta.postTokenBalances, tokenPost]] as const) {
@@ -568,6 +572,7 @@ function parse(raw: unknown): Parsed | string {
       }
       const account = keys[idx]!;
       const owner = addr(r?.owner);
+      if (!owner) tokenOwnerless.add(account);
       const earlier = tokenAccounts.get(account);
       if (earlier && (earlier.owner !== owner || earlier.mint !== mint)) tokenRehomed.add(account);
       tokenAccounts.set(account, { mint, owner, decimals });
@@ -635,7 +640,7 @@ function parse(raw: unknown): Parsed | string {
   const permanentDelegateForced =
     Array.isArray(meta.logMessages) &&
     meta.logMessages.some((l) => typeof l === "string" && /permanent_transfer_delegate\.rs:\d+:ForceApprove/i.test(l));
-  return { keys, pre, post, fee, nodes, tokenAccounts, tokenRehomed, tokenPre, tokenPost, blockTime: usableBlockTime(tx.blockTime), slot, signature, failed, permanentDelegateForced };
+  return { keys, pre, post, fee, nodes, tokenAccounts, tokenRehomed, tokenOwnerless, tokenPre, tokenPost, blockTime: usableBlockTime(tx.blockTime), slot, signature, failed, permanentDelegateForced };
 }
 
 const coreDisc = (n: Node): number | null => {
@@ -1151,6 +1156,19 @@ function decodeTokenSale(p: Parsed, item: string, out: Omit<ChainSale, "status" 
     .filter(({ n }) => TOKEN_PROGRAMS.has(n.programId) && (addr(n.info?.mint) === item || [n.info?.source, n.info?.destination, n.info?.account].some((a) => typeof a === "string" && mine.has(a))));
   const moves = onItem.filter(({ n }) => /^(transfer|mintTo|burn)/.test(n.parsedType ?? ""));
 
+  // An account can be handed over whole instead of the token moving: Magic
+  // Eden's first program sold that way in 2021, and the balance rows of that
+  // time name no owner, so a real 0.24 SOL sale looked as if nothing changed.
+  const handedOver = onItem.some(({ n }) => n.parsedType === "setAuthority" && n.info?.authorityType === "accountOwner");
+  if (changed.length === 0 && moves.length === 0 && (handedOver || accounts.some((a) => p.tokenOwnerless.has(a)))) {
+    return {
+      ...base,
+      status: "cannot-tell",
+      reason: handedOver
+        ? "The token account holding this item was handed to another owner in this transaction, which is how older marketplaces moved an item, and those sales are not decoded here."
+        : "The item's token account appears in this transaction, but the record does not name who owned it before and after, so whether the item changed owner cannot be told.",
+    };
+  }
   if (changed.length === 0 && moves.length === 0) {
     const i = nodes.findIndex((n) => VENUES[n.programId] && n.accounts.includes(item));
     const d = i < 0 ? undefined : defAt(i);
@@ -1333,6 +1351,14 @@ function priceFill(
   if (toPayee) {
     return { ...sale, status: "cannot-tell", notes, reason: `${legText(toPayee)} reached ${toPayee.to}, which ${venueInfo.venue.name} also paid in this fill, in an instruction outside ${venueInfo.venue.name}'s own, so what was paid for the item cannot be told.` };
   }
+  // One wallet on both sides cancels its own payment out of the figures, and
+  // what is left can be returned rent, in SOL, on a fill paid in USDC. The
+  // transfers that reached the seller still name the currency.
+  if (self) {
+    const paid = legs.filter((l) => sellerSide.has(l.to) && l.currency !== sale.item);
+    const named = [...new Set(paid.map((l) => l.currency))];
+    if (named.length === 1) money = { ...money, cur: named[0]!, wrapped: paid.some((l) => l.wrapped) };
+  }
   const decimals = decimalsFor(p, money.cur, [...legs, ...venueLegs]);
   const currency = currencyOf(money.cur, money.wrapped, "dec" in decimals ? decimals.dec : 0);
   const aVenue = `${/^[AEIOU]/.test(venueInfo.venue.name) ? "An" : "A"} ${venueInfo.venue.name}`;
@@ -1474,14 +1500,17 @@ export type AddressKind =
   | { kind: "core-collection"; name: string }
   | { kind: "core-other" }
   | { kind: "wallet" }
-  | { kind: "token"; nft?: true }
+  /** `nft`: a mint of one indivisible unit (0 when it was burned). A collection's own mint looks the same, so that alone does not make it one card. */
+  | { kind: "token"; nft?: { supply: 0 | 1 } }
   | { kind: "program-account"; owner: string }
   | { kind: "no-account" };
 
-/** An SPL mint of one indivisible unit (82 bytes: supply u64 at 36, decimals at 44, initialized at 45). A token account is 165 bytes. */
-function isSingleUnitMint(b64: string): boolean {
+/** The supply of an SPL mint of one indivisible unit, 0 once burned, or null for anything else (82 bytes: supply u64 at 36, decimals at 44, initialized at 45). A token account is 165 bytes. */
+function singleUnitSupply(b64: string): 0 | 1 | null {
   const data = Buffer.from(b64, "base64");
-  return data.length === 82 && data[44] === 0 && data[45] === 1 && data.readBigUInt64LE(36) === 1n;
+  if (data.length !== 82 || data[44] !== 0 || data[45] !== 1) return null;
+  const supply = data.readBigUInt64LE(36);
+  return supply === 1n ? 1 : supply === 0n ? 0 : null;
 }
 
 /** One account read. A failed read throws: it is never an answer about the address. */
@@ -1496,7 +1525,10 @@ export async function addressKind(address: string, signal?: AbortSignal): Promis
     return { kind: "core-other" };
   }
   if (acct.owner === SYSTEM) return { kind: "wallet" };
-  if (TOKEN_PROGRAMS.has(acct.owner)) return isSingleUnitMint(acct.data) ? { kind: "token", nft: true } : { kind: "token" };
+  if (TOKEN_PROGRAMS.has(acct.owner)) {
+    const supply = singleUnitSupply(acct.data);
+    return supply === null ? { kind: "token" } : { kind: "token", nft: { supply } };
+  }
   return { kind: "program-account", owner: acct.owner };
 }
 
@@ -1514,8 +1546,8 @@ export function describeAddress(address: string, k: AddressKind): string {
       return `${address} is a wallet (an account the System Program owns), not an item`;
     case "token":
       return k.nft
-        ? `${address} is a token NFT (a legacy or programmable NFT's mint), not a Metaplex Core item; its sales are decoded here only on Collector Crypt's own marketplace`
-        : `${address} is an SPL token account or mint, not a Metaplex Core item: a legacy or programmable NFT moves as a token, and only a card's own mint can be checked for sales here`;
+        ? `${address} is the mint of a token NFT or of a token NFT collection${k.nft.supply === 0 ? ", with nothing left in supply" : ""}, not a Metaplex Core item; sales of token NFTs are decoded here only on Collector Crypt's own marketplace`
+        : `${address} is an SPL token account or mint, not a Metaplex Core item; sales of token NFTs are decoded here only on Collector Crypt's own marketplace`;
     case "program-account":
       return `${address} is an account of the program ${k.owner}, not a Metaplex Core item`;
     case "no-account":
@@ -1652,6 +1684,12 @@ export interface ChainScanRefusal {
   addressKind: AddressKind["kind"];
 }
 
+/** Whether a token NFT's own metadata names Collector Crypt's older collection, verified by that collection's authority. */
+async function isCollectorCryptCard(mint: string, signal?: AbortSignal): Promise<boolean> {
+  const c = await sol.tokenMetadataCollection(mint, signal);
+  return c !== null && c.verified && c.key === CC_COLLECTION_LEGACY;
+}
+
 /** Within this long, the address check and the signature list are asked for even when the scan's own budget is shorter. */
 const SCAN_SETUP_MS = 5_000;
 
@@ -1688,16 +1726,21 @@ export async function scanCollectionSales(
   } else if (kind.kind === "core-asset" || kind.kind === "core-burned") {
     scanned = "item";
     collection = kind.kind === "core-asset" ? kind.collection : null;
-  } else if (kind.kind === "token" && kind.nft) {
+  } else if (kind.kind === "token" && kind.nft?.supply === 0) {
+    // A redeemed card is burned and its metadata closed, so nothing on chain
+    // names its collection any more; its own history still holds its sales.
     scanned = "item";
     collection = null;
+  } else if (kind.kind === "token" && kind.nft && (await isCollectorCryptCard(address, setupSignal).catch(overBudget(`the metadata of ${address}`)))) {
+    scanned = "item";
+    collection = CC_COLLECTION_LEGACY;
   } else {
     const pointer =
       kind.kind === "wallet"
         ? " Pass the collection's on-chain address; get_wallet_activity lists a wallet's own trades."
         : kind.kind === "no-account"
           ? " Check the address for a typo, or pass the collection's on-chain address."
-          : " Pass a Metaplex Core collection's on-chain address, or one Core item's.";
+          : " Pass a Metaplex Core collection's on-chain address, one Core item's, or the mint of one of Collector Crypt's older cards.";
     return { refused: `${describeAddress(address, kind)}, so it has no sales of a Core collection to scan: its account was read to tell what it is, and nothing more was read for it.${pointer}`, addressKind: kind.kind };
   }
 
@@ -1790,6 +1833,9 @@ export async function scanCollectionSales(
       if (d.status === "sale") {
         sales.push(d);
         any = true;
+      } else if (kind.kind === "token" && d.status === "not-a-sale" && d.onlyIfCore) {
+        cannotTell.push({ signature: s.signature, reason: `${item}: the transaction is in this card's history, but its record shows no token account of the card, so what happened to it cannot be told.` });
+        any = true;
       } else if (d.status === "cannot-tell") {
         cannotTell.push({ signature: s.signature, reason: `${item}: ${d.reason}` });
         any = true;
@@ -1802,7 +1848,7 @@ export async function scanCollectionSales(
   const where =
     scanned === "item"
       ? kind.kind === "token"
-        ? `the item's own mint (${address} is one token NFT, not a collection, so its own history was read for sales of it; only sales on Collector Crypt's own marketplace are decoded for token NFTs, and a transaction that moved it without naming its mint is not in this list)`
+        ? `the item's own mint (${address} is ${collection ? "one of Collector Crypt's older cards, a token NFT" : "a token with nothing left in supply, as a redeemed card is, so which collection it belonged to cannot be read"}, so its own history was read for sales of it; only sales on Collector Crypt's own marketplace are decoded for token NFTs, and a transaction that moved it without naming its mint is not in this list)`
         : `the item's own account (${address} is one Metaplex Core item${collection ? ` of the collection ${collection}` : ""}, not a collection, so its own history was read for sales of it)`
       : "the collection account";
   return {

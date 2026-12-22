@@ -2871,10 +2871,10 @@ registerTool(
     title: "Recent sales",
     description:
       "List recent completed sales for a collection or one Core item, with payment currency, buyer, seller, and signature. " +
-      "Pass a registry id, Magic Eden symbol, or Core collection address (or one item's mint with chainScan: true). " +
+      "Pass a registry id, Magic Eden symbol, or Core collection address (or, with chainScan: true, one Core item's or older Collector Crypt card's mint). " +
       "Adds OpenSea sales when a slug is known or passed via openseaSlug. Set chainScan: true to decode recent Tensor, " +
-      "OpenSea, and unlisted marketplace fills straight from Solana transactions (Core items, plus token cards on Collector " +
-      "Crypt's own marketplace; up to about 20 s, bounded coverage).",
+      "OpenSea, and unlisted marketplace fills straight from Solana transactions (Core items, plus one older Collector " +
+      "Crypt card at a time on its own marketplace; up to about 20 s, bounded coverage).",
     annotations: READ_ONLY,
     inputSchema: {
       collection: z.string().trim().min(1).max(80),

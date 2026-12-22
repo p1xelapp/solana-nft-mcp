@@ -97,8 +97,9 @@ Collector Crypt
   agreeing, or no sale is called. `verify_claim` settles a price claim on such
   a card, and `get_recent_sales` with `chainScan` takes one card's mint. Sales
   of token NFTs on other marketplaces are still not decoded from the chain.
-- A note left through the SPL Noop program beside a sale no longer hides its
-  price.
+- A note left through the SPL Noop program beside a sale no longer hides a price
+  read from the marketplace's own transfers.
+- A self-fill paid in USDC is no longer described as paid in SOL.
 - `get_asset` reads a Collector Crypt card from its traits into one `card` block:
   grading company, grade, cert number, Collector Crypt ID, set, year, vault,
   status and insured value, the last named as Collector Crypt's own dollar

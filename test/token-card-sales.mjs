@@ -1,5 +1,5 @@
 // Sales of Collector Crypt's older cards, which are programmable NFTs: they
-// move as tokens, not as Metaplex Core assets. Four real fills, then the same
+// move as tokens, not as Metaplex Core assets. Five real fills, then the same
 // fills altered so that each one breaks a single rule. Accepts an optional
 // build root (process.argv[2]) so the checks can run against an earlier build.
 import assert from "node:assert/strict";
@@ -20,6 +20,7 @@ process.env.SOLANA_NFT_MCP_NO_UPDATE_CHECK = "1";
 const USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 const MARKET = "CcmRKTuZCGJBWQwMHvDYApBRvSZNHqGJXkznqpDTSQUr";
 const TOKEN = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
+const COLLECTION = "CCryptWBYktukHDQ2vHGtVcmtjXxYzvw8XNVY64YN2Yf";
 const STRANGER = "8373hLiAEXxaJ3oV7SRzx4KHwurEg9rEG98tUPj1sdtX";
 const mints = fx("mint-accounts");
 const buy = fx("buy-pnft-1");
@@ -170,6 +171,59 @@ await check("the card has to go once, whole, from the named seller to the named 
   refuses(many, "a divisible token");
 });
 
+await check("each part of the record is checked on its own, not only together", () => {
+  const seller = "515mThv1QTjBM3P3PAbdPJijFZsPzB3E9z95q12zBZwi";
+  const buyer = "HbALQbuUF9ju2G3tS8eQr1cMTKR6D9x5vyZWC8nXRBJs";
+  const alter = (why, reason, change) => {
+    const f = fx("buy-pnft-1");
+    change(f);
+    assert.match(refuses(f, why).reason, reason, why);
+  };
+  const spare = (f) => f.tx.transaction.message.accountKeys.length - 1;
+  alter("two units moved", /not a transfer of one unit/, (f) => { cardMove(f).parsed.info.tokenAmount.amount = "2"; });
+  alter("a transfer with a fee", /not a transfer of one unit/, (f) => { cardMove(f).parsed.type = "transferCheckedWithFee"; });
+  alter("the from slot names another account", /where its layout puts them/, (f) => { marketIx(f).accounts[8] = STRANGER; });
+  alter("the to slot names another account", /where its layout puts them/, (f) => { marketIx(f).accounts[9] = STRANGER; });
+  alter("the seller's account belongs to a stranger", /do not belong to the seller and the buyer/, (f) => { for (const w of ["pre", "post"]) balance(f, w, seller).owner = STRANGER; });
+  alter("a third account of the card changed", /balances before and after/, (f) => { f.tx.meta.postTokenBalances.push({ ...structuredClone(balance(f, "post", buyer)), accountIndex: spare(f), owner: STRANGER }); });
+  alter("the seller held two", /balances before and after/, (f) => { balance(f, "pre", seller).uiTokenAmount.amount = "2"; });
+  alter("the buyer ended with two", /balances before and after/, (f) => { balance(f, "post", buyer).uiTokenAmount.amount = "2"; });
+  alter("the seller ended with three", /balances before and after/, (f) => { f.tx.meta.postTokenBalances.find((b) => b.mint === f.item && b.owner === seller).uiTokenAmount.amount = "3"; });
+  alter("the buyer started with three", /balances before and after/, (f) => { const b = structuredClone(balance(f, "post", buyer)); b.uiTokenAmount.amount = "3"; f.tx.meta.preTokenBalances.push(b); });
+  alter("the buyer already held one", /balances before and after/, (f) => { f.tx.meta.preTokenBalances.push(structuredClone(balance(f, "post", buyer))); balance(f, "post", buyer).uiTokenAmount.amount = "2"; });
+  alter("the seller's account changed owner too", /balances before and after/, (f) => { balance(f, "pre", seller).owner = STRANGER; });
+  alter("a Core sale instruction moving a token", /no marketplace instruction this decoder reads for tokens/, (f) => {
+    marketIx(f).data = base58(Buffer.concat([createHash("sha256").update("global:buy_core").digest().subarray(0, 8), bytes(marketIx(f).data).subarray(8)]));
+  });
+});
+
+await check("nothing changed hands is said only when the record can show it", async () => {
+  // A real Magic Eden sale of 2021: the escrow account was handed over whole,
+  // and the balance rows of that time name no owner.
+  const old = fx("magic-eden-v1-2021");
+  assert.match(refuses(old, "a 0.24 SOL sale of 2021").reason, /handed to another owner/);
+  txs.set(old.signature, old.tx);
+  const v = await verifyClaim({ claim: "sale", subject: old.signature, item: old.item, value: 0.24, currency: "SOL" });
+  assert.equal(v.verdict, "unverifiable", v.explanation);
+  const silent = fx("magic-eden-v1-2021");
+  for (const g of silent.tx.meta.innerInstructions) g.instructions = g.instructions.filter((i) => i.parsed?.type !== "setAuthority");
+  silent.tx.transaction.message.instructions = silent.tx.transaction.message.instructions.filter((i) => i.parsed?.type !== "setAuthority");
+  assert.match(refuses(silent, "no owner on record").reason, /does not name who owned it/);
+});
+
+await check("one wallet on both sides is not said to have paid in SOL", async () => {
+  const seller = "6KPgRpMzpS6rNxVma9ZJJdz6YXjbjugwUgWT75WqLKay";
+  const self = JSON.parse(JSON.stringify(fx("buy-pnft-2")).replaceAll("HbALQbuUF9ju2G3tS8eQr1cMTKR6D9x5vyZWC8nXRBJs", seller));
+  const d = run(self);
+  assert.equal(d.selfFill, true, d.reason);
+  assert.equal(d.currency.code, "USDC");
+  assert.equal(d.price, null);
+  const subject = `${self.signature.slice(0, -4)}${self.signature.at(-4) === "Z" ? "Y" : "Z"}${self.signature.slice(-3)}`;
+  self.tx.transaction.signatures[0] = subject;
+  txs.set(subject, self.tx);
+  assert.equal((await verifyClaim({ claim: "sale", subject, item: self.item, value: 19.95, currency: "USDC" })).verdict, "unverifiable");
+});
+
 await check("a move outside a marketplace instruction this server reads is not called a sale", () => {
   const unknown = fx("buy-pnft-1");
   marketIx(unknown).programId = "Tensor1111111111111111111111111111111111111";
@@ -232,8 +286,42 @@ await check("a card's own mint can be scanned for its sales; a fungible token ca
   assert.equal(scan.sales.length, 1);
   assert.equal(scan.sales[0].price, 55);
   assert.match(scan.note, /only sales on Collector Crypt's own marketplace are decoded for token NFTs/);
-  const money = await scanCollectionSales(USDC);
-  assert.ok("refused" in money, "USDC is not an item");
+  assert.equal(scan.collection, COLLECTION);
+  assert.ok("refused" in (await scanCollectionSales(USDC)), "USDC is not an item");
+  // A collection's own mint is one unit too, and is not a card.
+  const whole = await scanCollectionSales(COLLECTION);
+  assert.match(whole.refused ?? "", /a token NFT or of a token NFT collection/);
+  // The same card, had its metadata named somebody else's collection.
+  const [record, kept] = Object.entries(mints.accounts).find(([, a]) => a.owner.startsWith("metaqbxx") && Buffer.from(a.data[0], "base64").includes(bytes(COLLECTION)) && Buffer.from(a.data[0], "base64").includes(bytes(buy.item)));
+  const data = Buffer.from(kept.data[0], "base64");
+  bytes(STRANGER).copy(data, data.indexOf(bytes(COLLECTION)));
+  mints.accounts[record] = { ...kept, data: [data.toString("base64"), "base64"] };
+  assert.ok("refused" in (await scanCollectionSales(buy.item)), "a card of another collection");
+  mints.accounts[record] = kept;
+});
+
+await check("a redeemed card can be scanned, and an incomplete record is not counted as no sale", async () => {
+  const burned = "9CCwLhpeZhX4Ekqiv3aEwreMbxsAhh9BXqgtT2B1EpH6";
+  const mint = structuredClone(mints.accounts[buy.item]);
+  const data = Buffer.from(mint.data[0], "base64");
+  data.writeBigUInt64LE(0n, 36);
+  // A divisible token with nothing in supply is not a card.
+  const divisible = Buffer.from(data);
+  divisible[44] = 2;
+  mints.accounts[burned] = { ...mint, data: [divisible.toString("base64"), "base64"] };
+  assert.ok("refused" in (await scanCollectionSales(burned)), "a divisible token");
+  mints.accounts[burned] = { ...mint, data: [data.toString("base64"), "base64"] };
+  // Its history holds one real transaction whose record lost the card's rows.
+  const gone = fx("buy-pnft-2");
+  for (const w of ["pre", "post"]) gone.tx.meta[`${w}TokenBalances`] = gone.tx.meta[`${w}TokenBalances`].filter((b) => b.mint !== gone.item);
+  txs.set(gone.signature, gone.tx);
+  lists.set(burned, [{ signature: gone.signature, blockTime: 1797980000, err: null }]);
+  const scan = await scanCollectionSales(burned);
+  assert.equal(scan.scanned, "item", scan.refused);
+  assert.equal(scan.collection, null);
+  assert.match(scan.note, /nothing left in supply/);
+  assert.equal(scan.coverage.notSales, 0);
+  assert.equal(scan.coverage.cannotTell.length, 1);
 });
 
 console.log(`token-card-sales: ${passed} passed, ${failed} failed`);
