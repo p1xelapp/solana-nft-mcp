@@ -143,7 +143,7 @@ export function wordsMissingFrom(query: string, name: string, every = false): st
   // Digits only count as a whole word: 202 is inside every 2024.
   const carried = (w: string, i: number) =>
     forms(w).some((f) => have.has(f)) || (w.length >= 3 && !/^\d+$/.test(w) && joined.includes(w)) || (i > 0 && have.has(asked[i - 1]! + w)) || (i + 1 < asked.length && have.has(w + asked[i + 1]!));
-  return [...new Set(asked.filter((w, i) => (w.length >= 3 || /\d/.test(w)) && (every || !FILLER_WORDS.has(w)) && !carried(w, i)))];
+  return [...new Set(asked.filter((w, i) => (every || w.length >= 3 || /\d/.test(w)) && (every || !FILLER_WORDS.has(w)) && !carried(w, i)))];
 }
 
 /** How a query fits a list of candidate texts: which carry every word of it, and what the nearest one lacks. */
@@ -610,7 +610,7 @@ export async function identify(query: string): Promise<Identification> {
   const signal = controller.signal;
   const timedOut = () => signal.aborted;
   try {
-    const read = await runIdentify(q, signal, timedOut, hadDisguised);
+    const read = await runIdentify(q, signal, timedOut, hadDisguised, link?.ok === true && /(^|\.)magiceden\.(io|dev|us)$/i.test(link.host));
     const found = q === folded ? read : { ...read, query: clean(folded) };
     if (!link?.ok) return found;
     const note =
@@ -647,7 +647,7 @@ async function symbolCheckWithin(symbol: string, collection: string, signal: Abo
   ]);
 }
 
-async function runIdentify(q: string, signal: AbortSignal, timedOut: () => boolean, hadDisguised = false): Promise<Identification> {
+async function runIdentify(q: string, signal: AbortSignal, timedOut: () => boolean, hadDisguised = false, symbolLink = false): Promise<Identification> {
   // `q` drives the LOOKUPS and must stay exactly as typed: a probe that
   // silently searched for something else would be lying about what it checked.
   // `shown` is the same text with invisible characters removed, and it is what
@@ -736,9 +736,12 @@ async function runIdentify(q: string, signal: AbortSignal, timedOut: () => boole
   let chainListUnread = false;
   /** An unverified collection of exactly this name, beside a bundled one that carries every word. */
   let chainNamesake: ChainFoundCollection | undefined;
+  /** Several collections on the chain's list with exactly this name: one can be a copy planted beside a real drop. */
+  let chainShared: ChainFoundCollection[] = [];
   if ((!curated || loose) && !sharedName && !looksLikeAddress(q) && !wrongShape(q)) {
     const onChain = await findOnChainByName(q, { exact: true, signal: curated ? combineSignals(lacksAny ? CHAIN_LIST_WAIT_MS : CHAIN_LIST_GLANCE_MS, signal) : signal });
     chainListUnread = onChain.failed.length > 0 || onChain.stale.length > 0 || onChain.setAside > 0;
+    if (onChain.matches.length > 1) chainShared = onChain.matches;
     if (onChain.matches.length === 1) {
       if (curated && !lacksAny) chainNamesake = onChain.matches[0];
       else {
@@ -777,16 +780,20 @@ async function runIdentify(q: string, signal: AbortSignal, timedOut: () => boole
 
   // The same goes for a collection Magic Eden's directory holds by exactly this name.
   // Its symbol, typed exactly, says even more: it is what the "which one?"
-  // question asks for. A plain word that is also some symbol ("joker") says it
-  // only when no bundled entry carries that word.
+  // question asks for, and what a marketplace link carries. An ordinary word is
+  // a symbol only when the collection is called that: "friends" is the symbol of
+  // one named "STEVE", and "nomads" of one that is not the badged "Nomads".
   const symbolName = chainFound || exact || sharedName ? null : nameForSymbol(q);
-  const typedSymbol = symbolName !== null && (fuzzy.length === 0 || guess || /[_-]/.test(q) || collectionNameKey(symbolName) === collectionNameKey(q));
+  const squash = (s: string) => collectionNameKey(s).replace(/ /g, "").replace(/s$/, "");
+  const ordinaryWord = /^([a-z]+|\d+)$/i.test(q);
+  const calledThat = symbolName !== null && squash(symbolName) === squash(q) && symbolsForCollectionName(q).every((s) => collectionNameKey(nameForSymbol(s) ?? "") === collectionNameKey(symbolName));
+  const typedSymbol = symbolName !== null && (!ordinaryWord || symbolLink || calledThat);
   const listedByName = typedSymbol ? [q] : guess && !chainFound ? symbolsForCollectionName(q) : [];
   const entry = chainFound || listedByName.length > 0 ? undefined : curated;
   /** Other collections Magic Eden files under the name of the symbol that was typed. */
   const namesakes = typedSymbol ? symbolsForCollectionName(symbolName).filter((s) => s !== q) : [];
   /** The bundled entry an exact name outranked, named beside the answer when it is really alike. */
-  const similar = curated && !entry && (chainFound || wordsMissingFrom(curated.name, q).length === 0) ? curated : undefined;
+  const similar = curated && !entry && (chainFound || named.includes(curated) || wordsMissingFrom(curated.name, q).length === 0) ? curated : undefined;
 
   // A registry hit supplies identifiers but is not the final answer - the live
   // probes below still run, because the registry records what we knew when it
@@ -1492,6 +1499,12 @@ async function runIdentify(q: string, signal: AbortSignal, timedOut: () => boole
       confidence = dasAvailable === true ? "medium" : "low";
       next.push("get_wallet_holdings");
     }
+  } else if (nameCandidates.length === 1 && candidateLabel && checked.some((c) => c.source === "magiceden" && c.result === "error")) {
+    // Known by name, with its market unread: an outage is not an absence.
+    kind = "marketplace-collection";
+    identifiers.meSymbol = nameCandidates[0]!;
+    summary = `"${candidateLabel}" (${nameCandidates[0]}) is in Magic Eden's directory, but Magic Eden did not answer just now, so whether it is trading was not checked. Ask again for its market.`;
+    next.push("get_collection_stats");
   } else {
     summary = `Nothing matched "${shown}" in the sources this server can see. That is not proof it does not exist - see notChecked for the gaps, and search_collections for close names.`;
     next.push("search_collections");
@@ -1526,6 +1539,9 @@ async function runIdentify(q: string, signal: AbortSignal, timedOut: () => boole
 
   if (chainNamesake && kind !== "ambiguous" && kind !== "unknown") {
     summary += ` Another collection on the chain's list is called exactly "${chainNamesake.name}" (${chainNamesake.address}); it is unverified, because anybody can name an issuer's key.`;
+  }
+  if (chainShared.length > 1) {
+    summary += ` ${chainShared.length} collections on the chain's list are called exactly "${chainShared[0]!.name}" (${chainShared.slice(0, 3).map((c) => c.address).join(", ")}); none is verified, and any can be a copy, because anybody can name an issuer's key.`;
   }
   if (namesakes.length > 0 && kind !== "unknown") {
     summary += ` Magic Eden files ${namesakes.length === 1 ? "another collection" : `${namesakes.length} other collections`} under the same name (${namesakes.slice(0, 5).join(", ")}), so confirm that "${shown}" is the one meant.`;

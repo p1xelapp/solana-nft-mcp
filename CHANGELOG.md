@@ -37,8 +37,9 @@ Names
 - "Mad Lads #4321" is answered as one item of Mad Lads, not as a collection by
   that name.
 - When several Magic Eden collections share one exact name, identify asks which one
-  is meant instead of picking one. A symbol typed exactly is taken as the answer:
-  `lil_chillers_` used to come back as `lil_chillers`, another collection.
+  is meant instead of picking one. A symbol such as `lil_chillers_`, which used to
+  come back as `lil_chillers`, another collection, is taken as the answer. An
+  ordinary word is not, unless the collection is called that.
 
 Listings
 

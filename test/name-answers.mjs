@@ -19,14 +19,19 @@ const recorded = unzip("test", "fixtures", "collections-by-authority-2026-11-14.
 const directory = new Map(unzip("data", "me-collections.json.gz").collections.map((c) => [c.s, c.n]));
 const CANDY = "7wixESeixiY4f2A6JaDKNewNoiip9Tk9s5u1dze7nRwL";
 /** On the chain under Candy's address, and in no list this server ships. */
-const ADDED = ["2027 MLB All-Star Game ICONs", "2026 MLB All-Star Game ICONs Gacha", "Red Hood (2025-) #2", "Kingdom Come", "Killing Joke", "Degen Hawks", "Mad Lads Genesis"];
-const added = new Map(ADDED.map((n) => [address(`added ${n}`), { ...recorded[0].account, owner: CORE, data: [collectionBytes(CANDY, n, 0, 0).toString("base64"), "base64"] }]));
+const ADDED = ["2027 MLB All-Star Game ICONs", "2026 MLB All-Star Game ICONs Gacha", "Red Hood (2025-) #2", "Red Hood II", "Kingdom Come", "Killing Joke", "Degen Hawks", "Mad Lads Genesis"];
+const account = (n) => ({ ...recorded[0].account, owner: CORE, data: [collectionBytes(CANDY, n, 0, 0).toString("base64"), "base64"] });
+const added = new Map(ADDED.map((n) => [address(`added ${n}`), account(n)]));
+/** One name on two collections: a drop and a copy of it. */
+const TWICE = "2028 MLB All-Star Game ICONs";
+for (const label of ["first", "second"]) added.set(address(label), account(TWICE));
 const alive = setInterval(() => {}, 1_000); // a timer that only aborts does not keep Node running
-let indexHangs = false;
+let indexHangs = false, marketDown = false;
 globalThis.fetch = async (url, init = {}) => {
   const at = new URL(String(url));
   const reply = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
   if (at.hostname === "api-mainnet.magiceden.dev") {
+    if (marketDown) return reply({ msg: "unavailable" }, 503);
     const [, , , symbol, what] = at.pathname.split("/").map(decodeURIComponent);
     const name = directory.get(symbol);
     if (name && what === "stats") return reply({ symbol, floorPrice: 90_000_000, listedCount: 210 });
@@ -91,6 +96,15 @@ const TABLE = [
   ["lil_chillers", { meSymbol: "lil_chillers" }, SETTLED],
   ["goat_", { meSymbol: "goat_", candidateSymbols: undefined }, SETTLED],
   ["phygitals", { meSymbol: "phygitals", candidateSymbols: undefined }, /files another collection under the same name/],
+  // An ordinary word is not a symbol just because some collection registered it.
+  ["friends", { candidateSymbols: /yungfriends/ }, /^(?!"STEVE")/],
+  ["nomads", { candidateSymbols: /nomads__/ }, /matches \d+ collections/],
+  ["gainz", { candidateSymbols: /gainz_/ }, /^(?!"HoodiGainz")/],
+  ["help", { candidateSymbols: /help/ }, /^(?!"Hexadecimal)/],
+  ["https://magiceden.io/marketplace/friends", { meSymbol: "friends", candidateSymbols: undefined }, /"STEVE" \(friends\) is a collection/],
+  // A short word tells two names apart, and two namesakes on chain are both shown.
+  ["Red Hood II", chain("Red Hood II"), /similar name/],
+  [TWICE, {}, new RegExp(`2 collections on the chain's list.*(${address("first")}.*${address("second")}|${address("second")}.*${address("first")}).*none is verified`)],
   // Not a name at all.
   ["popular on opensea", { meSymbol: undefined }, /^Nothing matched/],
   ["my nfts on magic eden", { meSymbol: undefined }, /Paste your public Solana wallet address/],
@@ -112,6 +126,13 @@ await check("a hanging asset index does not hold the answer past its own limit",
   const r = await identify("Degen Hawks");
   assert.ok(Date.now() - started < 12_000, `${Date.now() - started} ms`);
   assert.strictEqual(r.identifiers.meSymbol, undefined, "a check that did not finish is not a match");
+});
+await check("a collection the directory holds is not called unmatched because Magic Eden is down", async () => {
+  marketDown = true;
+  const r = await identify("abc_joints_");
+  assert.doesNotMatch(r.summary, /Nothing matched/);
+  assert.match(r.summary, /did not answer just now/);
+  assert.strictEqual(r.confidence, "low");
 });
 clearInterval(alive);
 console.log(`name-answers: ${failed} failed`);
