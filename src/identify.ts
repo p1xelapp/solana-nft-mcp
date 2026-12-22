@@ -679,7 +679,10 @@ async function runIdentify(q: string, signal: AbortSignal, timedOut: () => boole
   // "smb_" reads as "SMB" and is the symbol of another collection, so a name
   // does not claim text that is somebody else's symbol.
   const otherSymbol = /[_-]/.test(q) && nameForSymbol(q) !== null;
-  const byName = REGISTRY.filter((e) => (norm(e.name) === nq || (e.aliases ?? []).some((a) => norm(a) === nq)) && !(otherSymbol && e.meSymbol && e.meSymbol !== q));
+  const namedSo = REGISTRY.filter((e) => norm(e.name) === nq || (e.aliases ?? []).some((a) => norm(a) === nq));
+  const byName = namedSo.filter((e) => !(otherSymbol && e.meSymbol && e.meSymbol !== q));
+  /** The bundled collection such a symbol reads like. It is named beside the answer, because a copy can pick a symbol for that. */
+  const readsLike = namedSo.find((e) => !byName.includes(e));
   const exact =
     REGISTRY.find((e) => e.id === q) ??
     (byName.length === 1 ? byName[0] : undefined) ??
@@ -797,7 +800,7 @@ async function runIdentify(q: string, signal: AbortSignal, timedOut: () => boole
   /** Other collections Magic Eden files under the name of the symbol that was typed. */
   const namesakes = typedSymbol ? symbolsForCollectionName(symbolName).filter((s) => s !== q) : [];
   /** The bundled entry an exact name outranked, named beside the answer when it is really alike. */
-  const similar = curated && !entry && (chainFound || named.includes(curated) || wordsMissingFrom(curated.name, q).length === 0) ? curated : undefined;
+  const similar = curated && !entry && (chainFound || named.includes(curated) || wordsMissingFrom(curated.name, q).length === 0) ? curated : entry ? undefined : readsLike;
 
   // A registry hit supplies identifiers but is not the final answer - the live
   // probes below still run, because the registry records what we knew when it
@@ -1126,14 +1129,19 @@ async function runIdentify(q: string, signal: AbortSignal, timedOut: () => boole
   const pastedSlug = !chainFound && looksLikeSlug(q) && coreKind !== "asset" && (!indexed || indexed.standard === "metaplex-core-collection") ? q : undefined;
   // Beside a bundled entry whose own symbol was not found, what was typed can be
   // another collection's symbol: "rli" gave Darlington's address with Retardio
-  // Land's market. It is used there only when its items are in that collection.
+  // Land's market. It is used there only when its items are in that collection,
+  // or when the directory files it under that name and nothing says otherwise.
   const entrySymbol = entry?.meSymbol ?? symbolFromDirectory;
-  const slugFits = pastedSlug !== undefined && (!entry || entrySymbol !== undefined || (entry.coreCollection !== undefined && (await symbolCheckWithin(pastedSlug, entry.coreCollection, signal)).verdict === "matches"));
+  const slugCheck = pastedSlug !== undefined && entry?.coreCollection !== undefined && entrySymbol === undefined ? await symbolCheckWithin(pastedSlug, entry.coreCollection, signal) : undefined;
+  const slugFits =
+    pastedSlug !== undefined &&
+    (!entry || entrySymbol !== undefined || slugCheck?.verdict === "matches" || (slugCheck?.verdict !== "different" && symbolsForCollectionName(entry.name).includes(pastedSlug)));
   const typedSlug = slugFits ? pastedSlug : undefined;
-  // A symbol that is handed over is also among the ones offered.
+  // A symbol that is handed over is also among the ones offered, within the five
+  // that are shown and after the better matches.
   if (nameCandidates.length > 1 && typedSlug && !nameCandidates.includes(typedSlug) && nameForSymbol(typedSlug) !== null) {
-    nameCandidates.push(typedSlug);
-    candidateNames.push(`${nameForSymbol(typedSlug)} ${typedSlug}`);
+    nameCandidates.splice(4, 0, typedSlug);
+    candidateNames.splice(4, 0, `${nameForSymbol(typedSlug)} ${typedSlug}`);
   }
   const meSymbol = entrySymbol ?? (nameCandidates.length === 1 ? nameCandidates[0] : undefined) ?? typedSlug;
   const osSlug = entry?.openseaSlug ?? typedSlug;
@@ -1183,7 +1191,7 @@ async function runIdentify(q: string, signal: AbortSignal, timedOut: () => boole
       source: "magiceden",
       looked_for: "a collection symbol",
       result: "skipped",
-      detail: "query is not usable as a marketplace symbol",
+      detail: slugCheck ? `"${shown}" was not used as this collection's symbol. ${slugCheck.detail}` : "query is not usable as a marketplace symbol",
     });
   }
 
