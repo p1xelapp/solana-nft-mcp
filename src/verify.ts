@@ -346,11 +346,14 @@ async function verifyUntraded(mint: string): Promise<Omit<VerificationResult, "r
   if (!prov) return untradedFromMarketplace(mint, base);
 
   const transfers = prov.events.filter((e) => e.event === "transferred");
+  /** Listed transactions this walk did read; a row standing for a hole is not one. */
+  const notReached = prov.abandonedTransactions;
+  const wasRead = Math.max(0, prov.totalSignatures - prov.unreadableTransactions - prov.skippedTransactions - notReached);
   const evidence: Evidence[] = [
     {
       source: `Solana transaction history for ${mint}`,
       method: "Core TransferV1 instructions decoded from each signature touching the asset.",
-      observed: `${transfers.length} transfer(s) across ${prov.totalSignatures} total signatures (${prov.unreadableTransactions} unreadable, ${prov.skippedTransactions} not decoded)`,
+      observed: `${transfers.length} transfer(s) across ${prov.totalSignatures} total signatures (${prov.unreadableTransactions} unreadable, ${prov.skippedTransactions} not decoded${notReached > 0 ? `, ${notReached} not reached before the time ran out` : ""})`,
     },
     // Plain words: this text is pasted into receipts, where field names such
     // as endpointPinned or slotFloorHonoured mean nothing to a reader.
@@ -381,6 +384,10 @@ async function verifyUntraded(mint: string): Promise<Omit<VerificationResult, "r
     );
   }
 
+  if (notReached > 0) {
+    caveats.push(`${notReached} older transaction(s) were not reached before this check's time ran out, so a transfer or sale among them would not show here. Asking again usually reaches further, because what was read is kept for a while.`);
+  }
+
   if (prov.transfersWithoutLogEvidence > 0) {
     caveats.push(
       `${prov.transfersWithoutLogEvidence} transaction(s) carried a Core TransferV1 for this asset that the transaction logs did not mention. The instruction list is the record and was used; the logs could not corroborate it.`,
@@ -398,7 +405,7 @@ async function verifyUntraded(mint: string): Promise<Omit<VerificationResult, "r
       return {
         ...base,
         verdict: "unverifiable",
-        explanation: `No transfer appears in the ${prov.events.length} transaction(s) read, but ${why}, so "never" cannot be confirmed.`,
+        explanation: `No transfer appears in the ${wasRead} transaction(s) read, but ${why}, so "never" cannot be confirmed.`,
         evidence,
         caveats,
       };
@@ -734,7 +741,8 @@ async function verifyFloor(symbol: string, claimed: number): Promise<Omit<Verifi
   const check = await checkedFloor(symbol, observed, { fresh: true });
   const reproduceChecked =
     `${base.reproduce} Then GET /v2/collections/${symbol}/listings?sort=listPrice&sort_direction=asc&limit=100 and read each listed item's Metaplex Core account ` +
-    `(getMultipleAccounts, bytes 1-33 are the owner): a listing counts only when that owner is the seller or Magic Eden's escrow ${sol.MAGIC_EDEN_ESCROW}.`;
+    `(getMultipleAccounts, bytes 1-33 are the owner): a listing counts only when that owner is the seller or Magic Eden's escrow ${sol.MAGIC_EDEN_ESCROW}. ` +
+    `For a Token Metadata or programmable NFT, read the token account the listing names (tokenAddress; mint 0-31, owner 32-63, amount 64-71) at "confirmed": it counts when it holds the item for that escrow, or for the seller with a delegate set.`;
   // Anything short of a checked floor, including pool and non-Core custody
   // that is deliberately left unread, gives no verdict either way.
   const reproduce = check.status === "not-core" ? base.reproduce : reproduceChecked;
@@ -757,7 +765,7 @@ async function verifyFloor(symbol: string, claimed: number): Promise<Omit<Verifi
   }
   evidence.push({
     source: `Magic Eden collection listings for ${symbol}, each checked against its Solana account`,
-    method: "The cheapest 100 listings, cheapest first; a listing counts only when the item's Core account names the seller or Magic Eden's escrow as its owner.",
+    method: "The cheapest 100 listings, cheapest first; a listing counts only when the item's Core account, or for other standards the token account the listing names, shows the seller or Magic Eden's escrow holding it.",
     observed: `lowest custody-checked ask ${floor} SOL${check.staleBelowFloor ? ` (${check.staleBelowFloor} cheaper stale listing(s) skipped)` : ""}`,
   });
   if (check.staleBelowFloor > 0) caveats.push(`The check excluded ${check.staleBelowFloor} cheaper Magic Eden listing(s) whose custody did not match.`);

@@ -71,6 +71,20 @@ function parse(res) {
   return JSON.parse(text);
 }
 
+/**
+ * Read, and if the source said it wants a pause, wait it out and read once
+ * more. A shared CI address meets the public node's rate limit through no
+ * fault of ours: the runs of 15 and 21 Dec 2026 failed on a 10-second pause
+ * and opened an issue while the index was answering everybody else.
+ */
+async function afterPause(read, good) {
+  const first = await read();
+  if (good(first) || !/pause|rate limit|too many requests|\b429\b/i.test(JSON.stringify(first))) return first;
+  console.log(`   a source asked for a pause; waiting 15 s and asking once more (${elapsed()})`);
+  await new Promise((r) => setTimeout(r, 15_000));
+  return read();
+}
+
 const client = new Client({ name: "solana-nft-mcp-live", version: "1.0.0" });
 await client.connect(
   new StdioClientTransport({
@@ -144,7 +158,10 @@ try {
   // This one call pings every wired source in turn, and the slowest of them
   // sets the pace. The client's default 60s request timeout is not enough for
   // a probe that waits on every source by design, so this call gets its own.
-  const r = parse(await client.callTool({ name: "get_source_status", arguments: {} }, undefined, { timeout: 120_000 }));
+  const r = await afterPause(
+    async () => parse(await client.callTool({ name: "get_source_status", arguments: {} }, undefined, { timeout: 120_000 })),
+    (s) => s.sources?.find((x) => x.id === "das-public")?.ok === true,
+  );
   const row = (r.sources ?? []).find((s) => s.id === "das-public");
   if (!row) {
     fail("asset index (DAS)", "get_source_status", "no das-public row in the status report - the source catalog or the status wiring changed");
@@ -162,7 +179,7 @@ try {
 }
 
 try {
-  const r = parse(await client.callTool({ name: "get_asset", arguments: { mint: CORE_MINT } }));
+  const r = await afterPause(async () => parse(await client.callTool({ name: "get_asset", arguments: { mint: CORE_MINT } })), (a) => Boolean(a.chainIndex));
   if (!r.chainIndex) {
     fail(
       "asset index (DAS)",

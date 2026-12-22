@@ -445,10 +445,13 @@ export interface SymbolFromDirectory {
   note: string;
 }
 
+/** Every symbol the directory files under exactly this name. Two collections can share one. */
+export function symbolsForCollectionName(name: string): string[] {
+  return [...new Set(symbolIndex().get(nameKey(name)) ?? [])];
+}
+
 export function symbolForCollectionName(name: string): SymbolFromDirectory | null {
-  const hits = symbolIndex().get(nameKey(name));
-  if (!hits) return null;
-  const distinct = [...new Set(hits)];
+  const distinct = symbolsForCollectionName(name);
   if (distinct.length !== 1) return null;
   const snap = loadSnapshot();
   const inSnapshot = snap?.collections.some((row) => row.s === distinct[0] && nameKey(row.n) === nameKey(name));

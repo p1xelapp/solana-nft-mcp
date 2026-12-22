@@ -876,9 +876,10 @@ const traitKey = (a: DasAsset): string =>
 export async function getAssetsByGroup(
   collection: string,
   max = 2000,
-  opts: { signal?: AbortSignal } = {},
+  opts: { signal?: AbortSignal; deadlineMs?: number } = {},
 ): Promise<DasGroupPage> {
-  const deadline = combineSignals(CENSUS_DEADLINE_MS, opts.signal);
+  const deadlineMs = opts.deadlineMs ?? CENSUS_DEADLINE_MS;
+  const deadline = combineSignals(deadlineMs, opts.signal);
   const cap = await capability({ signal: deadline });
   refuseIfWithdrawn(cap);
   const limit = 1000;
@@ -904,7 +905,7 @@ export async function getAssetsByGroup(
   let stale = false;
   let cachedAt = new Date().toISOString();
   for (;;) {
-    if (deadline.aborted) throw deadlinePassed(`listing what is in collection ${collection}`, CENSUS_DEADLINE_MS);
+    if (deadline.aborted) throw deadlinePassed(`listing what is in collection ${collection}`, deadlineMs);
     let hit;
     try {
       hit = await cached<{ items: RawAsset[]; rejected: number; endpoint: string }>(
@@ -929,7 +930,7 @@ export async function getAssetsByGroup(
         { signal: deadline },
       );
     } catch (e) {
-      if (e instanceof AbortedError || deadline.aborted) throw deadlinePassed(`listing what is in collection ${collection}`, CENSUS_DEADLINE_MS);
+      if (e instanceof AbortedError || deadline.aborted) throw deadlinePassed(`listing what is in collection ${collection}`, deadlineMs);
       throw e;
     }
     const data = hit.data;

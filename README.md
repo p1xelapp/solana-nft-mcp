@@ -242,7 +242,7 @@ without raising an error.
 | `get_integration_recipe` | endpoints, pacing, running cost, skeleton and the silent failure modes for a given build |
 | `search_collections` | name lookup across the Magic Eden directory and the OpenSea Solana index, saying which layers were read |
 | `get_collection_stats` | chain supply, floors per marketplace, and a reconciliation that refuses to rank SOL against USDC |
-| `get_collection_holders` | census of a Core collection from the chain's asset index, each holder with a role (issuer, marketplace escrow, wallet), capped and saying so |
+| `get_collection_holders` | census of a Core collection from the items' own accounts on chain (up to 8,000 items; the chain's asset index past that or with a trait filter), each holder with a role (issuer, marketplace escrow, wallet), capped and saying so |
 | `get_floor_prices` | current floor and listed count for up to 10 collections, Magic Eden only |
 | `get_recent_sales` | latest completed fills with buyer, seller, price in the currency paid, mint and signature; with `chainScan`, the sales the feeds miss, read from the chain |
 | `get_asset` | three readers for one item: the marketplace, a byte-level decode, and the chain's asset index, with owner agreement reported |

@@ -1085,8 +1085,13 @@ export async function collectionActivities(
  * collection endpoints take 500. Asking for more is a 400, not a silent cap.
  */
 const LISTING_PAGE_MAX = 100;
-/** The smallest page the venue actually serves; a smaller request comes back larger than asked. */
-const LISTING_PAGE_MIN = 25;
+/**
+ * Always a whole page. The venue counts rows into a page and then drops some:
+ * on 2026-12-22 the first 32 of Collector Crypt's 2,972 listings were dropped,
+ * so a page of 5, 20 or 25 came back empty and "cheapest card" answered that
+ * nothing was listed. Asked for 100, the same page held 68.
+ */
+const LISTING_PAGE_MIN = 100;
 
 export type ListingSort = "listPrice" | "updatedAt";
 export type SortDirection = "asc" | "desc";
@@ -1133,6 +1138,14 @@ export interface CollectionListingsRead {
    * never as proof of complete coverage.
    */
   venueReportedEnd: boolean;
+  /**
+   * The first page came back empty while the book goes on: every row counted
+   * into it was dropped by the venue. The next page starts at offset 100, and a
+   * cheaper listing than any served can exist.
+   */
+  firstRowsMissing?: boolean;
+  /** With firstRowsMissing: the rows of that next page, for a caller that only needs an item from the book. */
+  nextRows?: MeListing[];
   requestedLimit: number;
   appliedLimit: number;
   /** Where in the collection's listing order this page started. */
@@ -1186,13 +1199,14 @@ export async function collectionListings(
   // floor page and the caller's limit is applied here, so a small request is
   // served from a page the venue is willing to give.
   const venueLimit = Math.max(appliedLimit, LISTING_PAGE_MIN);
-  const key = `me:clist:${symbol}:${offset}:${venueLimit}:${sort}:${direction}:${canonicalFilters}`;
-  const { data, stale, cachedAt } = await cached(key, 30_000, () =>
-    me<unknown>(
-      `/collections/${encodeURIComponent(symbol)}/listings?offset=${offset}&limit=${venueLimit}&sort=${sort}&sort_direction=${direction}${attrParam}`,
-    ),
-    { fresh: opts.fresh },
-  );
+  const readFrom = (from: number) =>
+    cached(`me:clist:${symbol}:${from}:${venueLimit}:${sort}:${direction}:${canonicalFilters}`, 30_000, () =>
+      me<unknown>(
+        `/collections/${encodeURIComponent(symbol)}/listings?offset=${from}&limit=${venueLimit}&sort=${sort}&sort_direction=${direction}${attrParam}`,
+      ),
+      { fresh: opts.fresh },
+    );
+  const { data, stale, cachedAt } = await readFrom(offset);
   const served = page<MeListing>("collection listings", data);
   // The venue has answered 41 rows to a request for 25. Over-delivery below
   // its documented page cap is the venue's habit, not a shape change; past
@@ -1204,9 +1218,25 @@ export async function collectionListings(
   // the end dropped six of the ten lowest serials from a ranking that said it
   // had read everything. The endpoint has no cursor, so the only end it
   // reports is an EMPTY page; anything else means "there may be more".
-  const venueReportedEnd = served.length === 0;
+  let venueReportedEnd = served.length === 0;
+  // An empty FIRST page is not proof either: its rows can all have been counted
+  // in and then dropped (32 of 100 were on 2026-12-22). One look at the next
+  // page settles it. A look that fails is a failed read, also when an older copy
+  // of that page was all there was: "nothing is listed" is not something this
+  // read may then say.
+  let nextRows: MeListing[] = [];
+  if (venueReportedEnd && offset === 0) {
+    const next = await readFrom(LISTING_PAGE_MAX);
+    nextRows = page<MeListing>("collection listings", next.data);
+    if (next.stale)
+      throw new UpstreamUnavailableError("Magic Eden's first listing page came back empty and its next page could not be refreshed.", {
+        headline: "Magic Eden did not finish answering just now, so whether anything is listed could not be told.",
+        next: "Try again in a minute, or call get_source_status to check whether Magic Eden is answering.",
+      });
+    if (nextRows.length > 0) venueReportedEnd = false;
+  }
   const more = !venueReportedEnd;
-  return { listings, more, venueReportedEnd, requestedLimit, appliedLimit, offset, stale, cachedAt };
+  return { listings, more, venueReportedEnd, ...(nextRows.length > 0 ? { firstRowsMissing: true, nextRows } : {}), requestedLimit, appliedLimit, offset, stale, cachedAt };
 }
 
 export interface MeAvailableAttribute {
