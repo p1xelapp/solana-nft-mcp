@@ -90,6 +90,36 @@ await check("a cheap-end page whose rows Magic Eden dropped is not an empty book
   assert.strictEqual(body.deals.length, 5, body.summary);
   assert.strictEqual(body.deals[0].priceSol, 1.32);
 });
+const FIRST_ROWS = /left the first 100 rows out of its own list/;
+await check("a first page dropped whole is read past, and said, in every listing search", async () => {
+  const plain = (await call("find_listings", { symbol: "okay_bears", limit: 5 })).body;
+  assert.strictEqual(plain.deals.length, 5, plain.summary);
+  assert.match(plain.summary, FIRST_ROWS);
+  const named = (await call("find_listings", { symbol: "okay_bears", nameContains: "Bear #150" })).body;
+  assert.strictEqual(named.search.matched, 1);
+  assert.match(named.search.note, FIRST_ROWS);
+  const low = (await call("find_listings", { symbol: "okay_bears", lowestSerials: true })).body;
+  assert.strictEqual(low.coverage.listingsRead, 100);
+  assert.match(low.coverage.note, FIRST_ROWS);
+  const group = (await call("find_in_group", { collections: ["okay_bears"], serials: [150], pagesPerCollection: 3 })).body.scanned[0];
+  assert.strictEqual(group.listingsRead, 100);
+  assert.strictEqual(group.sawWholeBook, false);
+  assert.match(group.firstRowsNote, FIRST_ROWS);
+});
+await check("an empty first page whose follow-up read fails is a failed read, not an empty book", async () => {
+  const { error, body } = await call("find_listings", { symbol: "degods", limit: 5 });
+  assert.ok(error || body.listingsError || body.sourceErrors, JSON.stringify(body).slice(0, 300));
+  assert.notStrictEqual(body.venueReportedEnd, true);
+});
+await check("an item its traits rule out is not undecided for want of a name", async () => {
+  const ask = async (value) => (await call("get_collection_holders", { collection: col("noname"), namePrefix: "Gold", trait: "Item Type", value })).body;
+  const ruledOut = await ask("Card");
+  assert.strictEqual(ruledOut.matched, 0);
+  assert.strictEqual(ruledOut.filter.undecided, 0);
+  const open = await ask("Pack");
+  assert.strictEqual(open.matched, 0);
+  assert.strictEqual(open.filter.undecided, 1, "its trait fits and its name is unknown");
+});
 await check("a wallet nobody could read is not described as holding nothing", async () => {
   const { error, body } = await call("get_wallet_profile", { wallet: address("hung"), includeAge: false });
   assert.strictEqual(error, true);
@@ -149,12 +179,27 @@ await check("the decoder refuses a whole scan over one bad, repeated or unasked 
   assert.strictEqual(cut.nameStart, "x".repeat(90));
 });
 
+// A stubbed request that hangs holds nothing open, so the process would exit under it.
+setInterval(() => {}, 1_000);
 /** Moves the clock on, so a pause left by one case has ended before the next. */
 const realNow = Date.now;
 let ahead = 0;
 const laterBy = (ms) => {
   ahead += ms;
   Date.now = () => realNow() + ahead;
+};
+/** Runs a case with every wait for a ten-second pause taken on the moved clock. Returns how many there were. */
+const realTimeout = globalThis.setTimeout;
+const countingWaits = async (fn) => {
+  let waits = 0;
+  globalThis.setTimeout = (cb, ms, ...rest) => {
+    if (ms < 9_000 || ms > 10_100) return realTimeout(cb, ms, ...rest);
+    waits++;
+    laterBy(ms);
+    return realTimeout(cb, 0, ...rest);
+  };
+  try { await fn(); } finally { globalThis.setTimeout = realTimeout; }
+  return waits;
 };
 await check("a failing endpoint that asked for no pause is not asked all over again", async () => {
   let main = 0;
@@ -196,11 +241,84 @@ await check("an endpoint that pauses again after the wait is not waited for by e
     main++;
     return new Response("{}", { status: 429, headers: { "retry-after": "2" } });
   };
-  laterBy(60_000);
+  laterBy(120_000);
+  const waits = await countingWaits(async () => {
+    for (let i = 0; i < 6; i++) assert.strictEqual(await sol.getParsedTransaction(`again-${i}`), null);
+  });
+  assert.strictEqual(waits, 2, "two wasted waits running, then none");
+  laterBy(120_000);
+});
+await check("an endpoint that pauses twice and recovers still serves the rest of the history", async () => {
+  let main = 0;
+  globalThis.fetch = async (url) => {
+    const reply = (result) => new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result }), { status: 200 });
+    if (!String(url).startsWith("https://api.mainnet-beta.solana.com")) return reply(null);
+    return ++main <= 2 ? new Response("{}", { status: 429, headers: { "retry-after": "10" } }) : reply({ slot: 5, meta: { err: null } });
+  };
+  let read = 0;
+  await countingWaits(async () => {
+    for (let i = 0; i < 8; i++) if (await sol.getParsedTransaction(`twice-${i}`)) read++;
+  });
+  assert.ok(read >= 7, `read ${read} of 8`);
+  laterBy(120_000);
+});
+await check("a pause that ends while the fallback is answering is followed by one more look", async () => {
+  let paused = true;
+  globalThis.fetch = async (url) => {
+    const reply = (result) => new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result }), { status: 200 });
+    if (String(url).startsWith("https://api.mainnet-beta.solana.com")) return paused ? new Response("{}", { status: 429, headers: { "retry-after": "50" } }) : reply({ slot: 5, meta: { err: null } });
+    // The pause runs out during the fallback's own answer.
+    if (!paused) laterBy(60_000);
+    return reply(null);
+  };
+  assert.strictEqual(await sol.getParsedTransaction("mid-1"), null);
+  paused = false;
+  assert.deepStrictEqual(await sol.getParsedTransaction("mid-2"), { slot: 5, meta: { err: null } });
+  laterBy(120_000);
+});
+/** One Core item with six transactions. onTx answers each transaction read, onCollection its collection's account. */
+const historyRpc = (mint, { onTx, onCollection }) => {
+  let read = 0;
+  globalThis.fetch = async (url, init) => {
+    const body = JSON.parse(init.body);
+    const reply = (result) => new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result }), { status: 200 });
+    const hang = () => new Promise((_, no) => init.signal.addEventListener("abort", () => no(new DOMException("aborted", "TimeoutError")), { once: true }));
+    if (!String(url).startsWith("https://api.mainnet-beta.solana.com")) return reply(null);
+    if (body.method === "getAccountInfo") {
+      if (body.params[0] !== mint) return onCollection(hang);
+      return reply({ context: { slot: 100 }, value: { owner: CORE, data: [assetBytes(address("o"), address("hist-col"), "Card").toString("base64"), "base64"] } });
+    }
+    if (body.method === "getSignaturesForAddress") return reply(Array.from({ length: 6 }, (_, k) => ({ signature: `${mint}-${k}`, blockTime: 1_700_000_000 - k, err: null })));
+    if (body.method === "getTransaction") return onTx(++read, hang) ?? reply({ slot: 1, version: 0, blockTime: 1, transaction: { message: { accountKeys: [], instructions: [{ programId: "11111111111111111111111111111111", accounts: [], data: "1" }] } }, meta: { err: null, innerInstructions: [], logMessages: [] } });
+    return reply(null);
+  };
+};
+await check("a never-traded check names the transactions its time ran out on", async () => {
+  const { verifyClaim } = await import("../dist/verify.js");
+  const mint = address("hist-verify");
+  historyRpc(mint, { onTx: (n) => { if (n === 2) laterBy(46_000); }, onCollection: () => new Response("{}", { status: 500 }) });
+  const r = await verifyClaim({ claim: "never-traded", subject: mint });
+  assert.strictEqual(r.verdict, "unverifiable");
+  assert.match(r.explanation, /in the 2 transaction\(s\) read/);
+  assert.match(r.evidence[0].observed, /4 not reached before the time ran out/);
+  assert.ok(r.caveats.some((c) => /4 older transaction\(s\) were not reached/.test(c)));
+  laterBy(120_000);
+});
+await check("a history cut by its time limit does not then wait on the label reads", async () => {
+  const mint = address("hist-hang");
+  historyRpc(mint, { onTx: (n, hang) => (n > 1 ? hang() : undefined), onCollection: (hang) => hang() });
   const t = Date.now();
-  for (let i = 0; i < 5; i++) assert.strictEqual(await sol.getParsedTransaction(`again-${i}`), null);
-  // One wait of the 10 s floor, then no more: five waits would be 50 s.
-  assert.ok(Date.now() - t < 16_000, `five reads took ${Date.now() - t} ms`);
+  const r = await sol.getProvenance(mint, 15, { budgetMs: 2_000 });
+  assert.ok(Date.now() - t < 12_000, `took ${Date.now() - t} ms`);
+  assert.ok(r.abandonedTransactions > 0);
+  assert.strictEqual(r.issuerRead.status, "unavailable");
+  laterBy(120_000);
+});
+await check("a search for recent members ends on its own few seconds when the list itself hangs", async () => {
+  globalThis.fetch = (_, init) => new Promise((_ok, no) => init.signal.addEventListener("abort", () => no(new DOMException("aborted", "TimeoutError")), { once: true }));
+  const t = Date.now();
+  assert.deepStrictEqual(await sol.findRecentCollectionAssets(address("hung-list"), 3, { deadlineMs: 1_000 }), { assets: [], transactionsRead: 0, timedOut: true });
+  assert.ok(Date.now() - t < 4_000);
   laterBy(120_000);
 });
 await check("a long pause is not waited out", async () => {

@@ -138,11 +138,11 @@ export function collectorCryptCard(traits: readonly Trait[] | null | undefined):
  * has to describe the same card: a cert number or Collector Crypt ID that
  * differs, or neither being present to compare, leaves the copy's figure.
  */
-export function withInsuredValueSource(card: CollectorCryptCard, live: CollectorCryptCard | null, from: { recordedBy: string; readAt: string }): CollectorCryptCard {
+export function withInsuredValueSource(card: CollectorCryptCard, live: CollectorCryptCard | null, from: { recordedBy: string; fileAsked: boolean; readAt: string }): CollectorCryptCard {
   const same = (a: string | null, b: string | null) => a === null || b === null || a === b;
   const comparable = live !== null && ((card.certNumber !== null && live.certNumber !== null) || (card.collectorCryptId !== null && live.collectorCryptId !== null));
   if (!live || !comparable || !same(card.certNumber, live.certNumber) || !same(card.collectorCryptId, live.collectorCryptId) || live.insuredValueUsd === null) {
-    return card.insuredValueUsd === null ? card : { ...card, insuredValueReadFrom: `${from.recordedBy}, a copy that can be older than the card's own metadata file, which gave no usable figure just now` };
+    return card.insuredValueUsd === null ? card : { ...card, insuredValueReadFrom: `${from.recordedBy}, a copy that can be older than the card's own metadata file, which ${from.fileAsked ? "gave no usable figure just now" : "was not read"}` };
   }
   return {
     ...card,

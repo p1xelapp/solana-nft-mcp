@@ -115,21 +115,46 @@ export async function findOnChainByName(
   return { matches: matches.slice(0, 10), searched, failed, stale, setAside };
 }
 
-/** Words that say what kind of thing is meant, not which one. */
-const FILLER_WORDS = new Set(["the", "and", "for", "nft", "nfts", "collection", "collections", "solana", "candy", "digital", "card", "cards", "comic", "comics", "pack", "packs", "floor", "price"]);
+/** Words that say what kind of thing is meant, or what is being asked, not which one. */
+const FILLER_WORDS = new Set(
+  ("the and for nft nfts collection collections solana candy digital card cards comic comics pack packs floor price prices " +
+    "how much many what whats which who where when why does did are was can you show tell find get give list listed listing listings " +
+    "issue issues number vol volume book books about worth value cost cheapest lowest highest latest recent buy sell sale sales sold own owns holders holder with from any all this that please").split(" "),
+);
 
 /**
- * Words of a name that none of the nearby names carries. "2026 MLB Postseason
+ * The words of a query that one name does not carry. "2026 MLB Postseason
  * ICONs" was answered "matches 2 collections" on the day that drop went on
- * sale, before it had minted: neither had "postseason" in its name.
+ * sale, before it had minted: neither had "postseason" in its name. Question
+ * words, plurals and spacing ("gen 3", "madlads") are not differences.
  */
-export function wordsNoCandidateHas(query: string, names: readonly string[]): string[] {
-  const split = (s: string) => s.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
-  const have = names.map((n) => ({ words: new Set(split(n)), joined: split(n).join("") }));
-  return [...new Set(split(query))].filter(
-    (w) => (w.length >= 3 || /\d/.test(w)) && !FILLER_WORDS.has(w) && !have.some((h) => h.words.has(w) || (w.length >= 3 && h.joined.includes(w))),
-  );
+export function wordsMissingFrom(query: string, name: string): string[] {
+  // "pokémon" is "pokemon", and "'24" is 2024; a bare 24 can be an issue number.
+  const split = (s: string) => s.normalize("NFD").replace(/\p{M}+/gu, "").replace(/['\u2019](\d\d)(?!\d)/g, " 20$1").toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  const stem = (w: string) => (w.length > 3 ? w.replace(/ies$/, "y").replace(/(?<=[^s])e?s$/, "") : w);
+  const words = split(name);
+  const have = new Set([...words, ...words.map(stem)]);
+  const joined = words.join("");
+  const asked = split(query);
+  const carried = (w: string, i: number) =>
+    have.has(w) || have.has(stem(w)) || (w.length >= 3 && joined.includes(w)) || (i > 0 && have.has(asked[i - 1]! + w)) || (i + 1 < asked.length && have.has(w + asked[i + 1]!));
+  return [...new Set(asked.filter((w, i) => (w.length >= 3 || /\d/.test(w)) && !FILLER_WORDS.has(w) && !carried(w, i)))];
 }
+
+/** How a query fits a list of candidate texts: which carry every word of it, and what the nearest one lacks. */
+function wordFit(query: string, texts: readonly string[]): { full: number[]; nearest: number; missing: string[] } {
+  const missing = texts.map((t) => wordsMissingFrom(query, t));
+  let nearest = 0;
+  missing.forEach((m, i) => {
+    if (m.length < missing[nearest]!.length) nearest = i;
+  });
+  return { full: missing.flatMap((m, i) => (m.length === 0 ? [i] : [])), nearest, missing: missing[nearest] ?? [] };
+}
+
+/** Everything an entry is known by. */
+const entryText = (e: RegistryEntry): string => [e.name, ...(e.aliases ?? []), ...e.keywords, e.id.replace(/-/g, " "), (e.meSymbol ?? "").replace(/_/g, " ")].join(" ");
+const quoted = (words: readonly string[]): string => words.slice(0, 3).map((w) => `"${w}"`).join(" or ");
+const NEAR_MISS = "A drop that has not minted yet looks like this, and so does a name spelled differently.";
 
 export interface Probe {
   source: string;
@@ -896,7 +921,10 @@ async function runIdentify(q: string, signal: AbortSignal, timedOut: () => boole
     // identification; only a strong match is allowed to name a collection.
     const strong = resolved.matches.filter((m) => m.score >= 70);
     nameCandidates = strong.map((m) => m.symbol);
-    candidateNames = strong.map((m) => `${m.name ?? ""} ${m.symbol.replace(/_/g, " ")}`);
+    candidateNames = strong.map((m) => {
+      const known = REGISTRY.find((e) => e.meSymbol === m.symbol);
+      return `${m.name ?? ""} ${m.symbol.replace(/_/g, " ")} ${known ? entryText(known) : ""}`;
+    });
     lookalikes = findLookalikes(strong.map((m) => ({ symbol: m.symbol, name: m.name, badged: m.badged })));
     checked.push({
       source: "collection-directory",
@@ -932,6 +960,7 @@ async function runIdentify(q: string, signal: AbortSignal, timedOut: () => boole
       const direct = await findSymbolByName(q, { signal });
       if (direct.found) {
         nameCandidates = [direct.symbol];
+        candidateNames = [q];
         lookalikes = [];
       } else if (onlyMatch) {
         // The venue could not confirm a collection by this name, and the one
@@ -1248,12 +1277,19 @@ async function runIdentify(q: string, signal: AbortSignal, timedOut: () => boole
     // Several collections answer to this name. Picking the top-scoring one
     // would be a confident wrong answer, which is the expensive failure here.
     kind = "ambiguous";
-    const listed = nameCandidates.slice(0, 5).join(", ") + (nameCandidates.length > 5 ? `, and ${nameCandidates.length - 5} more` : "");
-    const missing = wordsNoCandidateHas(q, candidateNames);
+    const { full, missing, nearest } = wordFit(q, candidateNames);
+    // Only names that carry every word are matches; the rest are offered as near ones.
+    const fits = full.map((i) => nameCandidates[i]!);
+    const others = nameCandidates.filter((s) => !fits.includes(s));
+    const some = (list: string[]) => list.slice(0, 5).join(", ") + (list.length > 5 ? `, and ${list.length - 5} more` : "");
+    const listed = some(nameCandidates);
     summary =
       (missing.length > 0
-        ? `No collection called "${shown}" was found. The closest ${nameCandidates.length} names in the Magic Eden directory (${listed}) do not contain ${missing.slice(0, 3).map((w) => `"${w}"`).join(" or ")}, so do not treat them as it. A drop that has not minted yet looks like this, and so does a name spelled differently.`
-        : `"${shown}" matches ${nameCandidates.length} collections in the Magic Eden directory (${listed}).`) +
+        ? `No exact match for "${shown}". The closest ${nameCandidates.length} names in the Magic Eden directory are ${listed}; the nearest, ${nameCandidates[nearest]}, does not contain ${quoted(missing)}, so confirm before using one. ${NEAR_MISS}`
+        : (fits.length === 1
+            ? `"${shown}" fits one collection in the Magic Eden directory best (${fits[0]}).`
+            : `"${shown}" matches ${fits.length} collections in the Magic Eden directory (${some(fits)}).`) +
+          (others.length > 0 ? ` Near names that lack one of its words: ${some(others)}.` : "")) +
       (lookalikes.length ? ` ${LOOKALIKE_WARNING}` : "");
     followUpQuestion = missing.length > 0
       ? `Is it one of these instead (${nameCandidates.slice(0, 5).join(", ")})? Otherwise paste its marketplace link or an item's address, or ask again once it has gone on sale.`
@@ -1273,9 +1309,18 @@ async function runIdentify(q: string, signal: AbortSignal, timedOut: () => boole
     next.push("get_collection_stats");
   } else if (fuzzy.length > 1) {
     kind = "ambiguous";
-    const top = fuzzy.slice(0, 5);
-    const listed = top.map((e) => `${e.name} (${e.id})`).join(", ") + (fuzzy.length > 5 ? `, and ${fuzzy.length - 5} more` : "");
-    summary = `"${shown}" matches ${fuzzy.length} curated collections: ${listed}.`;
+    const { full, missing, nearest } = wordFit(q, fuzzy.map(entryText));
+    // Entries that share only a word with the name are not matches for it.
+    const shownEntries = full.length > 0 ? full.map((i) => fuzzy[i]!) : [fuzzy[nearest]!, ...fuzzy.filter((_, i) => i !== nearest)];
+    const listed = shownEntries.slice(0, 5).map((e) => `${e.name} (${e.id})`).join(", ") + (shownEntries.length > 5 ? `, and ${shownEntries.length - 5} more` : "");
+    summary =
+      full.length > 1
+        ? `"${shown}" matches ${full.length} curated collections: ${listed}.`
+        : full.length === 1
+          ? `"${shown}" fits one curated collection best: ${listed}. ${fuzzy.length - 1} other(s) share some of its words.`
+          : `No exact match for "${shown}". The nearest curated collection, ${fuzzy[nearest]!.name} (${fuzzy[nearest]!.id}), does not contain ${quoted(missing)}, so confirm before using it. ${NEAR_MISS}` +
+            (missing.some((w) => /^\d+$/.test(w)) ? " A number can also be one item's serial: find_listings looks for it with nameContains." : "") +
+            ` Others that share some of the words: ${shownEntries.slice(1, 5).map((e) => `${e.name} (${e.id})`).join(", ")}.`;
     followUpQuestion = `Which collection do you mean? Reply with one of those ids, add a year/character/series word to narrow it, or paste an address.`;
     confidence = "low";
     next.push("search_collections");
@@ -1347,6 +1392,15 @@ async function runIdentify(q: string, signal: AbortSignal, timedOut: () => boole
   // make it any less a copy, and neither does it make a collection that names
   // an issuer's key from outside the registry that issuer's.
   if (authenticityWarning || (kind === "core-collection" && (chainFound || issuer?.verdict === "not-in-registry"))) confidence = "low";
+
+  // One loose match is still a guess: "2025 World Series ICONs" was answered as
+  // the Tokyo Series set with nothing said about the word it lacks.
+  const guessed = entry && entry !== exact && !named.includes(entry) ? entryText(entry) : !entry && nameCandidates.length === 1 ? (candidateNames[0] ?? null) : null;
+  const lacks = guessed !== null && kind !== "unknown" && !looksLikeAddress(q) ? wordsMissingFrom(q, guessed) : [];
+  if (lacks.length > 0) {
+    confidence = "low";
+    summary += ` Its name does not contain ${quoted(lacks)}, so it may not be the one you mean. ${NEAR_MISS}`;
+  }
 
   // "Mad Lads" typed with a Cyrillic a reached the real collection at high
   // confidence. The match is kept, because the person may well mean it, but a

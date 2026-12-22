@@ -346,11 +346,14 @@ async function verifyUntraded(mint: string): Promise<Omit<VerificationResult, "r
   if (!prov) return untradedFromMarketplace(mint, base);
 
   const transfers = prov.events.filter((e) => e.event === "transferred");
+  /** Listed transactions this walk did read; a row standing for a hole is not one. */
+  const notReached = prov.abandonedTransactions;
+  const wasRead = Math.max(0, prov.totalSignatures - prov.unreadableTransactions - prov.skippedTransactions - notReached);
   const evidence: Evidence[] = [
     {
       source: `Solana transaction history for ${mint}`,
       method: "Core TransferV1 instructions decoded from each signature touching the asset.",
-      observed: `${transfers.length} transfer(s) across ${prov.totalSignatures} total signatures (${prov.unreadableTransactions} unreadable, ${prov.skippedTransactions} not decoded)`,
+      observed: `${transfers.length} transfer(s) across ${prov.totalSignatures} total signatures (${prov.unreadableTransactions} unreadable, ${prov.skippedTransactions} not decoded${notReached > 0 ? `, ${notReached} not reached before the time ran out` : ""})`,
     },
     // Plain words: this text is pasted into receipts, where field names such
     // as endpointPinned or slotFloorHonoured mean nothing to a reader.
@@ -381,6 +384,10 @@ async function verifyUntraded(mint: string): Promise<Omit<VerificationResult, "r
     );
   }
 
+  if (notReached > 0) {
+    caveats.push(`${notReached} older transaction(s) were not reached before this check's time ran out, so a transfer or sale among them would not show here. Asking again usually reaches further, because what was read is kept for a while.`);
+  }
+
   if (prov.transfersWithoutLogEvidence > 0) {
     caveats.push(
       `${prov.transfersWithoutLogEvidence} transaction(s) carried a Core TransferV1 for this asset that the transaction logs did not mention. The instruction list is the record and was used; the logs could not corroborate it.`,
@@ -398,7 +405,7 @@ async function verifyUntraded(mint: string): Promise<Omit<VerificationResult, "r
       return {
         ...base,
         verdict: "unverifiable",
-        explanation: `No transfer appears in the ${prov.events.length} transaction(s) read, but ${why}, so "never" cannot be confirmed.`,
+        explanation: `No transfer appears in the ${wasRead} transaction(s) read, but ${why}, so "never" cannot be confirmed.`,
         evidence,
         caveats,
       };

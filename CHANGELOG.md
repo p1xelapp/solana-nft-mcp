@@ -25,26 +25,32 @@ Names
 
 - A name nothing carries is no longer said to "match" its nearest neighbours.
   "2026 MLB Postseason ICONs", asked for before it had minted, was answered
-  "matches 2 collections"; it now says none was found, which word the closest
-  names lack, and that a drop not minted yet looks the same.
+  "matches 2 collections"; it now says there is no exact match, which word the
+  nearest name lacks, and that a drop not minted yet looks the same. The same
+  holds for the bundled list ("absolute batman #99" was "13 matches") and for a
+  single loose winner. Question words, plurals, nicknames and spacing are not
+  counted as differences.
 
 Listings
 
 - `find_listings` with a small limit no longer answers "0 listings" for a
   collection that has thousands. Magic Eden drops some rows from a page after
   counting them: the first 32 of Collector Crypt's 2,972 listings on 2026-12-22,
-  so any page under 33 came back empty. A whole page is now always read.
+  so any page under 33 came back empty. A whole page is now always read, and
+  when a first page comes back empty every listing search reads the next one and
+  says the cheapest rows were left out.
 
 Busy sources
 
 - A transaction older than about two days is no longer reported as not
   returned because the main public endpoint was pausing and the fallback, which
   keeps only recent transactions, did not have it. A pause of up to 12 seconds
-  is waited out once, and an endpoint that pauses again straight after is not
-  waited for by the reads that follow.
+  is waited out, and after two waits in a row that did not help, nothing waits
+  for that endpoint for a minute.
 - `get_asset_provenance` stops reading at about 45 seconds and names what it
   did not reach, so a slow endpoint gives a partial history inside a client's
-  usual 60 seconds.
+  usual 60 seconds. A `never-traded` check counts the transactions it did not
+  reach in its evidence and its caveats.
 - Item metadata files on arweave.net are read again. Asked for JSON, that
   gateway redirects without saying where, so every such read failed.
 - An empty trending list from Magic Eden (every time range, seen on 2026-12-22)

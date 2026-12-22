@@ -1138,6 +1138,12 @@ export interface CollectionListingsRead {
    * never as proof of complete coverage.
    */
   venueReportedEnd: boolean;
+  /**
+   * The first page came back empty while the book goes on: every row counted
+   * into it was dropped by the venue. The next page starts at offset 100, and a
+   * cheaper listing than any served can exist.
+   */
+  firstRowsMissing?: boolean;
   requestedLimit: number;
   appliedLimit: number;
   /** Where in the collection's listing order this page started. */
@@ -1191,13 +1197,14 @@ export async function collectionListings(
   // floor page and the caller's limit is applied here, so a small request is
   // served from a page the venue is willing to give.
   const venueLimit = Math.max(appliedLimit, LISTING_PAGE_MIN);
-  const key = `me:clist:${symbol}:${offset}:${venueLimit}:${sort}:${direction}:${canonicalFilters}`;
-  const { data, stale, cachedAt } = await cached(key, 30_000, () =>
-    me<unknown>(
-      `/collections/${encodeURIComponent(symbol)}/listings?offset=${offset}&limit=${venueLimit}&sort=${sort}&sort_direction=${direction}${attrParam}`,
-    ),
-    { fresh: opts.fresh },
-  );
+  const readFrom = (from: number) =>
+    cached(`me:clist:${symbol}:${from}:${venueLimit}:${sort}:${direction}:${canonicalFilters}`, 30_000, () =>
+      me<unknown>(
+        `/collections/${encodeURIComponent(symbol)}/listings?offset=${from}&limit=${venueLimit}&sort=${sort}&sort_direction=${direction}${attrParam}`,
+      ),
+      { fresh: opts.fresh },
+    );
+  const { data, stale, cachedAt } = await readFrom(offset);
   const served = page<MeListing>("collection listings", data);
   // The venue has answered 41 rows to a request for 25. Over-delivery below
   // its documented page cap is the venue's habit, not a shape change; past
@@ -1209,9 +1216,18 @@ export async function collectionListings(
   // the end dropped six of the ten lowest serials from a ranking that said it
   // had read everything. The endpoint has no cursor, so the only end it
   // reports is an EMPTY page; anything else means "there may be more".
-  const venueReportedEnd = served.length === 0;
+  let venueReportedEnd = served.length === 0;
+  // An empty FIRST page is not proof either: its rows can all have been counted
+  // in and then dropped (32 of 100 were on 2026-12-22). One look at the next
+  // page settles it. A look that fails is thrown like any failed read: "nothing
+  // is listed" is not something this read may then say.
+  let firstRowsMissing = false;
+  if (venueReportedEnd && offset === 0 && page<MeListing>("collection listings", (await readFrom(LISTING_PAGE_MAX)).data).length > 0) {
+    venueReportedEnd = false;
+    firstRowsMissing = true;
+  }
   const more = !venueReportedEnd;
-  return { listings, more, venueReportedEnd, requestedLimit, appliedLimit, offset, stale, cachedAt };
+  return { listings, more, venueReportedEnd, ...(firstRowsMissing ? { firstRowsMissing } : {}), requestedLimit, appliedLimit, offset, stale, cachedAt };
 }
 
 export interface MeAvailableAttribute {

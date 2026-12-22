@@ -26,6 +26,7 @@ const three = (label) => [item(`${label}-1`, col(label), alice, "Gold Pack 1"), 
 const collections = new Map([
   [col("whole"), { size: 3, scan: three("whole") }],
   [col("traits"), { size: 3, scan: three("traits") }],
+  [col("noname"), { size: 1, scan: "refuse" }],
   [col("drift"), { size: 4, scan: three("drift") }],
   [col("refused"), { size: 3, scan: "refuse" }],
   [col("huge"), { size: 50_000, scan: three("huge") }],
@@ -54,6 +55,17 @@ globalThis.fetch = async (url, init = {}) => {
       const q = new URL(target).searchParams;
       const from = Number(q.get("offset")), to = from + Number(q.get("limit"));
       return json(Array.from({ length: 150 }, (_, i) => i).slice(from, to).filter((i) => i >= 32).map((i) => ({ tokenMint: address(`list-${i}`), seller: alice, price: 1 + i / 100, token: { name: `Mad Lads #${i}`, collection: "mad_lads" } })));
+    }
+    // The whole first page dropped. For degods the page after it fails too.
+    const gone = /^\/v2\/collections\/(okay_bears|degods)\/(stats|attributes|listings)$/.exec(p);
+    if (gone) {
+      const [, symbol, what] = gone;
+      if (what === "stats") return json({ symbol, floorPrice: 1_320_000_000, listedCount: 400 });
+      if (what === "attributes") return json({ results: { availableAttributes: [] } });
+      const q = new URL(target).searchParams;
+      const from = Number(q.get("offset")), to = from + Number(q.get("limit"));
+      if (symbol === "degods" && from >= 100) return json({}, 500);
+      return json(Array.from({ length: 220 }, (_, i) => i).slice(from, to).filter((i) => i >= 120).map((i) => ({ tokenMint: address(`gone-${i}`), seller: alice, price: 1 + i / 100, token: { name: `Bear #${i}`, collection: symbol } })));
     }
     // Hangs until the reader gives up, for one wallet.
     if (p === `/v2/wallets/${address("hung")}/tokens`) return new Promise((_, no) => init.signal?.addEventListener("abort", () => no(new DOMException("aborted", "AbortError")), { once: true }));
@@ -86,7 +98,7 @@ globalThis.fetch = async (url, init = {}) => {
   if (body.method === "getAssetsByGroup" && body.params.groupValue === col("giant")) return json({ jsonrpc: "2.0", id: body.id, error: { code: -32000, message: "Database Error: statement timeout" } });
   if (body.method === "getAssetsByGroup") {
     const collection = body.params.groupValue;
-    return reply({ items: [{ id: address(`idx-${collection}`), interface: "MplCoreAsset", grouping: [{ group_key: "collection", group_value: collection, verified: true }], ownership: { owner: bob }, content: { metadata: { name: "Index row", attributes: [{ trait_type: "Item Type", value: "Pack" }] } } }] });
+    return reply({ items: [{ id: address(`idx-${collection}`), interface: "MplCoreAsset", grouping: [{ group_key: "collection", group_value: collection, verified: true }], ownership: { owner: bob }, content: { metadata: { ...(collection === col("noname") ? {} : { name: "Index row" }), attributes: [{ trait_type: "Item Type", value: "Pack" }] } } }] });
   }
   return json({ jsonrpc: "2.0", id: body.id, error: { code: -32601, message: "method unsupported in the fixture" } });
 };

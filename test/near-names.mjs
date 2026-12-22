@@ -9,14 +9,14 @@ globalThis.fetch = async (url) => {
   if (String(url).startsWith("https://api-mainnet.magiceden.dev/")) return new Response(JSON.stringify({ msg: "not found" }), { status: 404 });
   throw new Error("network denied by the test");
 };
-const { identify, wordsNoCandidateHas } = await import("../dist/identify.js");
+const { identify, wordsMissingFrom } = await import("../dist/identify.js");
 let failed = 0;
 const check = async (what, fn) => { try { await fn(); console.log(`  ok  ${what}`); } catch (e) { failed++; console.log(`  FAIL ${what}\n       ${String(e.message).slice(0, 400)}`); } };
 
 await check("a drop that has not minted is not said to match its neighbours", async () => {
   const r = await identify("2026 MLB Postseason ICONs");
   assert.doesNotMatch(r.summary, /matches \d+/);
-  assert.match(r.summary, /No collection called "2026 MLB Postseason ICONs" was found/);
+  assert.match(r.summary, /No exact match for "2026 MLB Postseason ICONs"/);
   assert.match(r.summary, /"postseason"/);
   assert.match(r.summary, /not minted yet/);
 });
@@ -25,11 +25,40 @@ await check("a name several collections really share still lists them as matches
   assert.strictEqual(r.kind, "ambiguous");
   assert.match(r.summary, /matches \d+ collections/);
 });
+for (const q of ["postseason icons", "absolute batman #99", "detective comics 27"]) {
+  await check(`"${q}": entries that only share a word are not called matches`, async () => {
+    const r = await identify(q);
+    assert.doesNotMatch(r.summary, /matches \d+/);
+    assert.match(r.summary, /No exact match for .* does not contain "(postseason|99|27)"/);
+    if (/\d/.test(q)) assert.match(r.summary, /one item's serial/);
+  });
+}
+await check("a lone loose winner says which word its name lacks", async () => {
+  const r = await identify("2025 world series icons");
+  assert.match(r.summary, /does not contain "world"/);
+  assert.strictEqual(r.confidence, "low");
+});
+for (const q of ["how much is a solana monkey business", "solana monkeys", "smb gen 3 monkes"]) {
+  await check(`"${q}": question words, plurals and nicknames do not make a real collection missing`, async () => {
+    const r = await identify(q);
+    assert.doesNotMatch(r.summary, /No exact match|does not contain/);
+    assert.match(JSON.stringify(r), /solana_monkey_business|smb_gen3/);
+  });
+}
+await check("a collection that lacks one of the words is a near name, not a match", async () => {
+  const r = await identify("solana monkeys");
+  assert.match(r.summary, /matches 2 collections .*\(smb_gen3, solana_monkey_business\)/);
+  assert.match(r.summary, /Near names that lack one of its words: .*mad_lads/);
+});
 await check("which words count", () => {
-  assert.deepStrictEqual(wordsNoCandidateHas("2026 MLB Postseason ICONs", ["2026 MLB All-Star Game ICONs"]), ["postseason"]);
-  assert.deepStrictEqual(wordsNoCandidateHas("madlads NFT collection", ["Mad Lads"]), [], "spacing and filler words are not a difference");
-  assert.deepStrictEqual(wordsNoCandidateHas("SMB Gen3", ["SMB Gen2"]), ["gen3"]);
-  assert.deepStrictEqual(wordsNoCandidateHas("Batman #1", ["Batman 158"]), ["1"], "a number is a whole word");
+  assert.deepStrictEqual(wordsMissingFrom("2026 MLB Postseason ICONs", "2026 MLB All-Star Game ICONs"), ["postseason"]);
+  assert.deepStrictEqual(wordsMissingFrom("madlads NFT collection", "Mad Lads"), [], "spacing and filler words are not a difference");
+  assert.deepStrictEqual(wordsMissingFrom("SMB Gen3", "SMB Gen2"), ["gen3"]);
+  assert.deepStrictEqual(wordsMissingFrom("SMB gen 3", "SMB Gen3"), []);
+  assert.deepStrictEqual(wordsMissingFrom("Batman #1", "Batman 158"), ["1"], "a number is a whole word");
+  assert.deepStrictEqual(wordsMissingFrom("pok\u00e9mon cards", "Pokemon"), []);
+  assert.deepStrictEqual(wordsMissingFrom("mlb icons '24", "2024 MLB ICONs"), []);
+  assert.deepStrictEqual(wordsMissingFrom("batman 24", "Batman 2024"), ["24"], "a bare 24 can be an issue number");
 });
 console.log(`near-names: ${failed} failed`);
 process.exit(failed ? 1 : 0);

@@ -129,6 +129,14 @@ for (const [mode, why] of [["down", "could not be read"], ["other-card", "descri
   });
 }
 
+await check("a card file that was never asked for is not said to have given nothing", async () => {
+  const { withInsuredValueSource } = await load("lib/phygital");
+  const card = { certNumber: "1", collectorCryptId: null, insuredValueUsd: 9 };
+  const from = (fileAsked) => withInsuredValueSource(card, null, { recordedBy: "the chain's asset index", fileAsked, readAt: "T" }).insuredValueReadFrom;
+  assert.match(from(false), /which was not read$/);
+  assert.match(from(true), /gave no usable figure just now$/);
+});
+
 await check("a Collector Crypt card with zero supply reads as redeemed, not as owned", async () => {
   const r = await call("get_asset", { mint: REDEEMED_CARD });
   assert.equal(r.isError, false, r.text.slice(0, 200));

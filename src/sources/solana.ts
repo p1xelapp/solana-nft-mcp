@@ -198,13 +198,30 @@ const HISTORY_METHODS = new Set(["getSignaturesForAddress"]);
 const SHORT_PAUSE_MS = 12_000;
 
 /**
- * Endpoints that paused again right after a pause was waited out, and until
- * when no read waits for them. Without it every transaction of a walk waited
- * its own ten seconds: twelve of them took a history past the 60 s a client
- * allows, and the caller got nothing.
+ * Endpoints that paused again after a pause was waited out: how many times
+ * running, and when last. Two in a row and nothing waits for that endpoint for
+ * a minute, or each transaction of a walk would wait its own ten seconds. One
+ * is not enough to give up on: a node that paused twice and then recovered
+ * left a whole history unread.
  */
-const waitSpentUntil = new Map<string, number>();
-const WAIT_SPENT_MS = 60_000;
+const waitsWasted = new Map<string, { times: number; at: number }>();
+const WAITS_BEFORE_GIVING_UP = 2;
+const WAITS_FORGOTTEN_MS = 60_000;
+/** Reads that waited out the same pause together count once. */
+const SAME_PAUSE_MS = 5_000;
+const waitIsWorthIt = (url: string): boolean => {
+  const w = waitsWasted.get(url);
+  return !w || w.times < WAITS_BEFORE_GIVING_UP || Date.now() - w.at > WAITS_FORGOTTEN_MS;
+};
+function noteWait(url: string, served: boolean): void {
+  if (served) waitsWasted.delete(url);
+  else if (originPauseLeftMs(url) > 0) {
+    const w = waitsWasted.get(url);
+    const now = Date.now();
+    if (w && now - w.at < SAME_PAUSE_MS) return;
+    waitsWasted.set(url, { times: w && now - w.at <= WAITS_FORGOTTEN_MS ? w.times + 1 : 1, at: now });
+  }
+}
 
 /**
  * The endpoints tried for one call, in order. A user's own endpoint goes
@@ -425,10 +442,13 @@ async function rpc<T>(method: string, params: unknown[], trace?: RpcTrace, pin?:
   let busyEndpoints = 0;
   let busyMessage = "";
   let tlsFailures = 0;
+  /** Endpoints that were pausing when this read reached them, even if the pause has ended since. */
+  const pausedHere = new Set<string>();
   for (const ep of list) {
     const wasCooling = isCooling(ep);
     const pausedFor = originPauseLeftMs(ep.url);
     if (pausedFor > 0) {
+      pausedHere.add(ep.url);
       noteSourceUse(sourceName(ep.url), { skippedForPause: 1 });
       problems.push(`${label(ep)} asked for a pause after a rate limit; ${Math.ceil(pausedFor / 1000)} s of it is left, so it was not asked`);
       continue;
@@ -610,7 +630,10 @@ async function rpc<T>(method: string, params: unknown[], trace?: RpcTrace, pin?:
         if (e instanceof BusyAtEndpoint && e.code === -32429) noteSourceUse(sourceName(ep.url), { rateLimited: 1 });
         else if (!(e instanceof CursorUnknownAtEndpoint) && !(e instanceof RateLimitedEndpoint) && !(e instanceof VersionBehindAtEndpoint) && !(e instanceof VersionUnnamedAtEndpoint) && !(e instanceof MethodUnsupportedAtEndpoint) && !(e instanceof EndpointError && /^HTTP 429\b/.test(e.message))) noteSourceUse(sourceName(ep.url), { failed: 1 });
         if (e instanceof CursorUnknownAtEndpoint) cursorUnknown = true;
-        if (e instanceof RateLimitedEndpoint) break;
+        if (e instanceof RateLimitedEndpoint) {
+          pausedHere.add(ep.url);
+          break;
+        }
         // An overloaded public node is not asked twice; the next one is. Thrown
         // straight out instead, one overloaded moment on 19 Nov 2026 made a
         // real sale "unverifiable" that the same request confirmed 167 ms later.
@@ -671,16 +694,18 @@ async function rpc<T>(method: string, params: unknown[], trace?: RpcTrace, pin?:
     // failing (a person's own SOLANA_RPC_URL included) has none, and asking the
     // whole list again at once only doubled the cost of the failure.
     const pausing = all
-      .filter((ep) => ep.keepsHistory !== false)
+      .filter((ep) => ep.keepsHistory !== false && pausedHere.has(ep.url) && waitIsWorthIt(ep.url))
       .map((ep) => ({ url: ep.url, left: originPauseLeftMs(ep.url) }))
-      .filter((p) => p.left > 0 && (waitSpentUntil.get(p.url) ?? 0) <= Date.now())
       .sort((a, b) => a.left - b.left)[0];
     if (pausing && pausing.left <= SHORT_PAUSE_MS) {
-      await sleep(pausing.left + 50, signal);
+      if (pausing.left > 0) await sleep(pausing.left + 50, signal);
+      let served = false;
       try {
-        return await rpc<T>(method, params, trace, pin, signal, true);
+        const answer = await rpc<T>(method, params, trace, pin, signal, true);
+        served = answer !== null;
+        return answer;
       } finally {
-        if (originPauseLeftMs(pausing.url) > 0) waitSpentUntil.set(pausing.url, Date.now() + WAIT_SPENT_MS);
+        noteWait(pausing.url, served);
       }
     }
   }
@@ -2049,6 +2074,13 @@ export async function getProvenance(
   // where it stopped is worth more than silence.
   const budgetMs = opts.budgetMs ?? 45_000;
   const startedAt = Date.now();
+  // The reads after the walk only add labels, so they get what is left of ten
+  // more seconds and never the walk's own allowance over again.
+  const afterWalk = <T,>(fn: () => Promise<T>): Promise<T> => {
+    const timer = AbortSignal.timeout(Math.max(1_000, Math.min(6_000, budgetMs + 10_000 - (Date.now() - startedAt))));
+    const callerSignal = ambientSignal();
+    return runWithSignal(callerSignal ? AbortSignal.any([callerSignal, timer]) : timer, fn);
+  };
   // Which endpoint actually served this history is part of the evidence: a
   // reader checking the result by hand needs to know whose node they are
   // disagreeing with. A `fresh` read is a verification walk and is pinned to
@@ -2641,7 +2673,8 @@ export async function getProvenance(
     if (!account.collection) issuerRead = { status: "not-applicable", reason: burned ? "the burned stub does not retain a collection address" : "the asset is not in a collection" };
     else {
       try {
-        const c = await getCoreAccountWithMeta(account.collection, { fresh: opts.fresh, trace, pin });
+        const parent = account.collection;
+      const c = await afterWalk(() => getCoreAccountWithMeta(parent, { fresh: opts.fresh, trace, pin }));
         if (c.stale) {
           // A cached copy after a failed refresh describes an earlier moment,
           // so it cannot classify recipients as the current update authority.
@@ -2819,7 +2852,7 @@ export async function getProvenance(
   // with seven events and then with none a minute later. Rather than label
   // that and move on, the walk is tried once more, because the endpoints
   // rotate and the next one usually can see it.
-  if (value.okCount === 0) {
+  if (value.okCount === 0 && Date.now() - startedAt < budgetMs) {
     const retry = await walkOnce().catch(() => null);
     if (retry && retry.value.okCount > 0) ({ value, endpointPinned } = retry);
   }
@@ -2832,7 +2865,7 @@ export async function getProvenance(
   let currentOwnerInOpenSeaListing = false;
   if (events.some((e) => e.marketplace === "OpenSea")) {
     const recipients = events.filter((e) => e.event === "transferred" && e.newOwner).map((e) => e.newOwner!);
-    const programs = await readOwnerPrograms([...recipients, ...(account.owner ? [account.owner] : [])]).catch(() => new Map<string, OwnerProgramRead>());
+    const programs = await afterWalk(() => readOwnerPrograms([...recipients, ...(account.owner ? [account.owner] : [])])).catch(() => new Map<string, OwnerProgramRead>());
     const isListing = (a: string | null | undefined) => {
       const p = a ? programs.get(a) : undefined;
       return p?.kind === "program" && p.program === OPENSEA_SOLANA_PROGRAM;
@@ -2976,13 +3009,14 @@ export async function findRecentCollectionAssets(
   const signal = opts.signal;
   // Listings (e.g. Magic Eden CoreSell) carry no Core instruction, so a
   // listing-heavy stretch needs headroom before we hit a real transfer.
-  const sigs = await rpc<{ signature: string; err: unknown }[]>(
-    "getSignaturesForAddress",
-    [collection, { limit: 25 }],
-    undefined,
-    undefined,
-    signal,
-  );
+  const listTimer = AbortSignal.timeout(Math.max(1, deadline - Date.now()));
+  let sigs: { signature: string; err: unknown }[];
+  try {
+    sigs = await rpc<{ signature: string; err: unknown }[]>("getSignaturesForAddress", [collection, { limit: 25 }], undefined, undefined, signal ? AbortSignal.any([signal, listTimer]) : listTimer);
+  } catch (e) {
+    if (!listTimer.aborted || signal?.aborted || ambientSignal()?.aborted) throw e;
+    return { assets: [], transactionsRead: 0, timedOut: true };
+  }
   const found = new Set<string>();
   let transactionsRead = 0;
   let ranOut = false;

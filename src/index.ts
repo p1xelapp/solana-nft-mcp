@@ -725,6 +725,8 @@ const STATS_OPENSEA_BUDGET_MS = 30_000;
 const NO_LONGER_HELD_SHOWN = 25;
 /** Distinct holders of a census whose account kind is read to spot OpenSea listing accounts. */
 const HOLDER_KIND_CHECKS = 1_000;
+/** Said wherever Magic Eden's first page came back empty while its book went on. */
+const FIRST_ROWS_NOTE = "Magic Eden left the first 100 rows out of its own list, so a cheaper listing than these can exist.";
 /** About two minutes of slots: an account scan is kept for one, and the collection account beside it may be read later. */
 const CENSUS_SLOT_SLACK = 300;
 
@@ -3422,13 +3424,13 @@ registerTool(
     // 2026-12-22 showed an older, higher figure there. The file is read through
     // the same allowlisted gateway guard as the fallback above.
     const readLiveCard = rawCard !== null && fallbackUri !== null && !burnedBySupply && !coreRead?.burned && !indexed?.burnt;
-    if (readLiveCard && itemMetadata === null) itemMetadata = await readSafeMetadataUri(fallbackUri);
+    if (readLiveCard && itemMetadata === null) itemMetadata = await readSafeMetadataUri(fallbackUri, { signal: AbortSignal.timeout(8_000) });
     const liveCard = readLiveCard && itemMetadata?.status === "ok" ? collectorCryptCard(itemMetadata.attributes ?? []) : null;
     const cleanedCard = rawCard
       ? withInsuredValueSource(
           Object.fromEntries(Object.entries(rawCard).map(([k, v]) => [k, typeof v === "string" && k !== "insuredValueNote" && k !== "redeemNote" ? clean(v) : v])) as typeof rawCard,
           liveCard,
-          { recordedBy: indexed && indexed.attributes.length > 0 ? "the chain's asset index" : "Magic Eden's record", readAt: new Date().toISOString() },
+          { recordedBy: indexed && indexed.attributes.length > 0 ? "the chain's asset index" : "Magic Eden's record", fileAsked: readLiveCard, readAt: new Date().toISOString() },
         )
       : null;
     // A burned token's vault and status traits describe the card as it was
@@ -3591,14 +3593,16 @@ registerTool(
     // answer says so. The scan starts the moment the index fails: started
     // after both readers had settled, it ran past a client's 60 s.
     let isEscrow = false;
+    const scanStop = new AbortController();
     const meRead = me.walletTokens(wallet, limit).catch((e: unknown) => {
       isEscrow = e instanceof EscrowError;
+      if (isEscrow) scanStop.abort();
       throw e;
     });
     const dasRead = das.getAssetsByOwner(wallet, 2000);
     const chainRead = dasRead.then(
       () => null,
-      () => (isEscrow ? null : sol.coreWalletCensus(wallet).catch(() => null)),
+      () => (isEscrow ? null : sol.coreWalletCensus(wallet, { signal: scanStop.signal }).catch(() => null)),
     );
     const [[meRes, dasRes], chainScan] = await Promise.all([Promise.allSettled([meRead, dasRead]), chainRead]);
     const marketplace = meRes.status === "fulfilled" ? meRes.value : null;
@@ -3994,28 +3998,32 @@ registerTool(
     // reported, never folded into "no".
     let undecided = 0;
     let nameUndecided = 0;
+    /** true or false when the filter is settled for this row, null when what was read cannot settle it. */
+    const nameFits = (a: (typeof page.items)[number]): boolean | null => {
+      if (!wantName) return true;
+      const known = lower(a.name ?? nameStarts.get(a.id) ?? "");
+      if (known.startsWith(wantName)) return true;
+      // No name, or one cut before the filter ends, says neither yes nor no.
+      return a.name === null && wantName.startsWith(known) ? null : false;
+    };
+    const traitFits = (a: (typeof page.items)[number]): boolean | null => {
+      if (!wantTrait) return true;
+      const candidates = a.attributes.filter((t) => lower(t.trait) === wantTrait);
+      // Any pair on the asset equal to the requested pair is a match: an
+      // asset carrying "Item Type" twice, with the second one "Pack",
+      // still carries the pair. Only an unclipped value can prove it.
+      if (candidates.some((t) => !t.clipped && lower(t.value) === wantValue)) return true;
+      return a.attributesOmitted > 0 || candidates.some((t) => t.clipped) ? null : false;
+    };
     const rows = page.items.filter((a) => {
-      if (wantName) {
-        const known = lower(a.name ?? nameStarts.get(a.id) ?? "");
-        if (!known.startsWith(wantName)) {
-          // No name, or one cut before the filter ends, says neither yes nor no.
-          if (a.name === null && wantName.startsWith(known)) {
-            undecided++;
-            nameUndecided++;
-          }
-          return false;
-        }
-      }
-      if (wantTrait) {
-        const candidates = a.attributes.filter((t) => lower(t.trait) === wantTrait);
-        // Any pair on the asset equal to the requested pair is a match: an
-        // asset carrying "Item Type" twice, with the second one "Pack",
-        // still carries the pair. Only an unclipped value can prove it.
-        if (candidates.some((t) => !t.clipped && lower(t.value) === wantValue)) return true;
-        if (a.attributesOmitted > 0 || candidates.some((t) => t.clipped)) undecided++;
-        return false;
-      }
-      return true;
+      const name = nameFits(a);
+      const traitOk = traitFits(a);
+      // Either filter ruling the row out settles it, whatever the other says.
+      if (name === false || traitOk === false) return false;
+      if (name && traitOk) return true;
+      undecided++;
+      if (name === null) nameUndecided++;
+      return false;
     });
 
     // Holder arithmetic is over items somebody HOLDS. A burned record can
@@ -4928,6 +4936,7 @@ registerTool(
       let pagesRead = 0;
       let venueReportedEnd = false;
       let repeatedPage = false;
+      let firstRowsMissing = false;
       let stale = false;
       let cachedAt = "";
       for (let p = 0; p < BUDGET; p++) {
@@ -4941,6 +4950,10 @@ registerTool(
         if (read.venueReportedEnd) {
           venueReportedEnd = true;
           break;
+        }
+        if (read.firstRowsMissing) {
+          firstRowsMissing = true;
+          continue;
         }
         if (added === 0) {
           repeatedPage = true;
@@ -5052,7 +5065,9 @@ registerTool(
           venueReportedEnd,
           note: venueReportedEnd
             ? `Magic Eden returned no further page after ${seen.length} listing(s)${stale ? `, and at least one of those pages came from cache after a failed refresh (read ${cachedAt || "at an unrecorded time"})` : ` as of ${cachedAt || "this read"}`}. ` +
-              `That is the marketplace reporting the end of this filter's book, not an authoritative total - it publishes no listing count to check it against.`
+              (firstRowsMissing
+                ? `${FIRST_ROWS_NOTE} A lower serial can be among them too.`
+                : `That is the marketplace reporting the end of this filter's book, not an authoritative total - it publishes no listing count to check it against.`)
             : repeatedPage
               ? `Read ${seen.length} listings, then the marketplace answered a page holding only listings already read, so the walk stopped there. That is not the end of the book; higher-priced listings may carry lower serials. Ask again with trait filters to narrow it.`
               : `Read the ${seen.length} cheapest listings (page budget reached); higher-priced listings may carry lower serials. Ask again with trait filters to narrow the book.`,
@@ -5129,6 +5144,7 @@ registerTool(
           stopReason = "end";
           break;
         }
+        if (read.firstRowsMissing) continue;
         if (added === 0) {
           stopReason = "repeat";
           break;
@@ -5142,14 +5158,10 @@ registerTool(
     } else {
       first = await me.collectionListings(symbol, { attributes: traits, limit, sort: "listPrice", direction: "asc" });
       pagesRead = 1;
-      // An empty first page can be one whose rows were all dropped, not an
-      // empty book; one look at the next page tells them apart.
-      if (first.listings.length === 0) {
-        const next = await me.collectionListings(symbol, { attributes: traits, limit, offset: 100, sort: "listPrice", direction: "asc" }).catch(() => null);
-        if (next && next.listings.length > 0) {
-          first = next;
-          pagesRead = 2;
-        }
+      // The book goes on past an empty first page: read on.
+      if (first.firstRowsMissing) {
+        first = { ...(await me.collectionListings(symbol, { attributes: traits, limit, offset: 100, sort: "listPrice", direction: "asc" })), firstRowsMissing: true };
+        pagesRead = 2;
       }
       listingsSeen = first.listings.length;
       kept.push(...first.listings);
@@ -5275,7 +5287,7 @@ registerTool(
     const serialMiss =
       serialAsked !== null && kept.length === 0
         ? `No listing name contains "${clean(nameContains ?? "")}" and no listing's printed serial is ${serialAsked} in the ${listingsSeen} listing(s) read, cheapest first` +
-          `${searchTruncated ? " (not the whole book)" : " (the whole book this filter returned)"}. Both the text and the serial read from each name, written like (${serialAsked}/N), were compared. ` +
+          `${searchTruncated || listings.firstRowsMissing ? " (not the whole book)" : " (the whole book this filter returned)"}. Both the text and the serial read from each name, written like (${serialAsked}/N), were compared. ` +
           `find_in_group with {"collections":["${symbol}"],"serials":[${serialAsked}],"pagesPerCollection":5} hunts that serial by number, and with a group instead of collections it covers the related collections too; ` +
           `find_listings with lowestSerials true reads up to 1,000 listings of this one.`
         : undefined;
@@ -5288,6 +5300,7 @@ registerTool(
       `${nameForSymbol(symbol) ?? symbol}: ${fitted.rows.length} Magic Eden listing(s) shown` +
       (cheapestAsk !== null ? `, cheapest at ${cheapestAsk} SOL` : "") +
       (staleRows.length ? ` (${staleRows.length} stale excluded after chain check)` : "") +
+      (listings.firstRowsMissing ? `. ${FIRST_ROWS_NOTE.replace(/\.$/, "")}` : "") +
       ". Prices are asks, not paid sales; use get_collection_sales for paid prices.";
     return ok({
       summary: listingsSummary,
@@ -5355,7 +5368,7 @@ registerTool(
                 ? `Read ${listingsSeen} listings over ${pagesRead} page(s) of ${NAME_PAGE}, cheapest first, and stopped at the page budget - there are dearer listings this name search never saw. Narrow it with a trait filter, or search again knowing the cheapest ${listingsSeen} were covered.`
                 : stopReason === "found"
                   ? `Read ${listingsSeen} listings over ${pagesRead} page(s), cheapest first, and stopped once ${kept.length} matched the name - the marketplace still has dearer listings this search never read, and top-level "more" describes the first page only.`
-                  : `Read ${listingsSeen} listings over ${pagesRead} page(s), and the marketplace returned no further page for this filter. That is Magic Eden reporting the end of the book, not an authoritative total it published.`,
+                  : `Read ${listingsSeen} listings over ${pagesRead} page(s), and the marketplace returned no further page for this filter. ${listings.firstRowsMissing ? FIRST_ROWS_NOTE : "That is Magic Eden reporting the end of the book, not an authoritative total it published."}`,
             ...(titleOnlyMatches
               ? {
                   nameMatchNote: `${titleOnlyMatches} of these matched the text in the surrounding title (a set, deck or box name) while the item's own name trait does not contain it. Each row carries nameMatch; say which kind a row is before calling it the cheapest one.`,
@@ -5481,6 +5494,7 @@ registerTool(
       const listings: me.MeListing[] = [];
       const seenMints = new Set<string>();
       let sawWholeBook = false;
+      let firstRowsMissing = false;
       let stale = false;
       let failed: string | undefined;
       try {
@@ -5491,6 +5505,10 @@ registerTool(
           if (read.venueReportedEnd) {
             sawWholeBook = true;
             break;
+          }
+          if (read.firstRowsMissing) {
+            firstRowsMissing = true;
+            continue;
           }
           // A page of listings already read: the venue is repeating itself.
           // Stop, without claiming the whole book was seen.
@@ -5505,13 +5523,14 @@ registerTool(
       const custody = await custodyOfListings(listings.map(l => ({ mint: l.tokenMint, seller: l.seller, tokenAccount: l.tokenAddress, listingSource: l.listingSource })), { explainOwners: Math.max(100, listings.length) });
       const available = listings.map((l, i) => ({ l, custody: custody[i]! })).filter(row => row.custody.state !== "not-backed");
       const cheapest = available[0];
-      const floor = !stale && cheapest?.custody.state === "backed" && available.every(({ l }) => usableAsk(l.price) !== null)
+      const floor = !stale && !firstRowsMissing && cheapest?.custody.state === "backed" && available.every(({ l }) => usableAsk(l.price) !== null)
         ? usableAsk(cheapest.l.price) : null;
       scanned.push({
         collection: c.name ?? c.requested,
         symbol: c.meSymbol,
         listingsRead: listings.length,
-        sawWholeBook,
+        sawWholeBook: sawWholeBook && !firstRowsMissing,
+        ...(firstRowsMissing ? { firstRowsNote: FIRST_ROWS_NOTE } : {}),
         staleListingsExcluded: listings.length - available.length,
         uncheckedListings: available.filter(row => row.custody.state !== "backed").length,
         floorSol: floor,
@@ -5521,7 +5540,7 @@ registerTool(
         // An empty book is not proof of an empty market when the symbol was
         // matched by name rather than hand-verified: it can equally be the
         // wrong symbol, and those two must never read the same.
-        ...(listings.length === 0 && !failed
+        ...(listings.length === 0 && !failed && !firstRowsMissing
           ? { note: c.symbolNote ? "No listings came back. The symbol was matched by name, so this could also be the wrong symbol." : "No listings on Magic Eden right now." }
           : {}),
       });
