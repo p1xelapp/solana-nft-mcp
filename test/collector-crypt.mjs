@@ -29,9 +29,9 @@ async function check(name, fn) {
   }
 }
 
-async function call(tool, args) {
+async function call(tool, args, extraEnv = {}) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "solana-nft-mcp-cc-"));
-  const env = { HOME: home, USERPROFILE: home, SOLANA_NFT_MCP_NO_AUTO_KEYS: "1", SOLANA_NFT_MCP_NO_UPDATE_CHECK: "1" };
+  const env = { HOME: home, USERPROFILE: home, SOLANA_NFT_MCP_NO_AUTO_KEYS: "1", SOLANA_NFT_MCP_NO_UPDATE_CHECK: "1", ...extraEnv };
   for (const k of ["PATH", "Path", "SystemRoot", "SYSTEMROOT", "COMSPEC", "TEMP", "TMP"]) if (process.env[k]) env[k] = process.env[k];
   const transport = new StdioClientTransport({ command: process.execPath, args: ["--import", pathToFileURL(preload).href, path.join(build, "dist", "index.js")], env, stderr: "ignore" });
   const client = new Client({ name: "cc-test", version: "1" }, { capabilities: {} });
@@ -111,9 +111,23 @@ await check("get_asset gives a vaulted card's grade, cert and insured value, wit
   assert.equal(card.gradingCompany, "PSA");
   assert.equal(card.grade, "GEM-MT 10");
   assert.equal(card.certNumber, "45834316");
-  assert.equal(card.insuredValueUsd, 9);
+  assert.equal(card.insuredValueUsd, 6, "the card's own file is newer than the index's copy");
+  assert.equal(card.insuredValueReadFrom, "the card's own metadata file");
+  assert.equal(card.insuredValueInOlderCopyUsd, 9);
+  assert.match(card.insuredValueReadAt, /^\d{4}-/);
+  assert.ok(r.data.sources.includes("metadata-uri"));
   assert.doesNotMatch(String(card.cardName), /<\|im_start\|>/, "minter text reaches the answer uncleaned");
 });
+
+for (const [mode, why] of [["down", "could not be read"], ["other-card", "describes another card"]]) {
+  await check(`when the card's own file ${why}, the index's insured value stands and is labelled as a copy`, async () => {
+    const r = await call("get_asset", { mint: LIVE_CARD }, { CC_TEST_FILE: mode });
+    assert.equal(r.isError, false, r.text.slice(0, 200));
+    assert.equal(r.data.card.insuredValueUsd, 9);
+    assert.match(r.data.card.insuredValueReadFrom, /asset index, a copy that can be older/);
+    assert.equal(r.data.card.insuredValueReadAt, undefined);
+  });
+}
 
 await check("a Collector Crypt card with zero supply reads as redeemed, not as owned", async () => {
   const r = await call("get_asset", { mint: REDEEMED_CARD });

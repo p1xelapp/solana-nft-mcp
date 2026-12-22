@@ -24,7 +24,7 @@
 import { createHash } from "node:crypto";
 import { CC_PROGRAMS } from "../lib/phygital.js";
 import { AbortedError, cached, originGate, readBoundedJson, OversizedBodyError, sleep, assertOnline, combineSignals, requireSecureEndpoint, retryAfterMs, pauseOrigin, originPauseLeftMs, plainReason, sourceName } from "../lib/http.js";
-import { noteSourceUse, runWithSignal, withAmbient } from "../lib/context.js";
+import { ambientSignal, noteSourceUse, runWithSignal, withAmbient } from "../lib/context.js";
 import { clean, inspectUntrusted } from "../lib/untrusted.js";
 import { PUBLIC_RPC_ENDPOINTS } from "./catalog.js";
 import { ChainUnavailableError, NotFoundError, TypedError, WrongKindError } from "../lib/errors.js";
@@ -196,6 +196,15 @@ const HISTORY_METHODS = new Set(["getSignaturesForAddress"]);
 
 /** The longest rate-limit pause worth waiting out inside one read. The public node asks for about 10 s. */
 const SHORT_PAUSE_MS = 12_000;
+
+/**
+ * Endpoints that paused again right after a pause was waited out, and until
+ * when no read waits for them. Without it every transaction of a walk waited
+ * its own ten seconds: twelve of them took a history past the 60 s a client
+ * allows, and the caller got nothing.
+ */
+const waitSpentUntil = new Map<string, number>();
+const WAIT_SPENT_MS = 60_000;
 
 /**
  * The endpoints tried for one call, in order. A user's own endpoint goes
@@ -658,10 +667,21 @@ async function rpc<T>(method: string, params: unknown[], trace?: RpcTrace, pin?:
   // as it was: a null every caller words as "not returned", never as "does
   // not exist", or the failure below.
   if (!waited && !pin && (prunedNull || SCAN_METHODS.has(method))) {
-    const pause = Math.min(...all.filter((ep) => ep.keepsHistory !== false).map((ep) => originPauseLeftMs(ep.url)));
-    if (Number.isFinite(pause) && pause <= SHORT_PAUSE_MS && (prunedNull || pause > 0)) {
-      await sleep(pause + 50, signal);
-      return rpc<T>(method, params, trace, pin, signal, true);
+    // Only an endpoint that ASKED for a pause is worth waiting for. One that is
+    // failing (a person's own SOLANA_RPC_URL included) has none, and asking the
+    // whole list again at once only doubled the cost of the failure.
+    const pausing = all
+      .filter((ep) => ep.keepsHistory !== false)
+      .map((ep) => ({ url: ep.url, left: originPauseLeftMs(ep.url) }))
+      .filter((p) => p.left > 0 && (waitSpentUntil.get(p.url) ?? 0) <= Date.now())
+      .sort((a, b) => a.left - b.left)[0];
+    if (pausing && pausing.left <= SHORT_PAUSE_MS) {
+      await sleep(pausing.left + 50, signal);
+      try {
+        return await rpc<T>(method, params, trace, pin, signal, true);
+      } finally {
+        if (originPauseLeftMs(pausing.url) > 0) waitSpentUntil.set(pausing.url, Date.now() + WAIT_SPENT_MS);
+      }
     }
   }
   if (prunedNull) return null as T;
@@ -2023,11 +2043,11 @@ export async function getProvenance(
   // A wall-clock ceiling for the decode loop.
   //
   // depth 15, each transaction paced 350ms apart and retried up to three times
-  // at a 15s timeout, is 726 seconds in the worst case. Clients give up around
-  // four minutes, and when they did this returned NOTHING: not the events it
-  // had already decoded, not a count, not a reason. A partial trail that says
-  // where it stopped is worth more than four minutes of silence.
-  const budgetMs = opts.budgetMs ?? 90_000;
+  // at a 15s timeout, is 726 seconds in the worst case. Many clients give up at
+  // 60 s, and when they did this returned NOTHING: not the events it had
+  // already decoded, not a count, not a reason. A partial trail that says
+  // where it stopped is worth more than silence.
+  const budgetMs = opts.budgetMs ?? 45_000;
   const startedAt = Date.now();
   // Which endpoint actually served this history is part of the evidence: a
   // reader checking the result by hand needs to know whose node they are
@@ -2189,7 +2209,8 @@ export async function getProvenance(
       // Out of time. Everything decoded so far is kept and the remainder is
       // counted, so the caller gets a trail with a named end rather than an
       // error with nothing in it.
-      if (Date.now() - startedAt > budgetMs) {
+      const leftMs = budgetMs - (Date.now() - startedAt);
+      if (leftMs <= 0) {
         abandoned = selected.length - i;
         break;
       }
@@ -2201,16 +2222,25 @@ export async function getProvenance(
       // fallback) or a malformed/incomplete envelope is never kept in cache so
       // a subsequent fresh read can recover cleanly.
       let tx: ParsedTx | null;
+      // One read can wait out a pause or a hanging node, so it runs against the
+      // time left too, not only the check above.
+      const callerSignal = ambientSignal();
+      const timer = AbortSignal.timeout(leftMs);
       try {
-        const hit = await cached(`tx:${sig.signature}`, 3_600_000, async () => {
-          const got = await anchored((config) => getParsedTransaction<ParsedTx>(sig.signature, { config, trace, pin }), {});
-          if (!isUsableTxReply(got)) throw new UnkeptTx(got);
-          return got;
-        });
+        const hit = await runWithSignal(callerSignal ? AbortSignal.any([callerSignal, timer]) : timer, () =>
+          cached(`tx:${sig.signature}`, 3_600_000, async () => {
+            const got = await anchored((config) => getParsedTransaction<ParsedTx>(sig.signature, { config, trace, pin }), {});
+            if (!isUsableTxReply(got)) throw new UnkeptTx(got);
+            return got;
+          }),
+        );
         tx = hit.data;
       } catch (e) {
         if (e instanceof UnkeptTx) tx = e.tx;
-        else throw e;
+        else if (timer.aborted && !callerSignal?.aborted) {
+          abandoned = selected.length - i;
+          break;
+        } else throw e;
       }
       if (!tx?.meta) {
         unreadable++;
@@ -2963,7 +2993,17 @@ export async function findRecentCollectionAssets(
       break;
     }
     transactionsRead++;
-    const tx = await getParsedTransaction<ParsedTx>(s.signature, { signal });
+    const timer = AbortSignal.timeout(Math.max(1, deadline - Date.now()));
+    let tx: ParsedTx | null;
+    try {
+      tx = await getParsedTransaction<ParsedTx>(s.signature, { signal: signal ? AbortSignal.any([signal, timer]) : timer });
+    } catch (e) {
+      // This search's own few seconds running out is not the caller leaving.
+      if (!timer.aborted || signal?.aborted || ambientSignal()?.aborted) throw e;
+      transactionsRead--;
+      ranOut = true;
+      break;
+    }
     if (!tx?.meta || tx.meta.err) continue;
     // Checked shapes, as in the provenance walk: an instruction list the
     // endpoint did not send is no instructions, not a TypeError that ends the
@@ -3505,12 +3545,14 @@ export interface CoreCensusItem {
   collection: string | null;
   /** Cleaned. Null when the name runs past the bytes asked for. */
   name: string | null;
+  /** Cleaned, and set only when the name was cut: the part that was read, which still decides most name filters. */
+  nameStart?: string;
 }
 
 export interface CoreCensus {
   items: CoreCensusItem[];
   /** The slot the whole answer describes: every owner is from the same moment. */
-  contextSlot: number | null;
+  contextSlot: number;
   endpoint: string | null;
   stale: boolean;
   cachedAt: string;
@@ -3542,12 +3584,15 @@ export function decodeCoreCensus(value: unknown, want: { collection?: string; ow
       throw new Error("the account scan returned an item that was not asked for");
     }
     let name: string | null = null;
+    let nameStart: string | null = null;
+    const at = tag === 0 ? 34 : 66;
     try {
-      name = accountName(readString(b, tag === 0 ? 34 : 66).value).name;
+      name = accountName(readString(b, at).value).name;
     } catch {
-      name = null;
+      // The slice ends inside the name. A character cut in half is dropped.
+      if (b.length > at + 4) nameStart = accountName(Buffer.from(b.subarray(at + 4)).toString("utf8").replace(/\uFFFD+$/, "")).name;
     }
-    return { id, owner, collection, name };
+    return { id, owner, collection, name, ...(nameStart ? { nameStart } : {}) };
   });
 }
 
@@ -3575,7 +3620,9 @@ async function coreCensus(key: string, filter: { offset: number; bytes: string }
         combineSignals(CENSUS_TIMEOUT_MS, producer),
       );
       const slot = r?.context?.slot;
-      return { items: decodeCoreCensus(r?.value, want), slot: typeof slot === "number" && Number.isFinite(slot) ? slot : null, endpoint: trace.endpoint ?? null };
+      // Owners with no slot cannot be dated, so they are not offered as current.
+      if (typeof slot !== "number" || !Number.isFinite(slot)) throw new Error("the account scan did not say which slot it describes");
+      return { items: decodeCoreCensus(r?.value, want), slot, endpoint: trace.endpoint ?? null };
     },
     { signal },
   );

@@ -51,6 +51,12 @@ export interface CollectorCryptCard {
   status: string | null;
   vault: string | null;
   insuredValueUsd: number | null;
+  /** Where insuredValueUsd was read. Set by withInsuredValueSource. */
+  insuredValueReadFrom?: string;
+  /** When the card's own metadata file was read; absent when it was not. */
+  insuredValueReadAt?: string;
+  /** The older copy's figure, when it differs from the one shown. */
+  insuredValueInOlderCopyUsd?: number;
   insuredValueNote: string;
   redeemNote: string;
 }
@@ -117,11 +123,32 @@ export function collectorCryptCard(traits: readonly Trait[] | null | undefined):
     insuredValueUsd: usd(get("Insured Value")),
     insuredValueNote:
       "Insured value is the reference figure Collector Crypt assigns to the physical card, in US dollars, as written into this item's metadata. " +
-      "Collector Crypt updates it off chain and the chain's asset index can lag (one card read 37 in the index and 22 in its live metadata on 2026-12-09). " +
+      "Collector Crypt updates it in the card's own metadata file, and copies kept elsewhere can be older (one card read 37 in the chain's asset index and 22 in its file on 2026-12-09); insuredValueReadFrom says which one this is. " +
       "It is not a sale price or an appraisal by this server, and its instant buyback pays a share of it, not all of it.",
     redeemNote:
       "Burning the token is how a holder asks Collector Crypt to ship the physical card, so a redemption leaves zero supply; zero supply alone does not prove that a given burn was a redemption.",
   };
   const anchor = card.gradingCompany ?? card.grade ?? card.certNumber ?? card.collectorCryptId;
   return anchor ? card : null;
+}
+
+/**
+ * The card with its insured value taken from its own metadata file when that
+ * was read, and labelled with where the figure came from either way. The file
+ * has to describe the same card: a cert number or Collector Crypt ID that
+ * differs, or neither being present to compare, leaves the copy's figure.
+ */
+export function withInsuredValueSource(card: CollectorCryptCard, live: CollectorCryptCard | null, from: { recordedBy: string; readAt: string }): CollectorCryptCard {
+  const same = (a: string | null, b: string | null) => a === null || b === null || a === b;
+  const comparable = live !== null && ((card.certNumber !== null && live.certNumber !== null) || (card.collectorCryptId !== null && live.collectorCryptId !== null));
+  if (!live || !comparable || !same(card.certNumber, live.certNumber) || !same(card.collectorCryptId, live.collectorCryptId) || live.insuredValueUsd === null) {
+    return card.insuredValueUsd === null ? card : { ...card, insuredValueReadFrom: `${from.recordedBy}, a copy that can be older than the card's own metadata file, which gave no usable figure just now` };
+  }
+  return {
+    ...card,
+    insuredValueUsd: live.insuredValueUsd,
+    insuredValueReadFrom: "the card's own metadata file",
+    insuredValueReadAt: from.readAt,
+    ...(card.insuredValueUsd !== null && card.insuredValueUsd !== live.insuredValueUsd ? { insuredValueInOlderCopyUsd: card.insuredValueUsd } : {}),
+  };
 }

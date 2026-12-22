@@ -1085,8 +1085,13 @@ export async function collectionActivities(
  * collection endpoints take 500. Asking for more is a 400, not a silent cap.
  */
 const LISTING_PAGE_MAX = 100;
-/** The smallest page the venue actually serves; a smaller request comes back larger than asked. */
-const LISTING_PAGE_MIN = 25;
+/**
+ * Always a whole page. The venue counts rows into a page and then drops some:
+ * on 2026-12-22 the first 32 of Collector Crypt's 2,972 listings were dropped,
+ * so a page of 5, 20 or 25 came back empty and "cheapest card" answered that
+ * nothing was listed. Asked for 100, the same page held 68.
+ */
+const LISTING_PAGE_MIN = 100;
 
 export type ListingSort = "listPrice" | "updatedAt";
 export type SortDirection = "asc" | "desc";

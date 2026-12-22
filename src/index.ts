@@ -47,7 +47,7 @@ import { NotFoundError, EscrowError, WrongKindError, AmbiguousError, BadInputErr
 import { checkForUpdate, updateNotice } from "./lib/update.js";
 import { ANSWER_BUDGET_BYTES, fitRows, omit } from "./lib/fit.js";
 import { readSafeMetadataUri } from "./lib/metadata-uri.js";
-import { collectorCryptCard, isCollectorCryptCollection } from "./lib/phygital.js";
+import { collectorCryptCard, isCollectorCryptCollection, withInsuredValueSource } from "./lib/phygital.js";
 import { findSymbolByName } from "./direct-symbol.js";
 import { HttpError, BusyError, AbortedError, OversizedBodyError, plainReason } from "./lib/http.js";
 import { runWithSignal, ambientSignal, runMeasured, queuedMs, type SourceUse } from "./lib/context.js";
@@ -725,6 +725,8 @@ const STATS_OPENSEA_BUDGET_MS = 30_000;
 const NO_LONGER_HELD_SHOWN = 25;
 /** Distinct holders of a census whose account kind is read to spot OpenSea listing accounts. */
 const HOLDER_KIND_CHECKS = 1_000;
+/** About two minutes of slots: an account scan is kept for one, and the collection account beside it may be read later. */
+const CENSUS_SLOT_SLACK = 300;
 
 /** A checked floor as the fields every floor-bearing answer shares. */
 function floorRow(f: CheckedFloor) {
@@ -3363,8 +3365,10 @@ registerTool(
           reason?: string;
         }
       | undefined;
+    let itemMetadata: Awaited<ReturnType<typeof readSafeMetadataUri>> | null = null;
     if (fallbackUri && (!haveImage || !haveAttrs) && !coreRead?.burned && !indexed?.burnt && indexed?.standard !== "fungible") {
       const fb = await readSafeMetadataUri(fallbackUri);
+      itemMetadata = fb;
       if (fb.status === "ok") {
         const fieldsFilled: string[] = [];
         if (!haveImage && fb.image) fieldsFilled.push("image");
@@ -3413,8 +3417,19 @@ registerTool(
       ? collectorCryptCard(indexed && indexed.attributes.length > 0 ? indexed.attributes : (market?.attributes ?? []))
       : null;
     const burnedBySupply = !core && !coreRead?.burned && indexed?.zeroSupply === true && !indexStale;
+    // Collector Crypt changes the insured value in the card's own metadata file,
+    // and the asset index keeps the copy it first read: 4 of 8 cards compared on
+    // 2026-12-22 showed an older, higher figure there. The file is read through
+    // the same allowlisted gateway guard as the fallback above.
+    const readLiveCard = rawCard !== null && fallbackUri !== null && !burnedBySupply && !coreRead?.burned && !indexed?.burnt;
+    if (readLiveCard && itemMetadata === null) itemMetadata = await readSafeMetadataUri(fallbackUri);
+    const liveCard = readLiveCard && itemMetadata?.status === "ok" ? collectorCryptCard(itemMetadata.attributes ?? []) : null;
     const cleanedCard = rawCard
-      ? (Object.fromEntries(Object.entries(rawCard).map(([k, v]) => [k, typeof v === "string" && k !== "insuredValueNote" && k !== "redeemNote" ? clean(v) : v])) as typeof rawCard)
+      ? withInsuredValueSource(
+          Object.fromEntries(Object.entries(rawCard).map(([k, v]) => [k, typeof v === "string" && k !== "insuredValueNote" && k !== "redeemNote" ? clean(v) : v])) as typeof rawCard,
+          liveCard,
+          { recordedBy: indexed && indexed.attributes.length > 0 ? "the chain's asset index" : "Magic Eden's record", readAt: new Date().toISOString() },
+        )
       : null;
     // A burned token's vault and status traits describe the card as it was
     // when last written, not where it is now; they are left out rather than
@@ -3509,7 +3524,7 @@ registerTool(
               "sellerFeeBasisPoints is the royalty requested by the metadata. Missing or invalid values are null. Enforcement depends on the standard and marketplace; get_asset_trust checks the Royalties plugin on Core assets.",
           }
         : undefined,
-      sources: [core || coreRead?.burned ? "solana-rpc" : null, indexed ? "asset-index" : null, meToken ? "magiceden" : null, metadataFallback?.status === "ok" ? "metadata-uri" : null].filter(Boolean),
+      sources: [core || coreRead?.burned ? "solana-rpc" : null, indexed ? "asset-index" : null, meToken ? "magiceden" : null, metadataFallback?.status === "ok" || cleanedCard?.insuredValueReadFrom === "the card's own metadata file" ? "metadata-uri" : null].filter(Boolean),
       ...(Object.keys(sourceErrors).length ? { sourceErrors } : {}),
     });
   }),
@@ -3571,12 +3586,23 @@ registerTool(
     },
   },
   guard(async ({ wallet, limit = 50 }) => {
-    const [meRes, dasRes] = await Promise.allSettled([me.walletTokens(wallet, limit), das.getAssetsByOwner(wallet, 2000)]);
-    const marketplace = meRes.status === "fulfilled" ? meRes.value : null;
     // With the asset index down, the wallet's Metaplex Core items are still
     // readable from their own accounts. The other standards are not, and the
-    // answer says so.
-    const chainItems = dasRes.status === "rejected" && !(meRes.status === "rejected" && meRes.reason instanceof EscrowError) ? await sol.coreWalletCensus(wallet).catch(() => null) : null;
+    // answer says so. The scan starts the moment the index fails: started
+    // after both readers had settled, it ran past a client's 60 s.
+    let isEscrow = false;
+    const meRead = me.walletTokens(wallet, limit).catch((e: unknown) => {
+      isEscrow = e instanceof EscrowError;
+      throw e;
+    });
+    const dasRead = das.getAssetsByOwner(wallet, 2000);
+    const chainRead = dasRead.then(
+      () => null,
+      () => (isEscrow ? null : sol.coreWalletCensus(wallet).catch(() => null)),
+    );
+    const [[meRes, dasRes], chainScan] = await Promise.all([Promise.allSettled([meRead, dasRead]), chainRead]);
+    const marketplace = meRes.status === "fulfilled" ? meRes.value : null;
+    const chainItems = isEscrow ? null : chainScan;
     const coreOnly = chainItems !== null && !chainItems.stale && chainItems.items.length > 0 ? chainItems : null;
     const index: das.DasOwnerPage | null =
       dasRes.status === "fulfilled"
@@ -3691,7 +3717,7 @@ registerTool(
         (tally["not-checked"] ? `; current holdings could not be established for ${tally["not-checked"]}` : "") +
         (tally.unread ? `; ${tally.unread} could not be read from the chain just now` : "") +
         "." +
-        ((index?.items.length ?? 0) > shownIndex.length ? ` The asset index lists ${index!.items.length} item(s); only the ${shownIndex.length} shown were checked.` : ""),
+        ((index?.items.length ?? 0) > shownIndex.length ? ` ${coreOnly ? "The chain scan" : "The asset index"} lists ${index!.items.length} item(s); only the ${shownIndex.length} shown were checked.` : ""),
     };
 
     // A capped page and a truncated walk are lower bounds, not totals: two
@@ -3754,7 +3780,7 @@ registerTool(
       heldNow: heldNowSummary,
       /** True only when every row shown was a Core item whose owner was read just now and none sits in a marketplace's custody, where the chain cannot say whose it is. */
       ownershipVerifiedOnchain: rowMints.length > 0 && tally["not-checked"] === 0 && tally.unread === 0 && tally["in-marketplace-custody"] === 0,
-      ownershipNote: `${heldNowSummary.sentence} Each row carries heldNow (true, false, or null when it could not be checked). The two readers below are indexes: a row in them is a record, not a holding, which is why each was checked.`,
+      ownershipNote: `${heldNowSummary.sentence} Each row carries heldNow (true, false, or null when it could not be checked). ${coreOnly ? "The chain list below was read from the items' own accounts. Magic Eden's list is an index: a row in it is a record, not a holding, which is why each was checked." : "The two readers below are indexes: a row in them is a record, not a holding, which is why each was checked."}`,
       ...walletRole(wallet),
       magicEden: marketplace
         ? { ...marketplace, tokens: fittedMe?.rows ?? [], ...(meGone.length ? { noLongerHeld: meGone.slice(0, NO_LONGER_HELD_SHOWN), noLongerHeldCount: meGone.length } : {}), ...(fittedMe?.note ? { answerSize: fittedMe.note } : {}) }
@@ -3867,13 +3893,19 @@ registerTool(
     const coreSize = authorityRead.account?.kind === "collection" && authorityRead.stale !== true ? authorityRead.account.currentSize : 0;
     let census: sol.CoreCensus | null = null;
     let censusNote: string | null = null;
+    const censusStarted = Date.now();
     if (coreSize > 0 && !wantTrait) {
       if (coreSize > sol.CENSUS_MAX_ITEMS) {
         censusNote = `The collection holds ${coreSize} items, more than one chain read carries (${sol.CENSUS_MAX_ITEMS}), so the owners come from the asset index.`;
       } else {
         try {
           const read = await sol.coreCollectionCensus(collection);
+          // A scan kept for a minute is a little older than the collection read
+          // beside it. One further behind came from a node that has fallen back,
+          // and its owners are not current.
+          const behind = authorityRead.contextSlot !== null && read.contextSlot + CENSUS_SLOT_SLACK < authorityRead.contextSlot;
           if (read.stale || read.items.length === 0) censusNote = "The items' own accounts could not be read just now, so the owners come from the asset index.";
+          else if (behind) censusNote = "The endpoint that listed the items' own accounts is behind the chain, so the owners come from the asset index.";
           else census = read;
         } catch (e) {
           if (ambientSignal()?.aborted) throw e;
@@ -3882,6 +3914,11 @@ registerTool(
       }
     }
     type HolderPage = Omit<das.DasGroupPage, "items"> & { items: Pick<das.DasAsset, "id" | "name" | "owner" | "standard" | "burnt" | "attributes" | "attributesOmitted">[] };
+    /** The readable start of each on-chain name that was too long to read whole. */
+    const nameStarts = new Map((census?.items ?? []).flatMap((i) => (i.nameStart ? [[i.id, i.nameStart] as const] : [])));
+    // The scan's time comes out of the index's allowance, so a scan that hung
+    // does not push the whole answer past a client's 60 s.
+    const indexDeadline = censusNote ? { deadlineMs: Math.max(20_000, 55_000 - (Date.now() - censusStarted)) } : {};
     const page: HolderPage =
       census && authorityRead.account?.kind !== "asset"
         ? {
@@ -3893,7 +3930,7 @@ registerTool(
           }
         : authorityRead.account?.kind === "asset"
           ? { items: [], pagesRead: 0, truncated: false, indexExhausted: false, rowsRejected: 0, groupRows: 0, duplicateRows: 0, conflictingRows: 0, foreignGroupRows: 0, unverifiedRows: 0, readFrom: "not read", stale: false, cachedAt: new Date().toISOString() }
-          : await das.getAssetsByGroup(collection, max).catch((e: unknown) => {
+          : await das.getAssetsByGroup(collection, max, indexDeadline).catch((e: unknown) => {
               // Measured 2026-12-22: the free index gives up on a 145,000-item
               // collection every time, so "try again in a minute" was advice
               // that could not work.
@@ -3956,8 +3993,19 @@ registerTool(
     // clipped for display so equality cannot be proven. The third state is
     // reported, never folded into "no".
     let undecided = 0;
+    let nameUndecided = 0;
     const rows = page.items.filter((a) => {
-      if (wantName && !lower(a.name ?? "").startsWith(wantName)) return false;
+      if (wantName) {
+        const known = lower(a.name ?? nameStarts.get(a.id) ?? "");
+        if (!known.startsWith(wantName)) {
+          // No name, or one cut before the filter ends, says neither yes nor no.
+          if (a.name === null && wantName.startsWith(known)) {
+            undecided++;
+            nameUndecided++;
+          }
+          return false;
+        }
+      }
       if (wantTrait) {
         const candidates = a.attributes.filter((t) => lower(t.trait) === wantTrait);
         // Any pair on the asset equal to the requested pair is a match: an
@@ -4045,7 +4093,7 @@ registerTool(
     const fittedAssets = fitRows(
       rows.map((a) => ({
         mint: a.id,
-        name: a.name,
+        name: a.name ?? (nameStarts.has(a.id) ? `${nameStarts.get(a.id)}...` : null),
         owner: a.owner,
         standard: a.standard,
         burnt: a.burnt,
@@ -4056,7 +4104,7 @@ registerTool(
 
     const readThis = [
       census
-        ? `Every owner here was read from the item's own account on chain, all at slot ${census.contextSlot ?? "unknown"}, so this is who holds the items as of readAt.`
+        ? `Every owner here was read from the item's own account on chain, all at slot ${census.contextSlot}, so this is who holds the items as of readAt.`
         : "This is a ranking of indexed owners, not a verified current-owner ranking. Reading every index page does not prove the index is up to date. get_asset checks one owner against account bytes; an exact current ranking needs all relevant Core owner accounts checked.",
       ...(censusNote ? [censusNote] : []),
       "An item listed for sale reports the marketplace's escrow account as its owner, not the seller. A holder row with an implausible share is usually an escrow or a custodial account, not a collector: get_asset_provenance on one of its mints names the escrow and shows who handed it over.",
@@ -4090,9 +4138,12 @@ registerTool(
           : "Every asset the index reports for this collection was read and counted."
         : `This census is INCOMPLETE or qualified: ${coverage.join("; ")}.`,
     );
-    if (undecided > 0) {
+    if (nameUndecided > 0) {
+      readThis.push(`${nameUndecided} asset(s) could not be decided against the name filter: the name was missing or could not be read in full, so they are neither counted as matches nor ruled out.`);
+    }
+    if (undecided > nameUndecided) {
       readThis.push(
-        `${undecided} asset(s) could not be decided against the trait filter: their trait list was cut at the row cap or the value was too long to compare exactly, so a no-match among them is uncertain, not confirmed.`,
+        `${undecided - nameUndecided} asset(s) could not be decided against the trait filter: their trait list was cut at the row cap or the value was too long to compare exactly, so a no-match among them is uncertain, not confirmed.`,
       );
     }
     if (burnt > 0) readThis.push(`${burnt} matched asset(s) are burned; they are listed below with burnt: true and left out of the holder counts and shares.`);
@@ -4108,8 +4159,8 @@ registerTool(
 
     return ok({
       summary: census
-        ? `${rows.length} ${wantName ? "matching " : ""}item(s) held by ${byOwner.size} address(es), every owner read from the chain. Marketplace escrow counts as a holder here; heldByCollectors leaves it out.`
-        : `The index returned ${rows.length} matching item(s) across ${byOwner.size} known holder address(es) in the pages read. Individual owners were not verified on chain.`,
+        ? `${rows.length} ${wantName ? "matching " : ""}item(s) held by ${byOwner.size} address(es), every owner read from the chain. ${undecided > 0 ? `${undecided} more could not be checked against the filter. ` : ""}Marketplace escrow counts as a holder here; heldByCollectors leaves it out.`
+        : `The index returned ${rows.length} matching item(s) across ${byOwner.size} known holder address(es) in the pages read. ${undecided > 0 ? `${undecided} more could not be checked against the filter. ` : ""}Individual owners were not verified on chain.`,
       collection,
       filter: {
         trait: trait ? clean(trait) : null,
@@ -4259,8 +4310,11 @@ registerTool(
       const chain = await within(PROFILE_BUDGET_MS.chainHoldings, () => sol.coreWalletCensus(wallet)).catch(() => null);
       if (!chain || !("value" in chain) || chain.value.stale || chain.value.items.length === 0) {
         if ("error" in heldRead) throw heldRead.error;
+        // "Shows none" is said only about a scan that answered. A scan that
+        // failed, or a wallet too large for one reply, is not an empty wallet.
+        const scannedEmpty = chain !== null && "value" in chain && !chain.value.stale;
         throw new AbortedError(
-          `Magic Eden did not return this wallet's holdings within ${PROFILE_BUDGET_MS.holdings / 1000} s, and the chain showed no Metaplex Core items for it. ` +
+          `Magic Eden did not return this wallet's holdings within ${PROFILE_BUDGET_MS.holdings / 1000} s, and ${scannedEmpty ? "the chain shows no Metaplex Core items for it (other standards were not checked)" : "its items could not be read from the chain either, so nothing here says what it holds"}. ` +
             "Retry shortly, or pass a smaller maxItems (the default reads up to 1000 items in pages of 500).",
         );
       }
@@ -5088,6 +5142,15 @@ registerTool(
     } else {
       first = await me.collectionListings(symbol, { attributes: traits, limit, sort: "listPrice", direction: "asc" });
       pagesRead = 1;
+      // An empty first page can be one whose rows were all dropped, not an
+      // empty book; one look at the next page tells them apart.
+      if (first.listings.length === 0) {
+        const next = await me.collectionListings(symbol, { attributes: traits, limit, offset: 100, sort: "listPrice", direction: "asc" }).catch(() => null);
+        if (next && next.listings.length > 0) {
+          first = next;
+          pagesRead = 2;
+        }
+      }
       listingsSeen = first.listings.length;
       kept.push(...first.listings);
     }
@@ -5644,7 +5707,7 @@ registerTool(
         ? `Magic Eden's trending list came back empty for ${timeRange}; that is its feed, not a quiet market. ` +
           (openseaOk && osRanked && !("error" in osRanked) && osRanked.rows.length > 0
             ? `Use the OpenSea ranking here instead: ${osRanked.rows.length} Solana collection(s) in its own trending order (rank only, no volume).`
-            : "OpenSea's ranking was not read either, so nothing here says what is trending. get_collection_stats gives a named collection's floor and volume.")
+            : `OpenSea's ranking ${openseaOk && osRanked && !("error" in osRanked) ? "came back empty too" : "was not read either"}, so nothing here says what is trending. get_collection_stats gives a named collection's floor and volume.`)
         : `Magic Eden returned ${collections.length} trending collection(s) for ${timeRange}${read.stale ? " (cached)" : ""}` +
         (osRanked && !("error" in osRanked) ? `; OpenSea returned ${osRanked.rows.length} ranked Solana collection(s) (rank only, no volume).` : "; OpenSea trending was not read.") +
         " Trending units are Magic Eden's own; use get_collection_stats for SOL floors.",

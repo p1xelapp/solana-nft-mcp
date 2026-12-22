@@ -30,6 +30,9 @@ const collections = new Map([
   [col("refused"), { size: 3, scan: "refuse" }],
   [col("huge"), { size: 50_000, scan: three("huge") }],
   [col("giant"), { size: 144_802, scan: "refuse" }],
+  [col("behind"), { size: 3, scan: three("behind"), slot: 5 }],
+  [col("noslot"), { size: 3, scan: three("noslot"), slot: null }],
+  [col("longname"), { size: 3, scan: [item("long-1", col("longname"), alice, `Gold Series ${"x".repeat(90)}`), item("long-2", col("longname"), alice, `Plain ${"y".repeat(100)}`), item("long-3", col("longname"), bob, "Card 3")] }],
   [col("foreign"), { size: 3, scan: [...three("foreign").slice(0, 2), item("foreign-x", col("other"), bob)] }],
 ]);
 /** A real registry collection, so the wallet fallback can name it. */
@@ -44,13 +47,23 @@ globalThis.fetch = async (url, init = {}) => {
     const p = new URL(target).pathname;
     note(`ME ${p}`);
     if (p.endsWith("/popular_collections")) return json([]);
+    if (p === "/v2/collections/mad_lads/stats") return json({ symbol: "mad_lads", floorPrice: 1_320_000_000, listedCount: 118 });
+    if (p === "/v2/collections/mad_lads/attributes") return json({ results: { availableAttributes: [] } });
+    if (p === "/v2/collections/mad_lads/listings") {
+      // 32 rows counted into the first page and then dropped, as measured.
+      const q = new URL(target).searchParams;
+      const from = Number(q.get("offset")), to = from + Number(q.get("limit"));
+      return json(Array.from({ length: 150 }, (_, i) => i).slice(from, to).filter((i) => i >= 32).map((i) => ({ tokenMint: address(`list-${i}`), seller: alice, price: 1 + i / 100, token: { name: `Mad Lads #${i}`, collection: "mad_lads" } })));
+    }
+    // Hangs until the reader gives up, for one wallet.
+    if (p === `/v2/wallets/${address("hung")}/tokens`) return new Promise((_, no) => init.signal?.addEventListener("abort", () => no(new DOMException("aborted", "AbortError")), { once: true }));
     return json({ msg: "busy" }, 429, { "retry-after": "90" });
   }
   if (!target.startsWith("https://api.mainnet-beta.solana.com")) throw new Error(`network denied by the fixture: ${target.slice(0, 80)}`);
   const body = JSON.parse(String(init.body ?? "{}"));
   note(body.method);
   const reply = (result) => json({ jsonrpc: "2.0", id: body.id, result });
-  const context = { slot: 777 };
+  const context = { slot: 7_777 };
   if (body.method === "getAccountInfo") {
     const c = collections.get(body.params[0]);
     return reply({ context, value: c ? { owner: CORE, data: [collectionBytes(issuer, "Test collection", c.size, c.size).toString("base64"), "base64"] } : null });
@@ -60,10 +73,13 @@ globalThis.fetch = async (url, init = {}) => {
     const filters = body.params[1].filters.map((f) => f.memcmp);
     const byOwner = filters.find((f) => f.offset === 1)?.bytes;
     if (byOwner === alice) return reply({ context, value: [item("w-1", REGISTERED, alice), item("w-2", REGISTERED, alice), item("w-3", col("unlisted"), alice)] });
+    if (byOwner === address("hung")) return json({ jsonrpc: "2.0", id: body.id, error: { code: -32602, message: "too large" } }, 403);
     if (byOwner) return reply({ context, value: [] });
     const c = collections.get(filters.find((f) => f.offset === 34)?.bytes);
     if (!c || c.scan === "refuse") return json({ jsonrpc: "2.0", id: body.id, error: { code: -32602, message: "Indexed requests require a personal token" } }, 403);
-    return reply({ context, value: c.scan });
+    // The node honours dataSlice, so a long name arrives cut.
+    const cut = c.scan.map((r) => ({ ...r, account: { ...r.account, data: [Buffer.from(r.account.data[0], "base64").subarray(0, body.params[1].dataSlice.length).toString("base64"), "base64"] } }));
+    return reply({ context: c.slot === undefined ? context : c.slot === null ? {} : { slot: c.slot }, value: cut });
   }
   if (body.method === "getAsset") return reply({ id: body.params?.id, interface: "MplCoreCollection" });
   if (body.method === "getAssetsByOwner") return json({ jsonrpc: "2.0", id: body.id, error: { code: -32000, message: "Database Error: statement timeout" } });

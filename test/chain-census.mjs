@@ -43,7 +43,7 @@ await check("a Core collection's holders come whole from the item accounts, with
   assert.strictEqual(body.ownershipVerifiedOnchain, true);
   assert.strictEqual(body.matched, 3, "max bounds the index path, not a chain read");
   assert.strictEqual(body.membershipComplete, true);
-  assert.strictEqual(body.ownersReadAtSlot, 777);
+  assert.strictEqual(body.ownersReadAtSlot, 7_777);
   assert.deepStrictEqual(body.holders.map((h) => [h.owner, h.held]), [[address("alice"), 2], [address("bob"), 1]]);
   assert.ok(!asked.includes("getAssetsByGroup"), `asked: ${asked}`);
   assert.doesNotMatch(body.summary, /not verified/);
@@ -65,7 +65,18 @@ await check("a scan that disagrees with the collection's own count is not called
   assert.strictEqual(body.membershipComplete, false);
   assert.ok(body.readThis.some((s) => /INCOMPLETE/.test(s) && /counts 4/.test(s)), JSON.stringify(body.readThis));
 });
-for (const [label, why] of [["refused", /could not be read just now/], ["foreign", /could not be read just now/], ["huge", /more than one chain read carries/]]) {
+await check("a name too long to read whole still answers the filter it can, and is counted when it cannot", async () => {
+  const hit = (await call("get_collection_holders", { collection: col("longname"), namePrefix: "Gold Series" })).body;
+  assert.strictEqual(hit.matched, 1);
+  assert.strictEqual(hit.filter.undecided, 0);
+  assert.match(hit.assets[0].name, /^Gold Series x+\.\.\.$/);
+  const past = (await call("get_collection_holders", { collection: col("longname"), namePrefix: `Gold Series ${"x".repeat(89)}` })).body;
+  assert.strictEqual(past.matched, 0);
+  assert.strictEqual(past.filter.undecided, 1);
+  assert.match(past.summary, /1 more could not be checked/);
+  assert.ok(past.readThis.some((s) => /against the name filter/.test(s)));
+});
+for (const [label, why] of [["behind", /is behind the chain/], ["noslot", /could not be read just now/], ["refused", /could not be read just now/], ["foreign", /could not be read just now/], ["huge", /more than one chain read carries/]]) {
   await check(`${label}: the owners fall back to the index, which is said`, async () => {
     const { body, asked } = await call("get_collection_holders", { collection: col(label) });
     assert.strictEqual(body.ownershipVerifiedOnchain, false);
@@ -74,6 +85,18 @@ for (const [label, why] of [["refused", /could not be read just now/], ["foreign
     if (label === "huge") assert.ok(!asked.includes("getProgramAccounts"), "a collection too big for one reply is never scanned");
   });
 }
+await check("a cheap-end page whose rows Magic Eden dropped is not an empty book", async () => {
+  const { body } = await call("find_listings", { symbol: "mad_lads", limit: 5 });
+  assert.strictEqual(body.deals.length, 5, body.summary);
+  assert.strictEqual(body.deals[0].priceSol, 1.32);
+});
+await check("a wallet nobody could read is not described as holding nothing", async () => {
+  const { error, body } = await call("get_wallet_profile", { wallet: address("hung"), includeAge: false });
+  assert.strictEqual(error, true);
+  const said = JSON.stringify(body);
+  assert.match(said, /could not be read from the chain either/);
+  assert.doesNotMatch(said, /shows no Metaplex Core items|showed no/);
+});
 await check("a wallet profile is answered from the chain when Magic Eden is busy", async () => {
   const { error, body } = await call("get_wallet_profile", { wallet: address("alice"), includeAge: false, priceTop: 3 });
   assert.strictEqual(error, false, JSON.stringify(body).slice(0, 300));
@@ -88,6 +111,7 @@ await check("wallet holdings list the Core items from the chain when the index i
   const { error, body } = await call("get_wallet_holdings", { wallet: address("alice") });
   assert.strictEqual(error, false, JSON.stringify(body).slice(0, 300));
   assert.strictEqual(body.chainIndex.count, 3);
+  assert.doesNotMatch(body.ownershipNote, /two readers below are indexes/);
   assert.strictEqual(body.chainIndex.countIsATotal, false, "other standards were not read");
   assert.match(body.summary, /3 Metaplex Core item\(s\) read from the chain .*other standards are missing/);
   assert.ok(body.sourceErrors["asset-index"], "the index's own failure is still reported");
@@ -120,9 +144,28 @@ await check("the decoder refuses a whole scan over one bad, repeated or unasked 
   assert.throws(() => sol.decodeCoreCensus(null, {}), /no list/);
   const long = row("9", o, c, "x".repeat(300));
   long.account.data[0] = Buffer.from(long.account.data[0], "base64").subarray(0, 160).toString("base64");
-  assert.strictEqual(sol.decodeCoreCensus([long], { collection: c })[0].name, null, "a name cut by the slice is unknown, not shortened");
+  const cut = sol.decodeCoreCensus([long], { collection: c })[0];
+  assert.strictEqual(cut.name, null, "a name cut by the slice is unknown, not shortened");
+  assert.strictEqual(cut.nameStart, "x".repeat(90));
 });
 
+/** Moves the clock on, so a pause left by one case has ended before the next. */
+const realNow = Date.now;
+let ahead = 0;
+const laterBy = (ms) => {
+  ahead += ms;
+  Date.now = () => realNow() + ahead;
+};
+await check("a failing endpoint that asked for no pause is not asked all over again", async () => {
+  let main = 0;
+  globalThis.fetch = async (url) => {
+    if (!String(url).startsWith("https://api.mainnet-beta.solana.com")) return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: null }), { status: 200 });
+    main++;
+    return new Response("{}", { status: 500 });
+  };
+  assert.strictEqual(await sol.getParsedTransaction("failing"), null);
+  assert.strictEqual(main, 2);
+});
 const transactionRpc = (retryAfter) => {
   let main = 0;
   globalThis.fetch = async (url) => {
@@ -145,6 +188,20 @@ await check("an account scan waits out a short pause at the one endpoint that se
   };
   const read = await sol.coreWalletCensus(address("scan-pause"));
   assert.strictEqual(read.contextSlot, 9);
+});
+await check("an endpoint that pauses again after the wait is not waited for by every later read", async () => {
+  let main = 0;
+  globalThis.fetch = async (url) => {
+    if (!String(url).startsWith("https://api.mainnet-beta.solana.com")) return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: null }), { status: 200 });
+    main++;
+    return new Response("{}", { status: 429, headers: { "retry-after": "2" } });
+  };
+  laterBy(60_000);
+  const t = Date.now();
+  for (let i = 0; i < 5; i++) assert.strictEqual(await sol.getParsedTransaction(`again-${i}`), null);
+  // One wait of the 10 s floor, then no more: five waits would be 50 s.
+  assert.ok(Date.now() - t < 16_000, `five reads took ${Date.now() - t} ms`);
+  laterBy(120_000);
 });
 await check("a long pause is not waited out", async () => {
   transactionRpc(50);

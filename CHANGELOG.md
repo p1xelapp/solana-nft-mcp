@@ -16,13 +16,37 @@ Holders and wallets
   profile.
 - A collection too big for the free asset index to list says so, instead of
   advising a retry that cannot work.
+- When neither Magic Eden nor the chain could be read for a wallet, the profile
+  says that, not that the wallet shows no items.
+- A name filter on a holder list counts items whose name it could not read in
+  full as undecided, instead of leaving them out unmentioned.
+
+Names
+
+- A name nothing carries is no longer said to "match" its nearest neighbours.
+  "2026 MLB Postseason ICONs", asked for before it had minted, was answered
+  "matches 2 collections"; it now says none was found, which word the closest
+  names lack, and that a drop not minted yet looks the same.
+
+Listings
+
+- `find_listings` with a small limit no longer answers "0 listings" for a
+  collection that has thousands. Magic Eden drops some rows from a page after
+  counting them: the first 32 of Collector Crypt's 2,972 listings on 2026-12-22,
+  so any page under 33 came back empty. A whole page is now always read.
 
 Busy sources
 
 - A transaction older than about two days is no longer reported as not
   returned because the main public endpoint was pausing and the fallback, which
   keeps only recent transactions, did not have it. A pause of up to 12 seconds
-  is waited out once.
+  is waited out once, and an endpoint that pauses again straight after is not
+  waited for by the reads that follow.
+- `get_asset_provenance` stops reading at about 45 seconds and names what it
+  did not reach, so a slow endpoint gives a partial history inside a client's
+  usual 60 seconds.
+- Item metadata files on arweave.net are read again. Asked for JSON, that
+  gateway redirects without saying where, so every such read failed.
 - An empty trending list from Magic Eden (every time range, seen on 2026-12-22)
   is described as the state of its feed, and OpenSea's ranking is pointed to
   when it was read.
@@ -53,7 +77,10 @@ Collector Crypt
 - `get_asset` reads a Collector Crypt card from its traits into one `card` block:
   grading company, grade, cert number, Collector Crypt ID, set, year, vault,
   status and insured value, the last named as Collector Crypt's own dollar
-  reference, which its metadata updates off chain and the index can lag.
+  reference. The insured value is read from the card's own metadata file, with
+  the time it was read: the asset index showed an older, higher figure for 4 of
+  8 cards compared on 2026-12-22. When the file cannot be read, or names another
+  card, the older copy is shown and labelled as one.
   The card block appears only when membership is proven: the token's own
   metadata account names the collection as verified (read on chain, since the
   public index sends no verified flag), its Core account names it, or Magic

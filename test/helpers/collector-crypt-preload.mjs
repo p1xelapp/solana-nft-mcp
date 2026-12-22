@@ -3,6 +3,7 @@
 // token that only claims the collection, shaped like the getAsset replies read
 // on 2026-12-09 (the public index sends grouping with no verified field). The
 // live card's own metadata account is the real one, saved from mainnet.
+import dns from "node:dns/promises";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -51,6 +52,12 @@ function asset(id, { supply, owner, name, attributes }) {
   };
 }
 
+// The card's own metadata file, with the insured value lowered since the index
+// copied it. CC_TEST_FILE switches it off or makes it describe another card.
+dns.lookup = async () => [{ address: "93.184.216.34", family: 4 }];
+const fileMode = process.env.CC_TEST_FILE ?? "ok";
+const fileTraits = traits.map((t) => (t.trait_type === "Insured Value" ? { ...t, value: "6" } : fileMode === "other-card" && t.trait_type === "Grading ID" ? { ...t, value: "11111111" } : t));
+
 const json = (b, s = 200) => new Response(JSON.stringify(b), { status: s, headers: { "content-type": "application/json" } });
 
 globalThis.fetch = async (input, init) => {
@@ -76,5 +83,12 @@ globalThis.fetch = async (input, init) => {
     return json({ jsonrpc: "2.0", id, result: null });
   }
   if (new URL(url).hostname === "api-mainnet.magiceden.dev") return json({}, 404);
+  // As the real gateway answers: a redirect to the item's own subdomain, whose
+  // target goes missing from the headers when the request asks for JSON.
+  if (new URL(url).hostname === "arweave.net") {
+    if (fileMode === "down") return json({}, 503);
+    return new Headers(init?.headers).get("accept")?.includes("json") ? json({ body: "Redirecting" }, 302) : new Response(null, { status: 302, headers: { location: "//itemsubdomain.arweave.net/x" } });
+  }
+  if (new URL(url).hostname === "itemsubdomain.arweave.net") return json({ name: "Card", attributes: fileTraits });
   return new Response("blocked offline", { status: 503 });
 };

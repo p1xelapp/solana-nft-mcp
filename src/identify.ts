@@ -115,6 +115,22 @@ export async function findOnChainByName(
   return { matches: matches.slice(0, 10), searched, failed, stale, setAside };
 }
 
+/** Words that say what kind of thing is meant, not which one. */
+const FILLER_WORDS = new Set(["the", "and", "for", "nft", "nfts", "collection", "collections", "solana", "candy", "digital", "card", "cards", "comic", "comics", "pack", "packs", "floor", "price"]);
+
+/**
+ * Words of a name that none of the nearby names carries. "2026 MLB Postseason
+ * ICONs" was answered "matches 2 collections" on the day that drop went on
+ * sale, before it had minted: neither had "postseason" in its name.
+ */
+export function wordsNoCandidateHas(query: string, names: readonly string[]): string[] {
+  const split = (s: string) => s.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  const have = names.map((n) => ({ words: new Set(split(n)), joined: split(n).join("") }));
+  return [...new Set(split(query))].filter(
+    (w) => (w.length >= 3 || /\d/.test(w)) && !FILLER_WORDS.has(w) && !have.some((h) => h.words.has(w) || (w.length >= 3 && h.joined.includes(w))),
+  );
+}
+
 export interface Probe {
   source: string;
   /** What this probe was testing for, in plain words. */
@@ -868,6 +884,8 @@ async function runIdentify(q: string, signal: AbortSignal, timedOut: () => boole
   // could find by the same query. The directory resolver is the same one that
   // tool uses, so the two agree.
   let nameCandidates: string[] = [];
+  /** Name and symbol of each candidate, to tell a match from a near miss. */
+  let candidateNames: string[] = [];
   // Near-identical names among the collections this query reached. Surfaced
   // even when one of them wins, because "the top match" is exactly what an
   // impersonation is built to be.
@@ -878,6 +896,7 @@ async function runIdentify(q: string, signal: AbortSignal, timedOut: () => boole
     // identification; only a strong match is allowed to name a collection.
     const strong = resolved.matches.filter((m) => m.score >= 70);
     nameCandidates = strong.map((m) => m.symbol);
+    candidateNames = strong.map((m) => `${m.name ?? ""} ${m.symbol.replace(/_/g, " ")}`);
     lookalikes = findLookalikes(strong.map((m) => ({ symbol: m.symbol, name: m.name, badged: m.badged })));
     checked.push({
       source: "collection-directory",
@@ -1230,10 +1249,15 @@ async function runIdentify(q: string, signal: AbortSignal, timedOut: () => boole
     // would be a confident wrong answer, which is the expensive failure here.
     kind = "ambiguous";
     const listed = nameCandidates.slice(0, 5).join(", ") + (nameCandidates.length > 5 ? `, and ${nameCandidates.length - 5} more` : "");
+    const missing = wordsNoCandidateHas(q, candidateNames);
     summary =
-      `"${shown}" matches ${nameCandidates.length} collections in the Magic Eden directory (${listed}).` +
+      (missing.length > 0
+        ? `No collection called "${shown}" was found. The closest ${nameCandidates.length} names in the Magic Eden directory (${listed}) do not contain ${missing.slice(0, 3).map((w) => `"${w}"`).join(" or ")}, so do not treat them as it. A drop that has not minted yet looks like this, and so does a name spelled differently.`
+        : `"${shown}" matches ${nameCandidates.length} collections in the Magic Eden directory (${listed}).`) +
       (lookalikes.length ? ` ${LOOKALIKE_WARNING}` : "");
-    followUpQuestion = `Which collection do you mean (${nameCandidates.slice(0, 5).join(", ")})? Reply with one of those symbols, or add a word to narrow it.`;
+    followUpQuestion = missing.length > 0
+      ? `Is it one of these instead (${nameCandidates.slice(0, 5).join(", ")})? Otherwise paste its marketplace link or an item's address, or ask again once it has gone on sale.`
+      : `Which collection do you mean (${nameCandidates.slice(0, 5).join(", ")})? Reply with one of those symbols, or add a word to narrow it.`;
     confidence = "low";
     identifiers.candidateSymbols = nameCandidates.join(",");
     next.push("get_collection_stats", "search_collections");
