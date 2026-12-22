@@ -181,6 +181,19 @@ await check("an empty trending list is the feed's state, not a quiet market", as
 });
 await client.close();
 
+await check("somebody with their own index is not told to set one", async () => {
+  const own = new Client({ name: "chain-census-own-index", version: "0" });
+  await own.connect(new StdioClientTransport({ command: process.execPath, args: ["--import", pathToFileURL(path.join(here, "helpers", "chain-census-preload.mjs")).href, path.join(root, "dist", "index.js")], env: { ...env, DAS_RPC_URL: "https://api.mainnet-beta.solana.com/own" }, stderr: "ignore" }));
+  try {
+    const res = await own.callTool({ name: "get_collection_holders", arguments: { collection: col("giant") } });
+    const body = res.structuredContent ?? JSON.parse(res.content[0].text);
+    assert.match(body.message, /your asset index endpoint/);
+    assert.doesNotMatch(body.next, /set DAS_RPC_URL/i);
+  } finally {
+    await own.close();
+  }
+});
+
 await check("the decoder refuses a whole scan over one bad, repeated or unasked row", () => {
   const c = address("c"), o = address("o");
   const row = (id, owner = o, coll = c, name = "Card") => ({ pubkey: address(id), account: { owner: CORE, data: [assetBytes(owner, coll, name).toString("base64"), "base64"] } });

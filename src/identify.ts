@@ -28,7 +28,7 @@ import * as das from "./sources/das.js";
 import { splMintAuthority } from "./lib/coreplugins.js";
 import { REGISTRY, searchRegistry, type RegistryEntry } from "./registry.js";
 import { collectionIssuer, currentIssuerKeys, describeIssuerKey, knownIssuer, tableCollectionsOf, type CollectionIssuer } from "./issuers.js";
-import { resolveName, symbolForCollectionName, collectionNameKey, findLookalikes, nameForSymbol, LOOKALIKE_WARNING, type Lookalike } from "./names.js";
+import { resolveName, symbolForCollectionName, symbolsForCollectionName, collectionNameKey, findLookalikes, nameForSymbol, LOOKALIKE_WARNING, type Lookalike } from "./names.js";
 import { findSymbolByName } from "./direct-symbol.js";
 import { HttpError } from "./lib/http.js";
 import { BadInputError, NotFoundError, WrongKindError, type Wording } from "./lib/errors.js";
@@ -490,6 +490,8 @@ export const disguisedSpelling = (q: string): boolean => hasHomoglyphs(q) || q.n
  * burst against any one of them.
  */
 const IDENTIFY_DEADLINE_MS = 25_000;
+/** How long a question that already has a likely answer waits for the chain's list of collections. */
+const CHAIN_LIST_WAIT_MS = 5_000;
 
 /**
  * Classify an upstream failure from its STATUS, never its message text.
@@ -569,8 +571,10 @@ export async function identify(query: string): Promise<Identification> {
   // Folding that changed the text is itself a sign of a disguised spelling,
   // including an address with a fullwidth character in it.
   const foldedChanged = folded !== qRaw;
-  // Where it is sold is not part of its name.
-  const q = knownAsTyped ? folded : folded.replace(/ (?:on|at) (?:magic ?eden|opensea|tensor)$/i, "").trim() || folded;
+  // Where it is sold is not part of its name. Dropped only when what is left
+  // names something by itself: "popular on opensea" is not about "popular".
+  const unsold = folded.replace(/ (?:on|at) (?:magic ?eden|opensea|tensor)$/i, "").trim();
+  const q = !knownAsTyped && unsold !== folded && (namesSomething(unsold) || PERSONAL_PHRASE.test(unsold)) ? unsold : folded;
   const hadDisguised = foldedChanged || (!looksLikeAddress(qRaw) && disguisedSpelling(clean(qRaw)));
   if (!link?.ok && PERSONAL_PHRASE.test(q) && symbolForCollectionName(q) === null) {
     const shown = clean(q);
@@ -602,7 +606,8 @@ export async function identify(query: string): Promise<Identification> {
   const signal = controller.signal;
   const timedOut = () => signal.aborted;
   try {
-    const found = await runIdentify(q, signal, timedOut, hadDisguised);
+    const read = await runIdentify(q, signal, timedOut, hadDisguised);
+    const found = q === folded ? read : { ...read, query: clean(folded) };
     if (!link?.ok) return found;
     const note =
       `Read from a ${link.host} link: the last part of its path, "${link.part}", was used as ${link.usedAs === "address" ? "an address" : link.usedAs === "transaction-signature" ? "a transaction signature" : "a marketplace symbol or slug"}. The link itself was not opened.` +
@@ -612,6 +617,17 @@ export async function identify(query: string): Promise<Identification> {
     clearTimeout(deadline);
     controller.abort();
   }
+}
+
+/** Whether text is, by itself, an address or the exact name or symbol of a collection this server knows. */
+function namesSomething(text: string): boolean {
+  const key = collectionNameKey(text);
+  return (
+    looksLikeAddress(text) ||
+    symbolsForCollectionName(text).length > 0 ||
+    nameForSymbol(text.toLowerCase()) !== null ||
+    REGISTRY.some((e) => e.id === text || e.meSymbol === text || [e.name, ...(e.aliases ?? [])].some((n) => collectionNameKey(n) === key))
+  );
 }
 
 async function runIdentify(q: string, signal: AbortSignal, timedOut: () => boolean, hadDisguised = false): Promise<Identification> {
@@ -665,8 +681,10 @@ async function runIdentify(q: string, signal: AbortSignal, timedOut: () => boole
   const curated: RegistryEntry | undefined = sharedName
     ? undefined
     : exact ?? (fuzzy.length === 1 ? fuzzy[0] : named.length === 1 ? named[0] : undefined);
-  // A single entry that lacks one of the words is a guess, not the answer.
-  const guess = curated !== undefined && curated !== exact && wordsMissingFrom(q, entryText(curated)).length > 0;
+  // An exact name found anywhere outranks a single loose entry, and one that
+  // lacks a word of the question is only a guess.
+  const loose = curated !== undefined && curated !== exact;
+  const guess = curated !== undefined && loose && wordsMissingFrom(q, entryText(curated)).length > 0;
   checked.push({
     source: "registry",
     looked_for: "a hand-verified entry matching this id or name",
@@ -691,12 +709,13 @@ async function runIdentify(q: string, signal: AbortSignal, timedOut: () => boole
   // ---- 1a. the chain's own list under a known issuer key ----------------
   // A name the registry does not hold exactly may be a drop newer than the
   // registry. Only a whole-name match is an identification; the account it
-  // names is then read below like any other address. It also outranks a guess
-  // from the registry: next year's drop is not this year's.
+  // names is then read below like any other address. It also outranks a loose
+  // registry match: next year's drop is not this year's. With such a match in
+  // hand the wait is short; the list goes on loading for the next question.
   let chainFound: ChainFoundCollection | undefined;
   let chainListUnread = false;
-  if ((!curated || guess) && !sharedName && !looksLikeAddress(q) && !wrongShape(q)) {
-    const onChain = await findOnChainByName(q, { exact: true, signal });
+  if ((!curated || loose) && !sharedName && !looksLikeAddress(q) && !wrongShape(q)) {
+    const onChain = await findOnChainByName(q, { exact: true, signal: curated ? AbortSignal.any([signal, AbortSignal.timeout(CHAIN_LIST_WAIT_MS)]) : signal });
     chainListUnread = onChain.failed.length > 0 || onChain.stale.length > 0 || onChain.setAside > 0;
     if (onChain.matches.length === 1) {
       chainFound = onChain.matches[0];
@@ -731,7 +750,9 @@ async function runIdentify(q: string, signal: AbortSignal, timedOut: () => boole
     });
   }
 
-  const entry = chainFound ? undefined : curated;
+  // The same goes for a collection Magic Eden's directory holds by exactly this name.
+  const listedByName = guess && !chainFound ? symbolsForCollectionName(q) : [];
+  const entry = chainFound || listedByName.length > 0 ? undefined : curated;
 
   // A registry hit supplies identifiers but is not the final answer - the live
   // probes below still run, because the registry records what we knew when it
@@ -935,7 +956,9 @@ async function runIdentify(q: string, signal: AbortSignal, timedOut: () => boole
     const resolved = resolveName(q);
     // A weak fuzzy hit ("matched 1 of 3 words") is a suggestion, not an
     // identification; only a strong match is allowed to name a collection.
-    const strong = resolved.matches.filter((m) => m.score >= 70);
+    const scored = resolved.matches.filter((m) => m.score >= 70);
+    const byThisName = scored.filter((m) => listedByName.includes(m.symbol));
+    const strong = byThisName.length > 0 ? byThisName : scored;
     nameCandidates = strong.map((m) => m.symbol);
     candidateNames = strong.map((m) => {
       const known = REGISTRY.find((e) => e.meSymbol === m.symbol);
@@ -1018,11 +1041,24 @@ async function runIdentify(q: string, signal: AbortSignal, timedOut: () => boole
     }
   }
 
-  // The chain named the collection. A marketplace symbol that merely shares
-  // words with it belongs to another one, and so does its floor.
-  if (chainFound && !candidateIsNamed) {
-    nameCandidates = [];
-    candidateNames = [];
+  // The chain named the collection. A marketplace symbol of the same or a
+  // similar name can belong to another one, and so would its floor, so it is
+  // handed over only when an item listed under it is in this collection.
+  if (chainFound) {
+    const named = candidateIsNamed && nameCandidates.length === 1 ? nameCandidates[0]! : null;
+    const verdict = named ? await checkSymbolMatchesCollection(named, chainFound.address) : null;
+    if (verdict) {
+      checked.push({
+        source: "collection-directory",
+        looked_for: `whether the Magic Eden symbol "${named}" is this collection`,
+        result: verdict.verdict === "matches" ? "found" : verdict.verdict === "different" ? "not_found" : "ambiguous",
+        detail: verdict.verdict === "matches" ? verdict.detail : `${named} was not used. ${verdict.detail}`,
+      });
+    }
+    if (verdict?.verdict !== "matches") {
+      nameCandidates = [];
+      candidateNames = [];
+    }
   }
 
   // ---- 3+4. the marketplaces, probed AT THE SAME TIME -------------------
@@ -1032,7 +1068,7 @@ async function runIdentify(q: string, signal: AbortSignal, timedOut: () => boole
   // was simply twice the wait whenever both were slow.
   // A single strong directory hit is the symbol to probe; several are a
   // question for the caller, never a pick.
-  const pastedSlug = looksLikeSlug(q) && coreKind !== "asset" && (!indexed || indexed.standard === "metaplex-core-collection") ? q : undefined;
+  const pastedSlug = !chainFound && looksLikeSlug(q) && coreKind !== "asset" && (!indexed || indexed.standard === "metaplex-core-collection") ? q : undefined;
   const meSymbol = entry?.meSymbol ?? symbolFromDirectory ?? (nameCandidates.length === 1 ? nameCandidates[0] : undefined) ?? pastedSlug;
   const osSlug = entry?.openseaSlug ?? pastedSlug;
   const mePromise: Promise<Awaited<ReturnType<typeof me.collectionStats>> | { err: unknown }> = meSymbol
@@ -1434,11 +1470,14 @@ async function runIdentify(q: string, signal: AbortSignal, timedOut: () => boole
   if (lacks.length > 0) {
     confidence = "low";
     // First, because a long confident description above it buried the doubt.
-    // A number that is not a year, or that follows a #, is one item's serial.
-    const serial = lacks.every((w) => /^\d+$/.test(w) && (shown.includes(`#${w}`) || !/^(19|20)\d\d$/.test(w)));
+    // A number that is not a year, or that follows a #, can be one item's
+    // serial. Not beside a comic: each issue is a collection of its own.
+    const numbered = /(^|[\s#])\d{1,3}\b/.test(entry?.name ?? candidateLabel ?? "");
+    const unread = chainListUnread ? " The chain's own list of collections was not read whole just now, so a new drop could have been missed: ask again." : "";
+    const serial = !numbered && lacks.every((w) => /^\d+$/.test(w) && (shown.includes(`#${w}`) || !/^(19|20)\d\d$/.test(w)));
     summary = serial
-      ? `"${shown}" reads like one item, not a collection: no collection by that name was found, and ${quoted(lacks)} can be a serial number. find_listings with nameContains looks for a listed one, and get_asset reads it by address. The nearest collection: ${summary}`
-      : `This may not be the one you mean: its name does not contain ${quoted(lacks)}. ${NEAR_MISS}${chainListUnread ? " The chain's own list of collections was not read whole just now, so a new drop could have been missed: ask again." : ""} The nearest is: ${summary}`;
+      ? `"${shown}" reads like one item's name: ${quoted(lacks)} can be its serial number, and no collection of exactly that name turned up in the lists read here.${unread} find_listings with nameContains looks for a listed one, and get_asset reads it by address. The nearest collection: ${summary}`
+      : `This may not be the one you mean: its name does not contain ${quoted(lacks)}. ${NEAR_MISS}${unread} The nearest is: ${summary}`;
   }
 
   // "Mad Lads" typed with a Cyrillic a reached the real collection at high

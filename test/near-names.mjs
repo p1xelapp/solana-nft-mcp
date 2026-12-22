@@ -8,7 +8,8 @@ process.env.SOLANA_NFT_MCP_NO_AUTO_KEYS = "1";
 globalThis.fetch = async (url) => {
   const at = new URL(String(url));
   if (at.hostname === "api-mainnet.magiceden.dev") {
-    if (at.pathname === "/v2/collections/mad_lads/stats") return new Response(JSON.stringify({ symbol: "mad_lads", floorPrice: 9e9, listedCount: 100 }), { status: 200 });
+    const known = /^\/v2\/collections\/(mad_lads|plads|super-popular-world)\/stats$/.exec(at.pathname);
+    if (known) return new Response(JSON.stringify({ symbol: known[1], floorPrice: 9e9, listedCount: 100 }), { status: 200 });
     return new Response(JSON.stringify({ msg: "not found" }), { status: 404 });
   }
   throw new Error("network denied by the test");
@@ -85,6 +86,7 @@ await check("one item's name is not called a collection, and the real collection
   const r = await identify("Mad Lads #4321");
   assert.doesNotMatch(r.summary, /"Mad Lads #4321" is a collection|not minted yet/);
   assert.match(r.summary, /reads like one item/);
+  assert.match(r.summary, /list of collections was not read whole/, "a search that failed is not reported as one that found nothing");
   assert.match(r.summary, /"Mad Lads" \(mad_lads\) is a collection listed on Magic Eden/);
 });
 for (const q of ["is mad lads legit", "mad lads rarity", "official mad lads", "mad lads supply", "Mad Lads on Magic Eden"]) {
@@ -93,6 +95,29 @@ for (const q of ["is mad lads legit", "mad lads rarity", "official mad lads", "m
     assert.match(r.summary, /^"Mad Lads"( \(mad_lads\))? is a collection listed on Magic Eden/);
   });
 }
+for (const q of ["Red Hood #2", "Adventure Comics #97"]) {
+  await check(`"${q}": another issue of a comic is another collection, not an item's serial`, async () => {
+    const r = await identify(q);
+    assert.doesNotMatch(r.summary, /reads like one item|serial/);
+    assert.match(r.summary, /^This may not be the one you mean/);
+  });
+}
+await check("a collection the directory holds by exactly this name outranks a loose curated match", async () => {
+  const lads = await identify("Pixel Lads");
+  assert.strictEqual(lads.identifiers.meSymbol, "plads");
+  assert.match(lads.summary, /^"Pixel Lads" is a collection/);
+  const dust = await identify("Dust 365");
+  assert.doesNotMatch(JSON.stringify([dust.summary, dust.identifiers]), /degods/i);
+  assert.match(JSON.stringify(dust.identifiers), /dust_+365/);
+});
+await check("a marketplace's name is dropped only from something that is a name without it", async () => {
+  const r = await identify("popular on opensea");
+  assert.doesNotMatch(JSON.stringify([r.summary, r.identifiers]), /super-popular-world/);
+  const lads = await identify("Mad Lads on Magic Eden");
+  assert.strictEqual(lads.query, "Mad Lads on Magic Eden", "the question is echoed as it was asked");
+  const mine = await identify("my nfts on magic eden");
+  assert.match(mine.summary, /Paste your public Solana wallet address/);
+});
 await check("a year the collection does not carry is not taken for a serial, and an unread chain list is said", async () => {
   const r = await identify("mad lads 2027");
   assert.match(r.summary, /^This may not be the one you mean: its name does not contain "2027"/);
