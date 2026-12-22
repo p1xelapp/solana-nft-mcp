@@ -660,16 +660,17 @@ const present = (a: string | undefined): string | null => (a && a !== CORE && a 
 /**
  * Whether a transaction is only offers, listings or delistings, so that no
  * record of a token NFT in it is what one would expect. An offer names a card
- * without touching its token account. One fill, one instruction this decoder
- * does not know, or one token move whose mint is this item or is not named,
- * and it is not.
+ * without touching its token account. One fill, one instruction or program
+ * this decoder does not know, or one token move whose mint is this item or is
+ * not named, and it is not.
  */
+const BESIDE_OFFERS = new Set([SYSTEM, COMPUTE_BUDGET, NOOP, ASSOCIATED_TOKEN]);
 function onlyOffers(p: Parsed, item: string): boolean {
   const market = p.nodes.filter((n) => VENUES[n.programId]).map((n) => VENUES[n.programId]!.table[anchorHex(n) ?? ""]?.kind);
   if (!market.some((k) => k && k !== "log") || market.some((k) => !k || k === "sale")) return false;
   return !p.nodes.some((n) => {
-    if (!TOKEN_PROGRAMS.has(n.programId)) return false;
-    if (!n.parsedType) return true;
+    if (!TOKEN_PROGRAMS.has(n.programId)) return !VENUES[n.programId] && !BESIDE_OFFERS.has(n.programId);
+    if (!n.parsedType || n.parsedType === "batch") return true;
     if (!/^(transfer|mintTo|burn|setAuthority)/.test(n.parsedType)) return false;
     const mint = addr(n.info?.mint) ?? [n.info?.source, n.info?.destination, n.info?.account].map((a) => (typeof a === "string" ? p.tokenAccounts.get(a)?.mint : undefined)).find(Boolean);
     return !mint || mint === item;
@@ -1695,7 +1696,7 @@ export interface ChainScan {
     notSales: number;
     /** `code` is the RPC or HTTP code behind a read that failed, kept out of the sentence. */
     cannotTell: { signature: string; reason: string; code?: string }[];
-    /** How many there were in all; cannotTell lists the first ten. */
+    /** How many transactions those rows come from, in all: cannotTell has a row per item and lists the first ten. */
     undecided: number;
     stoppedBecause: "end-of-list" | "read-cap" | "deadline" | "cancelled";
     cap: { signatures: number; reads: number; deadlineMs: number };
@@ -1892,7 +1893,7 @@ export async function scanCollectionSales(
       unreadable,
       notSales,
       cannotTell: cannotTell.slice(0, 10),
-      undecided: cannotTell.length,
+      undecided: new Set(cannotTell.map((c) => c.signature)).size,
       stoppedBecause: stopped,
       cap: { signatures: limit, reads: maxReads, deadlineMs },
       endpoint: trace.endpoint ?? null,

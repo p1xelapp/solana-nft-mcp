@@ -258,15 +258,27 @@ await check("a real offer on a card is not a sale, and a fill beside it is not c
   const named = (name) => ({ programId: MARKET, accounts: [offer.item], data: base58(createHash("sha256").update(`global:${name}`).digest().subarray(0, 8)), stackHeight: null });
   const token = (parsed) => ({ programId: TOKEN, program: "spl-token", stackHeight: null, ...parsed });
   const move = (info) => token({ parsed: { type: "transfer", info: { amount: "1", source: STRANGER, destination: offer.item, authority: STRANGER, ...info } } });
-  beside("a fill", (f, ix) => ix.push(named("buy_pnft")));
+  // A fill whose record kept the payment and lost the card.
+  beside("a fill", (f, ix) => {
+    ix.push(named("buy_pnft"));
+    (f.tx.meta.innerInstructions ??= []).push({ index: ix.length - 1, instructions: [{ ...move({ mint: USDC }), stackHeight: 2 }] });
+    assert.equal(run(f).status, "not-a-sale", run(f).reason);
+  });
   beside("an instruction this server does not know", (f, ix) => ix.push(named("buy_something_else")));
   beside("the card moved", (f, ix) => ix.push(move({ mint: offer.item })));
   beside("a token moved with no mint named", (f, ix) => ix.push(move({})));
+  beside("the card's account handed over, with no mint named", (f, ix) => ix.push(token({ parsed: { type: "setAuthority", info: { account: STRANGER, authority: STRANGER, authorityType: "accountOwner", newAuthority: offer.item } } })));
+  beside("several token instructions in one", (f, ix) => ix.push(token({ parsed: { type: "batch", info: {} } })));
+  beside("a program this server does not know", (f, ix) => ix.push({ programId: STRANGER, accounts: [offer.item], data: "3", stackHeight: null }));
   beside("a token instruction that could not be read", (f, ix) => ix.push(token({ accounts: [STRANGER], data: "3" })));
   // Control: another token moving, as an offer's own deposit does.
   const deposit = fx("offer-on-card");
   deposit.tx.transaction.message.instructions.push(move({ mint: USDC }));
   assert.equal(run(deposit).onlyOffers, true);
+  // An offer that shows only an empty account of the card is still an offer.
+  const empty = fx("offer-on-card");
+  for (const w of ["pre", "post"]) (empty.tx.meta[`${w}TokenBalances`] ??= []).push({ accountIndex: empty.tx.transaction.message.accountKeys.length - 1, mint: empty.item, owner: STRANGER, programId: TOKEN, uiTokenAmount: { amount: "0", decimals: 0, uiAmount: null, uiAmountString: "0" } });
+  assert.deepEqual([run(empty).status, run(empty).kind], ["not-a-sale", "bid"], run(empty).reason);
 });
 
 await check("one wallet on both sides is not said to have paid in SOL", async () => {
@@ -393,6 +405,10 @@ await check("a card's own mint can be scanned for its sales; a fungible token ca
   empty.writeBigUInt64LE(0n, 36);
   mints.accounts[buy.item] = { ...live, data: [empty.toString("base64"), "base64"] };
   assert.equal((await scanCollectionSales(buy.item)).collection, COLLECTION);
+  // Burned, with only the one-byte stub of its metadata: read, and names nothing.
+  mints.accounts[record] = { ...kept, data: ["AA==", "base64"] };
+  const stub = await scanCollectionSales(buy.item);
+  assert.deepEqual([stub.scanned, stub.collection], ["item", null], stub.refused);
   mints.accounts[record] = { ...kept, data: [data.toString("base64"), "base64"] };
   assert.ok("refused" in (await scanCollectionSales(buy.item)), "burned, and another collection's");
   mints.accounts[record] = kept;
