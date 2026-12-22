@@ -7,7 +7,7 @@
  * that fails is not tried again: a test that only passes when it runs alone is
  * a finding, not noise.
  *
- * Usage: node scripts/run-tests.mjs [folder] [files at once]
+ * Usage: node scripts/run-tests.mjs [folder] [files at once] [seconds allowed per file]
  */
 import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
@@ -18,11 +18,12 @@ import { npmSync } from "./npm-cli.mjs";
 /** These damage a data file the other tests read, then restore it, so nothing runs beside them. */
 const ALONE = new Set(["test/robustness.mjs"]);
 /** No file comes near this. It stops one that hangs, and names it. */
-const FILE_LIMIT_MS = 15 * 60_000;
+const FILE_LIMIT_S = Number(process.argv[4] ?? 900);
 
 const root = path.resolve(process.argv[2] ?? ".");
 const atOnce = Number(process.argv[3] ?? Math.max(2, Math.min(4, os.availableParallelism() - 1)));
 if (!Number.isInteger(atOnce) || atOnce < 1) throw new Error(`not a number of files to run at once: ${process.argv[3]}`);
+if (!(FILE_LIMIT_S > 0)) throw new Error(`not a number of seconds: ${process.argv[4]}`);
 
 const steps = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8")).scripts.test.split("&&").map((s) => s.trim());
 const setup = [];
@@ -48,7 +49,12 @@ function run([file, ...args]) {
     const limit = setTimeout(() => {
       hung = true;
       child.kill("SIGKILL");
-    }, FILE_LIMIT_MS);
+      // A server the file started can hold these open long after the file is gone.
+      child.stdout.destroy();
+      child.stderr.destroy();
+    }, FILE_LIMIT_S * 1000);
+    child.stdout.setEncoding("utf8");
+    child.stderr.setEncoding("utf8");
     child.stdout.on("data", (b) => (output += b));
     child.stderr.on("data", (b) => (output += b));
     child.on("error", (e) => (output += `\n${e.message}`));
@@ -56,7 +62,9 @@ function run([file, ...args]) {
       clearTimeout(limit);
       const passed = code === 0 && !hung;
       console.log(`${passed ? "pass" : "FAIL"} ${file} (${seconds(started)})`);
-      done({ file, passed, output: hung ? `${output}\nstopped after ${FILE_LIMIT_MS / 60_000} minutes` : output });
+      // A check this machine could not make is worth seeing on a green run too.
+      if (passed) for (const line of output.split("\n")) if (/^\s*SKIP\b/.test(line)) console.log(`     ${line.trim()}`);
+      done({ file, passed, output: hung ? `${output}\nstopped after ${FILE_LIMIT_S} seconds` : output });
     });
   });
 }
