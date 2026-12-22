@@ -1711,10 +1711,10 @@ export function isSplTokenProgram(program: string | null | undefined): boolean {
  * before a listing is called stale: a closed listed account alone can mean the
  * read lagged the listing. True, false, or null when it could not be read.
  */
-export async function walletHoldsMint(wallet: string, mint: string): Promise<boolean | null> {
+export async function walletHoldsMint(wallet: string, mint: string, opts: { signal?: AbortSignal } = {}): Promise<boolean | null> {
   if (!isBase58Address(wallet) || !isBase58Address(mint)) return null;
   try {
-    const res = await rpc<{ value?: unknown }>("getTokenAccountsByOwner", [wallet, { mint }, { encoding: "base64", commitment: "confirmed", dataSlice: { offset: 64, length: 8 } }]);
+    const res = await rpc<{ value?: unknown }>("getTokenAccountsByOwner", [wallet, { mint }, { encoding: "base64", commitment: "confirmed", dataSlice: { offset: 64, length: 8 } }], undefined, undefined, opts.signal);
     const value = res && typeof res === "object" ? res.value : undefined;
     if (!Array.isArray(value)) return null;
     for (const a of value) {

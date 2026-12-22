@@ -30,6 +30,11 @@ Names
   holds for the bundled list ("absolute batman #99" was "13 matches") and for a
   single loose winner. Question words, plurals, nicknames and spacing are not
   counted as differences.
+- A loose match in the bundled list no longer stops the search of the chain's own
+  list, so a new year's drop is found instead of last year's, and it is never
+  paired with another collection's marketplace symbol.
+- "Mad Lads #4321" is answered as one item of Mad Lads, not as a collection by
+  that name.
 
 Listings
 

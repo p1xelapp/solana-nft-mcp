@@ -164,5 +164,27 @@ await check("a non-Core listing with no token account named stays unchecked", as
   assert.equal(c.state, "not-checked");
 });
 
+await check("the seller reads share one time limit, and what it cuts off is not called stale", async () => {
+  const inner = globalThis.fetch;
+  const hold = setInterval(() => {}, 1_000); // a timeout signal alone does not keep Node running
+  globalThis.fetch = (url, init) => {
+    if (JSON.parse(String(init?.body ?? "{}")).method !== "getTokenAccountsByOwner") return inner(url, init);
+    return new Promise((_, reject) => init.signal?.addEventListener("abort", () => reject(init.signal.reason), { once: true }));
+  };
+  const started = Date.now();
+  let late;
+  try {
+    const many = [0, 1, 2, 3, 4].map((i) => ({ mint: mints.closed, seller: addr(`hanging-seller-${i}`), tokenAccount: accounts.closed, listingSource: "M2" }));
+    const got = await Promise.race([custody.custodyOfListings(many, { fresh: true }), new Promise((r) => { late = setTimeout(() => r(null), 16_000); })]);
+    assert.ok(got, "still waiting after 16 s");
+    assert.ok(Date.now() - started < 14_000, `${Date.now() - started} ms`);
+    for (const c of got) assert.equal(c.state, "not-checked", c.why);
+  } finally {
+    clearTimeout(late);
+    clearInterval(hold);
+    globalThis.fetch = inner;
+  }
+});
+
 console.log(`noncore-custody: ${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

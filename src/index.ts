@@ -3886,6 +3886,7 @@ registerTool(
     // The read is kept WITH its outcome and its age. Swallowing the failure
     // turned an unreadable collection into "one collector", and a cached
   // authority was presented as live.
+    const readsStarted = Date.now();
     const authorityRead = await sol.getCoreAccountWithMeta(collection).then(
       (r) => ({ status: "ok" as const, account: r.account, cachedAt: r.cachedAt, stale: r.stale, contextSlot: r.contextSlot, reason: null }),
       (e: unknown) => ({ status: "unavailable" as const, account: null, cachedAt: null, stale: null, contextSlot: null, reason: (e instanceof Error ? e.message : String(e)).slice(0, 160), error: e }),
@@ -3897,7 +3898,6 @@ registerTool(
     const coreSize = authorityRead.account?.kind === "collection" && authorityRead.stale !== true ? authorityRead.account.currentSize : 0;
     let census: sol.CoreCensus | null = null;
     let censusNote: string | null = null;
-    const censusStarted = Date.now();
     if (coreSize > 0 && !wantTrait) {
       if (coreSize > sol.CENSUS_MAX_ITEMS) {
         censusNote = `The collection holds ${coreSize} items, more than one chain read carries (${sol.CENSUS_MAX_ITEMS}), so the owners come from the asset index.`;
@@ -3920,9 +3920,9 @@ registerTool(
     type HolderPage = Omit<das.DasGroupPage, "items"> & { items: Pick<das.DasAsset, "id" | "name" | "owner" | "standard" | "burnt" | "attributes" | "attributesOmitted">[] };
     /** The readable start of each on-chain name that was too long to read whole. */
     const nameStarts = new Map((census?.items ?? []).flatMap((i) => (i.nameStart ? [[i.id, i.nameStart] as const] : [])));
-    // The scan's time comes out of the index's allowance, so a scan that hung
-    // does not push the whole answer past a client's 60 s.
-    const indexDeadline = censusNote ? { deadlineMs: Math.max(20_000, 55_000 - (Date.now() - censusStarted)) } : {};
+    // The time already spent comes out of the index's allowance, so a scan or
+    // a collection read that hung does not push the whole answer past a client's 60 s.
+    const indexDeadline = { deadlineMs: Math.max(20_000, 55_000 - (Date.now() - readsStarted)) };
     const page: HolderPage =
       census && authorityRead.account?.kind !== "asset"
         ? {
@@ -3939,9 +3939,10 @@ registerTool(
               // collection every time, so "try again in a minute" was advice
               // that could not work.
               if (coreSize <= sol.CENSUS_MAX_ITEMS || !(e instanceof UpstreamUnavailableError || e instanceof AbortedError) || ambientSignal()?.aborted) throw e;
+              const ownIndex = Boolean(process.env.DAS_RPC_URL);
               throw new UpstreamUnavailableError(`the holder list of a ${coreSize}-item collection was not served: ${e.message}`, {
-                headline: `This collection holds ${coreSize.toLocaleString("en-US")} items, and the free asset index did not manage to list one that size.`,
-                next: "Set DAS_RPC_URL to your own indexed provider for a full holder list. get_collection_stats gives its size and floor, get_wallet_holdings lists one wallet, and get_asset names one item's owner.",
+                headline: `This collection holds ${coreSize.toLocaleString("en-US")} items, and ${ownIndex ? "your asset index endpoint (DAS_RPC_URL)" : "the free asset index"} did not manage to list them just now.`,
+                next: `${ownIndex ? "Try again in a minute, or check that endpoint's own time limit." : "The free index usually cannot list a collection this size: set DAS_RPC_URL to your own indexed provider for a full holder list."} get_collection_stats gives its size and floor, get_wallet_holdings lists one wallet, and get_asset names one item's owner.`,
               });
             });
     /** The collection's own counter against the items the scan returned. They differ when something was minted or burned between the two reads. */

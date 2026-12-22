@@ -120,6 +120,7 @@ const FILLER_WORDS = new Set(
   ("the and for nft nfts collection collections solana candy digital card cards comic comics pack packs floor price prices " +
     "how much many what whats which who where when why does did are was can you show tell find get give list listed listing listings " +
     "issue issues number vol volume book books about worth value cost cheapest lowest highest latest recent buy sell sale sales sold own owns holders holder with from any all this that please " +
+    "legit official supply royalty royalties rarity gacha mint minted " +
     "now today current currently available right still just there here market marketplace opensea tensor stats volume history chart trend trending").split(" "),
 );
 
@@ -130,8 +131,8 @@ const FILLER_WORDS = new Set(
  * words, plurals and spacing ("gen 3", "madlads") are not differences.
  */
 export function wordsMissingFrom(query: string, name: string): string[] {
-  // "pokémon" is "pokemon", and "'24" is 2024; a bare 24 can be an issue number.
-  const split = (s: string) => s.normalize("NFD").replace(/\p{M}+/gu, "").replace(/['\u2019](\d\d)(?!\d)/g, " 20$1").toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  // "pokémon" is "pokemon", "'24" is 2024 and "'89" is 1989; a bare 24 can be an issue number.
+  const split = (s: string) => s.normalize("NFD").replace(/\p{M}+/gu, "").replace(/['\u2019](\d\d)(?!\d)/g, (_, y: string) => ` ${Number(y) > 40 ? "19" : "20"}${y}`).toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
   /** A word and what it can be the plural of: "games" is "game", "boxes" is "box". */
   const forms = (w: string) => (w.length <= 3 ? [w] : [w, w.replace(/ies$/, "y"), w.replace(/(?<=s|x|z|ch|sh|o)es$/, ""), w.replace(/(?<=[^s])s$/, "")]);
   const words = split(name);
@@ -564,10 +565,12 @@ export async function identify(query: string): Promise<Identification> {
   // already a name or symbol: 78 directory names change under it, and
   // "Pixel Bulldog Collection™" stopped matching itself.
   const knownAsTyped = symbolForCollectionName(qRaw) !== null || nameForSymbol(qRaw) !== null || nameForSymbol(qRaw.toLowerCase()) !== null;
-  const q = knownAsTyped ? qRaw : qRaw.normalize("NFKC");
+  const folded = knownAsTyped ? qRaw : qRaw.normalize("NFKC");
   // Folding that changed the text is itself a sign of a disguised spelling,
   // including an address with a fullwidth character in it.
-  const foldedChanged = q !== qRaw;
+  const foldedChanged = folded !== qRaw;
+  // Where it is sold is not part of its name.
+  const q = knownAsTyped ? folded : folded.replace(/ (?:on|at) (?:magic ?eden|opensea|tensor)$/i, "").trim() || folded;
   const hadDisguised = foldedChanged || (!looksLikeAddress(qRaw) && disguisedSpelling(clean(qRaw)));
   if (!link?.ok && PERSONAL_PHRASE.test(q) && symbolForCollectionName(q) === null) {
     const shown = clean(q);
@@ -659,18 +662,20 @@ async function runIdentify(q: string, signal: AbortSignal, timedOut: () => boole
   // directory guess that landed on an Ashcan special edition.
   const whole = (hay: string) => ` ${hay} `.includes(` ${nq} `);
   const named = fuzzy.filter((e) => whole(norm(e.name)) || (e.aliases ?? []).some((a) => whole(norm(a))));
-  const entry: RegistryEntry | undefined = sharedName
+  const curated: RegistryEntry | undefined = sharedName
     ? undefined
     : exact ?? (fuzzy.length === 1 ? fuzzy[0] : named.length === 1 ? named[0] : undefined);
+  // A single entry that lacks one of the words is a guess, not the answer.
+  const guess = curated !== undefined && curated !== exact && wordsMissingFrom(q, entryText(curated)).length > 0;
   checked.push({
     source: "registry",
     looked_for: "a hand-verified entry matching this id or name",
-    result: entry ? "found" : sharedName || fuzzy.length > 1 ? "ambiguous" : "not_found",
+    result: curated ? (guess ? "ambiguous" : "found") : sharedName || fuzzy.length > 1 ? "ambiguous" : "not_found",
     detail: sharedName
       ? `${sharedName.length} different collections are filed under that exact name, each with its own chain address: ` +
         `${sharedName.map((e) => `${e.id} (${e.coreCollection ?? "no address"})`).join("; ")}. Pass one of these ids.`
-      : entry
-      ? `${entry.id} - ${entry.name}${aliasNote(entry, nq, norm)}`
+      : curated
+      ? `${curated.id} - ${curated.name}${aliasNote(curated, nq, norm)}`
       : fuzzy.length > 1
         ? // Capped, because "candy" matches 399 entries and printing all of
           // them spends the reader's context on a list nobody scrolls. The
@@ -682,6 +687,51 @@ async function runIdentify(q: string, signal: AbortSignal, timedOut: () => boole
             .join(", ")}${fuzzy.length > 8 ? ` and ${fuzzy.length - 8} more` : ""} - pass one of these ids, or add a word to narrow it`
         : "no curated entry; falling through to live probes",
   });
+
+  // ---- 1a. the chain's own list under a known issuer key ----------------
+  // A name the registry does not hold exactly may be a drop newer than the
+  // registry. Only a whole-name match is an identification; the account it
+  // names is then read below like any other address. It also outranks a guess
+  // from the registry: next year's drop is not this year's.
+  let chainFound: ChainFoundCollection | undefined;
+  let chainListUnread = false;
+  if ((!curated || guess) && !sharedName && !looksLikeAddress(q) && !wrongShape(q)) {
+    const onChain = await findOnChainByName(q, { exact: true, signal });
+    chainListUnread = onChain.failed.length > 0 || onChain.stale.length > 0 || onChain.setAside > 0;
+    if (onChain.matches.length === 1) {
+      chainFound = onChain.matches[0];
+      identifiers.coreCollection = chainFound!.address;
+    }
+    checked.push({
+      source: "solana-rpc",
+      looked_for: `a collection named "${shown}" among those the chain lists under a known issuer key and the bundled registry does not hold`,
+      // A list that was not read whole is not a search that found nothing,
+      // even when another key's list was read, and neither is a stale list
+      // or one with accounts set aside unread.
+      result:
+        onChain.matches.length === 1
+          ? "found"
+          : onChain.matches.length > 1
+            ? "ambiguous"
+            : chainListUnread
+              ? "error"
+              : onChain.searched.length > 0
+                ? "not_found"
+                : "skipped",
+      detail:
+        onChain.matches.length > 0
+          ? `${onChain.matches.map((m) => `${m.address} (${m.name}, ${m.numMinted} minted)`).join("; ")}: found on chain, not in the registry`
+          : onChain.failed.length > 0
+            ? `the chain's list was not read whole, so only the bundled registry was searched for that key: ${onChain.failed.join("; ")}${onChain.searched.length ? `. Searched: ${onChain.searched.join("; ")}` : ""}`
+            : onChain.stale.length > 0
+              ? `the chain's current list was not read, so this is not a search that found nothing: searched a stale list, ${onChain.stale.join("; ")}${onChain.searched.length ? `. Also searched: ${onChain.searched.join("; ")}` : ""}`
+              : onChain.setAside > 0
+                ? `not found among the collections that could be read, which is not the whole list: searched ${onChain.searched.join("; ")}`
+                : `searched ${onChain.searched.join("; ") || "nothing"}`,
+    });
+  }
+
+  const entry = chainFound ? undefined : curated;
 
   // A registry hit supplies identifiers but is not the final answer - the live
   // probes below still run, because the registry records what we knew when it
@@ -720,46 +770,6 @@ async function runIdentify(q: string, signal: AbortSignal, timedOut: () => boole
     else if (symbolFromDirectory) identifiers.meSymbol = symbolFromDirectory;
     if (entry.openseaSlug) identifiers.openseaSlug = entry.openseaSlug;
     if (entry.coreCollection) identifiers.coreCollection = entry.coreCollection;
-  }
-
-  // ---- 1a. the chain's own list under a known issuer key ----------------
-  // A name the registry does not hold exactly may be a drop newer than the
-  // registry. Only a whole-name match is an identification; the account it
-  // names is then read below like any other address.
-  let chainFound: ChainFoundCollection | undefined;
-  if (!entry && !sharedName && !looksLikeAddress(q) && !wrongShape(q)) {
-    const onChain = await findOnChainByName(q, { exact: true, signal });
-    if (onChain.matches.length === 1) {
-      chainFound = onChain.matches[0];
-      identifiers.coreCollection = chainFound!.address;
-    }
-    checked.push({
-      source: "solana-rpc",
-      looked_for: `a collection named "${shown}" among those the chain lists under a known issuer key and the bundled registry does not hold`,
-      // A list that was not read whole is not a search that found nothing,
-      // even when another key's list was read, and neither is a stale list
-      // or one with accounts set aside unread.
-      result:
-        onChain.matches.length === 1
-          ? "found"
-          : onChain.matches.length > 1
-            ? "ambiguous"
-            : onChain.failed.length > 0 || onChain.stale.length > 0 || onChain.setAside > 0
-              ? "error"
-              : onChain.searched.length > 0
-                ? "not_found"
-                : "skipped",
-      detail:
-        onChain.matches.length > 0
-          ? `${onChain.matches.map((m) => `${m.address} (${m.name}, ${m.numMinted} minted)`).join("; ")}: found on chain, not in the registry`
-          : onChain.failed.length > 0
-            ? `the chain's list was not read whole, so only the bundled registry was searched for that key: ${onChain.failed.join("; ")}${onChain.searched.length ? `. Searched: ${onChain.searched.join("; ")}` : ""}`
-            : onChain.stale.length > 0
-              ? `the chain's current list was not read, so this is not a search that found nothing: searched a stale list, ${onChain.stale.join("; ")}${onChain.searched.length ? `. Also searched: ${onChain.searched.join("; ")}` : ""}`
-              : onChain.setAside > 0
-                ? `not found among the collections that could be read, which is not the whole list: searched ${onChain.searched.join("; ")}`
-                : `searched ${onChain.searched.join("; ") || "nothing"}`,
-    });
   }
 
   // ---- 1b. shapes no live source can answer ------------------------------
@@ -914,6 +924,9 @@ async function runIdentify(q: string, signal: AbortSignal, timedOut: () => boole
   let nameCandidates: string[] = [];
   /** Name and symbol of each candidate, to tell a match from a near miss. */
   let candidateNames: string[] = [];
+  /** What the marketplace calls a single candidate, and whether that is the name asked for. */
+  let candidateLabel: string | null = null;
+  let candidateIsNamed = false;
   // Near-identical names among the collections this query reached. Surfaced
   // even when one of them wins, because "the top match" is exactly what an
   // impersonation is built to be.
@@ -959,11 +972,15 @@ async function runIdentify(q: string, signal: AbortSignal, timedOut: () => boole
     // confident, both were off by more than a hundred times on price.
     const onlyMatch = strong.length === 1 ? (strong[0] ?? null) : null;
     const exactlyNamed = onlyMatch !== null && norm(onlyMatch.name ?? "") === nq;
+    candidateLabel = onlyMatch ? clean(onlyMatch.name ?? onlyMatch.symbol) : null;
+    candidateIsNamed = exactlyNamed;
     if (!exactlyNamed) {
       const direct = await findSymbolByName(q, { signal });
       if (direct.found) {
         nameCandidates = [direct.symbol];
         candidateNames = [q];
+        candidateLabel = direct.venueName;
+        candidateIsNamed = direct.provisional !== true;
         lookalikes = [];
       } else if (onlyMatch) {
         // The venue could not confirm a collection by this name, and the one
@@ -999,6 +1016,13 @@ async function runIdentify(q: string, signal: AbortSignal, timedOut: () => boole
         detail: direct.note,
       });
     }
+  }
+
+  // The chain named the collection. A marketplace symbol that merely shares
+  // words with it belongs to another one, and so does its floor.
+  if (chainFound && !candidateIsNamed) {
+    nameCandidates = [];
+    candidateNames = [];
   }
 
   // ---- 3+4. the marketplaces, probed AT THE SAME TIME -------------------
@@ -1268,6 +1292,10 @@ async function runIdentify(q: string, signal: AbortSignal, timedOut: () => boole
       (indexed.collection ? ` It is grouped under collection ${indexed.collection}${indexed.collectionVerified === true ? " (verified)" : indexed.collectionVerified === false ? " (unverified grouping)" : " (the index did not say whether the grouping is verified)"}.` : "");
     confidence = indexedStale || coreUnread ? "low" : "medium";
     next.push("get_asset", "explain_mechanics");
+  } else if (chainFound) {
+    kind = "core-collection";
+    summary = `"${chainFound.name}" is in the chain's own list of collections under a known issuer key, at ${chainFound.address}; it is not in the bundled registry. Its own account could not be read just now, so its size and issuer are not confirmed here. Ask again for those.`;
+    next.push("get_collection_stats");
   } else if (sharedName) {
     kind = "ambiguous";
     const choices = sharedName.map((e) => `${e.name} (id: ${e.id}, address: ${e.coreCollection ?? "none"})`).join("; ");
@@ -1302,7 +1330,10 @@ async function runIdentify(q: string, signal: AbortSignal, timedOut: () => boole
     next.push("get_collection_stats", "search_collections");
   } else if (tradesOn.length > 0) {
     kind = "marketplace-collection";
-    summary = `"${shown}" is a collection listed on ${tradesOn.join(" and ")}. No Core collection account was resolved, so on-chain supply is unavailable but market data is.`;
+    // Named by what was found, never by what was typed: "Mad Lads #4321" is
+    // not a collection.
+    const label = entry?.name ?? (nameCandidates.length === 1 ? candidateLabel : null) ?? shown;
+    summary = `"${label}"${norm(label) !== nq && identifiers.meSymbol ? ` (${identifiers.meSymbol})` : ""} is a collection listed on ${tradesOn.join(" and ")}. No Core collection account was resolved, so on-chain supply is unavailable but market data is.`;
     confidence = tradesOn.length > 1 ? "high" : "medium";
     next.push("get_collection_stats", "get_recent_sales", "get_floor_prices");
   } else if (entry) {
@@ -1398,12 +1429,16 @@ async function runIdentify(q: string, signal: AbortSignal, timedOut: () => boole
 
   // One loose match is still a guess: "2025 World Series ICONs" was answered as
   // the Tokyo Series set with nothing said about the word it lacks.
-  const guessed = entry && entry !== exact && !named.includes(entry) ? entryText(entry) : !entry && nameCandidates.length === 1 ? (candidateNames[0] ?? null) : null;
+  const guessed = entry && guess ? entryText(entry) : !entry && nameCandidates.length === 1 ? (candidateNames[0] ?? null) : null;
   const lacks = guessed !== null && kind !== "unknown" && kind !== "ambiguous" && !looksLikeAddress(q) ? wordsMissingFrom(q, guessed) : [];
   if (lacks.length > 0) {
     confidence = "low";
     // First, because a long confident description above it buried the doubt.
-    summary = `This may not be the one you mean: its name does not contain ${quoted(lacks)}. ${NEAR_MISS} The nearest is: ${summary}`;
+    // A number that is not a year, or that follows a #, is one item's serial.
+    const serial = lacks.every((w) => /^\d+$/.test(w) && (shown.includes(`#${w}`) || !/^(19|20)\d\d$/.test(w)));
+    summary = serial
+      ? `"${shown}" reads like one item, not a collection: no collection by that name was found, and ${quoted(lacks)} can be a serial number. find_listings with nameContains looks for a listed one, and get_asset reads it by address. The nearest collection: ${summary}`
+      : `This may not be the one you mean: its name does not contain ${quoted(lacks)}. ${NEAR_MISS}${chainListUnread ? " The chain's own list of collections was not read whole just now, so a new drop could have been missed: ask again." : ""} The nearest is: ${summary}`;
   }
 
   // "Mad Lads" typed with a Cyrillic a reached the real collection at high

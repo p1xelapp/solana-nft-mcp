@@ -46,6 +46,8 @@ export interface ListingRef {
 
 /** Stale candidates confirmed with a second read per call; the rest stay unchecked. */
 const NONCORE_STALE_CONFIRMS = 5;
+/** For all of those reads together. What they do not reach stays "not confirmed". */
+const STALE_CONFIRM_MS = 10_000;
 
 const short = (a: string) => `${a.slice(0, 4)}...${a.slice(-4)}`;
 
@@ -102,16 +104,17 @@ export async function custodyOfListings(
   // unchecked.
   const sellerHolds = new Map<string, boolean | null>();
   let confirms = 0;
+  let confirmTimer: AbortSignal | undefined;
   for (const [i, r] of rows.entries()) {
     const m = mints[i] ?? null;
     const ta = listedAccount(r, m);
     const t = ta ? tokenAccounts.get(ta) : undefined;
     const candidate = t && (t.kind === "no-account" || (t.kind === "account" && t.amount === 0n));
-    if (!candidate || !m || typeof r.seller !== "string" || confirms >= NONCORE_STALE_CONFIRMS) continue;
+    if (!candidate || !m || typeof r.seller !== "string" || confirms >= NONCORE_STALE_CONFIRMS || confirmTimer?.aborted) continue;
     const key = `${r.seller}|${m}`;
     if (sellerHolds.has(key)) continue;
     confirms++;
-    sellerHolds.set(key, await sol.walletHoldsMint(r.seller, m));
+    sellerHolds.set(key, await sol.walletHoldsMint(r.seller, m, { signal: (confirmTimer ??= AbortSignal.timeout(STALE_CONFIRM_MS)) }));
   }
 
   return rows.map((r, i): Custody => {
@@ -309,7 +312,7 @@ export async function checkedFloor(symbol: string, venueFloorSol: number | null,
   }
   const rows = [...page.listings].sort((a, b) => (usableAsk(a.price) ?? Infinity) - (usableAsk(b.price) ?? Infinity));
   if (rows.length === 0) {
-    return { ...base, status: "unread", floorSol: venueFloorSol, checked: false, sentence: "Magic Eden returned no listings to check, so its floor was not checked against the chain; this is Magic Eden's own figure." };
+    return { ...base, status: "unread", floorSol: venueFloorSol, checked: false, sentence: `${page.firstRowsMissing ? "Magic Eden left the first 100 rows out of its own list, the cheapest ones" : "Magic Eden returned no listings to check"}, so its floor was not checked against the chain; this is Magic Eden's own figure.` };
   }
   // An unpriced row has no place in the price order. Skipping it cannot prove
   // a cheapest ask, and a page of such rows says nothing about stale custody.

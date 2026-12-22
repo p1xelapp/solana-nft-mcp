@@ -37,6 +37,8 @@ const call = async (name, args) => {
   return { error: res.isError === true, body: res.structuredContent ?? JSON.parse(res.content[0].text), asked: fs.readFileSync(log, "utf8").split("\n").filter(Boolean) };
 };
 const col = (label) => address(`col-${label}`);
+/** Compared by host, never by how the address starts. */
+const isMain = (url) => new URL(String(url)).hostname === "api.mainnet-beta.solana.com";
 
 await check("a Core collection's holders come whole from the item accounts, without the index", async () => {
   const { body, asked } = await call("get_collection_holders", { collection: col("whole"), max: 1 });
@@ -161,6 +163,12 @@ await check("a collection too big for the free index says so instead of advising
   assert.strictEqual(error, true);
   assert.match(body.message, /holds 144,802 items/);
   assert.doesNotMatch(body.next, /try again in a minute/);
+  assert.match(body.next, /DAS_RPC_URL/);
+});
+await check("an unchecked floor says the cheapest rows were left out, not that nothing is listed", async () => {
+  const text = JSON.stringify((await call("get_floor_prices", { symbols: ["okay_bears"] })).body);
+  assert.match(text, FIRST_ROWS);
+  assert.doesNotMatch(text, /returned no listings to check/);
 });
 await check("a wallet with no Core items keeps Magic Eden's own failure", async () => {
   const { error } = await call("get_wallet_profile", { wallet: address("nobody"), includeAge: false });
@@ -214,7 +222,7 @@ const countingWaits = async (fn) => {
 await check("a failing endpoint that asked for no pause is not asked all over again", async () => {
   let main = 0;
   globalThis.fetch = async (url) => {
-    if (!String(url).startsWith("https://api.mainnet-beta.solana.com")) return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: null }), { status: 200 });
+    if (!isMain(url)) return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: null }), { status: 200 });
     main++;
     return new Response("{}", { status: 500 });
   };
@@ -225,7 +233,7 @@ const transactionRpc = (retryAfter) => {
   let main = 0;
   globalThis.fetch = async (url) => {
     const reply = (result) => new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result }), { status: 200 });
-    if (String(url).startsWith("https://api.mainnet-beta.solana.com")) return ++main === 1 ? new Response("{}", { status: 429, headers: { "retry-after": String(retryAfter) } }) : reply({ slot: 5, meta: { err: null } });
+    if (isMain(url)) return ++main === 1 ? new Response("{}", { status: 429, headers: { "retry-after": String(retryAfter) } }) : reply({ slot: 5, meta: { err: null } });
     return reply(null);
   };
   return () => main;
@@ -238,7 +246,7 @@ await check("an old transaction is read once the endpoint with the history is ba
 await check("an account scan waits out a short pause at the one endpoint that serves it", async () => {
   let main = 0;
   globalThis.fetch = async (url) => {
-    if (!String(url).startsWith("https://api.mainnet-beta.solana.com")) return new Response("{}", { status: 403 });
+    if (!isMain(url)) return new Response("{}", { status: 403 });
     return ++main === 1 ? new Response("{}", { status: 429, headers: { "retry-after": "1" } }) : new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: { context: { slot: 9 }, value: [] } }), { status: 200 });
   };
   const read = await sol.coreWalletCensus(address("scan-pause"));
@@ -247,7 +255,7 @@ await check("an account scan waits out a short pause at the one endpoint that se
 await check("an endpoint that pauses again after the wait is not waited for by every later read", async () => {
   let main = 0;
   globalThis.fetch = async (url) => {
-    if (!String(url).startsWith("https://api.mainnet-beta.solana.com")) return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: null }), { status: 200 });
+    if (!isMain(url)) return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: null }), { status: 200 });
     main++;
     return new Response("{}", { status: 429, headers: { "retry-after": "2" } });
   };
@@ -262,7 +270,7 @@ await check("an endpoint that pauses twice and recovers still serves the rest of
   let main = 0;
   globalThis.fetch = async (url) => {
     const reply = (result) => new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result }), { status: 200 });
-    if (!String(url).startsWith("https://api.mainnet-beta.solana.com")) return reply(null);
+    if (!isMain(url)) return reply(null);
     return ++main <= 2 ? new Response("{}", { status: 429, headers: { "retry-after": "10" } }) : reply({ slot: 5, meta: { err: null } });
   };
   let read = 0;
@@ -276,7 +284,7 @@ await check("a pause that ends while the fallback is answering is followed by on
   let paused = true;
   globalThis.fetch = async (url) => {
     const reply = (result) => new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result }), { status: 200 });
-    if (String(url).startsWith("https://api.mainnet-beta.solana.com")) return paused ? new Response("{}", { status: 429, headers: { "retry-after": "50" } }) : reply({ slot: 5, meta: { err: null } });
+    if (isMain(url)) return paused ? new Response("{}", { status: 429, headers: { "retry-after": "50" } }) : reply({ slot: 5, meta: { err: null } });
     // The pause runs out during the fallback's own answer.
     if (!paused) laterBy(60_000);
     return reply(null);
@@ -293,7 +301,7 @@ const historyRpc = (mint, { onTx, onCollection }) => {
     const body = JSON.parse(init.body);
     const reply = (result) => new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result }), { status: 200 });
     const hang = () => new Promise((_, no) => init.signal.addEventListener("abort", () => no(new DOMException("aborted", "TimeoutError")), { once: true }));
-    if (!String(url).startsWith("https://api.mainnet-beta.solana.com")) return reply(null);
+    if (!isMain(url)) return reply(null);
     if (body.method === "getAccountInfo") {
       if (body.params[0] !== mint) return onCollection(hang);
       return reply({ context: { slot: 100 }, value: { owner: CORE, data: [assetBytes(address("o"), address("hist-col"), "Card").toString("base64"), "base64"] } });

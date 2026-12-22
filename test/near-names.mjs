@@ -6,7 +6,11 @@ import assert from "node:assert";
 for (const k of ["SOLANA_RPC_URL", "DAS_RPC_URL", "OPENSEA_API_KEY"]) delete process.env[k];
 process.env.SOLANA_NFT_MCP_NO_AUTO_KEYS = "1";
 globalThis.fetch = async (url) => {
-  if (String(url).startsWith("https://api-mainnet.magiceden.dev/")) return new Response(JSON.stringify({ msg: "not found" }), { status: 404 });
+  const at = new URL(String(url));
+  if (at.hostname === "api-mainnet.magiceden.dev") {
+    if (at.pathname === "/v2/collections/mad_lads/stats") return new Response(JSON.stringify({ symbol: "mad_lads", floorPrice: 9e9, listedCount: 100 }), { status: 200 });
+    return new Response(JSON.stringify({ msg: "not found" }), { status: 404 });
+  }
   throw new Error("network denied by the test");
 };
 const { identify, wordsMissingFrom } = await import("../dist/identify.js");
@@ -77,7 +81,25 @@ await check("a collection that lacks one of the words is a near name, not a matc
   assert.match(r.summary, /matches 2 collections .*\(smb_gen3, solana_monkey_business\)/);
   assert.match(r.summary, /Near names that lack one of its words: .*mad_lads/);
 });
+await check("one item's name is not called a collection, and the real collection is named", async () => {
+  const r = await identify("Mad Lads #4321");
+  assert.doesNotMatch(r.summary, /"Mad Lads #4321" is a collection|not minted yet/);
+  assert.match(r.summary, /reads like one item/);
+  assert.match(r.summary, /"Mad Lads" \(mad_lads\) is a collection listed on Magic Eden/);
+});
+for (const q of ["is mad lads legit", "mad lads rarity", "official mad lads", "mad lads supply", "Mad Lads on Magic Eden"]) {
+  await check(`"${q}": answered as Mad Lads, without doubt over the question's own words`, async () => {
+    const r = await identify(q);
+    assert.match(r.summary, /^"Mad Lads"( \(mad_lads\))? is a collection listed on Magic Eden/);
+  });
+}
+await check("a year the collection does not carry is not taken for a serial, and an unread chain list is said", async () => {
+  const r = await identify("mad lads 2027");
+  assert.match(r.summary, /^This may not be the one you mean: its name does not contain "2027"/);
+  assert.match(r.summary, /list of collections was not read whole/);
+});
 await check("which words count", () => {
+  assert.deepStrictEqual(wordsMissingFrom("batman '89", "Batman 1989"), []);
   assert.deepStrictEqual(wordsMissingFrom("2026 MLB Postseason ICONs", "2026 MLB All-Star Game ICONs"), ["postseason"]);
   assert.deepStrictEqual(wordsMissingFrom("madlads NFT collection", "Mad Lads"), [], "spacing and filler words are not a difference");
   assert.deepStrictEqual(wordsMissingFrom("SMB Gen3", "SMB Gen2"), ["gen3"]);

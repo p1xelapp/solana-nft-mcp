@@ -44,7 +44,7 @@ const note = (line) => log && fs.appendFileSync(log, `${line}\n`);
 
 globalThis.fetch = async (url, init = {}) => {
   const target = String(url);
-  if (target.startsWith("https://api-mainnet.magiceden.dev/")) {
+  if (new URL(target).hostname === "api-mainnet.magiceden.dev") {
     const p = new URL(target).pathname;
     note(`ME ${p}`);
     if (p.endsWith("/popular_collections")) return json([]);
@@ -71,7 +71,7 @@ globalThis.fetch = async (url, init = {}) => {
     if (p === `/v2/wallets/${address("hung")}/tokens`) return new Promise((_, no) => init.signal?.addEventListener("abort", () => no(new DOMException("aborted", "AbortError")), { once: true }));
     return json({ msg: "busy" }, 429, { "retry-after": "90" });
   }
-  if (!target.startsWith("https://api.mainnet-beta.solana.com")) throw new Error(`network denied by the fixture: ${target.slice(0, 80)}`);
+  if (new URL(target).hostname !== "api.mainnet-beta.solana.com") throw new Error(`network denied by the fixture: ${target.slice(0, 80)}`);
   const body = JSON.parse(String(init.body ?? "{}"));
   note(body.method);
   const reply = (result) => json({ jsonrpc: "2.0", id: body.id, result });
