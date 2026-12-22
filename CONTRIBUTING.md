@@ -22,7 +22,8 @@ priority; blue-chip Solana collections are welcome when they help demos.
   zero-config is the product.
 - Read-only forever. No signing, no transactions, no wallet code.
 - `npm test` is the OFFLINE suite (build, lint and every regression suite under
-  `test/`) and is what CI runs. The regression
+  `test/`). CI runs the same list several files at a time, and so does
+  `npm run test:parallel`, which is quicker on your machine too. The regression
   files hold one block per closed defect, named by the wrong answer it
   prevents; add to them rather than editing what a block asserts. `npm run test:smoke` is the live
   smoke test that makes real calls to the sources, and `npm run test:live` is
