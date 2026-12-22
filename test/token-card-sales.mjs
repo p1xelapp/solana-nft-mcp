@@ -4,9 +4,12 @@
 // build root (process.argv[2]) so the checks can run against an earlier build.
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const build = path.resolve(process.argv[2] || path.resolve(here, ".."));
@@ -41,10 +44,15 @@ async function check(name, fn) {
 /** What the stand-in endpoint serves, by signature or address. Anything else is a miss. */
 const txs = new Map([[buy.signature, buy.tx]]);
 const lists = new Map([[buy.item, mints.signatures.filter((s) => s.signature === buy.signature)]]);
+/** Addresses whose account read fails, or never comes back. */
+const down = new Set();
+const hangs = new Set();
 globalThis.fetch = async (url, init = {}) => {
   if (new URL(String(url)).hostname !== "token-card-rpc.invalid") return new Response("{}", { status: 404 });
   const b = JSON.parse(String(init.body));
   const [first] = b.params;
+  if (down.has(first)) return new Response("{}", { status: 503 });
+  if (hangs.has(first)) return new Promise((_, no) => init.signal?.addEventListener("abort", () => no(init.signal.reason), { once: true }));
   const result =
     b.method === "getTransaction" ? (txs.get(first) ?? null)
       : b.method === "getSignaturesForAddress" ? (lists.get(first) ?? [])
@@ -211,6 +219,56 @@ await check("nothing changed hands is said only when the record can show it", as
   assert.match(refuses(silent, "no owner on record").reason, /does not name who owned it/);
 });
 
+await check("an account handed over whole is undecided even when the record names its owners", () => {
+  const kept = (authorityType) => {
+    const f = fx("buy-pnft-1");
+    const row = f.tx.meta.preTokenBalances.find((b) => b.mint === f.item);
+    marketIx(f).data = base58(createHash("sha256").update("global:list_pnft").digest().subarray(0, 8));
+    calls(f).length = 0;
+    calls(f).push({ programId: TOKEN, program: "spl-token", stackHeight: 2, parsed: { type: "setAuthority", info: { account: f.tx.transaction.message.accountKeys[row.accountIndex].pubkey, authority: row.owner, authorityType, newAuthority: STRANGER } } });
+    f.tx.meta.postTokenBalances = structuredClone(f.tx.meta.preTokenBalances);
+    return f;
+  };
+  assert.match(refuses(kept("accountOwner"), "handed over").reason, /handed to another owner/);
+  // Control: who may close the account is not who owns the card.
+  assert.equal(run(kept("closeAccount")).kind, "listing");
+});
+
+await check("a record that never shows the card held does not prove it stayed put", () => {
+  const f = fx("buy-pnft-1");
+  const seller = "515mThv1QTjBM3P3PAbdPJijFZsPzB3E9z95q12zBZwi";
+  calls(f).splice(calls(f).indexOf(cardMove(f)), 1);
+  const zero = structuredClone(balance(f, "pre", seller));
+  zero.uiTokenAmount = { amount: "0", decimals: 0, uiAmount: null, uiAmountString: "0" };
+  for (const w of ["pre", "post"]) f.tx.meta[`${w}TokenBalances`] = [...f.tx.meta[`${w}TokenBalances`].filter((b) => b.mint !== f.item), structuredClone(zero)];
+  assert.match(refuses(f, "only an empty account").reason, /no account in the record holds the item/);
+});
+
+await check("a real offer on a card is not a sale, and a fill beside it is not called an offer", () => {
+  const offer = fx("offer-on-card");
+  const d = run(offer);
+  assert.equal(d.status, "not-a-sale", d.reason);
+  assert.equal(d.kind, "bid");
+  assert.equal(d.onlyOffers, true);
+  const beside = (why, change) => {
+    const f = fx("offer-on-card");
+    change(f, f.tx.transaction.message.instructions);
+    assert.equal(run(f).onlyOffers, undefined, why);
+  };
+  const named = (name) => ({ programId: MARKET, accounts: [offer.item], data: base58(createHash("sha256").update(`global:${name}`).digest().subarray(0, 8)), stackHeight: null });
+  const token = (parsed) => ({ programId: TOKEN, program: "spl-token", stackHeight: null, ...parsed });
+  const move = (info) => token({ parsed: { type: "transfer", info: { amount: "1", source: STRANGER, destination: offer.item, authority: STRANGER, ...info } } });
+  beside("a fill", (f, ix) => ix.push(named("buy_pnft")));
+  beside("an instruction this server does not know", (f, ix) => ix.push(named("buy_something_else")));
+  beside("the card moved", (f, ix) => ix.push(move({ mint: offer.item })));
+  beside("a token moved with no mint named", (f, ix) => ix.push(move({})));
+  beside("a token instruction that could not be read", (f, ix) => ix.push(token({ accounts: [STRANGER], data: "3" })));
+  // Control: another token moving, as an offer's own deposit does.
+  const deposit = fx("offer-on-card");
+  deposit.tx.transaction.message.instructions.push(move({ mint: USDC }));
+  assert.equal(run(deposit).onlyOffers, true);
+});
+
 await check("one wallet on both sides is not said to have paid in SOL", async () => {
   const seller = "6KPgRpMzpS6rNxVma9ZJJdz6YXjbjugwUgWT75WqLKay";
   const self = JSON.parse(JSON.stringify(fx("buy-pnft-2")).replaceAll("HbALQbuUF9ju2G3tS8eQr1cMTKR6D9x5vyZWC8nXRBJs", seller));
@@ -220,8 +278,19 @@ await check("one wallet on both sides is not said to have paid in SOL", async ()
   assert.equal(d.price, null);
   const subject = `${self.signature.slice(0, -4)}${self.signature.at(-4) === "Z" ? "Y" : "Z"}${self.signature.slice(-3)}`;
   self.tx.transaction.signatures[0] = subject;
+  self.signature = subject;
   txs.set(subject, self.tx);
-  assert.equal((await verifyClaim({ claim: "sale", subject, item: self.item, value: 19.95, currency: "USDC" })).verdict, "unverifiable");
+  // Nobody's payment, so no currency claimed for it is right or wrong.
+  for (const currency of ["USDC", "SOL"]) assert.equal((await verifyClaim({ claim: "sale", subject, item: self.item, value: 19.95, currency })).verdict, "unverifiable", currency);
+  // The same fill in wrapped SOL says so.
+  const wsol = "So11111111111111111111111111111111111111112";
+  const inSol = run(JSON.parse(JSON.stringify(self).replaceAll(USDC, wsol).replaceAll('"decimals":6', '"decimals":9')));
+  assert.equal(inSol.selfFill, true, inSol.reason);
+  assert.equal(inSol.currency.wrapped, true, JSON.stringify(inSol.currency));
+  // SOL reached the wallet as well: still a self-fill with no price.
+  const two = structuredClone(self);
+  calls(two).push({ programId: "11111111111111111111111111111111", program: "system", stackHeight: 2, parsed: { type: "transfer", info: { source: STRANGER, destination: seller, lamports: 5000000 } } });
+  assert.deepEqual([run(two).status, run(two).selfFill, run(two).price], ["sale", true, null]);
 });
 
 await check("a move outside a marketplace instruction this server reads is not called a sale", () => {
@@ -296,8 +365,38 @@ await check("a card's own mint can be scanned for its sales; a fungible token ca
   const data = Buffer.from(kept.data[0], "base64");
   bytes(STRANGER).copy(data, data.indexOf(bytes(COLLECTION)));
   mints.accounts[record] = { ...kept, data: [data.toString("base64"), "base64"] };
-  assert.ok("refused" in (await scanCollectionSales(buy.item)), "a card of another collection");
+  const other = await scanCollectionSales(buy.item);
+  assert.match(other.refused ?? "", /its metadata were read .* does not show a card verified in Collector Crypt's older collection/);
+  // Named, but never verified by the collection: anybody can write that.
+  const claimed = Buffer.from(kept.data[0], "base64");
+  const flag = claimed.indexOf(bytes(COLLECTION)) - 1;
+  assert.equal(claimed[flag], 1);
+  claimed[flag] = 0;
+  mints.accounts[record] = { ...kept, data: [claimed.toString("base64"), "base64"] };
+  assert.ok("refused" in (await scanCollectionSales(buy.item)), "an unverified claim to the collection");
   mints.accounts[record] = kept;
+  // A read that fails, or never ends, is a failure and not a refusal.
+  down.add(record);
+  await assert.rejects(scanCollectionSales(buy.item, { deadlineMs: 1 }));
+  down.delete(record);
+  hangs.add(record);
+  const began = Date.now();
+  // The scan's own timers do not keep the process running.
+  const awake = setInterval(() => {}, 1_000);
+  await assert.rejects(scanCollectionSales(buy.item, { deadlineMs: 1 }), /the metadata of .* did not come back within/);
+  assert.ok(Date.now() - began < 12_000, "the hang outlived the scan's budget");
+  clearInterval(awake);
+  hangs.delete(record);
+  // Burned, with its metadata still there: the collection it names is given.
+  const live = mints.accounts[buy.item];
+  const empty = Buffer.from(live.data[0], "base64");
+  empty.writeBigUInt64LE(0n, 36);
+  mints.accounts[buy.item] = { ...live, data: [empty.toString("base64"), "base64"] };
+  assert.equal((await scanCollectionSales(buy.item)).collection, COLLECTION);
+  mints.accounts[record] = { ...kept, data: [data.toString("base64"), "base64"] };
+  assert.ok("refused" in (await scanCollectionSales(buy.item)), "burned, and another collection's");
+  mints.accounts[record] = kept;
+  mints.accounts[buy.item] = live;
 });
 
 await check("a redeemed card can be scanned, and an incomplete record is not counted as no sale", async () => {
@@ -319,9 +418,32 @@ await check("a redeemed card can be scanned, and an incomplete record is not cou
   const scan = await scanCollectionSales(burned);
   assert.equal(scan.scanned, "item", scan.refused);
   assert.equal(scan.collection, null);
-  assert.match(scan.note, /nothing left in supply/);
+  assert.match(scan.note, /nothing left in supply, .*no metadata left on chain names its collection/);
   assert.equal(scan.coverage.notSales, 0);
   assert.equal(scan.coverage.cannotTell.length, 1);
+  assert.equal(scan.coverage.undecided, 1);
+});
+
+await check("get_recent_sales on an older card: its sale, its offer left out, and what could not be decided", async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "solana-nft-mcp-token-card-"));
+  const env = { HOME: home, USERPROFILE: home, SOLANA_RPC_URL: process.env.SOLANA_RPC_URL, SOLANA_NFT_MCP_NO_AUTO_KEYS: "1", SOLANA_NFT_MCP_NO_UPDATE_CHECK: "1" };
+  for (const k of ["PATH", "Path", "SystemRoot", "SYSTEMROOT", "COMSPEC", "TEMP", "TMP"]) if (process.env[k]) env[k] = process.env[k];
+  const preload = pathToFileURL(path.join(here, "helpers", "token-card-preload.mjs")).href;
+  const client = new Client({ name: "token-card-test", version: "1" }, { capabilities: {} });
+  await client.connect(new StdioClientTransport({ command: process.execPath, args: ["--import", preload, path.join(build, "dist", "index.js")], env, stderr: "ignore" }));
+  try {
+    const r = await client.callTool({ name: "get_recent_sales", arguments: { collection: buy.item, chainScan: true } }, undefined, { timeout: 60_000 });
+    const a = r.structuredContent;
+    assert.equal(a.chainScan?.status, "read", JSON.stringify(a).slice(0, 400));
+    assert.equal(a.chainScan.collection, COLLECTION);
+    assert.deepEqual(a.chainScan.sales.map((x) => [x.signature, x.price, x.currency]), [[buy.signature, 55, "USDC"]]);
+    assert.equal(a.chainScan.coverage.notSales, 1, "the offer");
+    assert.equal(a.chainScan.coverage.undecided, 1, "the sale whose record lost the card");
+    assert.match(a.summary, /found 1 additional sale\(s\) .* 1 could not be read or decided, so sales may be missing/);
+  } finally {
+    await client.close();
+    fs.rmSync(home, { recursive: true, force: true });
+  }
 });
 
 console.log(`token-card-sales: ${passed} passed, ${failed} failed`);

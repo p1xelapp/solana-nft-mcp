@@ -420,6 +420,8 @@ export interface ChainSale {
    * account at all, so the verdict needs the item's account read (readSale).
    */
   onlyIfCore?: true;
+  /** With onlyIfCore: every marketplace instruction here is a known offer, listing or delisting, and no token moved that could be the item. */
+  onlyOffers?: true;
   /** On those non-sales: the Core items this transaction did move. */
   movedItems?: string[];
   notes: string[];
@@ -654,6 +656,25 @@ const anchorHex = (n: Node): string | null => {
 };
 const isTransfer = (n: Node) => coreDisc(n) === IX_TRANSFER_V1 && n.accounts.length >= 5;
 const present = (a: string | undefined): string | null => (a && a !== CORE && a !== SYSTEM && sol.isBase58Address(a) ? a : null);
+
+/**
+ * Whether a transaction is only offers, listings or delistings, so that no
+ * record of a token NFT in it is what one would expect. An offer names a card
+ * without touching its token account. One fill, one instruction this decoder
+ * does not know, or one token move whose mint is this item or is not named,
+ * and it is not.
+ */
+function onlyOffers(p: Parsed, item: string): boolean {
+  const market = p.nodes.filter((n) => VENUES[n.programId]).map((n) => VENUES[n.programId]!.table[anchorHex(n) ?? ""]?.kind);
+  if (!market.some((k) => k && k !== "log") || market.some((k) => !k || k === "sale")) return false;
+  return !p.nodes.some((n) => {
+    if (!TOKEN_PROGRAMS.has(n.programId)) return false;
+    if (!n.parsedType) return true;
+    if (!/^(transfer|mintTo|burn|setAuthority)/.test(n.parsedType)) return false;
+    const mint = addr(n.info?.mint) ?? [n.info?.source, n.info?.destination, n.info?.account].map((a) => (typeof a === "string" ? p.tokenAccounts.get(a)?.mint : undefined)).find(Boolean);
+    return !mint || mint === item;
+  });
+}
 
 /** True when `child` runs inside `ancestor`'s call. */
 function within(nodes: Node[], child: number, ancestor: number): boolean {
@@ -973,7 +994,7 @@ export function decodeSale(raw: unknown, item: string, expectSignature?: string)
     // moves in its own sale. A compressed item's id is never an account, so
     // its sale never names it; readSale settles which one this is.
     const movedItems = [...new Set(transfers.map(({ n }) => n.accounts[0]!).filter((a) => sol.isBase58Address(a)))].slice(0, 20);
-    const ifCore = { onlyIfCore: true as const, movedItems };
+    const ifCore = { onlyIfCore: true as const, movedItems, ...(onlyOffers(p, item) ? { onlyOffers: true as const } : {}) };
     if (!p.keys.includes(item)) {
       // A bid names its target in instruction data, not as an account, so a
       // bid on this very item lands here too. The venue's instruction is
@@ -1168,6 +1189,9 @@ function decodeTokenSale(p: Parsed, item: string, out: Omit<ChainSale, "status" 
         ? "The token account holding this item was handed to another owner in this transaction, which is how older marketplaces moved an item, and those sales are not decoded here."
         : "The item's token account appears in this transaction, but the record does not name who owned it before and after, so whether the item changed owner cannot be told.",
     };
+  }
+  if (changed.length === 0 && moves.length === 0 && !accounts.some((a) => held(p.tokenPre, a) > 0n) && !onlyOffers(p, item)) {
+    return { ...base, status: "cannot-tell", reason: "A token account of this item appears in this transaction, but no account in the record holds the item, so where it was, and whether it changed owner, cannot be told." };
   }
   if (changed.length === 0 && moves.length === 0) {
     const i = nodes.findIndex((n) => VENUES[n.programId] && n.accounts.includes(item));
@@ -1671,6 +1695,8 @@ export interface ChainScan {
     notSales: number;
     /** `code` is the RPC or HTTP code behind a read that failed, kept out of the sentence. */
     cannotTell: { signature: string; reason: string; code?: string }[];
+    /** How many there were in all; cannotTell lists the first ten. */
+    undecided: number;
     stoppedBecause: "end-of-list" | "read-cap" | "deadline" | "cancelled";
     cap: { signatures: number; reads: number; deadlineMs: number };
     endpoint: string | null;
@@ -1682,12 +1708,6 @@ export interface ChainScan {
 export interface ChainScanRefusal {
   refused: string;
   addressKind: AddressKind["kind"];
-}
-
-/** Whether a token NFT's own metadata names Collector Crypt's older collection, verified by that collection's authority. */
-async function isCollectorCryptCard(mint: string, signal?: AbortSignal): Promise<boolean> {
-  const c = await sol.tokenMetadataCollection(mint, signal);
-  return c !== null && c.verified && c.key === CC_COLLECTION_LEGACY;
 }
 
 /** Within this long, the address check and the signature list are asked for even when the scan's own budget is shorter. */
@@ -1718,6 +1738,8 @@ export async function scanCollectionSales(
   // scanned as if it were a collection: its two real Tensor sales were read,
   // found to move no item "of the collection", and counted as not sales.
   const kind = await addressKind(address, setupSignal).catch(overBudget(`the account at ${address}`));
+  const nft = kind.kind === "token" ? kind.nft : undefined;
+  const names = nft ? await sol.tokenMetadataCollection(address, setupSignal).catch(overBudget(`the metadata of ${address}`)) : null;
   let scanned: ChainScan["scanned"];
   let collection: string | null;
   if (kind.kind === "core-collection") {
@@ -1726,14 +1748,14 @@ export async function scanCollectionSales(
   } else if (kind.kind === "core-asset" || kind.kind === "core-burned") {
     scanned = "item";
     collection = kind.kind === "core-asset" ? kind.collection : null;
-  } else if (kind.kind === "token" && kind.nft?.supply === 0) {
+  } else if (names?.verified && names.key === CC_COLLECTION_LEGACY) {
+    scanned = "item";
+    collection = CC_COLLECTION_LEGACY;
+  } else if (nft?.supply === 0 && names === null) {
     // A redeemed card is burned and its metadata closed, so nothing on chain
     // names its collection any more; its own history still holds its sales.
     scanned = "item";
     collection = null;
-  } else if (kind.kind === "token" && kind.nft && (await isCollectorCryptCard(address, setupSignal).catch(overBudget(`the metadata of ${address}`)))) {
-    scanned = "item";
-    collection = CC_COLLECTION_LEGACY;
   } else {
     const pointer =
       kind.kind === "wallet"
@@ -1741,7 +1763,7 @@ export async function scanCollectionSales(
         : kind.kind === "no-account"
           ? " Check the address for a typo, or pass the collection's on-chain address."
           : " Pass a Metaplex Core collection's on-chain address, one Core item's, or the mint of one of Collector Crypt's older cards.";
-    return { refused: `${describeAddress(address, kind)}, so it has no sales of a Core collection to scan: its account was read to tell what it is, and nothing more was read for it.${pointer}`, addressKind: kind.kind };
+    return { refused: `${describeAddress(address, kind)}, so it has no sales of a Core collection to scan: ${nft ? "its account and its metadata were read to tell what it is, and the metadata does not show a card verified in Collector Crypt's older collection. Nothing more was read for it" : "its account was read to tell what it is, and nothing more was read for it"}.${pointer}`, addressKind: kind.kind };
   }
 
   // Concurrent scans of one address share one list read, each waiting with
@@ -1833,7 +1855,7 @@ export async function scanCollectionSales(
       if (d.status === "sale") {
         sales.push(d);
         any = true;
-      } else if (kind.kind === "token" && d.status === "not-a-sale" && d.onlyIfCore) {
+      } else if (kind.kind === "token" && d.status === "not-a-sale" && d.onlyIfCore && !d.onlyOffers) {
         cannotTell.push({ signature: s.signature, reason: `${item}: the transaction is in this card's history, but its record shows no token account of the card, so what happened to it cannot be told.` });
         any = true;
       } else if (d.status === "cannot-tell") {
@@ -1848,7 +1870,7 @@ export async function scanCollectionSales(
   const where =
     scanned === "item"
       ? kind.kind === "token"
-        ? `the item's own mint (${address} is ${collection ? "one of Collector Crypt's older cards, a token NFT" : "a token with nothing left in supply, as a redeemed card is, so which collection it belonged to cannot be read"}, so its own history was read for sales of it; only sales on Collector Crypt's own marketplace are decoded for token NFTs, and a transaction that moved it without naming its mint is not in this list)`
+        ? `the item's own mint (${address} is ${collection ? "one of Collector Crypt's older cards, a token NFT" : "a token with nothing left in supply, as a redeemed card is, and no metadata left on chain names its collection"}, so its own history was read for sales of it; only sales on Collector Crypt's own marketplace are decoded for token NFTs, and a transaction that moved it without naming its mint is not in this list)`
         : `the item's own account (${address} is one Metaplex Core item${collection ? ` of the collection ${collection}` : ""}, not a collection, so its own history was read for sales of it)`
       : "the collection account";
   return {
@@ -1870,6 +1892,7 @@ export async function scanCollectionSales(
       unreadable,
       notSales,
       cannotTell: cannotTell.slice(0, 10),
+      undecided: cannotTell.length,
       stoppedBecause: stopped,
       cap: { signatures: limit, reads: maxReads, deadlineMs },
       endpoint: trace.endpoint ?? null,

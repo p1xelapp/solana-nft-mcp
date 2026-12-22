@@ -2840,7 +2840,9 @@ async function withChainScan(enabled: boolean | undefined, collection: string, a
     const scan = await scanCollectionSales(core, { known, signal: ambientSignal() });
     if ("refused" in scan) return ok({ ...body, summary: typeof body.summary === "string" ? body.summary : `${clean(collection)}: chainScan was not run (${scan.refused}).`, chainScan: { status: "not-run", reason: scan.refused } });
     const ranged = chainRowsInRange(scan.sales.map(chainSaleRow), body);
-    const chainNote = `On-chain scan found ${ranged.rows.length} additional sale(s) not in the marketplace rows above.`;
+    const { notRead, undecided } = scan.coverage;
+    const gaps = [notRead ? `${notRead} listed transaction(s) were not read` : "", undecided ? `${undecided} could not be read or decided` : ""].filter(Boolean).join(" and ");
+    const chainNote = `On-chain scan found ${ranged.rows.length} additional sale(s) not in the marketplace rows above.${gaps ? ` ${gaps}, so sales may be missing.` : ""}`;
     const summary = typeof body.summary === "string" ? `${body.summary} ${chainNote}` : `${clean(collection)}: ${chainNote} Use verify_claim with claim sale to recheck any single fill.`;
     return ok(compactRecentSalesPayload({
       ...body,

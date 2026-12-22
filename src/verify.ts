@@ -976,19 +976,6 @@ async function verifySale(signature: string, item: string, claimed: number | und
       caveats,
     };
   }
-  // The currency, by mint address. Anything else is never SOL.
-  if (cur && (claimed !== undefined || currencyArg !== undefined)) {
-    const same = wanted.mint ? cur.mint === wanted.mint || (wanted.code === "SOL" && cur.code === "SOL") : wanted.code !== null && cur.code === wanted.code;
-    if (!same) {
-      return {
-        ...base,
-        verdict: "contradicted",
-        explanation: `Contradicted: ${aVenue} sale of this item did happen here, but it was paid in ${cur.label}, not ${wanted.label}.${cur.paidInOtherToken ? " An amount in another token is never a SOL figure." : ""}`,
-        evidence,
-        caveats,
-      };
-    }
-  }
   // The marketplace rows' rule: a self-fill is a sale, and its amount is no
   // evidence of what anyone paid, so it is in no money figure. A claimed price
   // is therefore neither confirmed nor contradicted by one, and neither is a
@@ -1003,6 +990,19 @@ async function verifySale(signature: string, item: string, claimed: number | und
       evidence,
       caveats,
     };
+  }
+  // The currency, by mint address. Anything else is never SOL.
+  if (cur && (claimed !== undefined || currencyArg !== undefined)) {
+    const same = wanted.mint ? cur.mint === wanted.mint || (wanted.code === "SOL" && cur.code === "SOL") : wanted.code !== null && cur.code === wanted.code;
+    if (!same) {
+      return {
+        ...base,
+        verdict: "contradicted",
+        explanation: `Contradicted: ${aVenue} sale of this item did happen here, but it was paid in ${cur.label}, not ${wanted.label}.${cur.paidInOtherToken ? " An amount in another token is never a SOL figure." : ""}`,
+        evidence,
+        caveats,
+      };
+    }
   }
   if (claimed === undefined) {
     return { ...base, verdict: "confirmed", explanation: `Confirmed against the chain: ${sale.reason}`, evidence, caveats };
