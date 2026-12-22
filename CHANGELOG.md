@@ -1,5 +1,115 @@
 # Changelog
 
+## Unreleased
+
+Holders and wallets
+
+- `get_collection_holders` reads a Metaplex Core collection of up to 8,000
+  items whole from the items' own accounts, in one request: every owner, all
+  from one slot, with no page limit. Absolute Batman #1 now lists all 2,480
+  items and 585 holders, where the default used to stop at 2,000 rows from the
+  asset index. Trait filters, larger collections and other standards still use
+  the index, and `ownershipVerifiedOnchain` says which one answered.
+- `get_wallet_profile` and `get_wallet_holdings` list a wallet's Metaplex Core
+  items from the chain when Magic Eden or the asset index does not answer,
+  and name what that leaves out. A busy marketplace used to fail the whole
+  profile.
+- A collection too big for the free asset index to list says so, instead of
+  advising a retry that cannot work.
+- When neither Magic Eden nor the chain could be read for a wallet, the profile
+  says that, not that the wallet shows no items.
+- A name filter on a holder list counts items whose name it could not read in
+  full as undecided, instead of leaving them out unmentioned.
+
+Names
+
+- A name nothing carries is no longer said to "match" its nearest neighbours.
+  "2026 MLB Postseason ICONs", asked for before it had minted, was answered
+  "matches 2 collections"; it now says there is no exact match, which word the
+  nearest name lacks, and that a drop not minted yet looks the same. The same
+  holds for the bundled list ("absolute batman #99" was "13 matches") and for a
+  single loose winner. Question words, plurals, nicknames and spacing are not
+  counted as differences.
+- An exact name, on the chain's own list or in Magic Eden's directory, now outranks
+  a loose match in the bundled list that lacks a word of it, so a new year's drop is
+  found instead of last year's, and the similar bundled one is named beside it. A drop found on chain gets a marketplace symbol only when an item listed
+  under that symbol belongs to it.
+- "Mad Lads #4321" is answered as one item of Mad Lads, not as a collection by
+  that name.
+- When several Magic Eden collections share one exact name, identify asks which one
+  is meant instead of picking one. A symbol such as `lil_chillers_`, which used to
+  come back as `lil_chillers`, another collection, is taken as the answer. An
+  ordinary word is not, unless the collection is called that.
+
+Listings
+
+- `find_listings` with a small limit no longer answers "0 listings" for a
+  collection that has thousands. Magic Eden drops some rows from a page after
+  counting them: the first 32 of Collector Crypt's 2,972 listings on 2026-12-22,
+  so any page under 33 came back empty. A whole page is now always read, and
+  when a first page comes back empty every listing search reads the next one and
+  says the cheapest rows were left out.
+
+Busy sources
+
+- A transaction older than about two days is no longer reported as not
+  returned because the main public endpoint was pausing and the fallback, which
+  keeps only recent transactions, did not have it. A pause of up to 12 seconds
+  is waited out, and after two waits in a row that did not help, nothing waits
+  for that endpoint for a minute.
+- `get_asset_provenance` stops reading at about 45 seconds and names what it
+  did not reach, so a slow endpoint gives a partial history inside a client's
+  usual 60 seconds. A `never-traded` check counts the transactions it did not
+  reach in its evidence and its caveats.
+- Item metadata files on arweave.net are read again. Asked for JSON, that
+  gateway redirects without saying where, so every such read failed.
+- An empty trending list from Magic Eden (every time range, seen on 2026-12-22)
+  is described as the state of its feed, and OpenSea's ranking is pointed to
+  when it was read.
+
+Floors
+
+- Listings of Token Metadata and programmable NFTs are now checked against
+  the chain, not only Metaplex Core items: the token account a Magic Eden
+  order or pool listing names is read at "confirmed" (one batched call for up
+  to a hundred listings). A listing is skipped as stale only when that account
+  is closed or empty and the seller holds no unit of the item in any token
+  account; Magic Eden's escrow holding it, or the seller holding it with a
+  listing delegate set, counts as backed; anything else, such as a pool or a
+  per-listing account, stays unchecked rather than guessed. On 2026-12-09 this
+  marked 16 of Collector Crypt's 100 cheapest listings backed and 1 stale.
+
+Collector Crypt
+
+- Sales on Collector Crypt's own marketplace of Metaplex Core cards are read
+  from the chain: a direct buy and an accepted offer, listed or not, give the
+  USDC price, buyer and seller (120.1 and 52.51 USDC on real fills of
+  2026-12-09). Collector Crypt documents the whole payment (the order price,
+  split between the seller and a fee of 0 to 2 percent), so a fill that pays
+  anything else gets no price. A buy whose buyer also pays a gas sponsor in
+  USDC outside the sale stays unread, and programmable NFT buys and accepted
+  offers are not decoded yet. Ownership history names these fills as Collector
+  Crypt's.
+- `get_asset` reads a Collector Crypt card from its traits into one `card` block:
+  grading company, grade, cert number, Collector Crypt ID, set, year, vault,
+  status and insured value, the last named as Collector Crypt's own dollar
+  reference. The insured value is read from the card's own metadata file, with
+  the time it was read: the asset index showed an older, higher figure for 4 of
+  8 cards compared on 2026-12-22. When the file cannot be read, or names another
+  card, the older copy is shown and labelled as one.
+  The card block appears only when membership is proven: the token's own
+  metadata account names the collection as verified (read on chain, since the
+  public index sends no verified flag), its Core account names it, or Magic
+  Eden files it under collector_crypt. A token that only claims the
+  collection gets none.
+- A Collector Crypt card with zero supply on chain reads as redeemed (burning
+  the token is how the physical card is shipped), not as owned by its last
+  holder; any token with zero supply now says so in the summary.
+- Both Collector Crypt collections are known (Token Metadata and Metaplex Core),
+  its marketplace, swap, buyback and gacha programs are named wherever an account
+  they own appears, and `explain_mechanics` covers insured value, instant
+  buyback, gacha packs, its USDC marketplace and its two collections.
+
 ## 1.19.0 - 2026-11-15
 
 ### 2026-12-08

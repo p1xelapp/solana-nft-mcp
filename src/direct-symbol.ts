@@ -188,7 +188,7 @@ export async function findSymbolByName(name: string, opts: { signal?: AbortSigna
     let venueName: string | null = null;
     try {
       const listings = await me.collectionListings(symbol, { limit: 1 });
-      const token = listings.listings?.[0]?.token;
+      const token = (listings.listings?.[0] ?? listings.nextRows?.[0])?.token;
       // Both of these are marketplace-authored text, and both end up quoted
       // inside a note this server returns. Neutralised here, at the boundary,
       // because a later equality test constrains WHICH string is emitted and

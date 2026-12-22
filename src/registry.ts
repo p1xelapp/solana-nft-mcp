@@ -341,7 +341,22 @@ export const REGISTRY: RegistryEntry[] = [
       "Magic Eden reported both SOL and USDC sales on 2026-11-19. Check the payment mint on each sale " +
       "and the currency of each venue's floor before comparing prices. Magic Eden's symbol uses an " +
       "underscore (collector_crypt); the hyphenated and unspaced variants both answer HTTP 200 with an " +
-      "empty collection.",
+      "empty collection. Collector Crypt keeps two Solana collections: CCryptWBYktukHDQ2vHGtVcmtjXxYzvw8XNVY64YN2Yf " +
+      "(Token Metadata and programmable NFTs) and CCryptUfeFSZ3Fgc9FLeKrhLVAP67FSqi1GuVoj9CRac (Metaplex Core, with " +
+      "compressed items); see the collector-crypt-core entry. Its own marketplace trades in USDC on chain " +
+      "and is not in Magic Eden's feed. get_asset reads each card's grader, grade, cert number and insured value.",
+  },
+  {
+    id: "collector-crypt-core",
+    name: "Collector Crypt cards (newer collection)",
+    platform: "Solana (graded physical cards, vaulted)",
+    coreCollection: "CCryptUfeFSZ3Fgc9FLeKrhLVAP67FSqi1GuVoj9CRac",
+    keywords: ["collector crypt", "collectorcrypt", "graded", "physical", "vault", "slab"],
+    notes:
+      "Collector Crypt's Metaplex Core collection (185,323 minted, 144,802 existing on 2026-12-09), which also " +
+      "holds compressed items. Cards carry the same traits as the older Token Metadata collection " +
+      "(collector-crypt). Whether Magic Eden's collector_crypt symbol covers this collection too was not " +
+      "established; on-chain stats read it by address.",
   },
 ];
 

@@ -66,7 +66,7 @@ export async function checkSymbolMatchesCollection(symbol: string, coreCollectio
     // Address-shaped, not merely a string: this value is interpolated into
     // the `detail` sentence below, which the interface promises is safe to
     // print, and it is cached for six hours.
-    mint = book.listings.map((l) => venueAddress(l.tokenMint)).find((m): m is string => m !== null);
+    mint = [...book.listings, ...(book.nextRows ?? [])].map((l) => venueAddress(l.tokenMint)).find((m): m is string => m !== null);
     if (!mint) {
       return store({
         verdict: "unknown",

@@ -208,7 +208,10 @@ export async function readSafeMetadataUri(
   const fetchOnce = (target: string) =>
     fetch(target, {
       method: "GET",
-      headers: { Accept: "application/json", "User-Agent": USER_AGENT },
+      // Not "application/json": asked for JSON, arweave.net answers its usual
+      // redirect to the item's own subdomain as a JSON body with no Location
+      // header, so every read there failed (measured 2026-12-22).
+      headers: { Accept: "*/*", "User-Agent": USER_AGENT },
       redirect: "manual",
       signal: combineSignals(METADATA_TIMEOUT_MS, opts.signal),
     });
