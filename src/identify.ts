@@ -676,7 +676,10 @@ async function runIdentify(q: string, signal: AbortSignal, timedOut: () => boole
   // different "2023 Tickets" and two "2022 ICON Chasers", each with its own
   // chain address, so taking the first match silently answered about one of
   // them. An id is unique; a name is only an answer when it is unique too.
-  const byName = REGISTRY.filter((e) => norm(e.name) === nq || (e.aliases ?? []).some((a) => norm(a) === nq));
+  // "smb_" reads as "SMB" and is the symbol of another collection, so a name
+  // does not claim text that is somebody else's symbol.
+  const otherSymbol = /[_-]/.test(q) && nameForSymbol(q) !== null;
+  const byName = REGISTRY.filter((e) => (norm(e.name) === nq || (e.aliases ?? []).some((a) => norm(a) === nq)) && !(otherSymbol && e.meSymbol && e.meSymbol !== q));
   const exact =
     REGISTRY.find((e) => e.id === q) ??
     (byName.length === 1 ? byName[0] : undefined) ??
@@ -782,12 +785,13 @@ async function runIdentify(q: string, signal: AbortSignal, timedOut: () => boole
   // Its symbol, typed exactly, says even more: it is what the "which one?"
   // question asks for, and what a marketplace link carries. An ordinary word is
   // a symbol only when the collection is called that: "friends" is the symbol of
-  // one named "STEVE", and "nomads" of one that is not the badged "Nomads".
+  // one named "STEVE", and "nomads" of one that is not the badged "Nomads". Nor
+  // is a word of the one bundled name that has it: "gen3" is SMB Gen3.
   const symbolName = chainFound || exact || sharedName ? null : nameForSymbol(q);
   const squash = (s: string) => collectionNameKey(s).replace(/ /g, "").replace(/s$/, "");
   const ordinaryWord = /^([a-z]+|\d+)$/i.test(q);
   const calledThat = symbolName !== null && squash(symbolName) === squash(q) && symbolsForCollectionName(q).every((s) => collectionNameKey(nameForSymbol(s) ?? "") === collectionNameKey(symbolName));
-  const typedSymbol = symbolName !== null && (!ordinaryWord || symbolLink || calledThat);
+  const typedSymbol = symbolName !== null && (symbolLink || calledThat || (!ordinaryWord && !(curated && !/[_-]/.test(q) && named.includes(curated))));
   const listedByName = typedSymbol ? [q] : guess && !chainFound ? symbolsForCollectionName(q) : [];
   const entry = chainFound || listedByName.length > 0 ? undefined : curated;
   /** Other collections Magic Eden files under the name of the symbol that was typed. */
@@ -1120,8 +1124,19 @@ async function runIdentify(q: string, signal: AbortSignal, timedOut: () => boole
   // A single strong directory hit is the symbol to probe; several are a
   // question for the caller, never a pick.
   const pastedSlug = !chainFound && looksLikeSlug(q) && coreKind !== "asset" && (!indexed || indexed.standard === "metaplex-core-collection") ? q : undefined;
-  const meSymbol = entry?.meSymbol ?? symbolFromDirectory ?? (nameCandidates.length === 1 ? nameCandidates[0] : undefined) ?? pastedSlug;
-  const osSlug = entry?.openseaSlug ?? pastedSlug;
+  // Beside a bundled entry whose own symbol was not found, what was typed can be
+  // another collection's symbol: "rli" gave Darlington's address with Retardio
+  // Land's market. It is used there only when its items are in that collection.
+  const entrySymbol = entry?.meSymbol ?? symbolFromDirectory;
+  const slugFits = pastedSlug !== undefined && (!entry || entrySymbol !== undefined || (entry.coreCollection !== undefined && (await symbolCheckWithin(pastedSlug, entry.coreCollection, signal)).verdict === "matches"));
+  const typedSlug = slugFits ? pastedSlug : undefined;
+  // A symbol that is handed over is also among the ones offered.
+  if (nameCandidates.length > 1 && typedSlug && !nameCandidates.includes(typedSlug) && nameForSymbol(typedSlug) !== null) {
+    nameCandidates.push(typedSlug);
+    candidateNames.push(`${nameForSymbol(typedSlug)} ${typedSlug}`);
+  }
+  const meSymbol = entrySymbol ?? (nameCandidates.length === 1 ? nameCandidates[0] : undefined) ?? typedSlug;
+  const osSlug = entry?.openseaSlug ?? typedSlug;
   const mePromise: Promise<Awaited<ReturnType<typeof me.collectionStats>> | { err: unknown }> = meSymbol
     ? me.collectionStats(meSymbol, { signal }).catch((err: unknown) => ({ err }))
     : Promise.resolve({ err: null });
@@ -1411,7 +1426,7 @@ async function runIdentify(q: string, signal: AbortSignal, timedOut: () => boole
       (lookalikes.length ? ` ${LOOKALIKE_WARNING}` : "");
     followUpQuestion = missing.length > 0
       ? `Is it one of these instead (${nameCandidates.slice(0, 5).join(", ")})? Otherwise paste its marketplace link or an item's address, or ask again once it has gone on sale.`
-      : `Which collection do you mean (${nameCandidates.slice(0, 5).join(", ")})? Reply with one of those symbols, or add a word to narrow it.`;
+      : `Which collection do you mean (${nameCandidates.slice(0, 5).join(", ")})? Reply with one of those symbols or its Magic Eden link, or add a word to narrow it.`;
     confidence = "low";
     identifiers.candidateSymbols = nameCandidates.join(",");
     next.push("get_collection_stats", "search_collections");

@@ -102,6 +102,13 @@ const TABLE = [
   ["gainz", { candidateSymbols: /gainz_/ }, /^(?!"HoodiGainz")/],
   ["help", { candidateSymbols: /help/ }, /^(?!"Hexadecimal)/],
   ["https://magiceden.io/marketplace/friends", { meSymbol: "friends", candidateSymbols: undefined }, /"STEVE" \(friends\) is a collection/],
+  ["nomads", { meSymbol: "nomads", candidateSymbols: /(^|,)nomads(,|$)/ }, /matches \d+ collections/],
+  ["gen3", { meSymbol: "smb_gen3" }, /^"SMB Gen3"/],
+  ["smb_", { meSymbol: "smb_" }, SETTLED],
+  ["collector_crypt_", { meSymbol: "collector_crypt_" }, SETTLED],
+  ["collector_crypt", { meSymbol: "collector_crypt" }, SETTLED],
+  // Never one collection's address with another's market.
+  ["rli", { ...bundled("candy-2023-darlington-commemorative-collection"), meSymbol: undefined }, SETTLED],
   // A short word tells two names apart, and two namesakes on chain are both shown.
   ["Red Hood II", chain("Red Hood II"), /similar name/],
   [TWICE, {}, new RegExp(`2 collections on the chain's list.*(${address("first")}.*${address("second")}|${address("second")}.*${address("first")}).*none is verified`)],
