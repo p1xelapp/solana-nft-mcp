@@ -102,6 +102,16 @@ const TABLE = [
   ["gainz", { candidateSymbols: /gainz_/ }, /^(?!"HoodiGainz")/],
   ["help", { candidateSymbols: /help/ }, /^(?!"Hexadecimal)/],
   ["https://magiceden.io/marketplace/friends", { meSymbol: "friends", candidateSymbols: undefined }, /"STEVE" \(friends\) is a collection/],
+  ["nomads", { meSymbol: "nomads", candidateSymbols: /(^|,)nomads(,|$)/ }, /matches \d+ collections/],
+  ["gen3", { meSymbol: "smb_gen3" }, /^"SMB Gen3"/],
+  ["smb_", { meSymbol: "smb_" }, /similar name, which is a different collection: "Solana Monkey Business/],
+  ["pnut", { meSymbol: "pnut", candidateSymbols: /(^|,)pnut(,|$)/ }, /\([^)]*\bpnut\b[^)]*\)/],
+  // The directory files this symbol under that very name, so an unread check does not take it away.
+  ["absolute_martian_manhunter_2025_6", { ...bundled("candy-absolute-martian-manhunter-2025-6"), meSymbol: "absolute_martian_manhunter_2025_6" }, SETTLED],
+  ["collector_crypt_", { meSymbol: "collector_crypt_" }, SETTLED],
+  ["collector_crypt", { meSymbol: "collector_crypt" }, SETTLED],
+  // Never one collection's address with another's market.
+  ["rli", { ...bundled("candy-2023-darlington-commemorative-collection"), meSymbol: undefined }, SETTLED],
   // A short word tells two names apart, and two namesakes on chain are both shown.
   ["Red Hood II", chain("Red Hood II"), /similar name/],
   [TWICE, {}, new RegExp(`2 collections on the chain's list.*(${address("first")}.*${address("second")}|${address("second")}.*${address("first")}).*none is verified`)],
@@ -133,6 +143,10 @@ await check("a collection the directory holds is not called unmatched because Ma
   assert.doesNotMatch(r.summary, /Nothing matched/);
   assert.match(r.summary, /did not answer just now/);
   assert.strictEqual(r.confidence, "low");
+});
+await check("a symbol that was set aside says why", async () => {
+  const r = await identify("rli");
+  assert.match(r.checked.find((c) => c.source === "magiceden" && c.result === "skipped")?.detail ?? "", /"rli" was not used as this collection's symbol\. \S/);
 });
 clearInterval(alive);
 console.log(`name-answers: ${failed} failed`);
