@@ -105,6 +105,16 @@ await check("a first page dropped whole is read past, and said, in every listing
   assert.strictEqual(group.listingsRead, 100);
   assert.strictEqual(group.sawWholeBook, false);
   assert.match(group.firstRowsNote, FIRST_ROWS);
+  const onePage = (await call("find_in_group", { collections: ["okay_bears"], serials: [150], pagesPerCollection: 1 })).body;
+  assert.strictEqual(onePage.scanned[0].listingsRead, 80, "the empty page did not use up the one page asked for");
+  assert.strictEqual(onePage.matches.length, 1);
+});
+await check("a book too long to read whole still says its cheapest rows were left out", async () => {
+  const { body } = await call("find_listings", { symbol: "collector_crypt", lowestSerials: true, limit: 3 });
+  assert.strictEqual(body.coverage.venueReportedEnd, false);
+  assert.match(body.coverage.note, FIRST_ROWS);
+  assert.doesNotMatch(body.coverage.note, /the \d+ cheapest/);
+  assert.match(body.summary, FIRST_ROWS);
 });
 await check("an empty first page whose follow-up read fails is a failed read, not an empty book", async () => {
   const { error, body } = await call("find_listings", { symbol: "degods", limit: 5 });
@@ -304,12 +314,47 @@ await check("a never-traded check names the transactions its time ran out on", a
   assert.ok(r.caveats.some((c) => /4 older transaction\(s\) were not reached/.test(c)));
   laterBy(120_000);
 });
+await check("one transaction with several undecodable instructions is one unread transaction", async () => {
+  const { verifyClaim } = await import("../dist/verify.js");
+  const mint = address("hist-many");
+  const bad = { programId: CORE, accounts: [mint], data: "" };
+  const holed = { slot: 1, version: 0, blockTime: 1, transaction: { message: { accountKeys: [], instructions: [bad, bad, bad, bad] } }, meta: { err: null, innerInstructions: [], logMessages: ["x"] } };
+  historyRpc(mint, { onTx: (n) => (n === 2 ? new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: holed }), { status: 200 }) : undefined), onCollection: () => new Response("{}", { status: 500 }) });
+  const r = await verifyClaim({ claim: "never-traded", subject: mint });
+  assert.strictEqual(r.verdict, "unverifiable");
+  assert.match(r.explanation, /in the 5 transaction\(s\) read, but 1 transaction\(s\)/);
+  assert.match(r.evidence[0].observed, /6 total signatures \(1 unreadable/);
+  laterBy(120_000);
+});
+await check("an empty first page whose next page is only an old copy is a failed read", async () => {
+  const me = await import("../dist/sources/magiceden.js");
+  let down = false;
+  globalThis.fetch = async (url) => (down && /offset=100/.test(String(url)) ? new Response("{}", { status: 500 }) : new Response("[]", { status: 200 }));
+  assert.strictEqual((await me.collectionListings("emptyish", { limit: 5 })).venueReportedEnd, true);
+  laterBy(40_000);
+  down = true;
+  await assert.rejects(me.collectionListings("emptyish", { limit: 5 }), /could not be refreshed/);
+  laterBy(120_000);
+});
+await check("a symbol is judged by the next page's items when its first page was dropped", async () => {
+  const { findSymbolByName } = await import("../dist/direct-symbol.js");
+  globalThis.fetch = async (url) => {
+    const u = new URL(String(url));
+    const reply = (b) => new Response(JSON.stringify(b), { status: 200 });
+    if (u.pathname.endsWith("/stats")) return reply({ symbol: u.pathname.split("/").at(-2), floorPrice: 1e9, listedCount: 200 });
+    return reply(Number(u.searchParams.get("offset")) >= 100 ? [{ tokenMint: address("z"), seller: address("a"), price: 2, token: { name: "Impostor #1", collectionName: "Entirely Different" } }] : []);
+  };
+  const r = await findSymbolByName("Zorblat Quux");
+  assert.strictEqual(r.found, false, JSON.stringify(r));
+  assert.strictEqual(r.conflict.venueName, "Entirely Different");
+  laterBy(120_000);
+});
 await check("a history cut by its time limit does not then wait on the label reads", async () => {
   const mint = address("hist-hang");
   historyRpc(mint, { onTx: (n, hang) => (n > 1 ? hang() : undefined), onCollection: (hang) => hang() });
   const t = Date.now();
   const r = await sol.getProvenance(mint, 15, { budgetMs: 2_000 });
-  assert.ok(Date.now() - t < 12_000, `took ${Date.now() - t} ms`);
+  assert.ok(Date.now() - t < 15_000, `took ${Date.now() - t} ms`);
   assert.ok(r.abandonedTransactions > 0);
   assert.strictEqual(r.issuerRead.status, "unavailable");
   laterBy(120_000);

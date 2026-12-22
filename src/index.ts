@@ -3430,7 +3430,7 @@ registerTool(
       ? withInsuredValueSource(
           Object.fromEntries(Object.entries(rawCard).map(([k, v]) => [k, typeof v === "string" && k !== "insuredValueNote" && k !== "redeemNote" ? clean(v) : v])) as typeof rawCard,
           liveCard,
-          { recordedBy: indexed && indexed.attributes.length > 0 ? "the chain's asset index" : "Magic Eden's record", fileAsked: readLiveCard, readAt: new Date().toISOString() },
+          { recordedBy: indexed && indexed.attributes.length > 0 ? "the chain's asset index" : "Magic Eden's record", fileAsked: readLiveCard && itemMetadata?.status !== "skipped", readAt: new Date().toISOString() },
         )
       : null;
     // A burned token's vault and status traits describe the card as it was
@@ -5028,7 +5028,7 @@ registerTool(
         };
       });
       return ok({
-        summary: `Lowest-serial scan for ${nameForSymbol(symbol) ?? symbol}: ${rows.length} listing(s) returned from ${seen.length} read${staleSerials.length ? ` (${staleSerials.length} stale excluded)` : ""}. Prices are Magic Eden asks; use get_collection_sales for paid prices.`,
+        summary: `Lowest-serial scan for ${nameForSymbol(symbol) ?? symbol}: ${rows.length} listing(s) returned from ${seen.length} read${staleSerials.length ? ` (${staleSerials.length} stale excluded)` : ""}. ${firstRowsMissing ? `${FIRST_ROWS_NOTE} ` : ""}Prices are Magic Eden asks; use get_collection_sales for paid prices.`,
         symbol,
         collectionName: nameForSymbol(symbol),
         symbolKnown: true,
@@ -5063,14 +5063,13 @@ registerTool(
           pagesRead,
           /** The venue served a short page and stopped. That is its report, not proof that nothing else exists. */
           venueReportedEnd,
-          note: venueReportedEnd
+          note: (venueReportedEnd
             ? `Magic Eden returned no further page after ${seen.length} listing(s)${stale ? `, and at least one of those pages came from cache after a failed refresh (read ${cachedAt || "at an unrecorded time"})` : ` as of ${cachedAt || "this read"}`}. ` +
-              (firstRowsMissing
-                ? `${FIRST_ROWS_NOTE} A lower serial can be among them too.`
-                : `That is the marketplace reporting the end of this filter's book, not an authoritative total - it publishes no listing count to check it against.`)
+              `That is the marketplace reporting the end of this filter's book, not an authoritative total - it publishes no listing count to check it against.`
             : repeatedPage
               ? `Read ${seen.length} listings, then the marketplace answered a page holding only listings already read, so the walk stopped there. That is not the end of the book; higher-priced listings may carry lower serials. Ask again with trait filters to narrow it.`
-              : `Read the ${seen.length} cheapest listings (page budget reached); higher-priced listings may carry lower serials. Ask again with trait filters to narrow the book.`,
+              : `Read ${firstRowsMissing ? `${seen.length} listings, cheapest first` : `the ${seen.length} cheapest listings`} (page budget reached); higher-priced listings may carry lower serials. Ask again with trait filters to narrow the book.`) +
+            (firstRowsMissing ? ` ${FIRST_ROWS_NOTE} A lower serial can be among them too.` : ""),
         },
         floorMultiples: multiplesComparable
           ? `available: both the listing pages and the floor were read live${
@@ -5362,13 +5361,14 @@ registerTool(
             truncated: searchTruncated,
             stopReason,
             note:
-              stopReason === "repeat"
+              (stopReason === "repeat"
                 ? `Read ${listingsSeen} listings over ${pagesRead} page(s), cheapest first, then the marketplace answered a page holding only listings already read, so the search stopped. That is not the end of the book: dearer listings were not read.`
                 : stopReason === "budget"
                 ? `Read ${listingsSeen} listings over ${pagesRead} page(s) of ${NAME_PAGE}, cheapest first, and stopped at the page budget - there are dearer listings this name search never saw. Narrow it with a trait filter, or search again knowing the cheapest ${listingsSeen} were covered.`
                 : stopReason === "found"
                   ? `Read ${listingsSeen} listings over ${pagesRead} page(s), cheapest first, and stopped once ${kept.length} matched the name - the marketplace still has dearer listings this search never read, and top-level "more" describes the first page only.`
-                  : `Read ${listingsSeen} listings over ${pagesRead} page(s), and the marketplace returned no further page for this filter. ${listings.firstRowsMissing ? FIRST_ROWS_NOTE : "That is Magic Eden reporting the end of the book, not an authoritative total it published."}`,
+                  : `Read ${listingsSeen} listings over ${pagesRead} page(s), and the marketplace returned no further page for this filter. That is Magic Eden reporting the end of the book, not an authoritative total it published.`) +
+              (listings.firstRowsMissing ? ` ${FIRST_ROWS_NOTE}` : ""),
             ...(titleOnlyMatches
               ? {
                   nameMatchNote: `${titleOnlyMatches} of these matched the text in the surrounding title (a set, deck or box name) while the item's own name trait does not contain it. Each row carries nameMatch; say which kind a row is before calling it the cheapest one.`,
@@ -5498,7 +5498,8 @@ registerTool(
       let stale = false;
       let failed: string | undefined;
       try {
-        for (let p = 0; p < pagesPerCollection; p++) {
+        // An empty first page does not use up the caller's page budget.
+        for (let p = 0; p < pagesPerCollection + (firstRowsMissing ? 1 : 0); p++) {
           const read = await me.collectionListings(c.meSymbol, { limit: 100, offset: p * 100, sort: "listPrice", direction: "asc" });
           stale = stale || read.stale;
           const added = addNewListings(listings, seenMints, read.listings);

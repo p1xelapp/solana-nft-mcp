@@ -2077,7 +2077,7 @@ export async function getProvenance(
   // The reads after the walk only add labels, so they get what is left of ten
   // more seconds and never the walk's own allowance over again.
   const afterWalk = <T,>(fn: () => Promise<T>): Promise<T> => {
-    const timer = AbortSignal.timeout(Math.max(1_000, Math.min(6_000, budgetMs + 10_000 - (Date.now() - startedAt))));
+    const timer = AbortSignal.timeout(Math.max(1_000, Math.min(10_000, budgetMs + 10_000 - (Date.now() - startedAt))));
     const callerSignal = ambientSignal();
     return runWithSignal(callerSignal ? AbortSignal.any([callerSignal, timer]) : timer, fn);
   };
@@ -2674,7 +2674,7 @@ export async function getProvenance(
     else {
       try {
         const parent = account.collection;
-      const c = await afterWalk(() => getCoreAccountWithMeta(parent, { fresh: opts.fresh, trace, pin }));
+        const c = await afterWalk(() => getCoreAccountWithMeta(parent, { fresh: opts.fresh, trace, pin }));
         if (c.stale) {
           // A cached copy after a failed refresh describes an earlier moment,
           // so it cannot classify recipients as the current update authority.
@@ -2925,7 +2925,9 @@ export async function getProvenance(
       "Every event is decoded from Solana transaction instructions by this server. A `marketplace` on a row is the program id seen in that transaction, not a statement from that marketplace - no marketplace API was called. Rows labelled as a Magic Eden escrow are chain observations of the marketplace's own escrow or pool account taking or releasing custody, and rows labelled as an OpenSea listing account are transfers to or from an account the chain shows OpenSea's program owns.",
     skippedTransactions: skipped,
     /** Signatures whose transaction could not be fetched, or which carried neither logs nor a decodable Core instruction. */
-    unreadableTransactions: unreadable,
+    // One transaction can carry several instructions nobody could decode, so
+    // the rows are counted by signature.
+    unreadableTransactions: new Set(events.flatMap((e) => (e.event === "unread_gap" && e.reason === "unreadable" && e.signature ? [e.signature] : []))).size || unreadable,
     /** Transactions where the logs did not corroborate a TransferV1 that the instruction list clearly carries. */
     transfersWithoutLogEvidence: logsDisagreed,
     totalSignatures: okCount,

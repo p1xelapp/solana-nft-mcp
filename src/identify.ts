@@ -119,7 +119,8 @@ export async function findOnChainByName(
 const FILLER_WORDS = new Set(
   ("the and for nft nfts collection collections solana candy digital card cards comic comics pack packs floor price prices " +
     "how much many what whats which who where when why does did are was can you show tell find get give list listed listing listings " +
-    "issue issues number vol volume book books about worth value cost cheapest lowest highest latest recent buy sell sale sales sold own owns holders holder with from any all this that please").split(" "),
+    "issue issues number vol volume book books about worth value cost cheapest lowest highest latest recent buy sell sale sales sold own owns holders holder with from any all this that please " +
+    "now today current currently available right still just there here market marketplace opensea tensor stats volume history chart trend trending").split(" "),
 );
 
 /**
@@ -131,13 +132,15 @@ const FILLER_WORDS = new Set(
 export function wordsMissingFrom(query: string, name: string): string[] {
   // "pokémon" is "pokemon", and "'24" is 2024; a bare 24 can be an issue number.
   const split = (s: string) => s.normalize("NFD").replace(/\p{M}+/gu, "").replace(/['\u2019](\d\d)(?!\d)/g, " 20$1").toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
-  const stem = (w: string) => (w.length > 3 ? w.replace(/ies$/, "y").replace(/(?<=[^s])e?s$/, "") : w);
+  /** A word and what it can be the plural of: "games" is "game", "boxes" is "box". */
+  const forms = (w: string) => (w.length <= 3 ? [w] : [w, w.replace(/ies$/, "y"), w.replace(/(?<=s|x|z|ch|sh|o)es$/, ""), w.replace(/(?<=[^s])s$/, "")]);
   const words = split(name);
-  const have = new Set([...words, ...words.map(stem)]);
+  const have = new Set(words.flatMap(forms));
   const joined = words.join("");
-  const asked = split(query);
+  const asked = split(query.replace(/magic\s*eden/gi, " "));
+  // Digits only count as a whole word: 202 is inside every 2024.
   const carried = (w: string, i: number) =>
-    have.has(w) || have.has(stem(w)) || (w.length >= 3 && joined.includes(w)) || (i > 0 && have.has(asked[i - 1]! + w)) || (i + 1 < asked.length && have.has(w + asked[i + 1]!));
+    forms(w).some((f) => have.has(f)) || (w.length >= 3 && !/^\d+$/.test(w) && joined.includes(w)) || (i > 0 && have.has(asked[i - 1]! + w)) || (i + 1 < asked.length && have.has(w + asked[i + 1]!));
   return [...new Set(asked.filter((w, i) => (w.length >= 3 || /\d/.test(w)) && !FILLER_WORDS.has(w) && !carried(w, i)))];
 }
 
@@ -1396,10 +1399,11 @@ async function runIdentify(q: string, signal: AbortSignal, timedOut: () => boole
   // One loose match is still a guess: "2025 World Series ICONs" was answered as
   // the Tokyo Series set with nothing said about the word it lacks.
   const guessed = entry && entry !== exact && !named.includes(entry) ? entryText(entry) : !entry && nameCandidates.length === 1 ? (candidateNames[0] ?? null) : null;
-  const lacks = guessed !== null && kind !== "unknown" && !looksLikeAddress(q) ? wordsMissingFrom(q, guessed) : [];
+  const lacks = guessed !== null && kind !== "unknown" && kind !== "ambiguous" && !looksLikeAddress(q) ? wordsMissingFrom(q, guessed) : [];
   if (lacks.length > 0) {
     confidence = "low";
-    summary += ` Its name does not contain ${quoted(lacks)}, so it may not be the one you mean. ${NEAR_MISS}`;
+    // First, because a long confident description above it buried the doubt.
+    summary = `This may not be the one you mean: its name does not contain ${quoted(lacks)}. ${NEAR_MISS} The nearest is: ${summary}`;
   }
 
   // "Mad Lads" typed with a Cyrillic a reached the real collection at high

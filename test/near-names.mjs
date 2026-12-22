@@ -10,6 +10,7 @@ globalThis.fetch = async (url) => {
   throw new Error("network denied by the test");
 };
 const { identify, wordsMissingFrom } = await import("../dist/identify.js");
+const { REGISTRY } = await import("../dist/registry.js");
 let failed = 0;
 const check = async (what, fn) => { try { await fn(); console.log(`  ok  ${what}`); } catch (e) { failed++; console.log(`  FAIL ${what}\n       ${String(e.message).slice(0, 400)}`); } };
 
@@ -35,16 +36,42 @@ for (const q of ["postseason icons", "absolute batman #99", "detective comics 27
 }
 await check("a lone loose winner says which word its name lacks", async () => {
   const r = await identify("2025 world series icons");
-  assert.match(r.summary, /does not contain "world"/);
+  assert.match(r.summary, /^This may not be the one you mean: its name does not contain "world"/);
   assert.strictEqual(r.confidence, "low");
 });
 for (const q of ["how much is a solana monkey business", "solana monkeys", "smb gen 3 monkes"]) {
   await check(`"${q}": question words, plurals and nicknames do not make a real collection missing`, async () => {
     const r = await identify(q);
-    assert.doesNotMatch(r.summary, /No exact match|does not contain/);
+    assert.doesNotMatch(r.summary, /No exact match|do(es)? not contain/);
     assert.match(JSON.stringify(r), /solana_monkey_business|smb_gen3/);
   });
 }
+for (const q of ["2026 mlb all-star games icons", "mad lads today", "okay bears current floor"]) {
+  await check(`"${q}": the right collection is not doubted over a plural or a question word`, async () => {
+    const r = await identify(q);
+    assert.doesNotMatch(r.summary, /No exact match|do(es)? not contain|matches \d+/);
+  });
+}
+await check("the doubt over one name is not added to a list of several", async () => {
+  const r = await identify("all-star icons games");
+  assert.strictEqual(r.kind, "ambiguous");
+  assert.doesNotMatch(r.summary, /its name does not contain/i);
+});
+await check("no bundled name is missed in the plural, or matched by another issue's number", () => {
+  const names = [...new Set(REGISTRY.map((e) => e.name.replace(/^Candy Digital - /, "")))];
+  const plural = [], number = [];
+  for (const n of names) {
+    assert.deepStrictEqual(wordsMissingFrom(n, n), []);
+    for (const w of n.match(/[A-Za-z]{4,}/g) ?? []) {
+      if (/[^s]s$/i.test(w)) continue;
+      const p = /(s|x|ch|sh)$/i.test(w) ? `${w}es` : /[^aeiou]y$/i.test(w) ? `${w.slice(0, -1)}ies` : `${w}s`;
+      if (wordsMissingFrom(n.replace(w, p), n).length) plural.push(p);
+    }
+    const series = n.replace(/\s*\(.*$/, "").replace(/#\d+.*/, "").trim();
+    for (const k of [202, 241, 938]) if (/#\d+/.test(n) && !new RegExp(`(^|\\D)${k}(\\D|$)`).test(n) && !wordsMissingFrom(`${series} #${k}`, n).length) number.push(`${n} <= ${k}`);
+  }
+  assert.deepStrictEqual([plural, number], [[], []]);
+});
 await check("a collection that lacks one of the words is a near name, not a match", async () => {
   const r = await identify("solana monkeys");
   assert.match(r.summary, /matches 2 collections .*\(smb_gen3, solana_monkey_business\)/);

@@ -57,7 +57,7 @@ globalThis.fetch = async (url, init = {}) => {
       return json(Array.from({ length: 150 }, (_, i) => i).slice(from, to).filter((i) => i >= 32).map((i) => ({ tokenMint: address(`list-${i}`), seller: alice, price: 1 + i / 100, token: { name: `Mad Lads #${i}`, collection: "mad_lads" } })));
     }
     // The whole first page dropped. For degods the page after it fails too.
-    const gone = /^\/v2\/collections\/(okay_bears|degods)\/(stats|attributes|listings)$/.exec(p);
+    const gone = /^\/v2\/collections\/(okay_bears|degods|collector_crypt)\/(stats|attributes|listings)$/.exec(p);
     if (gone) {
       const [, symbol, what] = gone;
       if (what === "stats") return json({ symbol, floorPrice: 1_320_000_000, listedCount: 400 });
@@ -65,7 +65,7 @@ globalThis.fetch = async (url, init = {}) => {
       const q = new URL(target).searchParams;
       const from = Number(q.get("offset")), to = from + Number(q.get("limit"));
       if (symbol === "degods" && from >= 100) return json({}, 500);
-      return json(Array.from({ length: 220 }, (_, i) => i).slice(from, to).filter((i) => i >= 120).map((i) => ({ tokenMint: address(`gone-${i}`), seller: alice, price: 1 + i / 100, token: { name: `Bear #${i}`, collection: symbol } })));
+      return json(Array.from({ length: symbol === "collector_crypt" ? 3_000 : 220 }, (_, i) => i).slice(from, to).filter((i) => i >= 120).map((i) => ({ tokenMint: address(`gone-${i}`), seller: alice, price: 1 + i / 100, token: { name: `Bear #${i}`, collection: symbol } })));
     }
     // Hangs until the reader gives up, for one wallet.
     if (p === `/v2/wallets/${address("hung")}/tokens`) return new Promise((_, no) => init.signal?.addEventListener("abort", () => no(new DOMException("aborted", "AbortError")), { once: true }));

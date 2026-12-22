@@ -1144,6 +1144,8 @@ export interface CollectionListingsRead {
    * cheaper listing than any served can exist.
    */
   firstRowsMissing?: boolean;
+  /** With firstRowsMissing: the rows of that next page, for a caller that only needs an item from the book. */
+  nextRows?: MeListing[];
   requestedLimit: number;
   appliedLimit: number;
   /** Where in the collection's listing order this page started. */
@@ -1219,15 +1221,22 @@ export async function collectionListings(
   let venueReportedEnd = served.length === 0;
   // An empty FIRST page is not proof either: its rows can all have been counted
   // in and then dropped (32 of 100 were on 2026-12-22). One look at the next
-  // page settles it. A look that fails is thrown like any failed read: "nothing
-  // is listed" is not something this read may then say.
-  let firstRowsMissing = false;
-  if (venueReportedEnd && offset === 0 && page<MeListing>("collection listings", (await readFrom(LISTING_PAGE_MAX)).data).length > 0) {
-    venueReportedEnd = false;
-    firstRowsMissing = true;
+  // page settles it. A look that fails is a failed read, also when an older copy
+  // of that page was all there was: "nothing is listed" is not something this
+  // read may then say.
+  let nextRows: MeListing[] = [];
+  if (venueReportedEnd && offset === 0) {
+    const next = await readFrom(LISTING_PAGE_MAX);
+    nextRows = page<MeListing>("collection listings", next.data);
+    if (next.stale)
+      throw new UpstreamUnavailableError("Magic Eden's first listing page came back empty and its next page could not be refreshed.", {
+        headline: "Magic Eden did not finish answering just now, so whether anything is listed could not be told.",
+        next: "Try again in a minute, or call get_source_status to check whether Magic Eden is answering.",
+      });
+    if (nextRows.length > 0) venueReportedEnd = false;
   }
   const more = !venueReportedEnd;
-  return { listings, more, venueReportedEnd, ...(firstRowsMissing ? { firstRowsMissing } : {}), requestedLimit, appliedLimit, offset, stale, cachedAt };
+  return { listings, more, venueReportedEnd, ...(nextRows.length > 0 ? { firstRowsMissing: true, nextRows } : {}), requestedLimit, appliedLimit, offset, stale, cachedAt };
 }
 
 export interface MeAvailableAttribute {
