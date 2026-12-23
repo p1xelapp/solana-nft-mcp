@@ -3700,7 +3700,7 @@ export interface ProgramAccounts {
  * request. A row that is not the program's own refuses the whole answer, for
  * the reason decodeCoreCensus gives.
  */
-export async function programAccounts(program: string, filters: { offset: number; bytes: string }[], size: number, opts: { signal?: AbortSignal } = {}): Promise<ProgramAccounts> {
+export async function programAccounts(program: string, filters: { offset: number; bytes: string }[], size: number, opts: { signal?: AbortSignal; maxBytes?: number } = {}): Promise<ProgramAccounts> {
   const hit = await cached(
     `accounts:${program}:${size}:${filters.map((f) => `${f.offset}=${f.bytes}`).join(",")}`,
     60_000,
@@ -3708,7 +3708,7 @@ export async function programAccounts(program: string, filters: { offset: number
       const rows = await rpc<unknown>(
         "getProgramAccounts",
         [program, { encoding: "base64", commitment: "confirmed", filters: [{ dataSize: size }, ...filters.map((memcmp) => ({ memcmp }))] }],
-        undefined,
+        opts.maxBytes ? { maxBytes: opts.maxBytes } : undefined,
         undefined,
         combineSignals(CENSUS_TIMEOUT_MS, producer),
       );
@@ -3727,7 +3727,7 @@ export async function programAccounts(program: string, filters: { offset: number
 
 /** About 275 bytes of reply per item: the largest take about 10 MB, and CENSUS_BODY_BYTES leaves room above that. */
 export const HOLDER_SCAN_MAX_ITEMS = 37_000;
-const CENSUS_BODY_BYTES = 12 * 1024 * 1024;
+export const CENSUS_BODY_BYTES = 12 * 1024 * 1024;
 
 export interface HolderScan {
   items: { id: string; owner: string }[];
