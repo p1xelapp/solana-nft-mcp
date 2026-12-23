@@ -23,7 +23,7 @@ globalThis.fetch = async (input, init) => {
   const first = Array.isArray(params) ? params[0] : undefined;
   const result =
     method === "getTransaction" ? (txs.get(first) ?? null)
-      : method === "getSignaturesForAddress" ? (first === sale.item ? [...txs.keys()].map((signature) => ({ signature, blockTime: 1797980000, err: null })) : [])
+      : method === "getSignaturesForAddress" ? (first === sale.item ? [...txs.keys()] : first === "8YgmKPVmnnf4emLHVTbbyJKDXBLHWnf6NoajF6ELQRZK" ? [sale.signature] : []).map((signature) => ({ signature, blockTime: 1797980000, err: null }))
         : method === "getAccountInfo" ? { context: { slot: 1 }, value: accounts[first] ?? null }
           : null;
   return json({ jsonrpc: "2.0", id, result });
