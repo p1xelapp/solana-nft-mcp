@@ -39,7 +39,7 @@ const traits = [
 
 function asset(id, { supply, owner, name, attributes }) {
   return {
-    interface: id === LIVE_CARD ? "ProgrammableNFT" : "Custom",
+    interface: process.env.CC_TEST_CORE ? "MplCoreAsset" : id === LIVE_CARD ? "ProgrammableNFT" : "Custom",
     id,
     content: { json_uri: "https://arweave.net/x", metadata: { name, symbol: "CC", attributes }, links: {} },
     grouping: process.env.CC_TEST_PROOF === "unverified" ? [] : [{ group_key: "collection", group_value: process.env.CC_TEST_PROOF === "elsewhere" ? HOLDER : CC_COLLECTION }],

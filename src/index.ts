@@ -3461,7 +3461,7 @@ registerTool(
     // there, so finding no metadata account would not mean that it has none.
     const itemUnread = coreRes.status === "rejected" && !(coreRes.reason instanceof NotFoundError || coreRes.reason instanceof WrongKindError);
     const [ownRecord, lockRecord] = await Promise.all([
-      settleCollection && !(noIndex && itemUnread) ? sol.tokenMetadataCollection(mint, extraReads).then((names) => ({ names }), () => null) : null,
+      settleCollection && !(itemUnread && (noIndex || indexed?.standard === "metaplex-core")) ? sol.tokenMetadataCollection(mint, extraReads).then((names) => ({ names }), () => null) : null,
       live && pnft && indexed.frozen === true && indexed.owner ? sol.tokenRecord(mint, indexed.owner, extraReads).catch(() => "unread" as const) : null,
     ]);
     const holderNote = live ? programHolderNote(indexed.owner) : undefined;
