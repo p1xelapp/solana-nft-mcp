@@ -85,7 +85,7 @@ import { isoFromBlockTime, usableBlockTime } from "./time.js";
 import { AbortedError, cached, plainReason } from "./http.js";
 import { NATIVE_SOL, WRAPPED_SOL, classifyPaymentToken, currencyByMint, type KnownCurrency } from "./reconcile.js";
 import { farAboveRange, isSelfFill } from "../market.js";
-import { CC_COLLECTION_LEGACY } from "./phygital.js";
+import { CC_COLLECTION_CORE, CC_COLLECTION_LEGACY, CC_MARKETPLACE, CC_MARKETPLACE_FEES, isCollectorCryptCollection } from "./phygital.js";
 
 const CORE = sol.CORE_PROGRAM;
 const SYSTEM = "11111111111111111111111111111111";
@@ -1476,6 +1476,30 @@ export function itemsOfCollection(raw: unknown, collection: string): string[] {
   return [...new Set(p.nodes.filter((n) => isTransfer(n) && n.accounts[1] === collection).map((n) => n.accounts[0]!).filter((a) => sol.isBase58Address(a)))];
 }
 
+/**
+ * The items a transaction sold on Collector Crypt's own marketplace, from its
+ * sale instructions. `problem` is set when one of the marketplace's
+ * instructions is unknown here (its standard and compressed cards) or the
+ * reply cannot be read, so that is never taken for "sold nothing".
+ */
+export function itemsSoldByCollectorCrypt(raw: unknown): { items: string[]; problem?: string } {
+  const p = parse(raw);
+  if (typeof p === "string") return { items: [], problem: `could not be read: ${p}` };
+  const items = new Set<string>();
+  let problem: string | undefined;
+  p.nodes.forEach((n, i) => {
+    if (n.programId !== CC_MARKETPLACE) return;
+    const def = VENUES[n.programId]!.table[anchorHex(n) ?? ""];
+    if (!def) problem = "it runs a Collector Crypt marketplace instruction that is not decoded here, as the ones for standard and compressed cards are not";
+    if (def?.kind !== "sale") return;
+    const before = items.size;
+    const named = def.token ? [n.accounts[def.token.mint]] : p.nodes.filter((c, k) => isTransfer(c) && within(p.nodes, k, i)).map((c) => c.accounts[0]);
+    for (const a of named) if (a && sol.isBase58Address(a)) items.add(a);
+    if (items.size === before) problem = "it runs a Collector Crypt sale whose card could not be found in the record";
+  });
+  return { items: [...items], ...(problem ? { problem } : {}) };
+}
+
 // ------------------------------------------------------------- reads
 
 /** A reply that is not kept: a miss, or an answer that is not the transaction asked for. It is handed back once and asked for again next time. */
@@ -1670,12 +1694,15 @@ export async function readSale(signature: string, item: string, opts: { signal?:
 export const SCAN_SIGNATURES = 50;
 export const SCAN_MAX_READS = 10;
 export const SCAN_DEADLINE_MS = 15_000;
+/** One request lists this many, a few days of Collector Crypt's sales, in the time it takes to list fifty. */
+const MARKET_LIST_SIGNATURES = 1_000;
+const MARKET_LIST_TTL_MS = 30_000;
 
 export interface ChainScan {
   /** The collection scanned, or for an item scan the item's collection (null when it has none). */
   collection: string | null;
-  /** What was scanned: a collection's account, or one item's own account when an item was given. */
-  scanned: "collection" | "item";
+  /** What was scanned: a collection's account, one item's own account when an item was given, or Collector Crypt's marketplace when one of its collections was. */
+  scanned: "collection" | "item" | "marketplace";
   /** On an item scan, the item. */
   item?: string;
   readFrom: "the Solana chain";
@@ -1698,6 +1725,8 @@ export interface ChainScan {
     cannotTell: { signature: string; reason: string; code?: string }[];
     /** How many transactions those rows come from, in all: cannotTell has a row per item and lists the first ten. */
     undecided: number;
+    /** On one of Collector Crypt's cards: how many of the listed transactions are also on its marketplace's own list, which goes back to `since`. Those are read first. */
+    onMarketplace?: { matched: number; matchedRead: number; since: string | null };
     stoppedBecause: "end-of-list" | "read-cap" | "deadline" | "cancelled";
     cap: { signatures: number; reads: number; deadlineMs: number };
     endpoint: string | null;
@@ -1740,10 +1769,14 @@ export async function scanCollectionSales(
   // found to move no item "of the collection", and counted as not sales.
   const kind = await addressKind(address, setupSignal).catch(overBudget(`the account at ${address}`));
   const nft = kind.kind === "token" ? kind.nft : undefined;
-  const names = nft ? await sol.tokenMetadataCollection(address, setupSignal).catch(overBudget(`the metadata of ${address}`)) : null;
+  const wholeMarket = (kind.kind === "core-collection" && address === CC_COLLECTION_CORE) || (nft !== undefined && address === CC_COLLECTION_LEGACY);
+  const names = nft && !wholeMarket ? await sol.tokenMetadataCollection(address, setupSignal).catch(overBudget(`the metadata of ${address}`)) : null;
   let scanned: ChainScan["scanned"];
   let collection: string | null;
-  if (kind.kind === "core-collection") {
+  if (wholeMarket) {
+    scanned = "marketplace";
+    collection = address;
+  } else if (kind.kind === "core-collection") {
     scanned = "collection";
     collection = address;
   } else if (kind.kind === "core-asset" || kind.kind === "core-burned") {
@@ -1769,16 +1802,36 @@ export async function scanCollectionSales(
 
   // Concurrent scans of one address share one list read, each waiting with
   // its own budget; fifty at once had sent fifty identical lists.
-  const list = (
-    await cached(`chain-sigs:${address}:${limit}`, 0, () => sol.newestSignatures(address, limit, { trace }), { fresh: true, signal: setupSignal }).catch(
-      overBudget(`the signature list for ${address}`),
-    )
-  ).data;
+  //
+  // On one of Collector Crypt's cards the marketplace's own list is read
+  // beside it: a card can have hundreds of offers newer than its last sale,
+  // and a transaction on both lists is one of its sales. Without that list
+  // the scan is what it was, newest first.
+  const listOf = (account: string, n: number, ttlMs: number, signal: AbortSignal) =>
+    cached(`chain-sigs:${account}:${n}`, ttlMs, () => sol.newestSignatures(account, n, { trace }), { fresh: ttlMs === 0, signal }).then((r) => r.data);
+  const marketList = () => listOf(CC_MARKETPLACE_FEES, MARKET_LIST_SIGNATURES, MARKET_LIST_TTL_MS, setupSignal);
+  const isCard = scanned === "item" && isCollectorCryptCollection(collection);
+  const [list, market] = await Promise.all([
+    (wholeMarket ? marketList() : listOf(address, isCard ? MARKET_LIST_SIGNATURES : limit, 0, setupSignal)).catch(overBudget(`the signature list for ${address}`)),
+    isCard
+      ? marketList().catch((e: unknown) => {
+          if (opts.signal?.aborted) throw e;
+          return null;
+        })
+      : null,
+  ]);
   if (!Array.isArray(list)) throw new Error("the Solana endpoint answered the signature list with something that is not a list");
-  const sigs = list
-    .map((s) => rec(s))
-    .filter((s): s is Record<string, unknown> => s !== null && isSignature(s.signature))
-    .map((s) => ({ signature: s.signature as string, blockTime: usableBlockTime(s.blockTime), failed: s.err !== null && s.err !== undefined }));
+  const usable = (l: unknown[]) =>
+    l
+      .map((s) => rec(s))
+      .filter((s): s is Record<string, unknown> => s !== null && isSignature(s.signature))
+      .map((s) => ({ signature: s.signature as string, blockTime: usableBlockTime(s.blockTime), failed: s.err !== null && s.err !== undefined }));
+  const marketSigs = Array.isArray(market) ? usable(market) : [];
+  const onMarket = new Set(marketSigs.map((s) => s.signature));
+  const full = usable(list);
+  const matched = isCard ? full.filter((s) => onMarket.has(s.signature)) : [];
+  const listed = full.slice(0, limit);
+  const sigs = matched.length ? [...matched, ...listed.filter((s) => !onMarket.has(s.signature))] : listed;
   const sales: ChainSale[] = [];
   const cannotTell: { signature: string; reason: string; code?: string }[] = [];
   let read = 0;
@@ -1787,17 +1840,21 @@ export async function scanCollectionSales(
   let failed = 0;
   let unreadable = 0;
   let notSales = 0;
-  let readBackTo: number | null = null;
+  /** Read, already in the feeds or failed, so nothing in it is missing; true when it was read to a reply. */
+  const handled = new Map<string, boolean>();
+  let matchedRead = 0;
   let stopped: ChainScan["coverage"]["stoppedBecause"] = "end-of-list";
   let notRead = 0;
   for (let k = 0; k < sigs.length; k++) {
     const s = sigs[k]!;
     if (s.failed) {
       failed++;
+      handled.set(s.signature, false);
       continue;
     }
     if (opts.known?.has(s.signature)) {
       already++;
+      handled.set(s.signature, false);
       continue;
     }
     if (opts.signal?.aborted) stopped = "cancelled";
@@ -1808,6 +1865,7 @@ export async function scanCollectionSales(
       break;
     }
     read++;
+    handled.set(s.signature, false);
     let tx: unknown;
     const readSignal = bounded(until - Date.now());
     try {
@@ -1820,6 +1878,7 @@ export async function scanCollectionSales(
       // was reported as unreadable.
       if (opts.signal?.aborted || readSignal.aborted || Date.now() >= until) {
         read--;
+        handled.delete(s.signature);
         stopped = opts.signal?.aborted ? "cancelled" : "deadline";
         notRead = sigs.slice(k).filter((x) => !x.failed && !opts.known?.has(x.signature)).length;
         break;
@@ -1829,7 +1888,7 @@ export async function scanCollectionSales(
       cannotTell.push({ signature: s.signature, reason: `could not be read: ${why.sentence}`, ...(why.code ? { code: why.code } : {}) });
       continue;
     }
-    if (s.blockTime !== null) readBackTo = readBackTo === null ? s.blockTime : Math.min(readBackTo, s.blockTime);
+    handled.set(s.signature, true);
     if (tx === null || tx === undefined) {
       unreadable++;
       cannotTell.push({ signature: s.signature, reason: "the endpoint returned no transaction for it" });
@@ -1845,7 +1904,10 @@ export async function scanCollectionSales(
       continue;
     }
     decoded++;
-    const items = scanned === "item" ? [address] : itemsOfCollection(tx, address);
+    const sold = scanned === "marketplace" ? itemsSoldByCollectorCrypt(tx) : null;
+    if (sold?.problem) cannotTell.push({ signature: s.signature, reason: `${sold.problem}.` });
+    const items = scanned === "item" ? [address] : sold ? sold.items : itemsOfCollection(tx, address);
+    if (items.length === 0 && sold?.problem) continue;
     if (items.length === 0) {
       notSales++;
       continue;
@@ -1866,10 +1928,35 @@ export async function scanCollectionSales(
     }
     if (!any) notSales++;
   }
+  // The oldest one read with nothing newer left out: reading the sales first
+  // must not make the scan look as if it had covered all that is between.
+  let readBackTo: number | null = null;
+  for (const s of listed) {
+    const seen = handled.get(s.signature);
+    if (seen === undefined) break;
+    if (seen && s.blockTime !== null) readBackTo = readBackTo === null ? s.blockTime : Math.min(readBackTo, s.blockTime);
+  }
+  for (const s of matched) if (handled.get(s.signature) !== undefined) matchedRead++;
+  // Which collection a token belongs to is in its metadata, not in its sale.
+  if (scanned === "marketplace") {
+    const left = bounded(Math.max(until - Date.now(), 2_000));
+    await Promise.all(
+      sales.filter((d) => d.movedAsToken).map(async (d) => {
+        const c = await sol.tokenMetadataCollection(d.item, left).catch(() => null);
+        if (c?.verified) d.collection = c.key;
+      }),
+    );
+  } else if (isCard) {
+    for (const d of sales) d.collection ??= collection;
+  }
   const iso = (t: number | null) => (t === null ? null : isoFromBlockTime(t));
+  const marketTimes = marketSigs.map((s) => s.blockTime).filter((t): t is number => t !== null);
+  const since = iso(marketTimes.length ? Math.min(...marketTimes) : null);
   const times = sigs.map((s) => s.blockTime).filter((t): t is number => t !== null);
   const where =
-    scanned === "item"
+    scanned === "marketplace"
+      ? "Collector Crypt's own marketplace (its fee account, which the sales of both of its collections name; sales of its cards anywhere else are not in this list, and each row says which collection the card is in when that could be read)"
+      : scanned === "item"
       ? kind.kind === "token"
         ? `the item's own mint (${address} is ${collection ? "one of Collector Crypt's older cards, a token NFT" : "a token with nothing left in supply, as a redeemed card is, and no metadata left on chain names its collection"}, so its own history was read for sales of it; only sales on Collector Crypt's own marketplace are decoded for token NFTs, and a transaction that moved it without naming its mint is not in this list)`
         : `the item's own account (${address} is one Metaplex Core item${collection ? ` of the collection ${collection}` : ""}, not a collection, so its own history was read for sales of it)`
@@ -1894,6 +1981,7 @@ export async function scanCollectionSales(
       notSales,
       cannotTell: cannotTell.slice(0, 10),
       undecided: new Set(cannotTell.map((c) => c.signature)).size,
+      ...(isCard && marketSigs.length ? { onMarketplace: { matched: matched.length, matchedRead, since } } : {}),
       stoppedBecause: stopped,
       cap: { signatures: limit, reads: maxReads, deadlineMs },
       endpoint: trace.endpoint ?? null,
@@ -1904,6 +1992,11 @@ export async function scanCollectionSales(
       (already ? `, ${already} were skipped because a marketplace feed above already carries their signature` : "") +
       (notRead ? `, and ${notRead} were not read (${stopped === "deadline" ? `the ${Math.round(deadlineMs / 1000)} s budget ran out` : stopped === "read-cap" ? `the cap is ${maxReads} reads per call` : "the call was cancelled"})` : "") +
       (cannotTell.length ? `; ${cannotTell.length} read transaction(s) or item(s) could not be read or decided (coverage.cannotTell)` : "") +
+      (isCard
+        ? marketSigs.length
+          ? `. ${matched.length} of this card's transactions ${matched.length === 1 ? "is" : "are"} also on the marketplace's own list of recent sales, which goes back to ${since ?? "an unknown time"}, and ${matched.length === 1 ? "was" : "were"} read first`
+          : ". The marketplace's own list of recent sales could not be read, so the card's transactions were read newest first"
+        : "") +
       `. A sale among the unread or undecided ones is missing from this list, not absent from the chain.`,
   };
 }
@@ -1947,6 +2040,7 @@ export function chainSaleRow(s: ChainSale): Record<string, unknown> {
     signature: s.signature,
     time: s.time,
     item: s.item,
+    ...(s.program === CC_MARKETPLACE ? { collection: s.collection ?? null } : {}),
     seller: s.seller,
     buyer: s.buyer,
     price: s.price ?? null,

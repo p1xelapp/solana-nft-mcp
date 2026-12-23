@@ -47,7 +47,7 @@ import { NotFoundError, EscrowError, WrongKindError, AmbiguousError, BadInputErr
 import { checkForUpdate, updateNotice } from "./lib/update.js";
 import { ANSWER_BUDGET_BYTES, fitRows, omit } from "./lib/fit.js";
 import { readSafeMetadataUri } from "./lib/metadata-uri.js";
-import { collectorCryptCard, isCollectorCryptCollection, withInsuredValueSource } from "./lib/phygital.js";
+import { CC_COLLECTION_LEGACY, collectorCryptCard, isCollectorCryptCollection, withInsuredValueSource } from "./lib/phygital.js";
 import { findSymbolByName } from "./direct-symbol.js";
 import { HttpError, BusyError, AbortedError, OversizedBodyError, plainReason } from "./lib/http.js";
 import { runWithSignal, ambientSignal, runMeasured, queuedMs, type SourceUse } from "./lib/context.js";
@@ -2829,7 +2829,9 @@ async function withChainScan(enabled: boolean | undefined, collection: string, a
     body = { requested: clean(collection), marketplaceFeeds: `not read: ${why.sentence}`, ...(why.code ? { marketplaceFeedsCode: why.code } : {}) };
   }
   const r = resolve(collection);
-  const core = "coreCollection" in r && typeof r.coreCollection === "string" ? r.coreCollection : null;
+  // Collector Crypt's entry has a Magic Eden symbol and no Core address; its
+  // own marketplace is scanned for either of its two collections.
+  const core = "coreCollection" in r && typeof r.coreCollection === "string" ? r.coreCollection : r.meSymbol === "collector_crypt" ? CC_COLLECTION_LEGACY : null;
   if (!core) {
     return ok({ ...body, summary: typeof body.summary === "string" ? body.summary : `${clean(collection)}: chainScan was not run because no Metaplex Core collection address is known. Pass the collection's Core address to scan the chain.`, chainScan: { status: "not-run", reason: "No Metaplex Core collection address is known for this collection, so its transactions cannot be listed. Pass the collection's on-chain address as collection to scan it." } });
   }
@@ -2875,8 +2877,8 @@ registerTool(
       "List recent completed sales for a collection or one Core item, with payment currency, buyer, seller, and signature. " +
       "Pass a registry id, Magic Eden symbol, or Core collection address (or, with chainScan: true, one Core item's or older Collector Crypt card's mint). " +
       "Adds OpenSea sales when a slug is known or passed via openseaSlug. Set chainScan: true to decode recent Tensor, " +
-      "OpenSea, and unlisted marketplace fills straight from Solana transactions (Core items, plus one older Collector " +
-      "Crypt card at a time on its own marketplace; up to about 20 s, bounded coverage).",
+      "OpenSea, and unlisted marketplace fills straight from Solana transactions (Core items; for Collector Crypt, " +
+      "its own marketplace or one of its cards; up to about 20 s, bounded coverage).",
     annotations: READ_ONLY,
     inputSchema: {
       collection: z.string().trim().min(1).max(80),

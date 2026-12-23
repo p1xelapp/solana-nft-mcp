@@ -24,6 +24,7 @@ const USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 const MARKET = "CcmRKTuZCGJBWQwMHvDYApBRvSZNHqGJXkznqpDTSQUr";
 const TOKEN = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
 const COLLECTION = "CCryptWBYktukHDQ2vHGtVcmtjXxYzvw8XNVY64YN2Yf";
+const FEES = "8YgmKPVmnnf4emLHVTbbyJKDXBLHWnf6NoajF6ELQRZK";
 const STRANGER = "8373hLiAEXxaJ3oV7SRzx4KHwurEg9rEG98tUPj1sdtX";
 const mints = fx("mint-accounts");
 const buy = fx("buy-pnft-1");
@@ -61,7 +62,7 @@ globalThis.fetch = async (url, init = {}) => {
   return new Response(JSON.stringify({ jsonrpc: "2.0", id: b.id, result }), { status: 200, headers: { "content-type": "application/json" } });
 };
 
-const { decodeSale, scanCollectionSales } = await load("lib/chain-sales");
+const { chainSaleRow, decodeSale, scanCollectionSales } = await load("lib/chain-sales");
 const { verifyClaim } = await load("verify");
 
 const run = (f) => decodeSale(f.tx, f.item, f.signature);
@@ -370,14 +371,14 @@ await check("a card's own mint can be scanned for its sales; a fungible token ca
   assert.equal(scan.collection, COLLECTION);
   assert.ok("refused" in (await scanCollectionSales(USDC)), "USDC is not an item");
   // A collection's own mint is one unit too, and is not a card.
-  const whole = await scanCollectionSales(COLLECTION);
-  assert.match(whole.refused ?? "", /a token NFT or of a token NFT collection/);
+  assert.equal((await scanCollectionSales(COLLECTION)).scanned, "marketplace");
   // The same card, had its metadata named somebody else's collection.
   const [record, kept] = Object.entries(mints.accounts).find(([, a]) => a.owner.startsWith("metaqbxx") && Buffer.from(a.data[0], "base64").includes(bytes(COLLECTION)) && Buffer.from(a.data[0], "base64").includes(bytes(buy.item)));
   const data = Buffer.from(kept.data[0], "base64");
   bytes(STRANGER).copy(data, data.indexOf(bytes(COLLECTION)));
   mints.accounts[record] = { ...kept, data: [data.toString("base64"), "base64"] };
   const other = await scanCollectionSales(buy.item);
+  assert.match(other.refused ?? "", /a token NFT or of a token NFT collection/);
   assert.match(other.refused ?? "", /its metadata were read .* does not show a card verified in Collector Crypt's older collection/);
   // Named, but never verified by the collection: anybody can write that.
   const claimed = Buffer.from(kept.data[0], "base64");
@@ -440,6 +441,82 @@ await check("a redeemed card can be scanned, and an incomplete record is not cou
   assert.equal(scan.coverage.undecided, 1);
 });
 
+/** A saved transaction under a signature of its own, so one real one can stand for many. */
+const under = (f, i) => {
+  const c = structuredClone(f);
+  c.signature = base58(Buffer.concat([createHash("sha512").update(`${f.signature}${i}`).digest().subarray(0, 63), Buffer.from([7])]));
+  c.tx.transaction.signatures[0] = c.signature;
+  txs.set(c.signature, c.tx);
+  return c;
+};
+/** The marketplace's list is kept for half a minute; step past it so the next scan asks again. */
+const realNow = Date.now;
+let later = 0;
+const askAgain = () => {
+  later += 31_000;
+  Date.now = () => realNow() + later;
+};
+const listing = (fixtures, at = 1797980000) => fixtures.map((f, i) => ({ signature: f.signature, blockTime: at - i * 60, err: null }));
+
+await check("a sale buried under newer offers is read first, and the scan does not claim what is between", async () => {
+  // The card of buy-pnft-3, which no earlier check has listed.
+  const sale = fx("buy-pnft-3");
+  txs.set(sale.signature, sale.tx);
+  mints.accounts[sale.item] = mints.accounts[buy.item];
+  const [record] = Object.entries(mints.accounts).find(([, a]) => a.owner.startsWith("metaqbxx") && Buffer.from(a.data[0], "base64").includes(bytes(buy.item)));
+  const { findProgramAddress, TOKEN_METADATA_PROGRAM } = await load("sources/solana");
+  const own = findProgramAddress([Buffer.from("metadata"), bytes(TOKEN_METADATA_PROGRAM), bytes(sale.item)], TOKEN_METADATA_PROGRAM);
+  const data = Buffer.from(mints.accounts[record].data[0], "base64");
+  bytes(sale.item).copy(data, 33);
+  mints.accounts[own] = { ...mints.accounts[record], data: [data.toString("base64"), "base64"] };
+  const about = JSON.parse(JSON.stringify(fx("offer-on-card")).replaceAll(fx("offer-on-card").item, sale.item));
+  const offers = Array.from({ length: 60 }, (_, i) => under(about, i));
+  const history = listing([...offers, sale]);
+  lists.set(sale.item, history);
+
+  // The marketplace's list out of reach: newest first, and the note says so.
+  askAgain();
+  down.add(FEES);
+  const without = await scanCollectionSales(sale.item, { maxReads: 3, deadlineMs: 60_000 });
+  down.delete(FEES);
+  assert.equal(without.sales.length, 0);
+  assert.match(without.note, /list of recent sales could not be read, so the card's transactions were read newest first/);
+  assert.equal(without.coverage.onMarketplace, undefined);
+
+  askAgain();
+  lists.set(FEES, [history.at(-1)]);
+  const scan = await scanCollectionSales(sale.item, { maxReads: 3, deadlineMs: 60_000 });
+  assert.deepEqual(scan.sales.map((s) => s.signature), [sale.signature]);
+  assert.equal(chainSaleRow(scan.sales[0]).collection, COLLECTION);
+  assert.equal(scan.coverage.transactionsRead, 3);
+  assert.deepEqual(scan.coverage.onMarketplace, { matched: 1, matchedRead: 1, since: new Date(history.at(-1).blockTime * 1e3).toISOString() });
+  // The sale is the oldest of all, and only two newer offers were read.
+  assert.equal(scan.coverage.readBackTo, new Date(history[1].blockTime * 1e3).toISOString());
+  assert.equal(scan.coverage.notRead, 48);
+});
+
+await check("Collector Crypt's collections read the whole marketplace, each row naming its card's collection", async () => {
+  const other = fx("accept-offer-for-pnft-1");
+  const transfer = under(fx("buy-pnft-2"), "transfer");
+  transfer.tx.transaction.message.instructions = transfer.tx.transaction.message.instructions.filter((i) => i.programId !== MARKET);
+  transfer.tx.meta.innerInstructions = [];
+  const newer = under(fx("buy-pnft-2"), "newer");
+  marketIx(newer).data = base58(Buffer.concat([createHash("sha256").update("global:buy_cnft").digest().subarray(0, 8), bytes(marketIx(newer).data).subarray(8)]));
+  const lost = under(fx("buy-pnft-2"), "lost");
+  marketIx(lost).accounts[6] = "not an address";
+  txs.set(other.signature, other.tx);
+  askAgain();
+  lists.set(FEES, listing([buy, transfer, newer, lost, other]));
+  const scan = await scanCollectionSales(COLLECTION, { deadlineMs: 60_000 });
+  assert.equal(scan.scanned, "marketplace", scan.refused);
+  assert.deepEqual(scan.sales.map((s) => { const r = chainSaleRow(s); return [r.item, r.price, r.collection]; }), [[buy.item, 55, COLLECTION], [other.item, 18.05, null]]);
+  assert.equal(scan.coverage.notSales, 1, "the plain transfer");
+  assert.equal(scan.coverage.undecided, 2);
+  assert.match(scan.coverage.cannotTell[0].reason, /marketplace instruction that is not decoded here/);
+  assert.match(scan.coverage.cannotTell[1].reason, /card could not be found/);
+  assert.match(scan.note, /Collector Crypt's own marketplace/);
+});
+
 await check("get_recent_sales on an older card: its sale, its offer left out, and what could not be decided", async () => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "solana-nft-mcp-token-card-"));
   const env = { HOME: home, USERPROFILE: home, SOLANA_RPC_URL: process.env.SOLANA_RPC_URL, SOLANA_NFT_MCP_NO_AUTO_KEYS: "1", SOLANA_NFT_MCP_NO_UPDATE_CHECK: "1" };
@@ -455,6 +532,9 @@ await check("get_recent_sales on an older card: its sale, its offer left out, an
     assert.deepEqual(a.chainScan.sales.map((x) => [x.signature, x.price, x.currency]), [[buy.signature, 55, "USDC"]]);
     assert.equal(a.chainScan.coverage.notSales, 1, "the offer");
     assert.equal(a.chainScan.coverage.undecided, 1, "the sale whose record lost the card");
+    const all = (await client.callTool({ name: "get_recent_sales", arguments: { collection: "collector-crypt", chainScan: true } }, undefined, { timeout: 60_000 })).structuredContent;
+    assert.equal(all.chainScan?.status, "read", JSON.stringify(all).slice(0, 400));
+    assert.deepEqual(all.chainScan.sales.map((x) => [x.item, x.price, x.collection]), [[buy.item, 55, COLLECTION]]);
     assert.match(a.summary, /found 1 additional sale\(s\) .* 1 could not be read or decided, so sales may be missing/);
   } finally {
     await client.close();
