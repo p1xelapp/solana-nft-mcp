@@ -87,3 +87,20 @@ export const finitePositive = (v: unknown): number | null =>
 /** A finite number, or null. For counts and ranks, where zero is meaningful. */
 export const finiteNumber = (v: unknown): number | null =>
   typeof v === "number" && Number.isFinite(v) ? v : null;
+
+/**
+ * One spelling for a collection name, whichever source wrote it.
+ *
+ * The same collection is "Absolute Batman (2024-) #1" on chain, "Absolute
+ * Batman (2024) #1" when a person types it, and "Absolute Batman (2024-) #1 -
+ * Candy Digital" in the venue directory. Punctuation and the issuer's name
+ * carry no information here, so both come off before anything is compared.
+ */
+export const collectionNameKey = (s: string): string =>
+  s
+    .toLowerCase()
+    .replace(/^\s*candy digital\s*[-:]\s*/, "")
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim()
+    .replace(/\s*candy digital\s*$/, "")
+    .trim();

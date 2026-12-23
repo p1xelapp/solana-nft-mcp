@@ -24,7 +24,9 @@ import * as me from "./sources/magiceden.js";
 import { findByName, type NameMatch } from "./market.js";
 import { searchRegistry } from "./registry.js";
 import { clean } from "./lib/untrusted.js";
-import { isCollectionSymbol } from "./lib/shapes.js";
+import { collectionNameKey, isCollectionSymbol } from "./lib/shapes.js";
+
+export { collectionNameKey };
 
 interface Snapshot {
   takenAt: string;
@@ -379,23 +381,6 @@ export function findLookalikes(entries: { symbol: string; name: string | null; b
  * back. A near match is not used at all, because the cost of being wrong here
  * is a confident floor printed under the wrong collection's name.
  */
-/**
- * One spelling for a collection name, whichever source wrote it.
- *
- * The same collection is "Absolute Batman (2024-) #1" on chain, "Absolute
- * Batman (2024) #1" when a person types it, and "Absolute Batman (2024-) #1 -
- * Candy Digital" in the venue directory. Punctuation and the issuer's name
- * carry no information here, so both come off before anything is compared.
- */
-export const collectionNameKey = (s: string): string =>
-  s
-    .toLowerCase()
-    .replace(/^\s*candy digital\s*[-:]\s*/, "")
-    .replace(/[^a-z0-9]+/g, " ")
-    .trim()
-    .replace(/\s*candy digital\s*$/, "")
-    .trim();
-
 /**
  * The numbers in a query that none of the names found carries, as the query
  * wrote them ("#22", "2026").

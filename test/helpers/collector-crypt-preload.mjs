@@ -12,7 +12,7 @@ const CC_COLLECTION = "CCryptWBYktukHDQ2vHGtVcmtjXxYzvw8XNVY64YN2Yf";
 export const LIVE_CARD = metadata.mint;
 export const SPOOF_CARD = "4uTKNQ96GsQDULodRNcNtgNnFAr7VpDnN2V9MFSerhfV";
 export const REDEEMED_CARD = "9CCwLhpeZhX4Ekqiv3aEwreMbxsAhh9BXqgtT2B1EpH6";
-const HOLDER = "6ggBSZLxX84WS1V2CebW6F2H2MDCTG5swWWNwLrBnrSX";
+const HOLDER = process.env.CC_TEST_HOLDER ?? "6ggBSZLxX84WS1V2CebW6F2H2MDCTG5swWWNwLrBnrSX";
 const LAST_HOLDER = "Gsn8vth4Ea6NewXj5KksNRBkABNqeqkXuJqMyeQxPAoG";
 const TOKEN_PROGRAM = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
 
@@ -42,11 +42,11 @@ function asset(id, { supply, owner, name, attributes }) {
     interface: id === LIVE_CARD ? "ProgrammableNFT" : "Custom",
     id,
     content: { json_uri: "https://arweave.net/x", metadata: { name, symbol: "CC", attributes }, links: {} },
-    grouping: [{ group_key: "collection", group_value: CC_COLLECTION }],
+    grouping: process.env.CC_TEST_PROOF === "unverified" ? [] : [{ group_key: "collection", group_value: process.env.CC_TEST_PROOF === "elsewhere" ? HOLDER : CC_COLLECTION }],
     royalty: { basis_points: 200 },
     ownership: { owner, frozen: true, delegated: false },
     token_info: { supply, decimals: 0, token_program: TOKEN_PROGRAM },
-    compression: { compressed: false },
+    compression: { compressed: process.env.CC_TEST_COMPRESSED === "1" },
     burnt: false,
     mutable: true,
   };
@@ -58,6 +58,19 @@ dns.lookup = async () => [{ address: "93.184.216.34", family: 4 }];
 const fileMode = process.env.CC_TEST_FILE ?? "ok";
 const fileTraits = traits.map((t) => (t.trait_type === "Insured Value" ? { ...t, value: "6" } : fileMode === "other-card" && t.trait_type === "Grading ID" ? { ...t, value: "11111111" } : t));
 
+// CC_TEST_PROOF=unverified serves the same metadata account with its collection
+// flag off, as a copy's own record reads: the flag is the byte before the address.
+// The index then names no collection, as the public one did for a real unverified item
+// (D5HL4r3XcyZ6uSnHVv72oLu8LbTmfa7UYx2fCvWB2dxW, 2026-12-22). "hangs" never answers.
+const metadataBytes = Buffer.from(metadata.data, "base64");
+if (process.env.CC_TEST_PROOF === "unverified") {
+  const digits = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+  const key = [...CC_COLLECTION].reduce((n, c) => n * 58n + BigInt(digits.indexOf(c)), 0n).toString(16).padStart(64, "0");
+  const at = metadataBytes.indexOf(Buffer.from(key, "hex"));
+  if (at < 1 || metadataBytes[at - 1] !== 1) throw new Error("the saved metadata account does not carry a verified collection");
+  metadataBytes[at - 1] = 0;
+}
+
 const json = (b, s = 200) => new Response(JSON.stringify(b), { status: s, headers: { "content-type": "application/json" } });
 
 globalThis.fetch = async (input, init) => {
@@ -65,6 +78,7 @@ globalThis.fetch = async (input, init) => {
   if (init?.method === "POST" && typeof init.body === "string" && init.body.includes("jsonrpc")) {
     const { id = 1, method, params } = JSON.parse(init.body);
     const target = Array.isArray(params) ? params[0] : params?.id;
+    if (method === "getAsset" && process.env.CC_TEST_INDEX === "down") return json({ jsonrpc: "2.0", id, error: { code: -32603, message: "internal error" } });
     if (method === "getAsset") {
       if (target === LIVE_CARD) return json({ jsonrpc: "2.0", id, result: asset(LIVE_CARD, { supply: 1, owner: HOLDER, name: "2019 #US74 Elvis Luciano PSA 10 Topps Update Baseball", attributes: traits }) });
       if (target === REDEEMED_CARD) return json({ jsonrpc: "2.0", id, result: asset(REDEEMED_CARD, { supply: 0, owner: LAST_HOLDER, name: "Redeemed card", attributes: traits.slice(0, 10) }) });
@@ -73,8 +87,21 @@ globalThis.fetch = async (input, init) => {
         return json({ jsonrpc: "2.0", id, result: asset(SPOOF_CARD, { supply: 1, owner: HOLDER, name: "Charizard PSA 10", attributes: spoofTraits }) });
       }
     }
+    // The item's own account cannot be read, though its metadata account can.
+    if (method === "getAccountInfo" && process.env.CC_TEST_MINT && target === LIVE_CARD) {
+      return process.env.CC_TEST_MINT === "503" ? json({}, 503) : json({ jsonrpc: "2.0", id, error: { code: -32000, message: "server error" } });
+    }
+    if (method === "getAccountInfo" && process.env.CC_TEST_PROOF === "hangs" && ![LIVE_CARD, REDEEMED_CARD].includes(target)) {
+      return new Promise((_, no) => init.signal?.addEventListener("abort", () => no(init.signal.reason), { once: true }));
+    }
+    // The pNFT's token record: key, bump, state, no rule set, then a staking delegate or none.
+    if (method === "getAccountInfo" && process.env.CC_TEST_STATE && ![LIVE_CARD, metadata.metadataAccount].includes(target)) {
+      const state = Number(process.env.CC_TEST_STATE);
+      const data = Buffer.from([11, 255, state, 0, ...(state === 1 ? [1, ...new Uint8Array(32), 1, 3] : [0, 0]), ...new Uint8Array(4)]);
+      return json({ jsonrpc: "2.0", id, result: { context: { slot: 1 }, value: { data: [data.toString("base64"), "base64"], owner: metadata.owner, lamports: 1, executable: false, rentEpoch: 0 } } });
+    }
     if (method === "getAccountInfo") {
-      const value = target === metadata.metadataAccount ? { data: [metadata.data, "base64"], owner: metadata.owner, lamports: 5_616_720, executable: false, rentEpoch: 0 } : null;
+      const value = target === metadata.metadataAccount ? { data: [metadataBytes.toString("base64"), "base64"], owner: metadata.owner, lamports: 5_616_720, executable: false, rentEpoch: 0 } : null;
       return json({ jsonrpc: "2.0", id, result: { context: { slot: metadata.slot ?? 1 }, value } });
     }
     if (method === "getMultipleAccounts") {
@@ -82,7 +109,13 @@ globalThis.fetch = async (input, init) => {
     }
     return json({ jsonrpc: "2.0", id, result: null });
   }
-  if (new URL(url).hostname === "api-mainnet.magiceden.dev") return json({}, 404);
+  // Magic Eden knows the collection by its symbol only: asked for the address, it answers nothing.
+  if (new URL(url).hostname === "api-mainnet.magiceden.dev") {
+    if (process.env.CC_TEST_FILED && new URL(url).pathname.endsWith(`/tokens/${LIVE_CARD}`)) return json({ mintAddress: LIVE_CARD, name: "Card", owner: HOLDER, collection: "collector_crypt", collectionName: "Collector Crypt", attributes: traits, listStatus: "unlisted" });
+    const at = new URL(url).pathname.split("/");
+    if (at.at(-2) !== "collector_crypt" && at.at(-1) !== "collector_crypt") return json({}, 404);
+    return at.at(-1) === "stats" ? json({ symbol: "collector_crypt", floorPrice: 150_000_000, listedCount: 7 }) : at.at(-1) === "collector_crypt" ? json({ symbol: "collector_crypt", name: "Collector Crypt" }) : json([]);
+  }
   // As the real gateway answers: a redirect to the item's own subdomain, whose
   // target goes missing from the headers when the request asks for JSON.
   if (new URL(url).hostname === "arweave.net") {

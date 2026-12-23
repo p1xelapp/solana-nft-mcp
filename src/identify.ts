@@ -1268,6 +1268,7 @@ async function runIdentify(q: string, signal: AbortSignal, timedOut: () => boole
   }
 
   let kind: Identification["kind"] = "unknown";
+  const olderCollection = REGISTRY.find((e) => e.collectionMint === q);
   let issuer: CollectionIssuer | undefined;
   let summary: string;
   let followUpQuestion: string | undefined;
@@ -1338,6 +1339,16 @@ async function runIdentify(q: string, signal: AbortSignal, timedOut: () => boole
         checked.push({ source: "solana-rpc", looked_for: "recently active assets in the collection", result: "error", detail: detail(e) });
       }
     }
+  } else if (olderCollection) {
+    // The index describes the collection's own token, which came back as "a
+    // single asset" with a holder, and no tool to call for the collection.
+    kind = "registry-entry";
+    identifiers.collection = q;
+    if (olderCollection.meSymbol) identifiers.meSymbol = olderCollection.meSymbol;
+    if (olderCollection.openseaSlug) identifiers.openseaSlug = olderCollection.openseaSlug;
+    summary = `${q} is the collection address of ${olderCollection.name}, a collection of the older Token Metadata standard, from the bundled registry. It is not a single item. ${olderCollection.notes ?? ""}`.trim();
+    confidence = "high";
+    next.push("get_collection_stats", "get_recent_sales");
   } else if (burnedCore || indexed?.burnt) {
     kind = burnedCore ? "core-asset" : "indexed-asset";
     identifiers.mint = addressToProbe ?? q;

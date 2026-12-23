@@ -524,13 +524,18 @@ await check("a sale buried under newer offers is read first, and the scan does n
   const timeout = AbortSignal.timeout;
   const waits = [];
   AbortSignal.timeout = (ms) => { waits.push(ms); return timeout.call(AbortSignal, ms); };
+  // Only the waits set before the list is asked for: the reads after it have their own.
+  const answer = globalThis.fetch;
+  let before = null;
+  globalThis.fetch = (url, init) => { if (String(init?.body).includes(FEES)) before ??= [...waits]; return answer(url, init); };
   const squeezed = await scanCollectionSales(sale.item, { maxReads: 3, deadlineMs: 6_000 });
   AbortSignal.timeout = timeout;
+  globalThis.fetch = answer;
   clearInterval(late);
   hangs.delete(FEES);
   slowReads.delete(sale.item);
-  assert.ok(!waits.includes(2_400), "40% of the whole budget");
-  assert.ok(waits.some((ms) => ms > 0 && ms <= 1_800), `40% of what was left: ${waits}`);
+  assert.ok(!before.includes(2_400), "40% of the whole budget");
+  assert.ok(before.some((ms) => ms > 0 && ms <= 1_800), `40% of what was left: ${before}`);
   assert.equal(squeezed.sales.length, 1, squeezed.note);
 
   // Redeemed since: nothing on chain says whose card it was, and its sale is still found.
@@ -632,6 +637,16 @@ await check("Collector Crypt's collections read the whole marketplace, each row 
   const unverified = await again(0);
   mints.accounts[record] = kept;
   assert.deepEqual([unverified.item, unverified.collection, unverified.collectionStatus], [buy.item, null, "unverified"]);
+  // A Core card says its collection in the sale: named, or read and not named.
+  const core = JSON.parse(fs.readFileSync(path.join(here, "fixtures", "collector-crypt-sales-2026-12-09/accept-offer-for-core.json"), "utf8"));
+  const alone = under(core, "alone");
+  const CORE = "CoREENxT6tW1HoK8ypY1SxRMZTcVPm7R94rH4PZNhX7d";
+  for (const i of [...alone.tx.transaction.message.instructions, ...alone.tx.meta.innerInstructions.flatMap((x) => x.instructions)]) if (i.programId === CORE) i.accounts = i.accounts.map((x, n) => (n === 1 ? CORE : x));
+  txs.set(core.signature, core.tx);
+  askAgain();
+  lists.set(FEES, listing([core, alone]));
+  const cores = (await scanCollectionSales(COLLECTION, { deadlineMs: 60_000 })).sales.map((x) => chainSaleRow(x));
+  assert.deepEqual(cores.map((r) => [r.item, r.collection, r.collectionStatus]), [[core.item, "CCryptUfeFSZ3Fgc9FLeKrhLVAP67FSqi1GuVoj9CRac", undefined], [core.item, null, "none-found"]]);
   // A marketplace list of exactly fifty is short of the thousand asked for.
   askAgain();
   lists.set(FEES, listing([buy, ...Array.from({ length: 49 }, (_, i) => under(buy, `filler ${i}`))]));
@@ -673,7 +688,7 @@ await check("the summary says whose sales they are and what was not seen, and no
   assert.match(chainScanSummary(scan("item", { notRead: 60, olderFromMarketplace: 20, olderNotListed: true }), []), /60 listed transaction\(s\) were not read, only the newest 50 and 20 older marketplace sale\(s\) were listed, so sales may be missing\.$/);
   const rows = [COLLECTION, "CCryptUfeFSZ3Fgc9FLeKrhLVAP67FSqi1GuVoj9CRac", "CCryptUfeFSZ3Fgc9FLeKrhLVAP67FSqi1GuVoj9CRac", STRANGER, null].map((collection) => ({ collection }));
   rows.push(...["burned", "unverified", "none-found"].map((collectionStatus) => ({ collection: null, collectionStatus })));
-  assert.match(chainScanSummary(scan("marketplace", { olderNotListed: true }), rows), /found 8 additional sale\(s\) not in the marketplace rows above: 1 of older-collection cards, 2 of newer-collection cards, 1 in another collection, 1 burned since, as a redeemed card is, and naming no collection now, 1 naming a collection that has not verified it, 1 with no collection found, 1 whose collection could not be read\. Sales on Tensor or OpenSea are not part of this scan\. Only the newest 50 were listed, so sales may be missing\.$/);
+  assert.match(chainScanSummary(scan("marketplace", { olderNotListed: true }), rows), /found 8 additional sale\(s\) not in the marketplace rows above: 1 of older-collection cards, 2 of newer-collection cards, 1 in another collection, 1 burned since, as a redeemed card is, with no collection named on chain, 1 naming a collection that has not verified the card, 1 with no collection found, 1 whose collection could not be read\. Sales on Tensor or OpenSea are not part of this scan\. Only the newest 50 were listed, so sales may be missing\.$/);
 });
 
 await check("get_recent_sales on an older card: its sale, its offer left out, and what could not be decided", async () => {

@@ -23,7 +23,7 @@ import { z } from "zod";
 import * as me from "./sources/magiceden.js";
 import * as os from "./sources/opensea.js";
 import * as sol from "./sources/solana.js";
-import { REGISTRY, searchRegistry, isOpenSeaGroupSlug } from "./registry.js";
+import { REGISTRY, searchRegistry, registryByAddress, isOpenSeaGroupSlug } from "./registry.js";
 import { reconcileFloors, oneListingTwoVenues, mePayment, type FloorQuote } from "./lib/reconcile.js";
 import { GLOSSARY, PRESENTATION_RULES } from "./glossary.js";
 import { identify, wrongShape, wrongShapeUnlessCollection, base58ByteLength, fungibleToken, tokenWording, isLoader, findOnChainByName } from "./identify.js";
@@ -804,8 +804,42 @@ const symbolSchema = z
   .regex(/^[A-Za-z0-9_\-.]+$/, "must be a Magic Eden collection symbol (letters, digits, _ - .)")
   .refine((s) => !/^\.+$/.test(s), "must be a Magic Eden collection symbol, not only dots");
 
+/**
+ * Said beside a programmable NFT's frozen flag, which is set on every one and
+ * so says nothing: a buyer was warned off an ordinary card by it. A staked one
+ * reads the same and really cannot move, so the token record decides.
+ */
+const INCINERATOR = "1nc1nerator11111111111111111111111111111111";
+
+/**
+ * Who has an item whose holder is an address no key can sign for. Which kind
+ * it is was not read, so only a marketplace's known account is named as one:
+ * the owners of a shared wallet can hand an item over like anybody else.
+ */
+function programHolderNote(owner: string | null): string | undefined {
+  if (!owner || sol.isOnEd25519Curve(owner)) return undefined;
+  if (owner === INCINERATOR) return "The holder named here is Solana's incinerator address. What is sent there cannot be moved again by anyone, so this item is gone for good and nobody can sell it.";
+  const venue = owner === sol.MAGIC_EDEN_ESCROW ? "Magic Eden's escrow account" : sol.isOpenSeaListingAccount(owner) ? "an OpenSea listing account" : null;
+  if (venue) return `The holder named here is ${venue}, not a collector's wallet. While the item is there, the person who listed it cannot hand it over directly: it has to be bought on that marketplace or withdrawn first.`;
+  return "The holder named here is an address that only a program can sign for. If that is a marketplace, or a staking or lending vault, the person offering the item cannot hand it over directly until it is bought there or withdrawn. If it is a shared (multisig) wallet, its owners can. Which one it is was not checked.";
+}
+
+function pnftFrozenNote(record: sol.TokenRecord | null | "unread", held: boolean): string {
+  const flag = "Every programmable NFT reads as frozen, because its token account moves only through the Token Metadata program.";
+  if (record === "unread") return `${flag} Whether this one is also locked, as staking or lending does, could not be read just now, so do not take it as free to sell.`;
+  if (record === null)
+    return `${flag} No token record was found for this holder's usual token account, so whether this one is also locked is not known: it may sit in another account, as items in a marketplace's escrow do, or have changed hands. Do not take it as free to sell.`;
+  // The record of an item in a marketplace's or vault's account describes that
+  // account. The person who put it there still cannot hand it over.
+  if (record.state === "unlocked" && held)
+    return `${flag} This one's token record, read just now, says it is not locked, but that describes the account holding it, which only a program can sign for: see holderNote.`;
+  if (record.state === "unlocked") return `${flag} This one's token record, read just now, says it is not locked, so the flag is not a warning sign.`;
+  if (record.state === "listed") return `${flag} This one's token record, read just now, marks it as listed, so its holder cannot move it while that listing stands.`;
+  return `${flag} This one is also LOCKED: its token record, read just now, says so${record.delegateRole ? `, under a ${record.delegateRole} delegate` : ""}. Its holder cannot sell or transfer it until it is unlocked, which staking and lending programs usually do when the item is withdrawn.`;
+}
+
 function resolveSymbolInput(raw: string): string {
-  const entry = REGISTRY.find((e) => e.coreCollection === raw);
+  const entry = registryByAddress(raw);
   if (entry?.meSymbol) return entry.meSymbol.toLowerCase();
   // A registered collection address with no hand-checked symbol. A symbol
   // found by name is used only when no other registered collection shares
@@ -1001,7 +1035,7 @@ function resolve(idOrSymbolOrAddress: string): {
   // The issuer ships two "2023 Tickets" with different chain addresses, and
   // picking the first answered confidently about the wrong one.
   const byName = REGISTRY.filter((e) => norm(e.name) === norm(q) || (e.aliases ?? []).some((a) => norm(a) === norm(q)));
-  if (byName.length === 0 && !REGISTRY.some((e) => e.id === q || e.coreCollection === q)) {
+  if (byName.length === 0 && !registryByAddress(q) && !REGISTRY.some((e) => e.id === q)) {
     const shape = wrongShapeUnlessCollection(q);
     if (shape) throw new BadInputError(shape.wording.headline, shape.wording);
   }
@@ -1019,7 +1053,7 @@ function resolve(idOrSymbolOrAddress: string): {
     // symbol, so the chain scan and OpenSea's slug were unreachable by symbol
     // and reachable by address: two answers about one collection.
     REGISTRY.find((e) => e.meSymbol === q && e.coreCollection) ??
-    (sol.isBase58Address(q) ? REGISTRY.find((e) => e.coreCollection === q) : undefined);
+    (sol.isBase58Address(q) ? registryByAddress(q) : undefined);
   if (entry) {
     if (entry.meSymbol) return entry;
     // Only a chain address on the entry: the market half of every answer is
@@ -1104,7 +1138,7 @@ registerTool(
         lookup = { name: "get_asset", arguments: { mint: query } };
       } else if ((kind === "core-collection" || kind === "indexed-asset") && query === identifiers.coreCollection && addressSchema.safeParse(query).success) {
         lookup = { name: "get_collection_stats", arguments: { collection: query } };
-      } else if ((kind === "marketplace-collection" || kind === "registry-entry") && query === identifiers.meSymbol && symbolSchema.safeParse(query).success) {
+      } else if ((kind === "marketplace-collection" || kind === "registry-entry") && (query === identifiers.meSymbol || query === identifiers.collection) && symbolSchema.safeParse(query).success) {
         lookup = { name: "get_collection_stats", arguments: { collection: query } };
       }
     }
@@ -1468,14 +1502,15 @@ registerTool(
         next: "Type the collection's name, or paste its address or marketplace link into identify.",
       });
     }
-    const results = searchRegistry(query);
+    const byAddress = registryByAddress(query);
+    const results = byAddress ? [byAddress] : searchRegistry(query);
     // The registry is regenerated by hand, so a drop newer than it is looked
     // for in the chain's own list under each known issuer key, unless the
     // registry already holds the name exactly. That list is one shared read
     // kept for hours; when it cannot be read, the registry answers alone and
     // the result says so.
     const wantKey = collectionNameKey(query);
-    const exactInRegistry = wantKey.length > 0 && results.some((r) => collectionNameKey(r.name) === wantKey || (r.aliases ?? []).some((a) => collectionNameKey(a) === wantKey));
+    const exactInRegistry = byAddress !== undefined || wantKey.length > 0 && results.some((r) => collectionNameKey(r.name) === wantKey || (r.aliases ?? []).some((a) => collectionNameKey(a) === wantKey));
     // Plain names resolve against the whole Magic Eden directory (bundled
     // snapshot, then the live directory once it has warmed), so a person who
     // only knows "collector crypt" gets a symbol without a marketplace hunt.
@@ -3409,16 +3444,55 @@ registerTool(
     // of its choosing. The proof is the token's own metadata account, whose
     // collection flag only the collection's authority can set, or the Core
     // account's collection, or Magic Eden filing it under collector_crypt.
+    //
+    // The same read settles any Token Metadata item, so it is made for each one
+    // the index leaves open: a copied name and picture is the common trick, and
+    // this is what tells the copy apart.
     const indexClaimsCollectorCrypt = isCollectorCryptCollection(indexed?.collection);
-    let metadataProvesCollectorCrypt = false;
-    if (indexClaimsCollectorCrypt && indexed?.collectionVerified !== true && !core && !indexed?.zeroSupply) {
-      const onChain = await sol.tokenMetadataCollection(mint).catch(() => null);
-      metadataProvesCollectorCrypt = onChain?.verified === true && isCollectorCryptCollection(onChain.key);
-    }
+    const pnft = indexed?.standard === "programmable-nft";
+    const live = indexed !== null && !core && !indexed.zeroSupply && !indexed.burnt;
+    // With the index down the item's own record still answers, by its mint alone.
+    const noIndex = !indexed && !core && !coreRead?.burned;
+    // A compressed item has no metadata account to read.
+    const settleCollection = noIndex || live && !indexed.compressed && (pnft || indexed.standard === "token-metadata" || indexClaimsCollectorCrypt) && indexed.collectionVerified !== true;
+    // Both reads only add to an answer that is ready, so neither may hold it up.
+    const extraReads = AbortSignal.timeout(7_000);
+    // The item's own account could not be read. A Core item keeps its collection
+    // there, so finding no metadata account would not mean that it has none.
+    const itemUnread = coreRes.status === "rejected" && !(coreRes.reason instanceof NotFoundError || coreRes.reason instanceof WrongKindError);
+    const [ownRecord, lockRecord] = await Promise.all([
+      settleCollection && !(noIndex && itemUnread) ? sol.tokenMetadataCollection(mint, extraReads).then((names) => ({ names }), () => null) : null,
+      live && pnft && indexed.frozen === true && indexed.owner ? sol.tokenRecord(mint, indexed.owner, extraReads).catch(() => "unread" as const) : null,
+    ]);
+    const holderNote = live ? programHolderNote(indexed.owner) : undefined;
+    // The public index leaves an unproven collection out altogether, so what the
+    // item's own account names is reported even when the index named nothing.
+    const named = ownRecord?.names ?? null;
+    const shownCollection = indexed?.collection ?? named?.key ?? null;
+    const collectionProof = named === null ? null : named.key === shownCollection && named.verified;
+    const collectionNote = !settleCollection
+      ? live && indexed.collection && indexed.collectionVerified === null
+        ? "The asset index lists this collection without saying whether the item is a verified member, and that was not checked for this standard."
+        : undefined
+      : ownRecord === null
+        ? "Whether this item is a verified member of a collection could not be read just now. Do not take its name, picture or listed collection as proof."
+        : named === null
+          ? shownCollection === null
+            ? "No record of the item's own that names a collection was found."
+            : "The asset index lists this collection, but no record of the item's own that names one was found, so its membership is not proven."
+          : named.key !== shownCollection
+            ? `The item's own metadata account names another collection, ${named.key}${named.verified ? ", as a verified member" : ", without being verified as a member"}. Do not treat it as part of the collection the index lists.`
+            : named.verified
+              ? "The item's own metadata account marks it as a verified member of this collection, which only the collection's authority can do. It does not say who runs the collection: compare its address with the project's official one."
+              : "The item's own metadata account names this collection but is NOT verified as a member. Anyone can write that, so it proves nothing. Some genuine projects never verified their items either, so this alone does not make it a copy: check this exact address against the project's official page or marketplace collection.";
+    // Magic Eden also files items whose own record is not verified, so its word
+    // counts only while no record of the item's own was read.
+    const filedOnly = market?.collection === "collector_crypt" && !core && ownRecord === null && indexed?.collectionVerified !== true;
     const isCollectorCrypt =
-      (indexClaimsCollectorCrypt && (indexed?.collectionVerified === true || metadataProvesCollectorCrypt)) ||
+      (indexClaimsCollectorCrypt && (indexed?.collectionVerified === true || collectionProof === true)) ||
+      (named?.verified === true && isCollectorCryptCollection(named.key)) ||
       isCollectorCryptCollection(core?.kind === "asset" ? core.collection : null) ||
-      market?.collection === "collector_crypt";
+      filedOnly;
     const rawCard = isCollectorCrypt
       ? collectorCryptCard(indexed && indexed.attributes.length > 0 ? indexed.attributes : (market?.attributes ?? []))
       : null;
@@ -3495,9 +3569,12 @@ registerTool(
             attributes: indexed.attributes,
             attributesOmitted: indexed.attributesOmitted,
             owner: indexed.owner,
-            collection: indexed.collection,
-            collectionVerified: indexed.collectionVerified,
+            ...(holderNote ? { holderNote } : {}),
+            collection: shownCollection,
+            collectionVerified: collectionProof ?? indexed.collectionVerified,
+            ...(collectionNote ? { collectionNote } : {}),
             frozen: indexed.frozen,
+            ...(live && pnft && indexed.frozen === true ? { ...(lockRecord && lockRecord !== "unread" ? { tokenRecord: lockRecord } : {}), frozenNote: pnftFrozenNote(lockRecord, holderNote !== undefined) } : {}),
             delegated: indexed.delegated,
             royaltyPct: indexed.royaltyPct,
             ...(indexed.royaltyNote ? { royaltyNote: indexed.royaltyNote } : {}),
@@ -3514,8 +3591,9 @@ registerTool(
                 : "Second read from the chain's asset index; covers every standard, and only the state the index last wrote down - it can lag a transfer.",
           }
         : undefined,
+      ...(noIndex ? { notChecked: `The chain's asset index gave no record of this item, so its holder on chain and whether it is locked were not checked. ${collectionNote ?? ""}${named ? ` The collection its own record names is ${named.key}; that was not compared with the one Magic Eden files it under, if any.` : ""}`.trim() } : {}),
       ownerAgreement,
-      ...(card ? { card } : {}),
+      ...(card ? { card: filedOnly && !indexClaimsCollectorCrypt ? { ...card, membershipNote: "Read as a Collector Crypt card only because Magic Eden files it under that collection. The chain was not read for proof." } : card } : {}),
       ...(metadataFallback ? { metadataFallback } : {}),
       checkByHand: explorerLinks(mint),
       market: meToken && market ? { ...market, stale: meToken.stale, cachedAt: meToken.cachedAt } : undefined,
