@@ -493,6 +493,11 @@ await check("a sale buried under newer offers is read first, and the scan does n
   // The sale is the oldest of all, and only two newer offers were read.
   assert.equal(scan.coverage.readBackTo, new Date(history[1].blockTime * 1e3).toISOString());
   assert.equal(scan.coverage.notRead, 48);
+  // The same with the sale among the newest fifty, its unread offers between.
+  lists.set(sale.item, [...history.slice(0, 30), history.at(-1)]);
+  const nearer = await scanCollectionSales(sale.item, { maxReads: 3, deadlineMs: 60_000 });
+  assert.equal(nearer.sales.length, 1);
+  assert.equal(nearer.coverage.readBackTo, new Date(history[1].blockTime * 1e3).toISOString());
 });
 
 await check("Collector Crypt's collections read the whole marketplace, each row naming its card's collection", async () => {
