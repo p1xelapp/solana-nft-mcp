@@ -46,7 +46,7 @@ function asset(id, { supply, owner, name, attributes }) {
     royalty: { basis_points: 200 },
     ownership: { owner, frozen: true, delegated: false },
     token_info: { supply, decimals: 0, token_program: TOKEN_PROGRAM },
-    compression: { compressed: false },
+    compression: { compressed: process.env.CC_TEST_COMPRESSED === "1" },
     burnt: false,
     mutable: true,
   };
