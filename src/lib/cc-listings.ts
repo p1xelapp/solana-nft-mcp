@@ -9,12 +9,17 @@
  * The layout was read from all 12,307 listings open on 2026-12-23. The account
  * types are named by their discriminators ("account:Listing"), 12,293 of the
  * prices were whole cents of USDC, and in 500 drawn at random the seller held
- * the card. The price is what the buyer pays in total: on a real purchase at 24
- * USDC the seller received 23.52, the marketplace's 2% coming out of it.
+ * the card. The program's published interface gives the same layout. The
+ * marketplace's 2% comes out of the price and nothing is added to it: at 24 USDC
+ * the seller received 23.52. Network costs, or a sponsor's charge for them, are
+ * the buyer's own. Whether the marketplace is paused is not read.
  */
 import * as sol from "../sources/solana.js";
 import { getAssetNames } from "../sources/das.js";
-import { CC_COLLECTION_CORE, CC_COLLECTION_LEGACY, CC_MARKETPLACE } from "./phygital.js";
+import { CC_COLLECTION_CORE, CC_COLLECTION_LEGACY, CC_COLLECTION_PACKS, CC_MARKETPLACE } from "./phygital.js";
+
+/** The collections whose items are listed there. */
+export const CC_LISTED_COLLECTIONS: readonly string[] = [CC_COLLECTION_CORE, CC_COLLECTION_LEGACY, CC_COLLECTION_PACKS];
 
 /** sha256("account:Listing"), first eight bytes. */
 const LISTING = Buffer.from("da2032492b861a3a", "hex");
@@ -25,7 +30,7 @@ export interface CcListing {
   account: string;
   seller: string;
   collection: string;
-  /** In USDC, and everything the buyer pays. */
+  /** In USDC. The marketplace adds no fee on top. */
   price: number;
   listedAt: string;
   changedAt: string;
@@ -71,11 +76,15 @@ export async function readCcListing(mint: string, seller: string, signal?: Abort
 }
 
 /** One listing in a sentence, with what a buyer needs to know before relying on it. */
-export function ccListingSentence(l: CcListing, seen: { holderIsCurrent: boolean; approved: boolean | null }): string {
+export function ccListingSentence(l: CcListing, seen: { holderIsCurrent: boolean; approved: boolean | null; locked: boolean }): string {
   return (
-    `It is for sale on Collector Crypt's own marketplace for ${l.price} USDC, which is everything the buyer pays.` +
-    (seen.holderIsCurrent ? "" : " Who holds the card could not be read just now, so that the seller still has it was not confirmed.") +
-    (seen.approved === false ? " The asset index shows no approval for the marketplace to move the card, so a purchase may fail." : "")
+    `It is listed on Collector Crypt's own marketplace for ${l.price} USDC, with no marketplace fee on top.` +
+    (seen.holderIsCurrent ? "" : " Who holds it could not be read just now, so that the seller still has it was not confirmed.") +
+    (seen.locked
+      ? " It is also frozen or locked, so a purchase would fail."
+      : seen.approved === false
+        ? " The asset index shows no approval for this listing to move it, so a purchase may fail."
+        : "")
   );
 }
 
@@ -129,16 +138,16 @@ const WALLET_SHOWN = 20;
 
 /** One collection's market on Collector Crypt's own marketplace: how many are listed, and the cheapest that can still be bought. */
 export async function ccMarket(collection: string, signal?: AbortSignal): Promise<{ summary: string; block: Record<string, unknown> }> {
-  const other = collection === CC_COLLECTION_CORE ? CC_COLLECTION_LEGACY : CC_COLLECTION_CORE;
   const read = await ccListings({ collection }, signal);
   const front = read.listings.slice(0, CHECKED);
   const { of, name } = await standing(front, signal);
   const cheapest = front.filter((l) => of(l) !== "gone");
   const gone = front.length - cheapest.length;
+  const checked = front.filter((l) => of(l) !== "unchecked").length;
   const middle = read.listings.length ? read.listings[read.listings.length >> 1]!.price : null;
   return {
     summary: cheapest[0]
-      ? `Collector Crypt's own marketplace from ${cheapest[0].price} USDC (${read.listings.length} listed, middle price ${middle} USDC${read.stale ? ", cached" : ""})`
+      ? `Collector Crypt's own marketplace from ${cheapest[0].price} USDC${of(cheapest[0]) === "unchecked" ? ", though whether its seller still has it was not checked" : ""} (${read.listings.length} listed, middle price ${middle} USDC${read.stale ? ", cached" : ""})`
       : `Collector Crypt's own marketplace: ${read.listings.length} listed`,
     block: {
       listed: read.listings.length,
@@ -151,9 +160,10 @@ export async function ccMarket(collection: string, signal?: AbortSignal): Promis
       readAt: read.readAt,
       stale: read.stale,
       note:
-        `Listings on Collector Crypt's marketplace program, read from the chain with no key. The card stays with its seller, so the ${front.length} cheapest were checked` +
-        (gone ? ` and ${gone} left out because the seller no longer holds the card` : "") +
-        `. listed and middlePrice are of every listing, and only those ${front.length} were checked. Each card is a different card, so the cheapest is not a price for the others. Collector Crypt's other collection, ${other}, is not counted here.`,
+        "Listings on Collector Crypt's marketplace program, read from the chain with no key. An item stays with its seller while it is listed. " +
+        `Of the ${front.length} cheapest, ${checked} could be checked for that` +
+        (gone ? `, and ${gone} of them were left out because the seller no longer has the item` : "") +
+        ". listed and middlePrice are of every listing, checked or not. Whether an item is locked, or the marketplace paused, was not checked. Each card is a different card, so the cheapest is not a price for the others. Collector Crypt's other collections are not counted here.",
     },
   };
 }
@@ -168,11 +178,11 @@ export async function ccWallet(read: CcListings): Promise<{ summary: string; blo
   const count = { live: states.filter((s) => s === "held").length, liveUnchecked: states.filter((s) => s === "unchecked").length, itemGone: states.filter((s) => s === "gone").length };
   const shown = rows.map((l, i) => ({ l, state: states[i]! })).filter((r) => r.state !== "gone");
   return {
-    summary: `; ${count.live} listed for sale on Collector Crypt's own marketplace${count.liveUnchecked ? `, and ${count.liveUnchecked} listing(s) there whose card was not checked` : ""}${read.stale ? ` (as of ${read.readAt})` : ""}`,
+    summary: `; ${count.live} listed for sale on Collector Crypt's own marketplace${count.liveUnchecked ? `, and ${count.liveUnchecked} listing(s) there whose item was not checked` : ""}${read.stale ? ` (as of ${read.readAt})` : ""}`,
     block: {
       ...count,
       ...(read.unread ? { unread: read.unread } : {}),
-      note: "Listings on Collector Crypt's marketplace program, read from the chain. The card stays in the wallet while it is listed, so these are also in the lists above. The price is in USDC and is everything the buyer pays. itemGone: a listing left behind by a card this wallet no longer holds; not shown.",
+      note: "Listings on Collector Crypt's marketplace program, read from the chain. An item stays in the wallet while it is listed, so these may also be in the lists above. Prices are in USDC, with no marketplace fee on top. Whether an item is locked, or the marketplace paused, was not checked. itemGone: a listing left behind by an item this wallet no longer holds; not shown.",
       stale: read.stale,
       readAt: read.readAt,
       items: shown.slice(0, WALLET_SHOWN).map(({ l, state }) => ({ mint: l.mint, name: name(l), price: l.price, currency: "USDC", listedAt: l.listedAt, ...(state === "unchecked" ? { itemChecked: false } : {}) })),

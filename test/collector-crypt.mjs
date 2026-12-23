@@ -14,7 +14,7 @@ const build = path.resolve(process.argv[2] || path.resolve(here, ".."));
 const load = (rel) => import(pathToFileURL(path.join(build, "dist", `${rel}.js`)).href);
 const preload = path.join(here, "helpers", "collector-crypt-preload.mjs");
 // Importing the stub here also stubs this process's fetch, which nothing here uses.
-const { HOLDER, LIVE_CARD, REDEEMED_CARD, SPOOF_CARD } = await import(pathToFileURL(preload).href);
+const { CORE_CARDS, HOLDER, LIVE_CARD, REDEEMED_CARD, SPOOF_CARD } = await import(pathToFileURL(preload).href);
 
 let passed = 0;
 let failed = 0;
@@ -75,12 +75,12 @@ await check("a Collector Crypt card's traits read as one card: grader, grade, ce
 
 await check("get_asset shows a card's listing on Collector Crypt's own marketplace, and says when it could not", async () => {
   const at = async (mode) => (await call("get_asset", { mint: LIVE_CARD }, mode ? { CC_TEST_LISTED: mode } : {})).data;
-  const [yes, none, unapproved, busy, another] = await Promise.all(["yes", "", "unapproved", "busy", "another"].map(at));
+  const [yes, none, unapproved, busy, another, elsewhere] = await Promise.all(["yes", "", "unapproved", "busy", "another", "elsewhere"].map(at));
   assert.deepEqual([yes.collectorCryptListing.price, yes.collectorCryptListing.currency, yes.collectorCryptListing.priceIs], [24, "USDC", "buyer-pays-in-total"]);
-  assert.match(yes.summary, /for sale on Collector Crypt's own marketplace for 24 USDC, which is everything the buyer pays\.$/);
+  assert.match(yes.summary, /It is listed on Collector Crypt's own marketplace for 24 USDC, with no marketplace fee on top\.$/);
   assert.equal(none.collectorCryptListing, undefined);
-  assert.match(none.summary, /Its holder has not listed it on Collector Crypt's own marketplace/);
-  assert.match(unapproved.summary, /no approval for the marketplace to move the card, so a purchase may fail/);
+  assert.match(none.summary, /The holder the asset index named at \S+ has not listed it on Collector Crypt's own marketplace/);
+  for (const d of [unapproved, elsewhere]) assert.match(d.summary, /shows no approval for this listing to move it, so a purchase may fail/);
   // A failed read, or some other card's listing, is never "not listed".
   for (const d of [busy, another]) {
     assert.equal(d.collectorCryptListing, undefined);
@@ -88,11 +88,42 @@ await check("get_asset shows a card's listing on Collector Crypt's own marketpla
   }
 });
 
+await check("a listed card that is locked is said to be, and a listing read that hangs costs neither time nor the card", async () => {
+  const locked = (await call("get_asset", { mint: LIVE_CARD }, { CC_TEST_LISTED: "yes", CC_TEST_STATE: "1" })).data;
+  assert.match(locked.summary, /24 USDC.* It is also frozen or locked, so a purchase would fail/);
+  const from = Date.now();
+  const slow = (await call("get_asset", { mint: LIVE_CARD }, { CC_TEST_LISTED: "hangs" })).data;
+  assert.ok(Date.now() - from < 8_000, `took ${Date.now() - from} ms`);
+  assert.equal(slow.card?.grader, "PSA");
+  assert.match(slow.collectorCryptListingNote, /could not be read just now/);
+});
+
+await check("get_collection_stats says when the cheapest listing was not checked", async () => {
+  const d = (await call("get_collection_stats", { collection: "collector_crypt" }, { CC_TEST_MARKET: "yes", CC_TEST_BATCH: "down" })).data;
+  assert.match(d.summary, /from 5 USDC, though whether its seller still has it was not checked/);
+  assert.match(d.collectorCryptMarket.note, /Of the 4 cheapest, 0 could be checked/);
+});
+
+await check("the newer collection's market follows each card's own account", async () => {
+  const d = (await call("get_collection_stats", { collection: "CCryptUfeFSZ3Fgc9FLeKrhLVAP67FSqi1GuVoj9CRac" }, { CC_TEST_MARKET: "yes" })).data;
+  assert.deepEqual([d.collectorCryptMarket.listed, d.collectorCryptMarket.leftOut], [3, 2]);
+  assert.deepEqual(d.collectorCryptMarket.cheapest.map((l) => [l.price, l.mint, l.sellerChecked]), [[40, CORE_CARDS[0], undefined]]);
+});
+
+await check("a wallet's own list never waits on Collector Crypt's market, and an escrow is told nothing about it", async () => {
+  const at = async (wallet, m) => (await call("get_wallet_holdings", { wallet }, { CC_TEST_MARKET: m })).data;
+  const [early, busy, escrow] = await Promise.all([at(HOLDER, "early"), at(HOLDER, "busy"), at("1BWutmTvYPwDtmw9abTkS4Ssr8no61spGAvW1X6NDix", "yes")]);
+  assert.equal(early.collectorCryptListings.live, 2);
+  assert.match(busy.collectorCryptListings.note, /could not be read just now/);
+  assert.equal(escrow.collectorCryptListings, undefined);
+});
+
 await check("get_collection_stats shows Collector Crypt's own marketplace, without cards their seller no longer holds", async () => {
   const [d, busy] = (await Promise.all(["yes", "busy"].map((m) => call("get_collection_stats", { collection: "collector_crypt" }, { CC_TEST_MARKET: m })))).map((r) => r.data);
   assert.deepEqual([d.collectorCryptMarket.listed, d.collectorCryptMarket.leftOut, d.collectorCryptMarket.currency], [4, 2, "USDC"]);
   assert.deepEqual(d.collectorCryptMarket.cheapest.map((l) => [l.price, l.mint, l.sellerChecked]), [[24, LIVE_CARD, undefined], [90, SPOOF_CARD, false]]);
   assert.match(d.summary, /Collector Crypt's own marketplace from 24 USDC \(4 listed, middle price 24 USDC\)/);
+  assert.match(d.collectorCryptMarket.note, /Of the 4 cheapest, 3 could be checked for that, and 2 of them were left out/);
   assert.match(busy.collectorCryptMarket.note, /could not be read just now/);
   assert.match(busy.summary, /could not be read just now/);
 });
@@ -100,9 +131,9 @@ await check("get_collection_stats shows Collector Crypt's own marketplace, witho
 await check("get_wallet_holdings lists what a wallet has for sale on Collector Crypt's own marketplace", async () => {
   const [d, none] = (await Promise.all(["yes", ""].map((m) => call("get_wallet_holdings", { wallet: HOLDER }, m ? { CC_TEST_MARKET: m } : {})))).map((r) => r.data);
   const c = d.collectorCryptListings;
-  assert.deepEqual([c.live, c.liveUnchecked, c.itemGone], [1, 1, 1]);
-  assert.deepEqual(c.items.map((l) => [l.price, l.mint, l.itemChecked]), [[90, SPOOF_CARD, false], [24, LIVE_CARD, undefined]]);
-  assert.match(d.summary, /1 listed for sale on Collector Crypt's own marketplace, and 1 listing\(s\) there whose card was not checked/);
+  assert.deepEqual([c.live, c.liveUnchecked, c.itemGone], [2, 1, 3]);
+  assert.deepEqual(c.items.map((l) => [l.price, l.mint, l.itemChecked]), [[90, SPOOF_CARD, false], [40, CORE_CARDS[0], undefined], [24, LIVE_CARD, undefined]]);
+  assert.match(d.summary, /2 listed for sale on Collector Crypt's own marketplace, and 1 listing\(s\) there whose item was not checked/);
   // A wallet with nothing there is not told about it.
   assert.equal(none.collectorCryptListings, undefined);
 });

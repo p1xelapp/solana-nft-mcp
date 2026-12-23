@@ -16,10 +16,14 @@ export const HOLDER = process.env.CC_TEST_HOLDER ?? "6ggBSZLxX84WS1V2CebW6F2H2MD
 // Where that marketplace keeps the default holder's listing of the live card.
 const LISTING_ACCOUNT = "7qDxxeLXydngQbw8YaBWo374ze1nHBN9w6UYkFz3A8ue";
 const hex = (s) => [...s].reduce((n, c) => n * 58n + BigInt("123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz".indexOf(c)), 0n).toString(16).padStart(64, "0");
-const listing = (seller, mint, price) => {
+const CC_CORE = "CCryptUfeFSZ3Fgc9FLeKrhLVAP67FSqi1GuVoj9CRac";
+export const CORE_CARDS = ["7q6f6XRoN6JYifmxmQ33atKRReYKZMLdGFRg1W7vGfj3", "5GWYRpCV8zSHe8WU9V48HLC2a6XQtAsoKw17crV2HqYY", "B9ETNtNDUmcQFNTPFFpeQbXw2bjshAxRQ8qtrMuSX3Ya"];
+const coreAccount = (bytes) => ({ data: [bytes.toString("base64"), "base64"], owner: "CoREENxT6tW1HoK8ypY1SxRMZTcVPm7R94rH4PZNhX7d", lamports: 1, executable: false, rentEpoch: 0 });
+let ownersRead = false;
+const listing = (seller, mint, price, collection = CC_COLLECTION) => {
   const b = Buffer.alloc(162);
   b.write("da2032492b861a3a", 0, "hex");
-  [seller, mint, CC_COLLECTION].forEach((k, i) => b.write(hex(k), 8 + 32 * i, "hex"));
+  [seller, mint, collection].forEach((k, i) => b.write(hex(k), 8 + 32 * i, "hex"));
   b[104] = 255;
   b.writeBigUInt64LE(BigInt(price) * 1_000_000n, 105);
   b.writeBigInt64LE(1_797_000_000n, 114);
@@ -57,7 +61,7 @@ function asset(id, { supply, owner, name, attributes }) {
     content: { json_uri: "https://arweave.net/x", metadata: { name, symbol: "CC", attributes }, links: {} },
     grouping: process.env.CC_TEST_PROOF === "unverified" ? [] : [{ group_key: "collection", group_value: process.env.CC_TEST_PROOF === "elsewhere" ? HOLDER : CC_COLLECTION }],
     royalty: { basis_points: 200 },
-    ownership: { owner, frozen: true, delegated: Boolean(process.env.CC_TEST_LISTED) && process.env.CC_TEST_LISTED !== "unapproved" },
+    ownership: { owner, frozen: true, delegated: Boolean(process.env.CC_TEST_LISTED) && process.env.CC_TEST_LISTED !== "unapproved", delegate: { yes: LISTING_ACCOUNT, elsewhere: LAST_HOLDER }[process.env.CC_TEST_LISTED] ?? null },
     token_info: { supply, decimals: 0, token_program: TOKEN_PROGRAM },
     compression: { compressed: process.env.CC_TEST_COMPRESSED === "1" },
     burnt: false,
@@ -110,19 +114,26 @@ globalThis.fetch = async (input, init) => {
     if (method === "getAccountInfo" && process.env.CC_TEST_PROOF === "hangs" && ![LIVE_CARD, REDEEMED_CARD].includes(target)) {
       return new Promise((_, no) => init.signal?.addEventListener("abort", () => no(init.signal.reason), { once: true }));
     }
-    // Three listings there: a cheap one whose seller has parted with the card, the
-    // live card at 24 USDC, and a dearer one the index does not know.
+    // The older collection's listings, dearest first: one the index does not know, the
+    // live card at 24 USDC, and two whose seller has parted with the card. The newer
+    // one's: a Core card its seller holds, one that moved and one that was burned.
+    // CC_TEST_MARKET=early refuses a scan that comes before the owner list has answered.
     if (method === "getProgramAccounts" && target === "CcmRKTuZCGJBWQwMHvDYApBRvSZNHqGJXkznqpDTSQUr") {
-      if (process.env.CC_TEST_MARKET === "busy") return json({ jsonrpc: "2.0", id, error: { code: -32000, message: "server error" } });
+      if (process.env.CC_TEST_MARKET === "busy" || (process.env.CC_TEST_MARKET === "early" && !ownersRead)) return json({ jsonrpc: "2.0", id, error: { code: -32000, message: "server error" } });
       const asks = (o) => params[1].filters.find((f) => f.memcmp?.offset === o)?.memcmp.bytes;
-      const rows = process.env.CC_TEST_MARKET ? [[LAST_HOLDER, REDEEMED_CARD, 5], [HOLDER, REDEEMED_CARD, 6], [HOLDER, LIVE_CARD, 24], [HOLDER, SPOOF_CARD, 90]] : [];
-      return json({ jsonrpc: "2.0", id, result: rows.filter(([seller]) => !asks(8) || asks(8) === seller).map(([seller, mint, price], i) => ({ pubkey: [LISTING_ACCOUNT, LIVE_CARD, SPOOF_CARD, REDEEMED_CARD][i], account: { data: [listing(seller, mint, price).toString("base64"), "base64"], owner: target, lamports: 1, executable: false, rentEpoch: 0 } })) });
+      const rows = process.env.CC_TEST_MARKET ? [[HOLDER, SPOOF_CARD, 90], [HOLDER, LIVE_CARD, 24], [HOLDER, REDEEMED_CARD, 6], [LAST_HOLDER, REDEEMED_CARD, 5], [HOLDER, CORE_CARDS[0], 40, CC_CORE], [HOLDER, CORE_CARDS[1], 3, CC_CORE], [HOLDER, CORE_CARDS[2], 2, CC_CORE]] : [];
+      return json({ jsonrpc: "2.0", id, result: rows.filter(([seller, , , c = CC_COLLECTION]) => (!asks(8) || asks(8) === seller) && (!asks(72) || asks(72) === c)).map(([seller, mint, price, c]) => ({ pubkey: mint, account: { data: [listing(seller, mint, price, c).toString("base64"), "base64"], owner: target, lamports: 1, executable: false, rentEpoch: 0 } })) });
     }
+    if (method === "getAssetBatch" && process.env.CC_TEST_BATCH === "down") return json({ jsonrpc: "2.0", id, error: { code: -32603, message: "internal error" } });
+    if (method === "getAssetsByOwner") await new Promise((r) => setTimeout(r, 300));
+    if (method === "getAssetsByOwner") ownersRead = true;
     if (method === "getAssetsByOwner") return json({ jsonrpc: "2.0", id, result: { total: 0, limit: 1000, page: 1, items: [] } });
-    if (method === "getAssetBatch") return json({ jsonrpc: "2.0", id, result: (params.ids ?? []).map((x) => (x === SPOOF_CARD ? null : asset(x, { supply: 1, owner: x === LIVE_CARD ? HOLDER : SPOOF_CARD, name: "Named card", attributes: [] }))) });
+    if (method === "getAssetBatch") return json({ jsonrpc: "2.0", id, result: (params.ids ?? []).map((x) => (x === SPOOF_CARD || CORE_CARDS.includes(x) ? null : asset(x, { supply: 1, owner: x === LIVE_CARD ? HOLDER : SPOOF_CARD, name: "Named card", attributes: [] }))) });
     // The holder's listing on Collector Crypt's marketplace at 24 USDC. CC_TEST_LISTED:
-    // yes, unapproved, busy, or another (a listing of some other card at that address).
+    // yes, unapproved, elsewhere (approved to another address), busy, hangs, or another
+    // (a listing of some other card at that address).
     if (method === "getAccountInfo" && target === LISTING_ACCOUNT && process.env.CC_TEST_LISTED) {
+      if (process.env.CC_TEST_LISTED === "hangs") return new Promise((_, no) => init.signal?.addEventListener("abort", () => no(init.signal.reason), { once: true }));
       if (process.env.CC_TEST_LISTED === "busy") return json({ jsonrpc: "2.0", id, error: { code: -32000, message: "server error" } });
       const b = listing(HOLDER, process.env.CC_TEST_LISTED === "another" ? REDEEMED_CARD : LIVE_CARD, 24);
       return json({ jsonrpc: "2.0", id, result: { context: { slot: 1 }, value: { data: [b.toString("base64"), "base64"], owner: "CcmRKTuZCGJBWQwMHvDYApBRvSZNHqGJXkznqpDTSQUr", lamports: 1, executable: false, rentEpoch: 0 } } });
@@ -133,12 +144,16 @@ globalThis.fetch = async (input, init) => {
       const data = Buffer.from([11, 255, state, 0, ...(state === 1 ? [1, ...new Uint8Array(32), 1, 3] : [0, 0]), ...new Uint8Array(4)]);
       return json({ jsonrpc: "2.0", id, result: { context: { slot: 1 }, value: { data: [data.toString("base64"), "base64"], owner: metadata.owner, lamports: 1, executable: false, rentEpoch: 0 } } });
     }
+    if (method === "getAccountInfo" && target === CC_CORE) {
+      const text = (t) => Buffer.concat([Buffer.from(Uint32Array.of(t.length).buffer), Buffer.from(t)]);
+      return json({ jsonrpc: "2.0", id, result: { context: { slot: 1 }, value: coreAccount(Buffer.concat([Buffer.of(5), Buffer.alloc(32, 9), text("Collector Crypt"), text(""), Buffer.from(Uint32Array.of(50_000, 50_000).buffer)])) } });
+    }
     if (method === "getAccountInfo") {
       const value = target === metadata.metadataAccount ? { data: [metadataBytes.toString("base64"), "base64"], owner: metadata.owner, lamports: 5_616_720, executable: false, rentEpoch: 0 } : null;
       return json({ jsonrpc: "2.0", id, result: { context: { slot: metadata.slot ?? 1 }, value } });
     }
     if (method === "getMultipleAccounts") {
-      return json({ jsonrpc: "2.0", id, result: { context: { slot: 1 }, value: (params?.[0] ?? []).map(() => null) } });
+      return json({ jsonrpc: "2.0", id, result: { context: { slot: 1 }, value: (params?.[0] ?? []).map((a) => (CORE_CARDS.includes(a) ? coreAccount(a === CORE_CARDS[2] ? Buffer.of(0) : Buffer.concat([Buffer.of(1), Buffer.from(hex(a === CORE_CARDS[1] ? LAST_HOLDER : HOLDER), "hex")])) : null)) } });
     }
     return json({ jsonrpc: "2.0", id, result: null });
   }

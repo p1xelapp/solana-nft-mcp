@@ -15,7 +15,7 @@ Items and addresses
 - Listings on Collector Crypt's own marketplace are read from the chain, with no
   key. `get_asset` shows a card's price there, `get_wallet_holdings` what a
   wallet has for sale, and `get_collection_stats` how many cards are listed, the
-  middle price and the cheapest. The card stays with its seller while it is
+  middle price and the cheapest, its sealed packs included. The card stays with its seller while it is
   listed, so a listing is left out once its seller no longer holds the card.
 - With three marketplaces to compare, the verdict names all of them, not only
   the cheapest and the dearest.
