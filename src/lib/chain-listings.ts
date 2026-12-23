@@ -1,0 +1,248 @@
+/**
+ * Fixed-price listings on Tensor and OpenSea, read from the chain.
+ *
+ * Neither marketplace's website or API is used, and no key is needed. Both run
+ * the same program design: listing an item moves it into an account whose
+ * address follows from the item alone, and that account holds the price, the
+ * seller and the end date. The layout, the address rule and Tensor's fee come
+ * from Tensor's published source (tensor-foundation/marketplace, Apache-2.0,
+ * commit 8be7f2c), checked on 2026-12-23 against every listing account on
+ * chain: 111,589 of Tensor's and 16,365 of OpenSea's.
+ *
+ * The stored price does not mean the same thing on both. In four real Tensor
+ * purchases the seller got the listed amount and the buyer paid 2% and the
+ * royalty on top. In an OpenSea sale followed from listing to purchase, the
+ * buyer paid the listed amount and the fees came out of the seller's share.
+ *
+ * Not covered: items offered by Tensor's pools, and its older pool program.
+ */
+import * as sol from "../sources/solana.js";
+
+export type ListingVenue = "tensor" | "opensea";
+/** `version` is the first byte after the discriminator, and differs between the two. */
+export const LISTING_VENUES: Record<ListingVenue, { name: string; possessive: string; program: string; version: number; priceIs: "seller-receives" | "buyer-pays-in-total" }> = {
+  tensor: { name: "Tensor", possessive: "Tensor's", program: "TCMPhJdwDryooaGtiocG1u3xcYbRpiJzb283XfCZsDp", version: 1, priceIs: "seller-receives" },
+  opensea: { name: "OpenSea", possessive: "OpenSea's", program: sol.OPENSEA_SOLANA_PROGRAM, version: 2, priceIs: "buyer-pays-in-total" },
+};
+export const VENUE_KEYS = Object.keys(LISTING_VENUES) as ListingVenue[];
+const LIST_STATE = Buffer.from([78, 242, 89, 138, 161, 221, 176, 75]);
+const LIST_STATE_SIZE = 317;
+const NOBODY = "11111111111111111111111111111111";
+const CURRENCIES: Record<string, { name: string; decimals: number }> = {
+  EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v: { name: "USDC", decimals: 6 },
+  Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB: { name: "USDT", decimals: 6 },
+  So11111111111111111111111111111111111111112: { name: "wrapped SOL", decimals: 9 },
+};
+
+export interface ChainListing {
+  venue: ListingVenue;
+  mint: string;
+  /** The account that holds the item and the listing. */
+  account: string;
+  seller: string;
+  /** What it means differs by marketplace: see priceIs. Null when the currency's decimals are not known here. */
+  price: number | null;
+  priceIs: "seller-receives" | "buyer-pays-in-total";
+  /** SOL, a known token's name, or the token's address. */
+  currency: string;
+  /** The amount in the currency's smallest unit, exactly as stored. */
+  amountRaw: string;
+  expiresAt: string;
+  expired: boolean;
+  /** The only wallet that may buy it, when the seller named one. */
+  reservedFor: string | null;
+  /** True when a purchase also needs another party's signature. */
+  needsCosigner: boolean;
+}
+
+/** The one address this marketplace keeps the item's listing at, whether or not it is listed. */
+export function listingAddress(venue: ListingVenue, mint: string): string | null {
+  const key = sol.base58Decode32(mint);
+  return key ? sol.findProgramAddress([Buffer.from("list_state"), key], LISTING_VENUES[venue].program) : null;
+}
+
+/** Which marketplace's listing account for this item the address is, if either. */
+export function listingVenueOf(address: string | null, mint: string): ListingVenue | null {
+  return address === null ? null : (VENUE_KEYS.find((v) => listingAddress(v, mint) === address) ?? null);
+}
+
+/** One listing account's bytes as a listing, or null when they are not one this server can read. */
+export function decodeListing(venue: ListingVenue, account: string, bytes: Buffer, now: number = Date.now()): ChainListing | null {
+  if (bytes.length !== LIST_STATE_SIZE || !bytes.subarray(0, 8).equals(LIST_STATE) || bytes[8] !== LISTING_VENUES[venue].version) return null;
+  let o = 10;
+  const key = () => sol.base58Encode(bytes.subarray(o, (o += 32)));
+  // An optional value is one byte, 0 or 1, and then the value only when it is 1.
+  let broken = false;
+  const optionalKey = () => {
+    const tag = bytes[o++];
+    if (tag === 1) return key();
+    if (tag !== 0) broken = true;
+    return null;
+  };
+  const seller = key();
+  const mint = key();
+  const amount = bytes.readBigUInt64LE(o);
+  o += 8;
+  const token = optionalKey();
+  const expiry = Number(bytes.readBigInt64LE(o));
+  o += 8;
+  const reservedFor = optionalKey();
+  optionalKey(); // the maker's broker, who shares the marketplace's fee and does not limit who can buy
+  key(); // who gets the account's rent back
+  const cosigner = key();
+  const ends = new Date(expiry * 1000);
+  if (broken || Number.isNaN(ends.getTime())) return null;
+  const known = token === null ? { name: "SOL", decimals: 9 } : CURRENCIES[token];
+  return {
+    venue,
+    mint,
+    account,
+    seller,
+    price: known ? Number(amount) / 10 ** known.decimals : null,
+    priceIs: LISTING_VENUES[venue].priceIs,
+    currency: known?.name ?? token!,
+    amountRaw: amount.toString(),
+    expiresAt: ends.toISOString(),
+    // The program still sells in the second the listing ends.
+    expired: expiry < Math.floor(now / 1000),
+    reservedFor,
+    needsCosigner: cosigner !== NOBODY,
+  };
+}
+
+/**
+ * This item's listing on one marketplace, or null when it has none. Throws when the chain
+ * did not answer, or answered with an account this server cannot read, so
+ * neither is taken for "not listed".
+ */
+export async function readListing(venue: ListingVenue, mint: string, signal?: AbortSignal): Promise<ChainListing | null> {
+  const account = listingAddress(venue, mint);
+  const read = account ? await sol.getAccountRaw(account, signal) : null;
+  if (!account || !read) return null;
+  // Anyone can send SOL to the address of a listing that does not exist.
+  if (read.owner === sol.SYSTEM_PROGRAM) return null;
+  const listing = read.owner === LISTING_VENUES[venue].program ? decodeListing(venue, account, Buffer.from(read.data, "base64")) : null;
+  if (!listing || listing.mint !== mint) throw new Error(`the account at this item's ${LISTING_VENUES[venue].name} listing address is not a listing this server can read`);
+  return listing;
+}
+
+export interface WalletListings {
+  listings: ChainListing[];
+  stale: boolean;
+  cachedAt: string;
+}
+
+/** Everything this wallet has listed on one marketplace, expired listings included, in one request. */
+export async function listingsBy(venue: ListingVenue, seller: string, signal?: AbortSignal): Promise<WalletListings> {
+  const read = await sol.programAccounts(LISTING_VENUES[venue].program, [{ offset: 0, bytes: sol.base58Encode(LIST_STATE) }, { offset: 10, bytes: seller }], LIST_STATE_SIZE, { signal });
+  const listings = read.accounts.map((a) => {
+    const l = decodeListing(venue, a.address, a.bytes);
+    // One row left out would make the count wrong, so it refuses the answer.
+    if (!l || l.seller !== seller) throw new Error(`${LISTING_VENUES[venue].possessive} program returned a listing this server cannot read`);
+    return l;
+  });
+  return { listings, stale: read.stale, cachedAt: read.cachedAt };
+}
+
+export interface VenueBook {
+  /** Open to anybody now, in every currency. */
+  listed: number;
+  /** The cheapest open listing in each currency, SOL first. */
+  cheapest: ChainListing[];
+  /** Reserved for one wallet, or needing another party's signature. */
+  restricted: number;
+  ended: number;
+  /** In a listing account that could not be read, so a cheaper one may be missing. */
+  unread: number;
+}
+
+export interface CollectionBook {
+  venues: Record<ListingVenue, VenueBook>;
+  itemsRead: number;
+  stale: boolean;
+  readAt: string;
+}
+
+/**
+ * Everything a Core collection has listed on either marketplace. One scan names
+ * every item's holder; a holder that is this item's own listing address is a
+ * listing, and only those accounts are read.
+ */
+export async function collectionBook(collection: string, signal?: AbortSignal): Promise<CollectionBook> {
+  const census = await sol.coreCollectionCensus(collection, { signal });
+  const held = new Map<string, number>();
+  for (const i of census.items) held.set(i.owner, (held.get(i.owner) ?? 0) + 1);
+  const at: { venue: ListingVenue; mint: string; account: string }[] = [];
+  let worked = 0;
+  for (const { id, owner } of census.items) {
+    // A listing account holds one item, and no key can sign for its address.
+    if (held.get(owner) !== 1) continue;
+    // About half a millisecond each: other questions get a turn in between.
+    if (++worked % 50 === 0) {
+      await new Promise((r) => setImmediate(r));
+      signal?.throwIfAborted();
+    }
+    const venue = sol.isOnEd25519Curve(owner) ? null : listingVenueOf(owner, id);
+    if (venue) at.push({ venue, mint: id, account: owner });
+  }
+  const read = await sol.accountsRaw(at.map((a) => a.account), LIST_STATE_SIZE);
+  signal?.throwIfAborted();
+  const empty = (): VenueBook => ({ listed: 0, cheapest: [], restricted: 0, ended: 0, unread: 0 });
+  const venues: Record<ListingVenue, VenueBook> = { tensor: empty(), opensea: empty() };
+  for (const { venue, mint, account } of at) {
+    const book = venues[venue];
+    const a = read.get(account);
+    // Closed since the scan: sold or withdrawn.
+    if (a === null) continue;
+    const l = a && a !== "unread" && a.owner === LISTING_VENUES[venue].program ? decodeListing(venue, account, a.bytes) : null;
+    if (!l || l.mint !== mint) book.unread++;
+    else if (l.expired) book.ended++;
+    else if (!openToAll(l)) book.restricted++;
+    else {
+      book.listed++;
+      const i = book.cheapest.findIndex((c) => c.currency === l.currency);
+      if (i < 0) book.cheapest.push(l);
+      else if (BigInt(l.amountRaw) < BigInt(book.cheapest[i]!.amountRaw)) book.cheapest[i] = l;
+    }
+  }
+  for (const b of Object.values(venues)) b.cheapest.sort((a, z) => Number(z.currency === "SOL") - Number(a.currency === "SOL") || a.currency.localeCompare(z.currency));
+  return { venues, itemsRead: census.items.length, stale: census.stale, readAt: census.cachedAt };
+}
+
+/** Whether the listing itself lets anybody buy. It says nothing about the item, which can be frozen or gone. */
+export const openToAll = (l: ChainListing): boolean => !l.expired && l.reservedFor === null && !l.needsCosigner;
+
+/** One listing in a sentence, for a summary line. */
+export function listingSentence(l: ChainListing): string {
+  const venue = LISTING_VENUES[l.venue];
+  const price = l.price === null ? `${l.amountRaw} of the smallest unit of token ${l.currency}` : `${l.price} ${l.currency}`;
+  if (l.expired) return `${l.venue === "opensea" ? "An" : "A"} ${venue.name} listing at ${price} ended on ${l.expiresAt} and can no longer be bought. The item stays in ${venue.possessive} account until it is withdrawn, relisted or returned to ${l.seller}.`;
+  const limits = [
+    ...(l.reservedFor ? [`only ${l.reservedFor} can buy it`] : []),
+    ...(l.needsCosigner ? ["a purchase also needs another party's signature"] : []),
+  ];
+  return `Listed on ${venue.name} at ${price} by ${l.seller}, until ${l.expiresAt}${limits.length ? ` (${limits.join("; ")})` : ""}.`;
+}
+
+/**
+ * What the price covers. Tensor's program charges the whole royalty where the
+ * item's own record enforces one, and leaves it to the buyer for older token
+ * NFTs. A Core item's royalty is a plugin on it or its collection, which the
+ * asset index does not carry; a Token-2022 item's needs a royalty hook.
+ */
+export function listingFeeNote(venue: ListingVenue, standard: string | null = null, royaltyPct: number | null = null): string {
+  if (venue === "opensea") return "The price is what the buyer pays in total. OpenSea's fee and any creator royalty come out of the seller's share.";
+  const royalty =
+    standard === "token-metadata"
+      ? "The creator royalty is the buyer's choice for this older kind of NFT."
+      : standard === null
+        ? "Any creator royalty the item enforces also comes on top; for older token NFTs it is the buyer's choice."
+        : standard.startsWith("metaplex-core")
+          ? "Any royalty set on the item or its collection also comes on top; get_asset_trust shows it."
+          : standard === "token-2022"
+            ? "A creator royalty comes on top only if the item's token enforces one."
+            : royaltyPct === 0
+              ? "The asset index records no creator royalty for it."
+              : `The creator royalty${royaltyPct !== null ? ` (${royaltyPct}% by the asset index's record)` : ""} also comes on top.`;
+  return `The price is what the seller receives. The buyer pays Tensor's 2% fee on top. ${royalty}`;
+}

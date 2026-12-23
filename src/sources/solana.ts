@@ -1639,6 +1639,11 @@ async function multipleAccounts<T>(
   return out;
 }
 
+/** Whole accounts by address, one request per hundred. Null when the account does not exist. */
+export function accountsRaw(addresses: string[], size: number): Promise<Map<string, { owner: string; bytes: Buffer } | null | "unread">> {
+  return multipleAccounts<{ owner: string; bytes: Buffer } | null | "unread">(addresses, size, (_, v) => (v === null ? null : (sliceOf(v) ?? "unread")), () => "unread", { commitment: "confirmed" });
+}
+
 function sliceOf(value: unknown): { owner: string; bytes: Buffer } | null {
   if (value === null || typeof value !== "object") return null;
   const v = value as { owner?: unknown; data?: unknown };

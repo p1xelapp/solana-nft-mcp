@@ -18,7 +18,7 @@ collection name or address.
 
 | Question | How it is answered | Status |
 |---|---|---|
-| "what's the floor on Claynosaurz" | Collection stats: Magic Eden floor plus OpenSea floor with a key, currencies kept separate | ANSWERS NOW |
+| "what's the floor on Claynosaurz" | Collection stats: Magic Eden floor plus OpenSea's with a key; for Core collections of up to 8,000 items, OpenSea's and Tensor's cheapest from the chain with no key; currencies kept separate | ANSWERS NOW |
 | "is this collection dead or just quiet" | Floor and listed count next to recent sales and how many events were scanned to find them | ANSWERS NOW |
 | "how much volume did this do in the last 7 days" | Collection sales over a window: count, volume, highest sale | ANSWERS NOW |
 | "what's hot on Magic Eden right now" | Trending list with the numbers behind the ranking | ANSWERS NOW |
@@ -174,7 +174,7 @@ or marketplace listing alone cannot identify who holds the card.
 | "which source should I use for what" | Source catalog with tiers and fallbacks | ANSWERS NOW |
 | "what breaks silently in this build" | Every recipe orders its pitfalls by how quietly they fail | ANSWERS NOW |
 | "can I call this from my own script instead of a chat" | It is an MCP server; any MCP client or your own agent can call it | ANSWERS NOW |
-| "give me a Tensor feed too" | Use get_recent_sales with chainScan for recent Core sales, or verify_claim with the signature and mint for one sale. get_asset shows an item's Tensor listing and get_wallet_holdings a wallet's. Tensor's API requires access on request | PARTIAL (bounded on-chain sales; listings by item or wallet, not by collection) |
+| "give me a Tensor feed too" | Use get_recent_sales with chainScan for recent Core sales, or verify_claim with the signature and mint for one sale. get_asset shows an item's Tensor listing, get_wallet_holdings a wallet's, and get_collection_stats a Core collection's cheapest. Tensor's API requires access on request | PARTIAL (bounded on-chain sales; collection listings up to 8,000 items; no bids or pools) |
 | "can it place the buy for me" | No signing code exists in the repository | NOT YET (never, the ability was not written) |
 
 ---

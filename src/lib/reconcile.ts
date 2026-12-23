@@ -47,9 +47,10 @@ export interface FloorQuote {
    * What the number is. Magic Eden's floor is the seller's asking price.
    * OpenSea's is what a buyer pays to fill the listing through OpenSea, which
    * its own API schema says can include OpenSea's fee on a listing it relays
-   * from another marketplace (read 2026-11-14). Two different things.
+   * from another marketplace (read 2026-11-14). Two different things. A
+   * listing read from OpenSea's own program is its own, with every fee inside.
    */
-  priceIs?: "seller-ask" | "buyer-pays-through-venue";
+  priceIs?: "seller-ask" | "buyer-pays-through-venue" | "buyer-pays-in-total";
 }
 
 /** The sentence for two floors that are not the same kind of number. */
@@ -58,6 +59,11 @@ function basisSentence(quotes: FloorQuote[]): string | null {
   if (kinds.size < 2) return null;
   const pays = quotes.filter((q) => q.priceIs === "buyer-pays-through-venue").map((q) => q.source);
   const asks = quotes.filter((q) => q.priceIs === "seller-ask").map((q) => q.source);
+  const totals = quotes.filter((q) => q.priceIs === "buyer-pays-in-total").map((q) => q.source);
+  if (totals.length) {
+    const rest = quotes.filter((q) => q.priceIs && q.priceIs !== "buyer-pays-in-total").map((q) => q.source);
+    return `${totals.join(" and ")}'s figure is everything the buyer pays, fees and royalty included. ${asks.length ? `${asks.join(" and ")} quote${asks.length === 1 ? "s" : ""} the seller's asking price, with the buyer's fees and any royalty on top` : `${rest.join(" and ")} may add charges of its own`}, so compare what each would cost in total before calling one cheaper.`;
+  }
   return `${pays.join(" and ")}'s figure is what a buyer pays to fill through it, which for a listing relayed from another marketplace can include charges added to the seller's price; ${asks.join(" and ")}'s is the seller's asking price. Part or all of a gap between them can be those charges rather than a cheaper listing.`;
 }
 
@@ -224,9 +230,9 @@ export function reconcileFloors(allQuotes: FloorQuote[], extraCaveats: string[] 
     verdict:
       lead +
       (spreadPct === 0
-        ? `Both sources report the same floor (${cheapest.value} ${cheapest.currency}).`
+        ? `${sorted.length === 2 ? "Both" : `All ${sorted.length}`} sources report the same floor (${cheapest.value} ${cheapest.currency}).`
         : `Lowest reported by ${cheapest.source} at ${cheapest.value} ${cheapest.currency}; ` +
-          `${dearest.source} is ${spreadPct}% higher at ${dearest.value} ${dearest.currency}.` +
+          `${sorted.slice(1, -1).map((q) => `${q.source} is at ${q.value} ${q.currency}; `).join("")}${dearest.source} is ${spreadPct}% higher at ${dearest.value} ${dearest.currency}.` +
           (basis ? ` ${basis}` : "")),
     floors: sorted,
     cheapest,

@@ -253,7 +253,7 @@ export const SOURCES: readonly SourceEntry[] = [
       "the largest holders and their combined share of supply in get_collection_stats",
     ],
     cannotSee: [
-      "anything at all when no key is in hand - if the self-issued key is refused and OPENSEA_API_KEY is unset, every OpenSea-backed field is absent",
+      "anything at all when no key is in hand - if the self-issued key is refused and OPENSEA_API_KEY is unset, every field from this API is absent. OpenSea's own Solana listings are still read from the chain (get_asset, get_wallet_holdings, get_collection_stats)",
       "which marketplace actually executed a fill; OpenSea has been observed reporting Magic Eden fills under its own name",
     ],
     officialDocs: "https://docs.opensea.io/reference/api-overview",
@@ -302,7 +302,7 @@ export const SOURCES: readonly SourceEntry[] = [
       "planned: collection-wide bids, the number that actually sets a seller's exit price",
     ],
     cannotSee: [
-      "anything from Tensor's API: it is not called, so Tensor's bids, collection floors and its own sales feed are a known gap, not a silent one. One item's or one wallet's fixed-price listings are read from its marketplace program on chain instead (get_asset, get_wallet_holdings)",
+      "anything from Tensor's API: it is not called, so Tensor's bids, pools and its own sales feed are a known gap, not a silent one. Its fixed-price listings are read from its marketplace program on chain instead (get_asset, get_wallet_holdings, and get_collection_stats for Core collections of up to 8,000 items)",
       "Tensor SALES are the exception, and they come from the chain, not from this API: a Metaplex Core sale through Tensor's marketplace program TCMPhJdwDryooaGtiocG1u3xcYbRpiJzb283XfCZsDp (buy_core, buy_core_spl, take_bid_core) is decoded by verify_claim sale and get_recent_sales chainScan, built on 2026-11-14 against Tensor's published IDL 0.7.1 and six real Candy sales",
       "sales of items that are not Metaplex Core, and fills through Tensor's pool program TSWAPaqyCSx2KABk68Shruf4rp7CxcNi8hAsbdwmHbN, are not decoded",
     ],
