@@ -30,7 +30,7 @@ import { identify, wrongShape, wrongShapeUnlessCollection, base58ByteLength, fun
 import { roleOf, knownIssuer, describeIssuerKey, collectionIssuer } from "./issuers.js";
 import { RECIPES, RECIPE_GOALS, SOURCE_TERMS } from "./recipes.js";
 import { verifyClaim } from "./verify.js";
-import { chainRowsInRange, chainSaleRow, feedSignatures, getProvenanceWithSales, scanCollectionSales } from "./lib/chain-sales.js";
+import { chainRowsInRange, chainSaleRow, chainScanSummary, feedSignatures, getProvenanceWithSales, scanCollectionSales } from "./lib/chain-sales.js";
 import { decodeCoreAccountPlugins, decodeOracleValidation, deriveTrust, oracleAccountsToRead, oracleReadingKey, splMintAuthority, type OracleReading } from "./lib/coreplugins.js";
 import { clean, cleanFields, inspectUntrusted, neutraliseStructure, profileLinkUrl, safeHttpsUrl, withoutLinks } from "./lib/untrusted.js";
 import { summarizeHoldings, summarizeActivity, summarizeOpenSeaEvents, openSeaSalesAgainstMagicEden, floorCeiling, compareReaderCounts, chainCountIsATotal, type FloorQuoteForValue } from "./wallet.js";
@@ -47,7 +47,7 @@ import { NotFoundError, EscrowError, WrongKindError, AmbiguousError, BadInputErr
 import { checkForUpdate, updateNotice } from "./lib/update.js";
 import { ANSWER_BUDGET_BYTES, fitRows, omit } from "./lib/fit.js";
 import { readSafeMetadataUri } from "./lib/metadata-uri.js";
-import { CC_COLLECTION_CORE, CC_COLLECTION_LEGACY, collectorCryptCard, isCollectorCryptCollection, withInsuredValueSource } from "./lib/phygital.js";
+import { CC_COLLECTION_LEGACY, collectorCryptCard, isCollectorCryptCollection, withInsuredValueSource } from "./lib/phygital.js";
 import { findSymbolByName } from "./direct-symbol.js";
 import { HttpError, BusyError, AbortedError, OversizedBodyError, plainReason } from "./lib/http.js";
 import { runWithSignal, ambientSignal, runMeasured, queuedMs, type SourceUse } from "./lib/context.js";
@@ -2842,23 +2842,7 @@ async function withChainScan(enabled: boolean | undefined, collection: string, a
     const scan = await scanCollectionSales(core, { known, signal: ambientSignal() });
     if ("refused" in scan) return ok({ ...body, summary: typeof body.summary === "string" ? body.summary : `${clean(collection)}: chainScan was not run (${scan.refused}).`, chainScan: { status: "not-run", reason: scan.refused } });
     const ranged = chainRowsInRange(scan.sales.map(chainSaleRow), body);
-    const { notRead, undecided } = scan.coverage;
-    const gaps = [
-      notRead ? `${notRead} listed transaction(s) were not read` : "",
-      undecided ? `${undecided} could not be read or decided` : "",
-      scan.coverage.signaturesListed >= scan.coverage.cap.signatures ? `only the newest ${scan.coverage.cap.signatures} were listed` : "",
-    ].filter(Boolean);
-    const missing = gaps.length ? ` ${gaps.join(", ")}, so sales may be missing.` : "";
-    const inCollection = (key: string) => ranged.rows.filter((x) => x.collection === key).length;
-    const older = inCollection(CC_COLLECTION_LEGACY);
-    const newer = inCollection(CC_COLLECTION_CORE);
-    const unnamed = ranged.rows.length - older - newer;
-    // The marketplace sells both collections, so what was asked for and what
-    // sold are not the same thing, and the count says which is which.
-    const chainNote =
-      scan.scanned === "marketplace"
-        ? `On-chain scan of Collector Crypt's own marketplace, which sells both of its collections, found ${ranged.rows.length} sale(s): ${older} of older-collection cards, ${newer} of newer-collection cards${unnamed ? `, ${unnamed} whose collection could not be read` : ""}. Sales on Tensor or OpenSea are not part of this scan.${missing}`
-        : `On-chain scan found ${ranged.rows.length} additional sale(s) not in the marketplace rows above.${missing}`;
+    const chainNote = chainScanSummary(scan, ranged.rows);
     const summary = typeof body.summary === "string" ? `${body.summary} ${chainNote}` : `${clean(collection)}: ${chainNote} Use verify_claim with claim sale to recheck any single fill.`;
     return ok(compactRecentSalesPayload({
       ...body,

@@ -48,10 +48,13 @@ const lists = new Map([[buy.item, mints.signatures.filter((s) => s.signature ===
 /** Addresses whose account read fails, or never comes back. */
 const down = new Set();
 const hangs = new Set();
+/** Milliseconds before an address's account is answered. */
+const slowReads = new Map();
 globalThis.fetch = async (url, init = {}) => {
   if (new URL(String(url)).hostname !== "token-card-rpc.invalid") return new Response("{}", { status: 404 });
   const b = JSON.parse(String(init.body));
   const [first] = b.params;
+  if (b.method === "getAccountInfo" && slowReads.has(first)) await new Promise((r) => setTimeout(r, slowReads.get(first)));
   if (down.has(first)) return new Response("{}", { status: 503 });
   if (hangs.has(first)) return new Promise((_, no) => init.signal?.addEventListener("abort", () => no(init.signal.reason), { once: true }));
   const result =
@@ -512,6 +515,19 @@ await check("a sale buried under newer offers is read first, and the scan does n
   hangs.delete(FEES);
   assert.equal(slow.sales.length, 1, slow.note);
   assert.match(slow.note, /could not be read in time/);
+  assert.equal(slow.coverage.olderNotListed, false, "the whole history was listed");
+  // The time left is what is shared, not the time there was at the start.
+  askAgain();
+  hangs.add(FEES);
+  slowReads.set(sale.item, 1_500);
+  const late = setInterval(() => {}, 1_000);
+  const began = realNow();
+  const squeezed = await scanCollectionSales(sale.item, { maxReads: 3, deadlineMs: 3_000 });
+  clearInterval(late);
+  hangs.delete(FEES);
+  slowReads.delete(sale.item);
+  assert.ok(realNow() - began < 2_550, `the list took ${realNow() - began - 1_500} ms of the 1500 left`);
+  assert.equal(squeezed.sales.length, 1, squeezed.note);
 
   // Redeemed since: nothing on chain says whose card it was, and its sale is still found.
   const live = mints.accounts[sale.item];
@@ -526,6 +542,28 @@ await check("a sale buried under newer offers is read first, and the scan does n
   assert.equal(redeemed.collection, null);
   assert.equal(redeemed.sales.length, 1);
   assert.equal(redeemed.coverage.onMarketplace.matched, 1);
+  assert.deepEqual([redeemed.coverage.olderFromMarketplace, redeemed.coverage.olderNotListed], [1, true]);
+  // The endpoint has the sale on its lists and not the transaction: not read.
+  const ghost = under(sale, "ghost");
+  txs.delete(ghost.signature);
+  lists.set(sale.item, [...history.slice(0, 5), ...listing([ghost])]);
+  lists.set(FEES, listing([ghost]));
+  askAgain();
+  const absent = await scanCollectionSales(sale.item, { maxReads: 3, deadlineMs: 60_000 });
+  lists.set(FEES, [history.at(-1)]);
+  askAgain();
+  assert.deepEqual([absent.coverage.onMarketplace.matched, absent.coverage.onMarketplace.matchedRead], [1, 0]);
+  // A failed fill is on the marketplace's list and is no sale.
+  lists.set(sale.item, [...history.slice(0, 5), { ...history.at(-1), err: { InstructionError: [3, "Custom"] } }]);
+  const failedFill = await scanCollectionSales(sale.item, { maxReads: 10, deadlineMs: 60_000 });
+  assert.equal(failedFill.coverage.onMarketplace, undefined);
+  assert.equal(failedFill.coverage.failedOnChain, 1);
+  lists.set(sale.item, history);
+  // The list out of reach is said, since it might have been one of their cards.
+  lists.set(FEES, []);
+  askAgain();
+  const unsure = await scanCollectionSales(sale.item, { maxReads: 3, deadlineMs: 60_000 });
+  assert.match(unsure.note, /no longer names its collection, and Collector Crypt's list of recent sales could not be read/);
   // Control: a burned token the marketplace never sold is told nothing about it.
   askAgain();
   lists.set(FEES, listing([buy]));
@@ -579,6 +617,15 @@ await check("Collector Crypt's collections read the whole marketplace, each row 
   down.delete(FEES);
 });
 
+await check("the summary says whose sales they are and what was not seen, and nothing more", async () => {
+  const { chainScanSummary } = await load("lib/chain-sales");
+  const scan = (scanned, coverage) => ({ scanned, coverage: { signaturesListed: 50, notRead: 0, undecided: 0, olderNotListed: false, ...coverage } });
+  assert.equal(chainScanSummary(scan("item", {}), [{}]), "On-chain scan found 1 additional sale(s) not in the marketplace rows above.");
+  assert.match(chainScanSummary(scan("item", { notRead: 60, olderFromMarketplace: 20, olderNotListed: true }), []), /60 listed transaction\(s\) were not read, only the newest 50 and 20 older marketplace sale\(s\) were listed, so sales may be missing\.$/);
+  const rows = [COLLECTION, "CCryptUfeFSZ3Fgc9FLeKrhLVAP67FSqi1GuVoj9CRac", "CCryptUfeFSZ3Fgc9FLeKrhLVAP67FSqi1GuVoj9CRac", STRANGER, null].map((collection) => ({ collection }));
+  assert.match(chainScanSummary(scan("marketplace", { olderNotListed: true }), rows), /found 5 additional sale\(s\) not in the marketplace rows above: 1 of older-collection cards, 2 of newer-collection cards, 1 in another collection, 1 whose collection could not be read\. Sales on Tensor or OpenSea are not part of this scan\. Only the newest 50 were listed, so sales may be missing\.$/);
+});
+
 await check("get_recent_sales on an older card: its sale, its offer left out, and what could not be decided", async () => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "solana-nft-mcp-token-card-"));
   const env = { HOME: home, USERPROFILE: home, SOLANA_RPC_URL: process.env.SOLANA_RPC_URL, SOLANA_NFT_MCP_NO_AUTO_KEYS: "1", SOLANA_NFT_MCP_NO_UPDATE_CHECK: "1" };
@@ -598,7 +645,7 @@ await check("get_recent_sales on an older card: its sale, its offer left out, an
     assert.equal(all.chainScan?.status, "read", JSON.stringify(all).slice(0, 400));
     assert.deepEqual(all.chainScan.sales.map((x) => [x.item, x.price, x.collection]), [[buy.item, 55, COLLECTION]]);
     assert.equal(all.chainScan.scanned, "marketplace");
-    assert.match(all.summary, /own marketplace, which sells both of its collections, found 1 sale\(s\): 1 of older-collection cards, 0 of newer-collection cards\. Sales on Tensor or OpenSea are not part/);
+    assert.match(all.summary, /own marketplace, which sells both of its collections, found 1 additional sale\(s\) not in the marketplace rows above: 1 of older-collection cards, 0 of newer-collection cards\. Sales on Tensor or OpenSea are not part/);
     assert.match(a.summary, /found 1 additional sale\(s\) .* 1 could not be read or decided, so sales may be missing/);
   } finally {
     await client.close();
