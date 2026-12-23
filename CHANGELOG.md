@@ -12,6 +12,11 @@ Items and addresses
   each and the cheapest, for collections of up to 37,000 items, and compares
   them with Magic Eden's floor. OpenSea's price is what the buyer pays in
   total; Tensor's is what the seller receives, and each answer says so.
+- Listings on Collector Crypt's own marketplace are read from the chain, with no
+  key. `get_asset` shows a card's price there, `get_wallet_holdings` what a
+  wallet has for sale, and `get_collection_stats` how many cards are listed, the
+  middle price and the cheapest. The card stays with its seller while it is
+  listed, so a listing is left out once its seller no longer holds the card.
 - With three marketplaces to compare, the verdict names all of them, not only
   the cheapest and the dearest.
 - `get_asset` says whether a Token Metadata item or pNFT is a verified member

@@ -1797,7 +1797,7 @@ registerTool(
       "Get collection supply, Magic Eden and OpenSea floors, volume, 7-day trend, royalty, and top holders. " +
       "Accepts a registry id, Magic Eden symbol, or Core collection address. Decodes on-chain Core supply (minted and " +
       "current size) even when no marketplace indexes the collection. Adds OpenSea floor, volume, 7-day trend, royalty, " +
-      "and OpenSea top holders when available, checking collection identity before comparing floors. Reads Tensor's and OpenSea's listings from the chain with no key, for Core collections of up to 37,000 items. For a full on-chain " +
+      "and OpenSea top holders when available, checking collection identity before comparing floors. Reads Tensor's and OpenSea's listings from the chain with no key, for Core collections of up to 37,000 items, and Collector Crypt's own marketplace. For a full on-chain " +
       "holder census including unlisted items, use get_collection_holders.",
     annotations: READ_ONLY,
     inputSchema: {
@@ -1887,7 +1887,7 @@ registerTool(
     const bookFor = (out.onchain as { address?: string; currentSize?: number } | undefined) ?? {};
     const bookTooBig = typeof bookFor.currentSize === "number" && bookFor.currentSize > sol.HOLDER_SCAN_MAX_ITEMS;
     const bookAsked = bookFor.address && !bookTooBig ? collectionBook(bookFor.address, AbortSignal.timeout(STATS_LISTINGS_BUDGET_MS)).catch(() => "unread" as const) : null;
-    // Collector Crypt's own marketplace, where most of its cards are listed.
+    // Collector Crypt's own marketplace, where most of its listings are.
     const ccCollection = r.coreCollection === CC_COLLECTION_CORE ? CC_COLLECTION_CORE : r.meSymbol === "collector_crypt" ? CC_COLLECTION_LEGACY : null;
     const ccMarketAsked = ccCollection ? ccMarket(ccCollection, AbortSignal.timeout(STATS_LISTINGS_BUDGET_MS)).catch(() => "unread" as const) : null;
     // Magic Eden and OpenSea are read side by side. Read one after the other,
@@ -2198,7 +2198,7 @@ registerTool(
       };
     }
     const ccBlock = await ccMarketAsked;
-    if (ccBlock) out.collectorCryptMarket = ccBlock === "unread" ? { note: "The listings on Collector Crypt's own marketplace could not be read just now. Most of its cards are listed there." } : ccBlock.block;
+    if (ccBlock) out.collectorCryptMarket = ccBlock === "unread" ? { note: "The listings on Collector Crypt's own marketplace could not be read just now. Most of its listings are there." } : ccBlock.block;
     const osBlockAny = out.opensea;
     const osOk = osBlockAny !== null && typeof osBlockAny === "object" && !("error" in osBlockAny);
     if (Object.keys(sourceErrors).length) out.sourceErrors = sourceErrors;
@@ -3796,7 +3796,7 @@ registerTool(
     description:
       "List collectibles held by a wallet across Magic Eden and the chain's asset index, with spam and custody checks. " +
       "Covers every standard (including compressed and unlisted items), checks Core items directly on chain to separate " +
-      "stale migrated rows, lists what the wallet has for sale on Tensor and OpenSea, flags likely airdrop spam/vouchers, and compares both reader counts. Answers 'what is in " +
+      "stale migrated rows, lists what the wallet has for sale on Tensor, OpenSea and Collector Crypt, flags likely airdrop spam/vouchers, and compares both reader counts. Answers 'what is in " +
       "this wallet' and 'does this address own anything'. Read-only; never asks for keys.",
     annotations: READ_ONLY,
     inputSchema: {
