@@ -107,7 +107,7 @@ export const SOURCES: readonly SourceEntry[] = [
       "every transaction that touched an asset, and the new owner in each transfer",
       "how old a wallet is and roughly how busy",
       "how many items a Core collection has minted",
-      "whether one transaction is a sale of a Metaplex Core item through Magic Eden, its pools, Tensor or OpenSea, between whom, for how much and in which currency (verify_claim sale, get_recent_sales chainScan; decoded from the transaction since 2026-11-14)",
+      "whether one transaction is a sale of a Metaplex Core item through Magic Eden, its pools, Tensor, OpenSea or Collector Crypt's own marketplace, or of one of Collector Crypt's older cards on that marketplace, between whom, for how much and in which currency (verify_claim sale, get_recent_sales chainScan; decoded from the transaction since 2026-11-14)",
     ],
     cannotSee: [
       "listings, offers or floor prices - a marketplace holds those off chain until a trade settles; a settled sale's payment is on chain and is decoded only for the Core sales named above",

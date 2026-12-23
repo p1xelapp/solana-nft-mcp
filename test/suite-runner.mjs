@@ -12,7 +12,8 @@ const runner = path.resolve("scripts/run-tests.mjs");
 const home = mkdtempSync(path.join(os.tmpdir(), "solana-nft-mcp-runner-"));
 mkdirSync(path.join(home, "test"));
 const log = path.join(home, "log.txt");
-const note = `import { appendFileSync } from "node:fs"; const say = (s) => appendFileSync(${JSON.stringify(log)}, s + "\\n");`;
+// The runner starts every file in its suite's own folder, which is where the log is.
+const note = 'import { appendFileSync } from "node:fs"; const say = (s) => appendFileSync("log.txt", s + "\\n");';
 const file = (name, body) => writeFileSync(path.join(home, "test", `${name}.mjs`), `${note}\n${body}`);
 file("a", `say("a");`);
 file("b", `say("b");`);

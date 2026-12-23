@@ -1165,6 +1165,25 @@ await check("a sale whose inner instruction list came back empty is an incomplet
   assert.equal(decode("5wrdbZQq").status, "sale");
 });
 
+await check("two items that cannot be decided in one transaction are one undecided transaction", async () => {
+  const s = saltedSig(sig("5wrdbZQq"), "w");
+  const venue = decodeSale(tx("5wrdbZQq"), ITEM["5wrdbZQq"]).program;
+  const t = JSON.parse(JSON.stringify(tx("5wrdbZQq")).replaceAll(venue, WALLET));
+  t.transaction.signatures[0] = s;
+  const group = t.meta.innerInstructions.find((g) => g.instructions.some((i) => i.accounts?.[0] === ITEM["5wrdbZQq"] && i.programId.startsWith("CoREENx")));
+  const move = group.instructions.find((i) => i.accounts?.[0] === ITEM["5wrdbZQq"] && i.programId.startsWith("CoREENx"));
+  group.instructions.push({ ...move, accounts: [ITEM["5oTJN3Po"], ...move.accounts.slice(1)] });
+  synthetic.set(s, { tx: t });
+  listOverride.set(COLLECTION_TLH, [{ signature: s, blockTime: 1794500000, err: null }]);
+  try {
+    const r = await scanCollectionSales(COLLECTION_TLH, { maxReads: 10, deadlineMs: 60_000 });
+    assert.equal(r.coverage.cannotTell.length, 2, "a row for each item");
+    assert.equal(r.coverage.undecided, 1, "one transaction");
+  } finally {
+    listOverride.delete(COLLECTION_TLH);
+  }
+});
+
 await check("the scan counts a reply with no status or no message as unreadable, never as not a sale", async () => {
   const noMeta = tx("5wrdbZQq");
   noMeta.meta = null;

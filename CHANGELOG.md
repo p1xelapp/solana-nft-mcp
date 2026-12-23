@@ -87,9 +87,21 @@ Collector Crypt
   2026-12-09). Collector Crypt documents the whole payment (the order price,
   split between the seller and a fee of 0 to 2 percent), so a fill that pays
   anything else gets no price. A buy whose buyer also pays a gas sponsor in
-  USDC outside the sale stays unread, and programmable NFT buys and accepted
-  offers are not decoded yet. Ownership history names these fills as Collector
-  Crypt's.
+  USDC outside the sale stays unread. Ownership history names these fills as
+  Collector Crypt's.
+- Sales of Collector Crypt's older cards, which are programmable NFTs, are read
+  from the chain as well: a direct buy and an accepted offer on its marketplace
+  give the USDC price, buyer and seller (55 and 18.05 USDC on real fills of
+  2026-12-22). The card has to move once, whole, from the named seller to the
+  named buyer inside that instruction, with the balances before and after
+  agreeing, or no sale is called. `verify_claim` settles a price claim on such
+  a card, and `get_recent_sales` with `chainScan` takes one card's mint. Sales
+  of token NFTs on other marketplaces are still not decoded from the chain.
+- A note left through the SPL Noop program beside a sale no longer hides a price
+  read from the marketplace's own transfers.
+- A self-fill is neither confirmed nor contradicted by the currency claimed for it.
+- `get_recent_sales` with `chainScan` says in its summary when transactions went
+  unread or undecided, so a short list is not taken for a full one.
 - `get_asset` reads a Collector Crypt card from its traits into one `card` block:
   grading company, grade, cert number, Collector Crypt ID, set, year, vault,
   status and insured value, the last named as Collector Crypt's own dollar

@@ -873,6 +873,7 @@ async function verifySale(signature: string, item: string, claimed: number | und
     reproduce:
       `Call getTransaction on ${signature} with encoding jsonParsed and maxSupportedTransactionVersion 1 against any Solana RPC. ` +
       `Find the Metaplex Core TransferV1 (program ${sol.CORE_PROGRAM}, first data byte 14) whose first account is ${item}: its fifth account is the new owner. ` +
+      `For a token NFT (a programmable NFT, as on Collector Crypt's marketplace), find instead the token transfer of one unit of mint ${item}: the owner of the token account it arrives in is the new owner. ` +
       `The marketplace instruction that called it names the venue, and the System Program or token transfers inside that instruction are the payments, each with its recipient. No key is needed.`,
   };
   if (claimed !== undefined && !comparable(claimed)) {
@@ -901,23 +902,24 @@ async function verifySale(signature: string, item: string, claimed: number | und
   const evidence: Evidence[] = [];
   const where = `Solana transaction ${signature}`;
   const at = read.time ? `, block time ${read.time}` : "";
+  const itemMove = read.movedAsToken ? "token transfer" : "Metaplex Core transfer";
   if (read.status === "cannot-tell") {
     return {
       ...base,
       verdict: "unverifiable",
       explanation: `${read.reason} The claim is neither confirmed nor contradicted.`,
-      evidence: [{ source: where, method: "Read with getTransaction and decoded for this item's Metaplex Core transfer.", observed: `could not decide${at}` }],
+      evidence: [{ source: where, method: `Read with getTransaction and decoded for this item's ${itemMove}.`, observed: `could not decide${at}` }],
       caveats: read.notes,
     };
   }
   if (read.status === "not-a-sale") {
-    evidence.push({ source: where, method: "Read with getTransaction and decoded for this item's Metaplex Core transfer and the program that made it.", observed: `not a sale (${read.kind ?? "other"})${read.venue ? `, ${read.venue}${read.instruction ? ` ${read.instruction}` : ""}` : ""}${at}` });
+    evidence.push({ source: where, method: `Read with getTransaction and decoded for this item's ${itemMove} and the program that made it.`, observed: `not a sale (${read.kind ?? "other"})${read.venue ? `, ${read.venue}${read.instruction ? ` ${read.instruction}` : ""}` : ""}${at}` });
     return {
       ...base,
       verdict: "contradicted",
       explanation: `Contradicted: the chain shows this transaction is not a sale of ${item}. ${read.reason}`,
       evidence,
-      caveats: ["A transaction signature names one transaction. If the sale happened, it is in another one; get_asset_provenance lists the item's transactions."],
+      caveats: [`A transaction signature names one transaction. If the sale happened, it is in another one; ${read.movedAsToken ? "a Solana explorer lists the transactions of the item's mint" : "get_asset_provenance lists the item's transactions"}.`],
     };
   }
 
@@ -927,7 +929,7 @@ async function verifySale(signature: string, item: string, claimed: number | und
   const AVenue = aVenue[0]!.toUpperCase() + aVenue.slice(1);
   evidence.push({
     source: where,
-    method: `The item's Metaplex Core transfer, made inside ${sale.venue} ${sale.instruction}; buyer and seller from that instruction's accounts (${sale.layout === "published" ? "the venue's published layout" : sale.layout === "observed" ? "a layout read from real transactions" : sale.layout === "published-unchecked" ? "the venue's published layout, not yet checked against a real transaction of this kind" : "a layout inferred from a sibling program"}).`,
+    method: `The item's ${itemMove}, made inside ${sale.venue} ${sale.instruction}; buyer and seller from that instruction's accounts (${sale.layout === "published" ? "the venue's published layout" : sale.layout === "observed" ? "a layout read from real transactions" : sale.layout === "published-unchecked" ? "the venue's published layout, not yet checked against a real transaction of this kind" : "a layout inferred from a sibling program"}).`,
     observed: `${sale.venue} sale${at}, seller ${sale.seller}, buyer ${sale.buyer}${sale.collection ? `, collection ${sale.collection}` : ""}`,
   });
   const caveats = [
@@ -974,19 +976,6 @@ async function verifySale(signature: string, item: string, claimed: number | und
       caveats,
     };
   }
-  // The currency, by mint address. Anything else is never SOL.
-  if (cur && (claimed !== undefined || currencyArg !== undefined)) {
-    const same = wanted.mint ? cur.mint === wanted.mint || (wanted.code === "SOL" && cur.code === "SOL") : wanted.code !== null && cur.code === wanted.code;
-    if (!same) {
-      return {
-        ...base,
-        verdict: "contradicted",
-        explanation: `Contradicted: ${aVenue} sale of this item did happen here, but it was paid in ${cur.label}, not ${wanted.label}.${cur.paidInOtherToken ? " An amount in another token is never a SOL figure." : ""}`,
-        evidence,
-        caveats,
-      };
-    }
-  }
   // The marketplace rows' rule: a self-fill is a sale, and its amount is no
   // evidence of what anyone paid, so it is in no money figure. A claimed price
   // is therefore neither confirmed nor contradicted by one, and neither is a
@@ -1001,6 +990,19 @@ async function verifySale(signature: string, item: string, claimed: number | und
       evidence,
       caveats,
     };
+  }
+  // The currency, by mint address. Anything else is never SOL.
+  if (cur && (claimed !== undefined || currencyArg !== undefined)) {
+    const same = wanted.mint ? cur.mint === wanted.mint || (wanted.code === "SOL" && cur.code === "SOL") : wanted.code !== null && cur.code === wanted.code;
+    if (!same) {
+      return {
+        ...base,
+        verdict: "contradicted",
+        explanation: `Contradicted: ${aVenue} sale of this item did happen here, but it was paid in ${cur.label}, not ${wanted.label}.${cur.paidInOtherToken ? " An amount in another token is never a SOL figure." : ""}`,
+        evidence,
+        caveats,
+      };
+    }
   }
   if (claimed === undefined) {
     return { ...base, verdict: "confirmed", explanation: `Confirmed against the chain: ${sale.reason}`, evidence, caveats };

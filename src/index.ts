@@ -2840,7 +2840,9 @@ async function withChainScan(enabled: boolean | undefined, collection: string, a
     const scan = await scanCollectionSales(core, { known, signal: ambientSignal() });
     if ("refused" in scan) return ok({ ...body, summary: typeof body.summary === "string" ? body.summary : `${clean(collection)}: chainScan was not run (${scan.refused}).`, chainScan: { status: "not-run", reason: scan.refused } });
     const ranged = chainRowsInRange(scan.sales.map(chainSaleRow), body);
-    const chainNote = `On-chain scan found ${ranged.rows.length} additional sale(s) not in the marketplace rows above.`;
+    const { notRead, undecided } = scan.coverage;
+    const gaps = [notRead ? `${notRead} listed transaction(s) were not read` : "", undecided ? `${undecided} could not be read or decided` : ""].filter(Boolean).join(" and ");
+    const chainNote = `On-chain scan found ${ranged.rows.length} additional sale(s) not in the marketplace rows above.${gaps ? ` ${gaps}, so sales may be missing.` : ""}`;
     const summary = typeof body.summary === "string" ? `${body.summary} ${chainNote}` : `${clean(collection)}: ${chainNote} Use verify_claim with claim sale to recheck any single fill.`;
     return ok(compactRecentSalesPayload({
       ...body,
@@ -2871,9 +2873,10 @@ registerTool(
     title: "Recent sales",
     description:
       "List recent completed sales for a collection or one Core item, with payment currency, buyer, seller, and signature. " +
-      "Pass a registry id, Magic Eden symbol, or Core collection address (or a single Core mint with chainScan: true). " +
+      "Pass a registry id, Magic Eden symbol, or Core collection address (or, with chainScan: true, one Core item's or older Collector Crypt card's mint). " +
       "Adds OpenSea sales when a slug is known or passed via openseaSlug. Set chainScan: true to decode recent Tensor, " +
-      "OpenSea, and unlisted marketplace fills straight from Solana transactions (Core only; up to about 20 s, bounded coverage).",
+      "OpenSea, and unlisted marketplace fills straight from Solana transactions (Core items, plus one older Collector " +
+      "Crypt card at a time on its own marketplace; up to about 20 s, bounded coverage).",
     annotations: READ_ONLY,
     inputSchema: {
       collection: z.string().trim().min(1).max(80),

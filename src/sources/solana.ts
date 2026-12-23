@@ -1396,6 +1396,9 @@ export async function tokenMetadataCollection(mint: string, signal?: AbortSignal
   if (!acct) return null;
   if (acct.owner !== TOKEN_METADATA_PROGRAM) throw new Error("the metadata address is not owned by the Token Metadata program");
   const b = Buffer.from(acct.data, "base64");
+  // One zero byte is what the program calls an uninitialized account: metadata
+  // that was closed and left a stub, not a reply cut short.
+  if (b.length === 1 && b[0] === 0) return null;
   let o = 0;
   const need = (n: number) => {
     if (o + n > b.length) throw new Error("metadata account ended early");
