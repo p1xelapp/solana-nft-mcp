@@ -358,6 +358,8 @@ check("another collection's floor is never ranked, whatever drops out beside it"
     const r = reconcile.withUnrankedQuote([me, ...old], api(5), { verdict, openseaCollection: "other", note: "n" }, []);
     assert.equal(r.comparable, false);
     assert.doesNotMatch(r.verdict, /Lowest reported/);
+    // With nothing current beside it, it is not the one floor there is either.
+    assert.doesNotMatch(reconcile.withUnrankedQuote(old, api(5), { verdict, openseaCollection: "other", note: "n" }, []).verdict, /Only opensea returned/);
   }
   // Tensor's alone is still said.
   const alone = reconcile.withUnrankedQuote(listings.bookQuotes(book([listing("tensor", 14)], []), null), api(1), { verdict: "conflict", openseaCollection: "other", note: "n" }, []);
