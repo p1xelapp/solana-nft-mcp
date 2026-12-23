@@ -73,6 +73,21 @@ await check("a Collector Crypt card's traits read as one card: grader, grade, ce
   assert.equal(insured("1,234,567"), 1234567);
 });
 
+await check("get_asset shows a card's listing on Collector Crypt's own marketplace, and says when it could not", async () => {
+  const at = async (mode) => (await call("get_asset", { mint: LIVE_CARD }, mode ? { CC_TEST_LISTED: mode } : {})).data;
+  const [yes, none, unapproved, busy, another] = await Promise.all(["yes", "", "unapproved", "busy", "another"].map(at));
+  assert.deepEqual([yes.collectorCryptListing.price, yes.collectorCryptListing.currency, yes.collectorCryptListing.priceIs], [24, "USDC", "buyer-pays-in-total"]);
+  assert.match(yes.summary, /for sale on Collector Crypt's own marketplace for 24 USDC, which is everything the buyer pays\.$/);
+  assert.equal(none.collectorCryptListing, undefined);
+  assert.match(none.summary, /Its holder has not listed it on Collector Crypt's own marketplace/);
+  assert.match(unapproved.summary, /no approval for the marketplace to move the card, so a purchase may fail/);
+  // A failed read, or some other card's listing, is never "not listed".
+  for (const d of [busy, another]) {
+    assert.equal(d.collectorCryptListing, undefined);
+    assert.match(d.collectorCryptListingNote, /could not be read just now/);
+  }
+});
+
 await check("a token that only claims Collector Crypt's collection gets no card block", async () => {
   const r = await call("get_asset", { mint: SPOOF_CARD });
   assert.equal(r.isError, false, r.text.slice(0, 200));

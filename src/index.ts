@@ -48,6 +48,7 @@ import { NotFoundError, EscrowError, WrongKindError, AmbiguousError, BadInputErr
 import { checkForUpdate, updateNotice } from "./lib/update.js";
 import { ANSWER_BUDGET_BYTES, fitRows, omit } from "./lib/fit.js";
 import { readSafeMetadataUri } from "./lib/metadata-uri.js";
+import { ccListingSentence, readCcListing } from "./lib/cc-listings.js";
 import { CC_COLLECTION_LEGACY, collectorCryptCard, isCollectorCryptCollection, withInsuredValueSource } from "./lib/phygital.js";
 import { findSymbolByName } from "./direct-symbol.js";
 import { HttpError, BusyError, AbortedError, OversizedBodyError, plainReason } from "./lib/http.js";
@@ -3145,7 +3146,7 @@ registerTool(
     description:
       "Inspect one NFT by mint address across on-chain Core bytes, the chain's asset index (DAS), and Magic Eden. " +
       "Returns metadata (name, image, collection, traits, listing state) and checks owner agreement across readers " +
-      "only when both were read live. Also reads the item's fixed-price Tensor or OpenSea listing from the chain, with no key, and surfaces " +
+      "only when both were read live. Also reads the item's fixed-price Tensor, OpenSea or Collector Crypt listing from the chain, with no key, and surfaces " +
       "burned stubs, escrow custody, and marketplace metadata mismatches.",
     annotations: READ_ONLY,
     inputSchema: { mint: addressSchema.describe("Asset mint address") },
@@ -3275,6 +3276,12 @@ registerTool(
         read: await readListing(venue, mint, extraReads).catch(() => "unread" as const),
       })),
     );
+    // Collector Crypt's marketplace leaves the card with its seller, so only a
+    // listing by the wallet that holds it now can still be bought.
+    const ccAsked =
+      !gone && holder !== null && listedAt === null && (isCollectorCryptCollection(indexed?.collection) || isCollectorCryptCollection(core?.kind === "asset" ? core.collection : null))
+        ? readCcListing(mint, holder, extraReads).catch(() => "unread" as const)
+        : null;
     // What kind of account holds the item, when it is not a person's wallet.
     // OpenSea opens an account per listing, so only its owning program can say
     // it is one; Magic Eden's escrow is a single known address.
@@ -3292,6 +3299,7 @@ registerTool(
     }
 
     const listingReads = await listingsAsked;
+    const ccListing = await ccAsked;
     /** The listing in the account that holds the item. */
     const heldListing = listingReads.find((l) => l.venue === listedAt)?.read ?? null;
     // Magic Eden's row against the chain. Its index keeps a listing, and the
@@ -3558,7 +3566,17 @@ registerTool(
         : atVenue && !gone && heldListing === null
           ? `The holder on record is ${atVenue.possessive} listing account, but that account is closed now: the item was sold or withdrawn, and the record of its holder has not caught up.`
           : null;
-    const listingNote = [...openAt.map((l) => `${listingSentence(l)}${heldBack && !l.expired ? ` ${heldBack}` : ""}`), ...(unlistedNote ? [unlistedNote] : [])].join(" ") || null;
+    const ccNote =
+      ccAsked === null
+        ? null
+        : ccListing === "unread"
+          ? "Whether it is listed on Collector Crypt's own marketplace could not be read just now."
+          : ccListing
+            ? ccListingSentence(ccListing, { holderIsCurrent, approved: indexStale ? null : (indexed?.delegated ?? null) })
+            : holderIsCurrent
+              ? "Its holder has not listed it on Collector Crypt's own marketplace."
+              : null;
+    const listingNote = [...openAt.map((l) => `${listingSentence(l)}${heldBack && !l.expired ? ` ${heldBack}` : ""}`), ...(unlistedNote ? [unlistedNote] : []), ...(ccNote ? [ccNote] : [])].join(" ") || null;
     const holderNote = live ? programHolderNote(indexed.owner, mint, heldListing) : undefined;
     // The public index leaves an unproven collection out altogether, so what the
     // item's own account names is reported even when the index named nothing.
@@ -3701,6 +3719,8 @@ registerTool(
         ]),
       ),
       ...(unlistedNote ? { listingNote: unlistedNote } : {}),
+      ...(ccListing && ccListing !== "unread" ? { collectorCryptListing: { ...ccListing, currency: "USDC", priceIs: "buyer-pays-in-total", readFrom: "Collector Crypt's marketplace program on chain, read just now" } } : {}),
+      ...(ccNote && (!ccListing || ccListing === "unread") ? { collectorCryptListingNote: ccNote } : {}),
       ...(card ? { card: filedOnly ? { ...card, membershipNote: `Read as a Collector Crypt card only because Magic Eden files it under that collection${indexClaimsCollectorCrypt ? " and the asset index lists it there" : ""}. The item's own record was not read for proof.` } : card } : {}),
       ...(metadataFallback ? { metadataFallback } : {}),
       checkByHand: explorerLinks(mint),

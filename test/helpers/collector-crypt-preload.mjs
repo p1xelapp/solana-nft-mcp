@@ -13,6 +13,9 @@ export const LIVE_CARD = metadata.mint;
 export const SPOOF_CARD = "4uTKNQ96GsQDULodRNcNtgNnFAr7VpDnN2V9MFSerhfV";
 export const REDEEMED_CARD = "9CCwLhpeZhX4Ekqiv3aEwreMbxsAhh9BXqgtT2B1EpH6";
 const HOLDER = process.env.CC_TEST_HOLDER ?? "6ggBSZLxX84WS1V2CebW6F2H2MDCTG5swWWNwLrBnrSX";
+// Where that marketplace keeps the default holder's listing of the live card.
+const LISTING_ACCOUNT = "7qDxxeLXydngQbw8YaBWo374ze1nHBN9w6UYkFz3A8ue";
+const hex = (s) => [...s].reduce((n, c) => n * 58n + BigInt("123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz".indexOf(c)), 0n).toString(16).padStart(64, "0");
 const LAST_HOLDER = "Gsn8vth4Ea6NewXj5KksNRBkABNqeqkXuJqMyeQxPAoG";
 const TOKEN_PROGRAM = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
 
@@ -44,7 +47,7 @@ function asset(id, { supply, owner, name, attributes }) {
     content: { json_uri: "https://arweave.net/x", metadata: { name, symbol: "CC", attributes }, links: {} },
     grouping: process.env.CC_TEST_PROOF === "unverified" ? [] : [{ group_key: "collection", group_value: process.env.CC_TEST_PROOF === "elsewhere" ? HOLDER : CC_COLLECTION }],
     royalty: { basis_points: 200 },
-    ownership: { owner, frozen: true, delegated: false },
+    ownership: { owner, frozen: true, delegated: Boolean(process.env.CC_TEST_LISTED) && process.env.CC_TEST_LISTED !== "unapproved" },
     token_info: { supply, decimals: 0, token_program: TOKEN_PROGRAM },
     compression: { compressed: process.env.CC_TEST_COMPRESSED === "1" },
     burnt: false,
@@ -96,6 +99,19 @@ globalThis.fetch = async (input, init) => {
     }
     if (method === "getAccountInfo" && process.env.CC_TEST_PROOF === "hangs" && ![LIVE_CARD, REDEEMED_CARD].includes(target)) {
       return new Promise((_, no) => init.signal?.addEventListener("abort", () => no(init.signal.reason), { once: true }));
+    }
+    // The holder's listing on Collector Crypt's marketplace at 24 USDC. CC_TEST_LISTED:
+    // yes, unapproved, busy, or another (a listing of some other card at that address).
+    if (method === "getAccountInfo" && target === LISTING_ACCOUNT && process.env.CC_TEST_LISTED) {
+      if (process.env.CC_TEST_LISTED === "busy") return json({ jsonrpc: "2.0", id, error: { code: -32000, message: "server error" } });
+      const b = Buffer.alloc(162);
+      b.write("da2032492b861a3a", 0, "hex");
+      [HOLDER, process.env.CC_TEST_LISTED === "another" ? REDEEMED_CARD : LIVE_CARD, CC_COLLECTION].forEach((k, i) => b.write(hex(k), 8 + 32 * i, "hex"));
+      b[104] = 255;
+      b.writeBigUInt64LE(24_000_000n, 105);
+      b.writeBigInt64LE(1_797_000_000n, 114);
+      b.writeBigInt64LE(1_797_000_000n, 122);
+      return json({ jsonrpc: "2.0", id, result: { context: { slot: 1 }, value: { data: [b.toString("base64"), "base64"], owner: "CcmRKTuZCGJBWQwMHvDYApBRvSZNHqGJXkznqpDTSQUr", lamports: 1, executable: false, rentEpoch: 0 } } });
     }
     // The pNFT's token record: key, bump, state, no rule set, then a staking delegate or none.
     if (method === "getAccountInfo" && process.env.CC_TEST_STATE && ![LIVE_CARD, metadata.metadataAccount].includes(target)) {

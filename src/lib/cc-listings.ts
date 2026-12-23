@@ -69,6 +69,15 @@ export async function readCcListing(mint: string, seller: string, signal?: Abort
   return listing;
 }
 
+/** One listing in a sentence, with what a buyer needs to know before relying on it. */
+export function ccListingSentence(l: CcListing, seen: { holderIsCurrent: boolean; approved: boolean | null }): string {
+  return (
+    `It is for sale on Collector Crypt's own marketplace for ${l.price} USDC, which is everything the buyer pays.` +
+    (seen.holderIsCurrent ? "" : " Who holds the card could not be read just now, so that the seller still has it was not confirmed.") +
+    (seen.approved === false ? " The asset index shows no approval for the marketplace to move the card, so a purchase may fail." : "")
+  );
+}
+
 export interface CcListings {
   /** Cheapest first. */
   listings: CcListing[];
