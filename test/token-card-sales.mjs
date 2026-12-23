@@ -595,7 +595,14 @@ await check("Collector Crypt's collections read the whole marketplace, each row 
   lists.set(FEES, listing([buy, transfer, newer, lost, other]));
   const scan = await scanCollectionSales(COLLECTION, { deadlineMs: 60_000 });
   assert.equal(scan.scanned, "marketplace", scan.refused);
-  assert.deepEqual(scan.sales.map((s) => { const r = chainSaleRow(s); return [r.item, r.price, r.collection]; }), [[buy.item, 55, COLLECTION], [other.item, 18.05, null]]);
+  assert.deepEqual(scan.sales.map((s) => { const r = chainSaleRow(s); return [r.item, r.price, r.collection, r.collectionNote !== undefined]; }), [[buy.item, 55, COLLECTION, false], [other.item, 18.05, null, true]]);
+  // A failed read is not the same as nothing being there.
+  const { findProgramAddress, TOKEN_METADATA_PROGRAM } = await load("sources/solana");
+  const its = findProgramAddress([Buffer.from("metadata"), bytes(TOKEN_METADATA_PROGRAM), bytes(other.item)], TOKEN_METADATA_PROGRAM);
+  down.add(its);
+  const unread = chainSaleRow((await scanCollectionSales(COLLECTION, { deadlineMs: 60_000 })).sales[1]);
+  down.delete(its);
+  assert.deepEqual([unread.item, unread.collection, unread.collectionNote], [other.item, null, undefined]);
   assert.equal(scan.coverage.notSales, 1, "the plain transfer");
   assert.equal(scan.coverage.undecided, 2);
   assert.match(scan.coverage.cannotTell[0].reason, /marketplace instruction that is not decoded here/);
@@ -623,7 +630,8 @@ await check("the summary says whose sales they are and what was not seen, and no
   assert.equal(chainScanSummary(scan("item", {}), [{}]), "On-chain scan found 1 additional sale(s) not in the marketplace rows above.");
   assert.match(chainScanSummary(scan("item", { notRead: 60, olderFromMarketplace: 20, olderNotListed: true }), []), /60 listed transaction\(s\) were not read, only the newest 50 and 20 older marketplace sale\(s\) were listed, so sales may be missing\.$/);
   const rows = [COLLECTION, "CCryptUfeFSZ3Fgc9FLeKrhLVAP67FSqi1GuVoj9CRac", "CCryptUfeFSZ3Fgc9FLeKrhLVAP67FSqi1GuVoj9CRac", STRANGER, null].map((collection) => ({ collection }));
-  assert.match(chainScanSummary(scan("marketplace", { olderNotListed: true }), rows), /found 5 additional sale\(s\) not in the marketplace rows above: 1 of older-collection cards, 2 of newer-collection cards, 1 in another collection, 1 whose collection could not be read\. Sales on Tensor or OpenSea are not part of this scan\. Only the newest 50 were listed, so sales may be missing\.$/);
+  rows.push({ collection: null, collectionNote: "gone" });
+  assert.match(chainScanSummary(scan("marketplace", { olderNotListed: true }), rows), /found 6 additional sale\(s\) not in the marketplace rows above: 1 of older-collection cards, 2 of newer-collection cards, 1 in another collection, 1 no longer naming a collection on chain, as a card redeemed since does not, 1 whose collection could not be read\. Sales on Tensor or OpenSea are not part of this scan\. Only the newest 50 were listed, so sales may be missing\.$/);
 });
 
 await check("get_recent_sales on an older card: its sale, its offer left out, and what could not be decided", async () => {

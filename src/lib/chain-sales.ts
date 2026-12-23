@@ -383,6 +383,8 @@ export interface ChainSale {
   /** Where the buyer and seller slots come from. */
   layout?: SaleLayout;
   collection?: string | null;
+  /** The token was read and names no collection now, as a card redeemed since its sale does not. */
+  collectionGone?: true;
   seller?: string;
   buyer?: string;
   /** Who the item went to, from the Core transfer itself, or the owner of the token account it arrived in. */
@@ -1958,8 +1960,9 @@ export async function scanCollectionSales(
     const left = bounded(Math.max(until - Date.now(), 2_000));
     await Promise.all(
       sales.filter((d) => d.movedAsToken).map(async (d) => {
-        const c = await sol.tokenMetadataCollection(d.item, left).catch(() => null);
+        const c = await sol.tokenMetadataCollection(d.item, left).catch(() => undefined);
         if (c?.verified) d.collection = c.key;
+        else if (c === null) d.collectionGone = true;
       }),
     );
   } else {
@@ -2060,7 +2063,7 @@ export function chainSaleRow(s: ChainSale): Record<string, unknown> {
     signature: s.signature,
     time: s.time,
     item: s.item,
-    ...(s.program === CC_MARKETPLACE ? { collection: s.collection ?? null } : {}),
+    ...(s.program === CC_MARKETPLACE ? { collection: s.collection ?? null, ...(s.collectionGone ? { collectionNote: "Nothing on chain names this card's collection any more. A redeemed card is burned and leaves it that way." } : {}) } : {}),
     seller: s.seller,
     buyer: s.buyer,
     price: s.price ?? null,
@@ -2102,12 +2105,13 @@ export function chainScanSummary(scan: ChainScan, rows: Record<string, unknown>[
   const inCollection = (key: string) => rows.filter((x) => x.collection === key).length;
   const older = inCollection(CC_COLLECTION_LEGACY);
   const newer = inCollection(CC_COLLECTION_CORE);
-  const unnamed = rows.filter((x) => typeof x.collection !== "string").length;
-  const elsewhere = rows.length - older - newer - unnamed;
+  const gone = rows.filter((x) => x.collectionNote !== undefined).length;
+  const unread = rows.filter((x) => typeof x.collection !== "string").length - gone;
+  const elsewhere = rows.length - older - newer - gone - unread;
   // The marketplace sells both collections, so what was asked for and what
   // sold are not the same thing, and the count says which is which.
   return scan.scanned === "marketplace"
-    ? `On-chain scan of Collector Crypt's own marketplace, which sells both of its collections, found ${rows.length} additional sale(s) not in the marketplace rows above: ${older} of older-collection cards, ${newer} of newer-collection cards${elsewhere ? `, ${elsewhere} in another collection` : ""}${unnamed ? `, ${unnamed} whose collection could not be read` : ""}. Sales on Tensor or OpenSea are not part of this scan.${missing}`
+    ? `On-chain scan of Collector Crypt's own marketplace, which sells both of its collections, found ${rows.length} additional sale(s) not in the marketplace rows above: ${older} of older-collection cards, ${newer} of newer-collection cards${elsewhere ? `, ${elsewhere} in another collection` : ""}${gone ? `, ${gone} no longer naming a collection on chain, as a card redeemed since does not` : ""}${unread ? `, ${unread} whose collection could not be read` : ""}. Sales on Tensor or OpenSea are not part of this scan.${missing}`
     : `On-chain scan found ${rows.length} additional sale(s) not in the marketplace rows above.${missing}`;
 }
 
