@@ -94,7 +94,8 @@ globalThis.fetch = async (input, init) => {
     }
     if (method === "getProgramAccounts" && target === CORE) {
       if (modeAt(CORE) === "busy") return json({ jsonrpc: "2.0", id, error: { code: -32000, message: "server error" } });
-      return answer({ context: { slot: 5 }, value: [...all.map((x) => member(x.mint, x.address)), member(encode(Buffer.alloc(32, 201)), WALLET), member(encode(Buffer.alloc(32, 202)), WALLET), member(encode(Buffer.alloc(32, 203)), saved.sol.seller)] });
+      const rows = [...all.map((x) => member(x.mint, x.address)), member(encode(Buffer.alloc(32, 201)), WALLET), member(encode(Buffer.alloc(32, 202)), WALLET), member(encode(Buffer.alloc(32, 203)), saved.sol.seller)].map((r) => (params[1].dataSlice?.offset === 1 ? { ...r, account: { ...r.account, data: [Buffer.from(r.account.data[0], "base64").subarray(1, 33).toString("base64"), "base64"] } } : r));
+      return answer(params[1].withContext ? { context: { slot: 5 }, value: rows } : rows);
     }
     if (method === "getAssetsByOwner") return answer({ total: 0, limit: 1000, page: 1, items: [] });
     if (method === "getAssetBatch") return answer((params.ids ?? []).map((x) => ({ id: x, interface: "V1_NFT", content: { metadata: { name: "Named item" } }, compression: { compressed: true }, burnt: process.env.LISTING_TEST_ITEM === "burned", ownership: { owner: process.env.LISTING_TEST_ITEM === "moved" ? WALLET : process.env.LISTING_TEST_BATCH ? process.env.LISTING_TEST_BATCH : [...all, ...copies].find((l) => l.mint === x)?.address } })));

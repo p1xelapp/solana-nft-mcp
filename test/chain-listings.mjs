@@ -264,8 +264,8 @@ check("get_collection_stats prices a collection on Tensor and OpenSea with no ke
 });
 
 check("a collection too large, not read, or with unreadable listings says so", async () => {
-  const big = await call("get_collection_stats", { collection: COLLECTION }, { LISTING_TEST_SIZE: "9000" });
-  assert.match(big.chainListings.note, /not read from the chain: this collection has more than 8000 items/);
+  const big = await call("get_collection_stats", { collection: COLLECTION }, { LISTING_TEST_SIZE: "37001" });
+  assert.match(big.chainListings.note, /not read from the chain: this collection has more than 37000 items/);
   const down = await call("get_collection_stats", { collection: COLLECTION }, { LISTING_TEST_LISTING: "busy", LISTING_TEST_ONLY: "CoREENxT6tW1HoK8ypY1SxRMZTcVPm7R94rH4PZNhX7d" });
   assert.match(down.chainListings.note, /could not be read from the chain just now, so a cheaper one there may be missing/);
   const junk = await call("get_collection_stats", { collection: COLLECTION }, { LISTING_TEST_LISTING: "junk", LISTING_TEST_ONLY: OPENSEA });

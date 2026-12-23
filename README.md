@@ -282,7 +282,7 @@ checks current Core ownership against account bytes.
   page, read 2026-11-14), so its API is not called and its bids and pools stay unread.
   Fixed-price listings on Tensor and OpenSea are read from the chain with no key: one item's by
   `get_asset`, one wallet's by `get_wallet_holdings`, and a Core collection's cheapest and count by
-  `get_collection_stats`, for collections of up to 8,000 items. Tensor's sales of Metaplex Core items, OpenSea's own Solana sales that Magic Eden's feed misses, and
+  `get_collection_stats`, for collections of up to 37,000 items. Tensor's sales of Metaplex Core items, OpenSea's own Solana sales that Magic Eden's feed misses, and
   sales on Collector Crypt's own marketplace are decoded from the chain instead: one transaction at a time by `verify_claim` with
   `claim: "sale"`, and as a bounded scan by `get_recent_sales` with `chainScan: true`, each
   reported as its own venue row. Rarible's Solana coverage is unconfirmed. Tensor's API and

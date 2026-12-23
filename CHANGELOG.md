@@ -9,7 +9,7 @@ Items and addresses
   whether it is reserved for one wallet. `get_wallet_holdings` lists what a
   wallet has for sale on either, leaving out items since burned or moved.
   `get_collection_stats` shows how many items of a Core collection are listed on
-  each and the cheapest, for collections of up to 8,000 items, and compares
+  each and the cheapest, for collections of up to 37,000 items, and compares
   them with Magic Eden's floor. OpenSea's price is what the buyer pays in
   total; Tensor's is what the seller receives, and each answer says so.
 - With three marketplaces to compare, the verdict names all of them, not only

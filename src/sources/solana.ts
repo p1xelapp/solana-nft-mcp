@@ -276,6 +276,8 @@ function label(ep: RpcEndpoint): string {
 
 /** Filled in by `rpc()` so a caller can report which endpoint actually answered. */
 export interface RpcTrace {
+  /** A larger reply ceiling than the usual one, for a read whose size is known beforehand. */
+  maxBytes?: number;
   /** Human-safe label of the endpoint that answered LAST. Kept for callers that report a single name. */
   endpoint?: string;
   /**
@@ -515,7 +517,7 @@ async function rpc<T>(method: string, params: unknown[], trace?: RpcTrace, pin?:
         try {
           // Bounded read: an endpoint answering a one-line request with
           // gigabytes must not be buffered in full before anything checks it.
-          j = await readBoundedJson<{ result?: T; error?: { code: number; message: string } }>(res, ep.id);
+          j = await readBoundedJson<{ result?: T; error?: { code: number; message: string } }>(res, ep.id, trace?.maxBytes);
         } catch (e) {
           if (e instanceof OversizedBodyError) throw e;
           throw new EndpointError("returned a non-JSON body");
@@ -3719,6 +3721,46 @@ export async function programAccounts(program: string, filters: { offset: number
     { signal: opts.signal },
   );
   return { accounts: hit.data, stale: hit.stale, cachedAt: hit.cachedAt };
+}
+
+/** About 275 bytes of reply per item: the largest take about 10 MB, and CENSUS_BODY_BYTES leaves room above that. */
+export const HOLDER_SCAN_MAX_ITEMS = 37_000;
+const CENSUS_BODY_BYTES = 12 * 1024 * 1024;
+
+export interface HolderScan {
+  items: { id: string; owner: string }[];
+  stale: boolean;
+  cachedAt: string;
+}
+
+/**
+ * Each item of a Core collection with its owner and nothing else, for a
+ * collection too large for coreCollectionCensus. The filter makes the program
+ * answer only this collection's items; the bytes asked for are the owner's.
+ */
+export async function coreHolderScan(collection: string, opts: { signal?: AbortSignal } = {}): Promise<HolderScan> {
+  const hit = await cached(
+    `holders:${collection}`,
+    60_000,
+    async (producer) => {
+      const rows = await rpc<unknown>(
+        "getProgramAccounts",
+        [CORE_PROGRAM, { encoding: "base64", commitment: "confirmed", dataSlice: { offset: 1, length: 32 }, filters: [{ memcmp: { offset: 0, bytes: "2" } }, { memcmp: { offset: 33, bytes: "3" } }, { memcmp: { offset: 34, bytes: collection } }] }],
+        { maxBytes: CENSUS_BODY_BYTES },
+        undefined,
+        combineSignals(CENSUS_TIMEOUT_MS, producer),
+      );
+      if (!Array.isArray(rows)) throw new Error("the account scan returned no list");
+      return rows.map((row: unknown) => {
+        const r = row as { pubkey?: unknown; account?: unknown } | null;
+        const slice = sliceOf(r?.account);
+        if (typeof r?.pubkey !== "string" || !isBase58Address(r.pubkey) || !slice || slice.owner !== CORE_PROGRAM || slice.bytes.length !== 32) throw new Error("the account scan returned a row that is not a readable Core item");
+        return { id: r.pubkey, owner: base58Encode(slice.bytes) };
+      });
+    },
+    { signal: opts.signal },
+  );
+  return { items: hit.data, stale: hit.stale, cachedAt: hit.cachedAt };
 }
 
 async function coreCensus(key: string, filter: { offset: number; bytes: string }[], want: { collection?: string; owner?: string }, signal?: AbortSignal): Promise<CoreCensus> {

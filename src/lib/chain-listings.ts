@@ -169,7 +169,7 @@ export interface CollectionBook {
  * listing, and only those accounts are read.
  */
 export async function collectionBook(collection: string, signal?: AbortSignal): Promise<CollectionBook> {
-  const census = await sol.coreCollectionCensus(collection, { signal });
+  const census = await sol.coreHolderScan(collection, { signal });
   const held = new Map<string, number>();
   for (const i of census.items) held.set(i.owner, (held.get(i.owner) ?? 0) + 1);
   const at: { venue: ListingVenue; mint: string; account: string }[] = [];

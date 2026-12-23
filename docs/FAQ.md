@@ -108,7 +108,7 @@ OpenSea caps key creation at about two a day per IP address, so on a shared or b
 address it can refuse. Then OpenSea stays off exactly as it always could: every tool still
 answers, and what is missing is named rather than quietly dropped. OpenSea's own Solana listings
 are still read, from the chain: one item's, one wallet's, and a Core collection's cheapest for
-collections of up to 8,000 items. Its volume, history and top holders do need the key. `get_source_status` says which key is in use and when it expires.
+collections of up to 37,000 items. Its volume, history and top holders do need the key. `get_source_status` says which key is in use and when it expires.
 
 **Can I use my own OpenSea key, or none at all?**
 Yes. `OPENSEA_API_KEY` (from the OpenSea developer portal) overrides the self-issued key
@@ -128,7 +128,7 @@ Given one card's address instead of a collection's, `chainScan` reads that card'
 given a wallet, it says so and reads nothing. Tensor's fixed-price listings are read from the chain
 too: `get_asset` shows an item's price, seller and end date, `get_wallet_holdings` lists what a
 wallet has for sale there, and `get_collection_stats` gives a Core collection's cheapest, for
-collections of up to 8,000 items. Its bids and its pools' offers are not read. Rarible relaunched a Solana marketplace in
+collections of up to 37,000 items. Its bids and its pools' offers are not read. Rarible relaunched a Solana marketplace in
 August 2026, but its API needs a key with a 100-requests-per-month free tier and cannot label
 a Magic Eden fill as Magic Eden's, so reading it would repeat the marketplace mix-ups this server
 exists to avoid. Both APIs sit in the source catalog as planned, with the trigger for adding them.
