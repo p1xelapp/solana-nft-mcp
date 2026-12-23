@@ -383,8 +383,8 @@ export interface ChainSale {
   /** Where the buyer and seller slots come from. */
   layout?: SaleLayout;
   collection?: string | null;
-  /** The token was read and names no collection now, as a card redeemed since its sale does not. */
-  collectionGone?: true;
+  /** Why there is no collection when the reads worked: the token was burned and names none, the one it names never verified it, or none was found. */
+  collectionStatus?: CollectionStatus;
   seller?: string;
   buyer?: string;
   /** Who the item went to, from the Core transfer itself, or the owner of the token account it arrived in. */
@@ -1556,6 +1556,14 @@ export type AddressKind =
   | { kind: "program-account"; owner: string }
   | { kind: "no-account" };
 
+type CollectionStatus = "burned" | "unverified" | "none-found";
+/** A missing record is no proof of a redemption: only a burned token is. */
+const COLLECTION_NOTES: Record<CollectionStatus, string> = {
+  burned: "This card's token has been burned, as a redeemed card's is, and nothing on chain names its collection now.",
+  unverified: "This card's metadata names a collection that has not verified it, so it is counted in none.",
+  "none-found": "No collection was found for this card when it was read.",
+};
+
 /** The supply of an SPL mint of one indivisible unit, 0 once burned, or null for anything else (82 bytes: supply u64 at 36, decimals at 44, initialized at 45). A token account is 165 bytes. */
 function singleUnitSupply(b64: string): 0 | 1 | null {
   const data = Buffer.from(b64, "base64");
@@ -1962,11 +1970,18 @@ export async function scanCollectionSales(
       sales.filter((d) => d.movedAsToken).map(async (d) => {
         const c = await sol.tokenMetadataCollection(d.item, left).catch(() => undefined);
         if (c?.verified) d.collection = c.key;
-        else if (c === null) d.collectionGone = true;
+        else if (c) d.collectionStatus = "unverified";
+        else if (c === null) {
+          const mint = await addressKind(d.item, left).catch(() => null);
+          if (mint) d.collectionStatus = mint.kind === "token" && mint.nft?.supply === 0 ? "burned" : "none-found";
+        }
       }),
     );
   } else {
-    for (const d of sales) d.collection ??= collection;
+    for (const d of sales) {
+      d.collection ??= collection;
+      if (d.collection === null && maybeCard) d.collectionStatus = "burned";
+    }
   }
   const iso = (t: number | null) => (t === null ? null : isoFromBlockTime(t));
   const marketTimes = marketSigs.map((s) => s.blockTime).filter((t): t is number => t !== null);
@@ -2015,10 +2030,10 @@ export async function scanCollectionSales(
       (cannotTell.length ? `; ${cannotTell.length} read transaction(s) or item(s) could not be read or decided (coverage.cannotTell)` : "") +
       (isCard || matched.length
         ? marketSigs.length
-          ? `. ${matched.length || "None"} of this card's newest ${full.length} transaction(s) ${matched.length > 1 ? "are" : "is"} on the marketplace's own list of recent sales, which goes back to ${since ?? "an unknown time"}${matched.length ? `; those are taken first, and ${matchedRead} of them could be read here` : ""}`
-          : ". The marketplace's own list of recent sales could not be read in time, so this card's transactions were taken newest first"
+          ? `. ${matched.length || "No"} successful transaction(s) among this card's newest ${full.length} ${matched.length > 1 ? "are" : "is"} on the marketplace's own list of recent sales, which goes back to ${since ?? "an unknown time"}${matched.length ? `; those are taken first, and ${matchedRead} of them could be read here` : ""}`
+          : ". The marketplace's own list of recent sales could not be read, so this card's transactions were taken newest first"
         : maybeCard && !marketSigs.length
-          ? ". A burned item no longer names its collection, and Collector Crypt's list of recent sales could not be read in time to see whether it was one of its cards"
+          ? ". A burned item no longer names its collection, and Collector Crypt's list of recent sales could not be read to see whether it was one of its cards"
           : "") +
       `. A sale among the unread or undecided ones is missing from this list, not absent from the chain.`,
   };
@@ -2063,7 +2078,7 @@ export function chainSaleRow(s: ChainSale): Record<string, unknown> {
     signature: s.signature,
     time: s.time,
     item: s.item,
-    ...(s.program === CC_MARKETPLACE ? { collection: s.collection ?? null, ...(s.collectionGone ? { collectionNote: "Nothing on chain names this card's collection any more. A redeemed card is burned and leaves it that way." } : {}) } : {}),
+    ...(s.program === CC_MARKETPLACE ? { collection: s.collection ?? null, ...(s.collectionStatus ? { collectionStatus: s.collectionStatus, collectionNote: COLLECTION_NOTES[s.collectionStatus] } : {}) } : {}),
     seller: s.seller,
     buyer: s.buyer,
     price: s.price ?? null,
@@ -2105,13 +2120,14 @@ export function chainScanSummary(scan: ChainScan, rows: Record<string, unknown>[
   const inCollection = (key: string) => rows.filter((x) => x.collection === key).length;
   const older = inCollection(CC_COLLECTION_LEGACY);
   const newer = inCollection(CC_COLLECTION_CORE);
-  const gone = rows.filter((x) => x.collectionNote !== undefined).length;
-  const unread = rows.filter((x) => typeof x.collection !== "string").length - gone;
-  const elsewhere = rows.length - older - newer - gone - unread;
+  const status = (key: CollectionStatus) => rows.filter((x) => x.collectionStatus === key).length;
+  const [burned, unverified, noneFound] = [status("burned"), status("unverified"), status("none-found")];
+  const unread = rows.filter((x) => typeof x.collection !== "string").length - burned - unverified - noneFound;
+  const elsewhere = rows.filter((x) => typeof x.collection === "string").length - older - newer;
   // The marketplace sells both collections, so what was asked for and what
   // sold are not the same thing, and the count says which is which.
   return scan.scanned === "marketplace"
-    ? `On-chain scan of Collector Crypt's own marketplace, which sells both of its collections, found ${rows.length} additional sale(s) not in the marketplace rows above: ${older} of older-collection cards, ${newer} of newer-collection cards${elsewhere ? `, ${elsewhere} in another collection` : ""}${gone ? `, ${gone} no longer naming a collection on chain, as a card redeemed since does not` : ""}${unread ? `, ${unread} whose collection could not be read` : ""}. Sales on Tensor or OpenSea are not part of this scan.${missing}`
+    ? `On-chain scan of Collector Crypt's own marketplace, which sells both of its collections, found ${rows.length} additional sale(s) not in the marketplace rows above: ${older} of older-collection cards, ${newer} of newer-collection cards${elsewhere ? `, ${elsewhere} in another collection` : ""}${burned ? `, ${burned} burned since, as a redeemed card is, and naming no collection now` : ""}${unverified ? `, ${unverified} naming a collection that has not verified it` : ""}${noneFound ? `, ${noneFound} with no collection found` : ""}${unread ? `, ${unread} whose collection could not be read` : ""}. Sales on Tensor or OpenSea are not part of this scan.${missing}`
     : `On-chain scan found ${rows.length} additional sale(s) not in the marketplace rows above.${missing}`;
 }
 

@@ -483,7 +483,7 @@ await check("a sale buried under newer offers is read first, and the scan does n
   const without = await scanCollectionSales(sale.item, { maxReads: 3, deadlineMs: 60_000 });
   down.delete(FEES);
   assert.equal(without.sales.length, 0);
-  assert.match(without.note, /list of recent sales could not be read in time, so this card's transactions were taken newest first/);
+  assert.match(without.note, /list of recent sales could not be read, so this card's transactions were taken newest first/);
   assert.equal(without.coverage.onMarketplace, undefined);
 
   askAgain();
@@ -498,7 +498,7 @@ await check("a sale buried under newer offers is read first, and the scan does n
   assert.equal(scan.coverage.notRead, 48);
   assert.equal(scan.coverage.signaturesListed, 50);
   assert.equal(scan.coverage.oldestListed, new Date(history[49].blockTime * 1e3).toISOString());
-  assert.match(scan.note, /newest 50 transaction\(s\) .* were listed, with 1 older one\(s\) .* 1 of this card's newest 61 transaction\(s\) is on .* 1 of them could be read here/);
+  assert.match(scan.note, /newest 50 transaction\(s\) .* were listed, with 1 older one\(s\) .* 1 successful transaction\(s\) among this card's newest 61 is on .* 1 of them could be read here/);
   // Already in a marketplace feed: skipped, and not called read.
   const known = await scanCollectionSales(sale.item, { maxReads: 3, deadlineMs: 60_000, known: new Set([sale.signature]) });
   assert.equal(known.sales.length, 0);
@@ -514,19 +514,23 @@ await check("a sale buried under newer offers is read first, and the scan does n
   clearInterval(awake);
   hangs.delete(FEES);
   assert.equal(slow.sales.length, 1, slow.note);
-  assert.match(slow.note, /could not be read in time/);
+  assert.match(slow.note, /could not be read/);
   assert.equal(slow.coverage.olderNotListed, false, "the whole history was listed");
   // The time left is what is shared, not the time there was at the start.
   askAgain();
   hangs.add(FEES);
   slowReads.set(sale.item, 1_500);
   const late = setInterval(() => {}, 1_000);
-  const began = realNow();
-  const squeezed = await scanCollectionSales(sale.item, { maxReads: 3, deadlineMs: 3_000 });
+  const timeout = AbortSignal.timeout;
+  const waits = [];
+  AbortSignal.timeout = (ms) => { waits.push(ms); return timeout.call(AbortSignal, ms); };
+  const squeezed = await scanCollectionSales(sale.item, { maxReads: 3, deadlineMs: 6_000 });
+  AbortSignal.timeout = timeout;
   clearInterval(late);
   hangs.delete(FEES);
   slowReads.delete(sale.item);
-  assert.ok(realNow() - began < 2_550, `the list took ${realNow() - began - 1_500} ms of the 1500 left`);
+  assert.ok(!waits.includes(2_400), "40% of the whole budget");
+  assert.ok(waits.some((ms) => ms > 0 && ms <= 1_800), `40% of what was left: ${waits}`);
   assert.equal(squeezed.sales.length, 1, squeezed.note);
 
   // Redeemed since: nothing on chain says whose card it was, and its sale is still found.
@@ -542,6 +546,12 @@ await check("a sale buried under newer offers is read first, and the scan does n
   assert.equal(redeemed.collection, null);
   assert.equal(redeemed.sales.length, 1);
   assert.equal(redeemed.coverage.onMarketplace.matched, 1);
+  assert.deepEqual([chainSaleRow(redeemed.sales[0]).collection, chainSaleRow(redeemed.sales[0]).collectionStatus], [null, "burned"]);
+  // Fifty newer offers and the sale: all fifty-one are accounted for.
+  lists.set(sale.item, [...history.slice(0, 50), history.at(-1)]);
+  const all = await scanCollectionSales(sale.item, { maxReads: 3, deadlineMs: 60_000 });
+  assert.deepEqual([all.coverage.signaturesListed, all.coverage.olderFromMarketplace, all.coverage.olderNotListed], [50, 1, false]);
+  lists.set(sale.item, history);
   assert.deepEqual([redeemed.coverage.olderFromMarketplace, redeemed.coverage.olderNotListed], [1, true]);
   // The endpoint has the sale on its lists and not the transaction: not read.
   const ghost = under(sale, "ghost");
@@ -595,14 +605,46 @@ await check("Collector Crypt's collections read the whole marketplace, each row 
   lists.set(FEES, listing([buy, transfer, newer, lost, other]));
   const scan = await scanCollectionSales(COLLECTION, { deadlineMs: 60_000 });
   assert.equal(scan.scanned, "marketplace", scan.refused);
-  assert.deepEqual(scan.sales.map((s) => { const r = chainSaleRow(s); return [r.item, r.price, r.collection, r.collectionNote !== undefined]; }), [[buy.item, 55, COLLECTION, false], [other.item, 18.05, null, true]]);
+  assert.deepEqual(scan.sales.map((s) => { const r = chainSaleRow(s); return [r.item, r.price, r.collection, r.collectionStatus]; }), [[buy.item, 55, COLLECTION, undefined], [other.item, 18.05, null, "none-found"]]);
+  assert.equal(scan.coverage.olderNotListed, false, "five were all there were");
+  const again = async (i) => chainSaleRow((await scanCollectionSales(COLLECTION, { deadlineMs: 60_000 })).sales[i]);
+  // Only a burned token is called one.
+  const mint = mints.accounts[buy.item];
+  const spent = Buffer.from(mint.data[0], "base64");
+  spent.writeBigUInt64LE(0n, 36);
+  mints.accounts[other.item] = mint;
+  const whole = await again(1);
+  assert.equal(whole.collectionStatus, "none-found");
+  assert.doesNotMatch(whole.collectionNote, /burned|redeemed|any more/);
+  mints.accounts[other.item] = { ...mint, data: [spent.toString("base64"), "base64"] };
+  const burned = await again(1);
+  assert.equal(burned.collectionStatus, "burned");
+  assert.match(burned.collectionNote, /has been burned/);
+  delete mints.accounts[other.item];
+  down.add(other.item);
+  assert.equal((await again(1)).collectionStatus, undefined, "the token could not be read");
+  down.delete(other.item);
+  // Named, and never verified: read, and not theirs.
+  const [record, kept] = Object.entries(mints.accounts).find(([, a]) => a.owner.startsWith("metaqbxx") && Buffer.from(a.data[0], "base64").includes(bytes(buy.item)));
+  const claimed = Buffer.from(kept.data[0], "base64");
+  claimed[claimed.indexOf(bytes(COLLECTION)) - 1] = 0;
+  mints.accounts[record] = { ...kept, data: [claimed.toString("base64"), "base64"] };
+  const unverified = await again(0);
+  mints.accounts[record] = kept;
+  assert.deepEqual([unverified.item, unverified.collection, unverified.collectionStatus], [buy.item, null, "unverified"]);
+  // A marketplace list of exactly fifty is short of the thousand asked for.
+  askAgain();
+  lists.set(FEES, listing([buy, ...Array.from({ length: 49 }, (_, i) => under(buy, `filler ${i}`))]));
+  assert.deepEqual(((c) => [c.signaturesListed, c.olderNotListed])((await scanCollectionSales(COLLECTION, { maxReads: 1, deadlineMs: 60_000 })).coverage), [50, false]);
+  askAgain();
+  lists.set(FEES, listing([buy, transfer, newer, lost, other]));
   // A failed read is not the same as nothing being there.
   const { findProgramAddress, TOKEN_METADATA_PROGRAM } = await load("sources/solana");
   const its = findProgramAddress([Buffer.from("metadata"), bytes(TOKEN_METADATA_PROGRAM), bytes(other.item)], TOKEN_METADATA_PROGRAM);
   down.add(its);
   const unread = chainSaleRow((await scanCollectionSales(COLLECTION, { deadlineMs: 60_000 })).sales[1]);
   down.delete(its);
-  assert.deepEqual([unread.item, unread.collection, unread.collectionNote], [other.item, null, undefined]);
+  assert.deepEqual([unread.item, unread.collection, unread.collectionStatus], [other.item, null, undefined]);
   assert.equal(scan.coverage.notSales, 1, "the plain transfer");
   assert.equal(scan.coverage.undecided, 2);
   assert.match(scan.coverage.cannotTell[0].reason, /marketplace instruction that is not decoded here/);
@@ -630,8 +672,8 @@ await check("the summary says whose sales they are and what was not seen, and no
   assert.equal(chainScanSummary(scan("item", {}), [{}]), "On-chain scan found 1 additional sale(s) not in the marketplace rows above.");
   assert.match(chainScanSummary(scan("item", { notRead: 60, olderFromMarketplace: 20, olderNotListed: true }), []), /60 listed transaction\(s\) were not read, only the newest 50 and 20 older marketplace sale\(s\) were listed, so sales may be missing\.$/);
   const rows = [COLLECTION, "CCryptUfeFSZ3Fgc9FLeKrhLVAP67FSqi1GuVoj9CRac", "CCryptUfeFSZ3Fgc9FLeKrhLVAP67FSqi1GuVoj9CRac", STRANGER, null].map((collection) => ({ collection }));
-  rows.push({ collection: null, collectionNote: "gone" });
-  assert.match(chainScanSummary(scan("marketplace", { olderNotListed: true }), rows), /found 6 additional sale\(s\) not in the marketplace rows above: 1 of older-collection cards, 2 of newer-collection cards, 1 in another collection, 1 no longer naming a collection on chain, as a card redeemed since does not, 1 whose collection could not be read\. Sales on Tensor or OpenSea are not part of this scan\. Only the newest 50 were listed, so sales may be missing\.$/);
+  rows.push(...["burned", "unverified", "none-found"].map((collectionStatus) => ({ collection: null, collectionStatus })));
+  assert.match(chainScanSummary(scan("marketplace", { olderNotListed: true }), rows), /found 8 additional sale\(s\) not in the marketplace rows above: 1 of older-collection cards, 2 of newer-collection cards, 1 in another collection, 1 burned since, as a redeemed card is, and naming no collection now, 1 naming a collection that has not verified it, 1 with no collection found, 1 whose collection could not be read\. Sales on Tensor or OpenSea are not part of this scan\. Only the newest 50 were listed, so sales may be missing\.$/);
 });
 
 await check("get_recent_sales on an older card: its sale, its offer left out, and what could not be decided", async () => {
