@@ -207,6 +207,11 @@ await check("an item's collection is settled from its own record, and an unsettl
     assert.doesNotMatch(unread.notChecked, /own record names|names a collection was found/, CC_TEST_MINT);
     assert.match(unread.card.membershipNote, /only because Magic Eden files it/);
   }
+  // The same with the index up: the card's own account is where a Core item would name its collection.
+  const coreUnread = (await chainIndexOf(LIVE_CARD, { CC_TEST_CORE: "1", CC_TEST_MINT: "503" })).chainIndex;
+  assert.equal(coreUnread.standard, "metaplex-core");
+  assert.equal(coreUnread.collectionVerified, null);
+  assert.match(coreUnread.collectionNote, /could not be read just now/);
   assert.equal((await chainIndexOf(LIVE_CARD, { CC_TEST_FILED: "1" })).notChecked, undefined, "an ordinary answer says something was not checked");
 
   // A compressed item has no metadata account, so none is spoken of.
