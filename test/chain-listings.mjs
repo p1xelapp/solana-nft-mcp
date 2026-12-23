@@ -180,6 +180,9 @@ check("an index a step behind does not hide a new listing, and a Core item's own
   assert.deepEqual([core.tensorListings.live, core.tensorListings.items[0].itemChecked], [1, undefined]);
   const left = await call("get_wallet_holdings", { wallet: L.sol.seller }, { LISTING_TEST_CORE: "moved" });
   assert.deepEqual([left.tensorListings.live, left.tensorListings.itemGone], [0, 1]);
+  // Burned on chain while the index still shows it in the listing.
+  const burned = await call("get_wallet_holdings", { wallet: L.sol.seller }, { LISTING_TEST_CORE: "burned" });
+  assert.deepEqual([burned.tensorListings.live, burned.tensorListings.itemGone], [0, 1]);
   // get_asset: the account says it left, so the index's older record is not followed.
   const d = await call("get_asset", { mint: L.sol.mint }, { LISTING_TEST_CORE: "moved" });
   assert.equal(d.tensorListing, undefined);
@@ -284,6 +287,9 @@ check("account reads that never answer do not hold an answer past its budget", a
   ]);
   assert.ok(Date.now() - from < 30_000, `took ${Date.now() - from} ms`);
   assert.equal(stats.chainListings.unread, 10);
+  // Nothing was read, so the zeros beside it are explained where they are seen.
+  assert.match(stats.summary, /10 account\(s\) that hold items of this collection could not be read just now/);
+  assert.match(stats.chainListings.note, /^10 account\(s\).*The counts are of what was read/);
   // The index still answers for the wallet's compressed item.
   assert.equal(wallet.tensorListings.live, 1);
 });
@@ -291,6 +297,13 @@ check("account reads that never answer do not hold an answer past its budget", a
 check("a stranger's gift to a listing's account does not hide the listing", async () => {
   const d = await call("get_collection_stats", { collection: COLLECTION }, { LISTING_TEST_GIFT: "1" });
   assert.deepEqual([d.chainListings.opensea.listed, d.chainListings.opensea.cheapest[0].price], [3, 0.27]);
+  // Nor does the gift stand in for a listed item that has gone.
+  const only = await call("get_collection_stats", { collection: COLLECTION }, { LISTING_TEST_GIFT: "only" });
+  assert.equal(only.chainListings.opensea.listed, 2);
+  // Read fine and not a listing: no warning that something is missing.
+  assert.equal(only.chainListings.unread, undefined);
+  assert.doesNotMatch(JSON.stringify(only), /could not be read just now/);
+  assert.notEqual(only.chainListings.opensea.cheapest[0].mint, O.sol.mint);
 });
 
 check("an ended OpenSea listing is not called listed now", async () => {
@@ -310,10 +323,50 @@ check("the chain's OpenSea floor is left out only when the API's already says as
   assert.deepEqual(sources(b, api(0.27)), [["tensor", 14]]);
   assert.deepEqual(sources(b, api(0.2)), [["tensor", 14]]);
   for (const a of [null, api(20), api(0.2, { stale: true }), api(0.2, { listingCustody: "not-backed" }), api(0.2, { currency: "USDC" })]) assert.deepEqual(sources(b, a), both);
-  // Free and unpriced listings are no floor, and an old scan is not ranked.
-  assert.deepEqual(sources(book([listing("tensor", 0)], [listing("opensea", null, "token")]), null), []);
+  // An unpriced listing is no floor, and an old scan is not ranked.
+  assert.deepEqual(sources(book([], [listing("opensea", null, "token")]), null), []);
   assert.deepEqual(sources(book([listing("tensor", null, "token"), listing("tensor", 5, "USDC")], []), null), [["tensor", 5]]);
   assert.match(reconcile.reconcileFloors(listings.bookQuotes(book([listing("tensor", 14)], [], true), null)).verdict, /No current floor remains/);
+});
+
+check("a free listing is counted and does not hide the floor", async () => {
+  const d = await call("get_collection_stats", { collection: COLLECTION }, { LISTING_TEST_FREE: "1" });
+  assert.deepEqual([d.chainListings.opensea.listed, d.chainListings.opensea.zeroPriced, d.chainListings.opensea.cheapest[0].price], [3, 1, 2.082]);
+  assert.match(d.summary, /OpenSea on chain from 2\.082 SOL/);
+});
+
+check("OpenSea's API and its listings on the chain are one marketplace", () => {
+  const b = book([], [listing("opensea", 9)]);
+  const same = { mint: "item-opensea-9", maker: "s" };
+  const me = { source: "magiceden", value: 12, currency: "SOL", priceIs: "seller-ask", stale: false };
+  const newer = listings.withBookQuotes([me], api(20, { listing: same }), b);
+  assert.deepEqual(newer.quotes.map((q) => q.source), ["magiceden", "opensea-onchain"]);
+  assert.match(newer.caveat, /OpenSea's API gave 20 SOL\. The chain shows an OpenSea listing at 9 SOL/);
+  assert.match(reconcile.reconcileFloors(newer.quotes).verdict, /^Lowest reported by opensea-onchain at 9 SOL/);
+  // An old scan does not replace what the API says now, nor is a stale API figure another marketplace.
+  const old = listings.withBookQuotes([me], api(20, { listing: same }), book([], [listing("opensea", 9)], true));
+  assert.deepEqual([old.quotes.map((q) => q.source), old.caveat], [["magiceden", "opensea", "opensea-onchain"], null]);
+  const stale = listings.withBookQuotes([me], api(20, { listing: same, stale: true, currency: "USDC" }), b);
+  assert.doesNotMatch(reconcile.reconcileFloors(stale.quotes).verdict, /two marketplaces/);
+  assert.deepEqual(listings.withBookQuotes([me], api(8), b), { quotes: [me, api(8)], caveat: null });
+});
+
+check("another collection's floor is never ranked, whatever drops out beside it", () => {
+  const me = { source: "magiceden", value: 10, currency: "SOL", priceIs: "seller-ask", stale: false };
+  const old = listings.bookQuotes(book([listing("tensor", 5, "USDC")], [], true), null);
+  for (const verdict of ["conflict", "group"]) {
+    const r = reconcile.withUnrankedQuote([me, ...old], api(5), { verdict, openseaCollection: "other", note: "n" }, []);
+    assert.equal(r.comparable, false);
+    assert.doesNotMatch(r.verdict, /Lowest reported/);
+  }
+  // Tensor's alone is still said.
+  const alone = reconcile.withUnrankedQuote(listings.bookQuotes(book([listing("tensor", 14)], []), null), api(1), { verdict: "conflict", openseaCollection: "other", note: "n" }, []);
+  assert.match(alone.verdict, /Among the rest: Only tensor returned a floor \(14 SOL\)/);
+});
+
+check("equal figures that cost different amounts are not left as equal", () => {
+  const r = reconcile.reconcileFloors(listings.bookQuotes(book([listing("tensor", 10)], [listing("opensea", 10)]), null));
+  assert.match(r.verdict, /same floor \(10 SOL\)\. opensea-onchain's figure is everything the buyer pays/);
 });
 
 check("the verdict names every marketplace, and one listing seen twice does not end the comparison", () => {

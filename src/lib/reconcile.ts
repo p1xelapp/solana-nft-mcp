@@ -85,7 +85,8 @@ export function oneListingTwoVenues(quotes: FloorQuote[]): { sentence: string; s
   for (const q of quotes) {
     if (!q.listing) continue;
     for (const p of quotes) {
-      if (p === q) continue;
+      // OpenSea's API and its own listings on the chain are one marketplace.
+      if (p === q || (p.source.startsWith("opensea") && q.source.startsWith("opensea"))) continue;
       // Both floors are the one listing: the gap between them is not a spread.
       if (p.listing && sameListing(p.listing, q.listing)) {
         return {
@@ -120,9 +121,12 @@ export function withUnrankedQuote(quotes: FloorQuote[], unranked: FloorQuote, id
   // Two reasons not to rank can apply at once. The currency verdict is the one
   // a reader acts on ("do not call one cheaper"), so when the currencies differ
   // that verdict stands and the identity problem rides beside it as a caveat.
-  if (new Set(all.map((q) => q.currency)).size > 1) {
+  // Only floors that would be ranked count: one that is old or no longer for
+  // sale drops out, and must not leave this figure ranked against the rest.
+  const live = all.filter((q) => !q.stale && q.listingCustody !== "not-backed");
+  if (new Set(live.map((q) => q.currency)).size > 1) {
     const full = reconcileFloors(all, extra);
-    return { ...full, caveats: [...full.caveats, identity.note] };
+    if (!full.comparable) return { ...full, caveats: [...full.caveats, identity.note] };
   }
   const rec = reconcileFloors(quotes, extra);
   const mirror = oneListingTwoVenues(all);
@@ -137,7 +141,7 @@ export function withUnrankedQuote(quotes: FloorQuote[], unranked: FloorQuote, id
         : identity.verdict === "group"
           ? `Not ranked: ${identity.note}`
           : `Not ranked: the OpenSea slug was supplied by the caller and its collection identity could not be verified. Both floors are listed; ${identity.note}`) +
-      (quotes.length > 1 ? ` Among the rest: ${rec.verdict}` : ""),
+      (quotes.some((q) => q.source !== "magiceden") ? ` Among the rest: ${rec.verdict}` : ""),
     floors: [...rec.floors, unranked],
   };
 }
@@ -268,7 +272,7 @@ export function reconcileFloors(allQuotes: FloorQuote[], extraCaveats: string[] 
     verdict:
       lead +
       (spreadPct === 0
-        ? `${sorted.length === 2 ? "Both" : `All ${sorted.length}`} sources report the same floor (${cheapest.value} ${cheapest.currency}).`
+        ? `${sorted.length === 2 ? "Both" : `All ${sorted.length}`} sources report the same floor (${cheapest.value} ${cheapest.currency}).${basis ? ` ${basis}` : ""}`
         : `Lowest reported by ${cheapest.source} at ${cheapest.value} ${cheapest.currency}; ` +
           `${sorted.slice(1, -1).map((q) => `${q.source} is at ${q.value} ${q.currency}; `).join("")}${dearest.source} is ${spreadPct}% higher at ${dearest.value} ${dearest.currency}.` +
           (basis ? ` ${basis}` : "")),

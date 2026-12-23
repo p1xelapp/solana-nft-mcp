@@ -148,8 +148,9 @@ export async function listingsBy(venue: ListingVenue, seller: string, signal?: A
 export interface VenueBook {
   /** Open to anybody now, in every currency. */
   listed: number;
-  /** The cheapest open listing in each currency, SOL first. */
+  /** The cheapest open listing in each currency, SOL first. A listing at zero is counted apart: it is not a floor. */
   cheapest: ChainListing[];
+  zeroPriced?: number;
   /** Reserved for one wallet, or needing another party's signature. */
   restricted: number;
   ended: number;
@@ -197,15 +198,21 @@ export async function collectionBook(collection: string, signal?: AbortSignal): 
     const venue = a === "unread" ? undefined : VENUE_KEYS.find((v) => LISTING_VENUES[v].program === a.owner);
     if (a !== "unread" && !venue) continue;
     const l = a !== "unread" && venue ? decodeListing(venue, account, a.bytes) : null;
-    if (!l || !held.get(account)!.includes(l.mint)) {
+    if (!l) {
       unread++;
       continue;
     }
+    // The listed item has gone and something else was sent to its account.
+    if (!held.get(account)!.includes(l.mint)) continue;
     const book = venues[l.venue];
     if (l.expired) book.ended++;
     else if (!openToAll(l)) book.restricted++;
     else {
       book.listed++;
+      if (BigInt(l.amountRaw) === 0n) {
+        book.zeroPriced = (book.zeroPriced ?? 0) + 1;
+        continue;
+      }
       const i = book.cheapest.findIndex((c) => c.currency === l.currency);
       if (i < 0) book.cheapest.push(l);
       else if (BigInt(l.amountRaw) < BigInt(book.cheapest[i]!.amountRaw)) book.cheapest[i] = l;
@@ -217,7 +224,25 @@ export async function collectionBook(collection: string, signal?: AbortSignal): 
 }
 
 /** The listing that stands for a marketplace's floor: the cheapest in SOL, or in the first priced currency when nothing is in SOL. */
-export const floorOf = (b: VenueBook): (ChainListing & { price: number }) | null => (b.cheapest.find((l) => l.price !== null && l.price > 0) as (ChainListing & { price: number }) | undefined) ?? null;
+export const floorOf = (b: VenueBook): (ChainListing & { price: number }) | null => (b.cheapest.find((l) => l.price !== null) as (ChainListing & { price: number }) | undefined) ?? null;
+
+/** Said wherever a count or a floor from the book is, when part of it is missing. */
+export const unreadSentence = (book: CollectionBook): string | null =>
+  book.unread ? `${book.unread} account(s) that hold items of this collection could not be read just now, so a cheaper Tensor or OpenSea listing may be missing.` : null;
+
+/**
+ * The marketplaces' quotes with the book's added. When the chain shows a cheaper
+ * OpenSea listing than OpenSea's API does, the API's figure is left out: it is
+ * the same marketplace, not another one to compare with.
+ */
+export function withBookQuotes(quotes: FloorQuote[], apiFloor: FloorQuote | null, book: CollectionBook): { quotes: FloorQuote[]; caveat: string | null } {
+  const added = bookQuotes(book, apiFloor);
+  const newer = apiFloor && added.find((q) => q.source === "opensea-onchain" && !q.stale && q.currency === apiFloor.currency);
+  return {
+    quotes: [...quotes, ...(apiFloor && !newer ? [apiFloor] : []), ...added],
+    caveat: apiFloor && newer ? `OpenSea's API gave ${apiFloor.value} ${apiFloor.currency}. The chain shows an OpenSea listing at ${newer.value} ${newer.currency}, so that one is compared.` : null,
+  };
+}
 
 /**
  * The book's floors, ready to compare. OpenSea's own floor from its API is the

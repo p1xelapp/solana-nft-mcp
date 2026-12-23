@@ -5,7 +5,9 @@
 // LISTING_TEST_ONLY=<program> applies that mode to one marketplace alone.
 // LISTING_TEST_HOLDER: listing (default), wallet or unknown (the index is down).
 // LISTING_TEST_HANG=1 never answers a batched account read.
-// LISTING_TEST_GIFT=1 has a stranger send a second item to an OpenSea listing's account.
+// LISTING_TEST_GIFT=1 has a stranger send a second item to an OpenSea listing's account;
+// LISTING_TEST_GIFT=only leaves that item there alone, the listed one having gone.
+// LISTING_TEST_FREE=1 sets the cheapest OpenSea listing's price to zero.
 // LISTING_TEST_BATCH: the owner the index's batch read names instead (it lags).
 // LISTING_TEST_LOCK: the state byte of a programmable item's token record.
 // LISTING_TEST_CORE makes the item a Core one, LISTING_TEST_FROZEN freezes it,
@@ -96,7 +98,7 @@ globalThis.fetch = async (input, init) => {
     }
     if (method === "getProgramAccounts" && target === CORE) {
       if (modeAt(CORE) === "busy") return json({ jsonrpc: "2.0", id, error: { code: -32000, message: "server error" } });
-      const rows = [...all.map((x) => member(x.mint, x.address)), member(encode(Buffer.alloc(32, 201)), WALLET), member(encode(Buffer.alloc(32, 202)), WALLET), member(encode(Buffer.alloc(32, 203)), saved.sol.seller), ...(process.env.LISTING_TEST_GIFT ? [member(encode(Buffer.alloc(32, 204)), OPENSEA_LISTINGS.sol.address)] : [])].map((r) => (params[1].dataSlice?.offset === 1 ? { ...r, account: { ...r.account, data: [Buffer.from(r.account.data[0], "base64").subarray(1, 33).toString("base64"), "base64"] } } : r));
+      const rows = [...all.map((x) => member(x.mint, process.env.LISTING_TEST_GIFT === "only" && x === OPENSEA_LISTINGS.sol ? WALLET : x.address)), member(encode(Buffer.alloc(32, 201)), WALLET), member(encode(Buffer.alloc(32, 202)), WALLET), member(encode(Buffer.alloc(32, 203)), saved.sol.seller), ...(process.env.LISTING_TEST_GIFT ? [member(encode(Buffer.alloc(32, 204)), OPENSEA_LISTINGS.sol.address)] : [])].map((r) => (params[1].dataSlice?.offset === 1 ? { ...r, account: { ...r.account, data: [Buffer.from(r.account.data[0], "base64").subarray(1, 33).toString("base64"), "base64"] } } : r));
       return answer(params[1].withContext ? { context: { slot: 5 }, value: rows } : rows);
     }
     if (method === "getAssetsByOwner") return answer({ total: 0, limit: 1000, page: 1, items: [] });
@@ -105,10 +107,12 @@ globalThis.fetch = async (input, init) => {
       if (process.env.LISTING_TEST_HANG) return new Promise((_, no) => init.signal?.addEventListener("abort", () => no(init.signal.reason), { once: true }));
       const accounts = (params?.[0] ?? []).map((a) => {
         const item = process.env.LISTING_TEST_CORE && all.find((x) => x.mint === a);
+        if (item && process.env.LISTING_TEST_CORE === "burned") return account(CORE, "AA==");
         if (item) return account(CORE, coreItem(process.env.LISTING_TEST_CORE === "moved" ? WALLET : item.address));
         const l = all.find((x) => x.address === a);
         const mode = l ? modeAt(l.owner) : "closed";
-        return mode === "closed" ? null : account(l.owner, mode === "junk" ? "AA==" : l.data);
+        const free = process.env.LISTING_TEST_FREE && l === OPENSEA_LISTINGS.sol;
+        return mode === "closed" ? null : account(l.owner, mode === "junk" ? "AA==" : free ? Buffer.from(l.data, "base64").fill(0, 74, 82).toString("base64") : l.data);
       });
       return answer({ context: { slot: 1 }, value: accounts });
     }

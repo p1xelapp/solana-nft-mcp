@@ -25,7 +25,7 @@ import * as os from "./sources/opensea.js";
 import * as sol from "./sources/solana.js";
 import { REGISTRY, searchRegistry, registryByAddress, isOpenSeaGroupSlug } from "./registry.js";
 import { reconcileFloors, withUnrankedQuote, mePayment, type FloorQuote } from "./lib/reconcile.js";
-import { bookQuotes, collectionBook, floorOf, LISTING_VENUES, listingFeeNote, listingSentence, listingsBy, listingVenueOf, openToAll, readListing, VENUE_KEYS, type ChainListing, type ListingVenue } from "./lib/chain-listings.js";
+import { collectionBook, floorOf, LISTING_VENUES, listingFeeNote, listingSentence, listingsBy, listingVenueOf, openToAll, readListing, unreadSentence, VENUE_KEYS, withBookQuotes, type ChainListing, type ListingVenue } from "./lib/chain-listings.js";
 import { GLOSSARY, PRESENTATION_RULES } from "./glossary.js";
 import { identify, wrongShape, wrongShapeUnlessCollection, base58ByteLength, fungibleToken, tokenWording, isLoader, findOnChainByName } from "./identify.js";
 import { roleOf, knownIssuer, describeIssuerKey, collectionIssuer } from "./issuers.js";
@@ -2184,7 +2184,7 @@ registerTool(
         ...(book.unread ? { unread: book.unread } : {}),
         readAt: book.readAt,
         stale: book.stale,
-        note: "Fixed-price listings held by each marketplace's own program, read from the chain with no key. listed counts what anybody can buy now; restricted ones are reserved or need another signature; ended ones cannot be bought. Tensor's pools and bids are not included, and whether an item is frozen was not checked.",
+        note: (unreadSentence(book) ? `${unreadSentence(book)} The counts are of what was read. ` : "") + "Fixed-price listings held by each marketplace's own program, read from the chain with no key. listed counts what anybody can buy now; restricted ones are reserved or need another signature; ended ones cannot be bought. Tensor's pools and bids are not included, and whether an item is frozen was not checked.",
       };
     } else if (bookFor.address) {
       out.chainListings = {
@@ -2343,10 +2343,14 @@ registerTool(
       (out.opensea as Record<string, unknown>).identity = identity;
     }
     const rankable = !identity || identity.verdict === "verified" || identity.verdict === "verified-by-source";
-    if (osQuote && rankable) quotes.push(osQuote);
-    if (book && book !== "unread") quotes.push(...bookQuotes(book, osQuote && rankable ? osQuote : null));
-
     const extra: string[] = [];
+    const osRanked = osQuote && rankable ? osQuote : null;
+    if (book && book !== "unread") {
+      const added = withBookQuotes(quotes, osRanked, book);
+      quotes.splice(0, quotes.length, ...added.quotes);
+      if (added.caveat) extra.push(added.caveat);
+    } else if (osRanked) quotes.push(osRanked);
+
     // Magic Eden's quote is missing because every listing read is stale, or
     // it is the venue's unchecked figure: said where the comparison is read,
     // not only in the market block.
@@ -2362,7 +2366,8 @@ registerTool(
         const others = book.venues[v].cheapest.filter((l) => used && l.currency !== used.currency).map((l) => (l.price === null ? "another token" : l.currency));
         if (others.length) extra.push(`${LISTING_VENUES[v].name} also has listings priced in ${others.join(" and ")}; they are in chainListings and not in this comparison.`);
       }
-      if (book.unread) extra.push(`${book.unread} account(s) that hold items of this collection could not be read just now, so a cheaper Tensor or OpenSea listing may be missing.`);
+      const missing = unreadSentence(book);
+      if (missing) extra.push(missing);
     }
     if (quotes.length > 0 || osQuote) {
       out.reconciliation = osQuote && !rankable && identity ? { ...withUnrankedQuote(quotes, osQuote, identity, extra), identity } : reconcileFloors(quotes, extra);
@@ -2415,7 +2420,8 @@ registerTool(
         if (from.length) summaryParts.push(`${LISTING_VENUES[v].name} on chain from ${from.join(" and from ")} (${listed} listed${book.stale ? ", cached" : ""})`);
       }
     }
-    out.summary = `${colLabel}: ${summaryParts.join("; ")}. Floors are asking prices; use get_recent_sales for paid prices.`;
+    const missing = book && book !== "unread" ? unreadSentence(book) : null;
+    out.summary = `${colLabel}: ${summaryParts.join("; ")}. ${missing ? `${missing} ` : ""}Floors are asking prices; use get_recent_sales for paid prices.`;
     return ok(out);
   }),
 );
@@ -3333,7 +3339,7 @@ registerTool(
     } else if (market && chainOwner) {
       const where =
         heldIn === "opensea-listing-account"
-          ? `an OpenSea listing account (${chainOwner})${heldListing !== null && heldListing !== "unread" ? (heldListing.expired ? ", where its listing has ended" : ", so it is listed on OpenSea now") : ""}`
+          ? `an OpenSea listing account (${chainOwner})${heldListing !== null && heldListing !== "unread" ? (heldListing.expired ? ", where its listing has ended" : ", so it is listed on OpenSea now") : ", which is where an OpenSea listing keeps an item"}`
           : ownerIsWallet
             ? `another wallet (${chainOwner})`
             : `${chainOwner}`;
