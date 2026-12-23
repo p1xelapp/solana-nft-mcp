@@ -33,7 +33,7 @@ import { isoFromBlockTime, usableBlockTime } from "../lib/time.js";
 import { BoundedMap } from "../lib/bounded.js";
 
 export const CORE_PROGRAM = "CoREENxT6tW1HoK8ypY1SxRMZTcVPm7R94rH4PZNhX7d";
-const SYSTEM_PROGRAM = "11111111111111111111111111111111";
+export const SYSTEM_PROGRAM = "11111111111111111111111111111111";
 // SPL Noop, passed as Core's optional log wrapper. It trails the new owner in
 // TransferV1's account list and must never be mistaken for one.
 const LOG_WRAPPER = "noopb9bkMVfRPU8AsbpTUg8AQkHtKwMYZiFUjNRtMmV";
@@ -1132,7 +1132,7 @@ const edPow = (base: bigint, exp: bigint): bigint => {
 };
 const ED25519_D = edMod(-121665n * edPow(121666n, ED25519_P - 2n));
 
-function base58Decode32(address: string): Uint8Array | null {
+export function base58Decode32(address: string): Uint8Array | null {
   if (!isBase58Address(address)) return null;
   let num = 0n;
   for (const ch of address) {
@@ -3678,6 +3678,42 @@ export function decodeCoreCensus(value: unknown, want: { collection?: string; ow
     }
     return { id, owner, collection, name, ...(nameStart ? { nameStart } : {}) };
   });
+}
+
+export interface ProgramAccounts {
+  accounts: { address: string; bytes: Buffer }[];
+  stale: boolean;
+  cachedAt: string;
+}
+
+/**
+ * Every account of one program that matches the filters, whole, in one
+ * request. A row that is not the program's own refuses the whole answer, for
+ * the reason decodeCoreCensus gives.
+ */
+export async function programAccounts(program: string, filters: { offset: number; bytes: string }[], size: number, opts: { signal?: AbortSignal } = {}): Promise<ProgramAccounts> {
+  const hit = await cached(
+    `accounts:${program}:${size}:${filters.map((f) => `${f.offset}=${f.bytes}`).join(",")}`,
+    60_000,
+    async (producer) => {
+      const rows = await rpc<unknown>(
+        "getProgramAccounts",
+        [program, { encoding: "base64", commitment: "confirmed", filters: [{ dataSize: size }, ...filters.map((memcmp) => ({ memcmp }))] }],
+        undefined,
+        undefined,
+        combineSignals(CENSUS_TIMEOUT_MS, producer),
+      );
+      if (!Array.isArray(rows)) throw new Error("the account scan returned no list");
+      return rows.map((row: unknown) => {
+        const r = row as { pubkey?: unknown; account?: unknown } | null;
+        const slice = sliceOf(r?.account);
+        if (typeof r?.pubkey !== "string" || !isBase58Address(r.pubkey) || !slice || slice.owner !== program || slice.bytes.length !== size) throw new Error("the account scan returned a row that was not asked for");
+        return { address: r.pubkey, bytes: slice.bytes };
+      });
+    },
+    { signal: opts.signal },
+  );
+  return { accounts: hit.data, stale: hit.stale, cachedAt: hit.cachedAt };
 }
 
 async function coreCensus(key: string, filter: { offset: number; bytes: string }[], want: { collection?: string; owner?: string }, signal?: AbortSignal): Promise<CoreCensus> {

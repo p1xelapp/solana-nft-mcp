@@ -174,7 +174,7 @@ or marketplace listing alone cannot identify who holds the card.
 | "which source should I use for what" | Source catalog with tiers and fallbacks | ANSWERS NOW |
 | "what breaks silently in this build" | Every recipe orders its pitfalls by how quietly they fail | ANSWERS NOW |
 | "can I call this from my own script instead of a chat" | It is an MCP server; any MCP client or your own agent can call it | ANSWERS NOW |
-| "give me a Tensor feed too" | Use get_recent_sales with chainScan for recent Core sales, or verify_claim with the signature and mint for one sale. Tensor's order book requires API access | PARTIAL (bounded on-chain sales, no Tensor listing feed) |
+| "give me a Tensor feed too" | Use get_recent_sales with chainScan for recent Core sales, or verify_claim with the signature and mint for one sale. get_asset shows an item's Tensor listing and get_wallet_holdings a wallet's. Tensor's API requires access on request | PARTIAL (bounded on-chain sales; listings by item or wallet, not by collection) |
 | "can it place the buy for me" | No signing code exists in the repository | NOT YET (never, the ability was not written) |
 
 ---

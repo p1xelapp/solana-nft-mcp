@@ -25,6 +25,7 @@ import * as os from "./sources/opensea.js";
 import * as sol from "./sources/solana.js";
 import { REGISTRY, searchRegistry, registryByAddress, isOpenSeaGroupSlug } from "./registry.js";
 import { reconcileFloors, oneListingTwoVenues, mePayment, type FloorQuote } from "./lib/reconcile.js";
+import { openToAll, TENSOR_FEE_NOTE, tensorListing, tensorListingAddress, tensorListingsBy, tensorListingSentence } from "./lib/tensor.js";
 import { GLOSSARY, PRESENTATION_RULES } from "./glossary.js";
 import { identify, wrongShape, wrongShapeUnlessCollection, base58ByteLength, fungibleToken, tokenWording, isLoader, findOnChainByName } from "./identify.js";
 import { roleOf, knownIssuer, describeIssuerKey, collectionIssuer } from "./issuers.js";
@@ -804,11 +805,8 @@ const symbolSchema = z
   .regex(/^[A-Za-z0-9_\-.]+$/, "must be a Magic Eden collection symbol (letters, digits, _ - .)")
   .refine((s) => !/^\.+$/.test(s), "must be a Magic Eden collection symbol, not only dots");
 
-/**
- * Said beside a programmable NFT's frozen flag, which is set on every one and
- * so says nothing: a buyer was warned off an ordinary card by it. A staked one
- * reads the same and really cannot move, so the token record decides.
- */
+/** Tensor listings shown for one wallet; the counts cover them all. */
+const TENSOR_ROWS_SHOWN = 20;
 const INCINERATOR = "1nc1nerator11111111111111111111111111111111";
 
 /**
@@ -816,14 +814,20 @@ const INCINERATOR = "1nc1nerator11111111111111111111111111111111";
  * it is was not read, so only a marketplace's known account is named as one:
  * the owners of a shared wallet can hand an item over like anybody else.
  */
-function programHolderNote(owner: string | null): string | undefined {
+function programHolderNote(owner: string | null, mint: string): string | undefined {
   if (!owner || sol.isOnEd25519Curve(owner)) return undefined;
+  if (owner === tensorListingAddress(mint)) return "The holder named here is Tensor's listing account for this item, not a collector's wallet. While the item is there, the person who listed it cannot hand it over directly: it has to be bought on Tensor or withdrawn first. tensorListing has the listing itself.";
   if (owner === INCINERATOR) return "The holder named here is Solana's incinerator address. What is sent there cannot be moved again by anyone, so this item is gone for good and nobody can sell it.";
   const venue = owner === sol.MAGIC_EDEN_ESCROW ? "Magic Eden's escrow account" : sol.isOpenSeaListingAccount(owner) ? "an OpenSea listing account" : null;
   if (venue) return `The holder named here is ${venue}, not a collector's wallet. While the item is there, the person who listed it cannot hand it over directly: it has to be bought on that marketplace or withdrawn first.`;
   return "The holder named here is an address that only a program can sign for. If that is a marketplace, or a staking or lending vault, the person offering the item cannot hand it over directly until it is bought there or withdrawn. If it is a shared (multisig) wallet, its owners can. Which one it is was not checked.";
 }
 
+/**
+ * Said beside a programmable NFT's frozen flag, which is set on every one and
+ * so says nothing: a buyer was warned off an ordinary card by it. A staked one
+ * reads the same and really cannot move, so the token record decides.
+ */
 function pnftFrozenNote(record: sol.TokenRecord | null | "unread", held: boolean): string {
   const flag = "Every programmable NFT reads as frozen, because its token account moves only through the Token Metadata program.";
   if (record === "unread") return `${flag} Whether this one is also locked, as staking or lending does, could not be read just now, so do not take it as free to sell.`;
@@ -2746,7 +2750,7 @@ function chainScanHint(
 /**
  * The opt-in chain scan for get_recent_sales.
  *
- * Tensor is not read at all and Magic Eden's feed misses OpenSea's own fills,
+ * Tensor's sales are in no feed read here and Magic Eden's misses OpenSea's own,
  * so a collection whose sales happen there looked quiet. Every sale of a Core
  * item touches its collection account, so the newest transactions on that
  * account are read and decoded, and the sales found are listed as their own
@@ -3102,7 +3106,8 @@ registerTool(
     description:
       "Inspect one NFT by mint address across on-chain Core bytes, the chain's asset index (DAS), and Magic Eden. " +
       "Returns metadata (name, image, collection, traits, listing state) and checks owner agreement across readers " +
-      "only when both were read live. Also surfaces burned stubs, escrow custody, and marketplace metadata mismatches.",
+      "only when both were read live. Also reads the item's fixed-price Tensor listing from the chain, and surfaces " +
+      "burned stubs, escrow custody, and marketplace metadata mismatches.",
     annotations: READ_ONLY,
     inputSchema: { mint: addressSchema.describe("Asset mint address") },
   },
@@ -3450,7 +3455,7 @@ registerTool(
     // this is what tells the copy apart.
     const indexClaimsCollectorCrypt = isCollectorCryptCollection(indexed?.collection);
     const pnft = indexed?.standard === "programmable-nft";
-    const live = indexed !== null && !core && !indexed.zeroSupply && !indexed.burnt;
+    const live = indexed !== null && !core && !coreRead?.burned && !indexed.zeroSupply && !indexed.burnt;
     // With the index down the item's own record still answers, by its mint alone.
     const noIndex = !indexed && !core && !coreRead?.burned;
     // A compressed item has no metadata account to read.
@@ -3459,12 +3464,29 @@ registerTool(
     const extraReads = AbortSignal.timeout(7_000);
     // The item's own account could not be read. A Core item keeps its collection
     // there, so finding no metadata account would not mean that it has none.
-    const itemUnread = coreRes.status === "rejected" && !(coreRes.reason instanceof NotFoundError || coreRes.reason instanceof WrongKindError);
-    const [ownRecord, lockRecord] = await Promise.all([
+    const itemUnread = (coreRes.status === "rejected" && !(coreRes.reason instanceof NotFoundError || coreRes.reason instanceof WrongKindError)) || (coreRead !== null && !core && !coreRead.burned);
+    // Tensor keeps a listed item in an account whose address follows from the
+    // item, so a holder that is not that account needs no read at all. With no
+    // holder known, the address is read anyway.
+    const holder = core?.kind === "asset" ? core.owner : (indexed?.owner ?? null);
+    const inTensorAccount = holder !== null && holder === tensorListingAddress(mint);
+    const gone = coreRead?.burned === true || indexed?.burnt === true || indexed?.zeroSupply === true;
+    const [ownRecord, lockRecord, tensorRead] = await Promise.all([
       settleCollection && !(itemUnread && (noIndex || indexed?.standard === "metaplex-core")) ? sol.tokenMetadataCollection(mint, extraReads).then((names) => ({ names }), () => null) : null,
       live && pnft && indexed.frozen === true && indexed.owner ? sol.tokenRecord(mint, indexed.owner, extraReads).catch(() => "unread" as const) : null,
+      !gone && (inTensorAccount || holder === null) ? tensorListing(mint, extraReads).catch(() => "unread" as const) : null,
     ]);
-    const holderNote = live ? programHolderNote(indexed.owner) : undefined;
+    const onTensor = tensorRead !== null && tensorRead !== "unread" ? tensorRead : null;
+    const tensorNote = onTensor
+      ? tensorListingSentence(onTensor)
+      : tensorRead === "unread"
+        ? inTensorAccount
+          ? "The item is held by Tensor's listing account, but the listing could not be read just now, so its price and whether it can still be bought are not known."
+          : "Whether the item is listed on Tensor could not be read just now."
+        : inTensorAccount && !gone
+          ? "The holder on record is Tensor's listing account, but that account is closed now: the item was sold or withdrawn, and the record of its holder has not caught up."
+          : null;
+    const holderNote = live ? programHolderNote(indexed.owner, mint) : undefined;
     // The public index leaves an unproven collection out altogether, so what the
     // item's own account names is reported even when the index named nothing.
     const named = ownRecord?.names ?? null;
@@ -3519,13 +3541,13 @@ registerTool(
       : cleanedCard;
     const assetSummary = burnedBySupply
       ? `${itemLabel}: the chain's asset index, read just now, reports zero supply, so no one holds this token now${isCollectorCrypt || indexClaimsCollectorCrypt ? `. ${isCollectorCrypt ? "It is a Collector Crypt token" : "The asset index lists it under Collector Crypt's collection (that listing could not be verified once the token was burned)"}, and on Collector Crypt zero supply is how a redemption looks (burning the token is how a holder asks for the physical card), but other burns are not told apart here; get_asset_provenance or the burn transaction says which` : ""}.`
-      : core?.kind === "asset"
+      : (core?.kind === "asset"
       ? `${itemLabel}: ${coreRead?.stale ? "cached " : ""}on-chain owner is ${core.owner}${heldIn === "magic-eden-escrow" ? " (Magic Eden escrow)" : heldIn === "opensea-listing-account" ? " (OpenSea listing account)" : ""}${market?.listed ? `, shown listed on Magic Eden${market.priceSol !== null ? ` at ${market.priceSol} SOL` : ""}` : ""}. ${ownerAgreement ?? "Use get_asset_trust for custody rules or get_asset_provenance for transfer history."}`
       : coreRead?.burned
         ? `${itemLabel} was burned on chain (one-byte stub); nobody owns it now. Use get_asset_provenance for its prior history.`
         : indexed?.burnt
           ? `${itemLabel} is marked burned in the chain's asset index; nobody owns it now.`
-          : `${itemLabel}: ${ownerAgreement ?? (indexed?.owner ? `the chain's asset index names ${indexed.owner} as owner.` : "the source records below show what was available.")}`;
+          : `${itemLabel}: ${ownerAgreement ?? (indexed?.owner ? `the chain's asset index names ${indexed.owner} as owner.` : "the source records below show what was available.")}`) + (tensorNote ? ` ${tensorNote}` : "");
     return ok({
       summary: assetSummary,
       mint,
@@ -3593,7 +3615,8 @@ registerTool(
         : undefined,
       ...(noIndex ? { notChecked: `The chain's asset index gave no record of this item, so its holder on chain and whether it is locked were not checked. ${collectionNote ?? ""}${named ? ` The collection its own record names is ${named.key}; that was not compared with the one Magic Eden files it under, if any.` : ""}`.trim() } : {}),
       ownerAgreement,
-      ...(card ? { card: filedOnly && !indexClaimsCollectorCrypt ? { ...card, membershipNote: "Read as a Collector Crypt card only because Magic Eden files it under that collection. The chain was not read for proof." } : card } : {}),
+      ...(onTensor ? { tensorListing: { ...onTensor, buyableByAnyone: openToAll(onTensor), feeNote: TENSOR_FEE_NOTE, readFrom: "Tensor's marketplace program on chain, read just now" } } : tensorNote ? { tensorListingNote: tensorNote } : {}),
+      ...(card ? { card: filedOnly ? { ...card, membershipNote: `Read as a Collector Crypt card only because Magic Eden files it under that collection${indexClaimsCollectorCrypt ? " and the asset index lists it there" : ""}. The item's own record was not read for proof.` } : card } : {}),
       ...(metadataFallback ? { metadataFallback } : {}),
       checkByHand: explorerLinks(mint),
       market: meToken && market ? { ...market, stale: meToken.stale, cachedAt: meToken.cachedAt } : undefined,
@@ -3608,7 +3631,7 @@ registerTool(
               "sellerFeeBasisPoints is the royalty requested by the metadata. Missing or invalid values are null. Enforcement depends on the standard and marketplace; get_asset_trust checks the Royalties plugin on Core assets.",
           }
         : undefined,
-      sources: [core || coreRead?.burned ? "solana-rpc" : null, indexed ? "asset-index" : null, meToken ? "magiceden" : null, metadataFallback?.status === "ok" || cleanedCard?.insuredValueReadFrom === "the card's own metadata file" ? "metadata-uri" : null].filter(Boolean),
+      sources: [core || coreRead?.burned || onTensor ? "solana-rpc" : null, indexed ? "asset-index" : null, meToken ? "magiceden" : null, metadataFallback?.status === "ok" || cleanedCard?.insuredValueReadFrom === "the card's own metadata file" ? "metadata-uri" : null].filter(Boolean),
       ...(Object.keys(sourceErrors).length ? { sourceErrors } : {}),
     });
   }),
@@ -3661,7 +3684,7 @@ registerTool(
     description:
       "List collectibles held by a wallet across Magic Eden and the chain's asset index, with spam and custody checks. " +
       "Covers every standard (including compressed and unlisted items), checks Core items directly on chain to separate " +
-      "stale migrated rows, flags likely airdrop spam/vouchers, and compares both reader counts. Answers 'what is in " +
+      "stale migrated rows, lists what the wallet has for sale on Tensor, flags likely airdrop spam/vouchers, and compares both reader counts. Answers 'what is in " +
       "this wallet' and 'does this address own anything'. Read-only; never asks for keys.",
     annotations: READ_ONLY,
     inputSchema: {
@@ -3681,12 +3704,14 @@ registerTool(
       if (isEscrow) scanStop.abort();
       throw e;
     });
+    // Items listed on Tensor have left the wallet, so neither reader shows them.
+    const tensorBy = tensorListingsBy(wallet, AbortSignal.any([scanStop.signal, AbortSignal.timeout(10_000)])).catch(() => null);
     const dasRead = das.getAssetsByOwner(wallet, 2000);
     const chainRead = dasRead.then(
       () => null,
       () => (isEscrow ? null : sol.coreWalletCensus(wallet, { signal: scanStop.signal }).catch(() => null)),
     );
-    const [[meRes, dasRes], chainScan] = await Promise.all([Promise.allSettled([meRead, dasRead]), chainRead]);
+    const [[meRes, dasRes], chainScan, tensor] = await Promise.all([Promise.allSettled([meRead, dasRead]), chainRead, tensorBy]);
     const marketplace = meRes.status === "fulfilled" ? meRes.value : null;
     const chainItems = isEscrow ? null : chainScan;
     const coreOnly = chainItems !== null && !chainItems.stale && chainItems.items.length > 0 ? chainItems : null;
@@ -3775,6 +3800,7 @@ registerTool(
         return { state: "in-marketplace-custody", note: `in an account of ${sol.knownProgram(p.program) ?? "a Magic Eden program"} (${o.owner}); whose listing it is cannot be read from the chain` };
       }
       if (p.kind === "program" && sol.isTensorProgram(p.program)) {
+        if (tensor?.listings.some((l) => l.mint === mint)) return { state: "in-marketplace-custody", note: "in Tensor's listing account, listed by this wallet: see tensorListings" };
         return { state: "in-marketplace-custody", note: `in an account of ${sol.knownProgram(p.program) ?? "a Tensor program"} (${o.owner}); whose listing or pool it belongs to cannot be read from the chain` };
       }
       if (p.kind === "program" && !sol.isWalletProgram(p.program)) {
@@ -3853,10 +3879,14 @@ registerTool(
       : null;
 
     const spamSummary = index ? summariseAirdrops(index.items.map((a) => classifyAirdrop(a))) : null;
+    const tensorLive = (tensor?.listings ?? []).filter((l) => !l.expired);
+    const tensorShown = [...(tensor?.listings ?? [])].sort((a, b) => Number(a.expired) - Number(b.expired) || (b.price ?? 0) - (a.price ?? 0)).slice(0, TENSOR_ROWS_SHOWN);
+    const tensorNames = tensorShown.length ? await das.getAssetNames(tensorShown.map((l) => l.mint), { signal: AbortSignal.timeout(6_000) }).then((r) => r.names, () => null) : null;
     const holdingsSummary =
       `Wallet ${wallet}: ${marketplace ? `${meKept.length} shown on Magic Eden` : "Magic Eden unavailable"}, ` +
       `${coreOnly ? `${idxCount} Metaplex Core item(s) read from the chain (the asset index did not answer, so other standards are missing)` : index ? `${idxCount} indexed on chain${index.truncated ? " (truncated)" : ""}` : "asset index unavailable"}` +
       (tally["not-held"] ? ` (${tally["not-held"]} index row(s) no longer held on chain)` : "") +
+      (tensor?.listings.length ? `; ${tensorLive.length} more listed for sale on Tensor${tensor.listings.length > tensorLive.length ? ` and ${tensor.listings.length - tensorLive.length} in listings there that have ended` : ""}` : "") +
       (spamSummary && spamSummary.likelySpam > 0 ? `; ${spamSummary.likelySpam} likely airdrop spam` : "") +
       ". Call get_wallet_profile to group and price by collection.";
 
@@ -3903,6 +3933,30 @@ registerTool(
             ...(fittedIndex?.note ? { answerSize: fittedIndex.note } : {}),
           }
         : undefined,
+      tensorListings: isEscrow
+        ? undefined
+        : tensor
+          ? {
+              live: tensorLive.length,
+              ended: tensor.listings.length - tensorLive.length,
+              note: "Fixed-price Tensor listings made by this wallet, read from Tensor's program on chain. A listed item sits in Tensor's account, so it is not in the lists above. An ended listing cannot be bought, and its item stays there until it is withdrawn or returned. Items this wallet offers through a Tensor pool are not included.",
+              feeNote: TENSOR_FEE_NOTE,
+              stale: tensor.stale,
+              readAt: tensor.cachedAt,
+              items: tensorShown.map((l) => ({
+                mint: l.mint,
+                name: tensorNames?.get(l.mint)?.name ?? null,
+                price: l.price,
+                currency: l.currency,
+                ...(l.price === null ? { amountRaw: l.amountRaw } : {}),
+                expiresAt: l.expiresAt,
+                ...(l.expired ? { expired: true } : {}),
+                ...(l.reservedFor ? { reservedFor: l.reservedFor } : {}),
+                ...(l.needsCosigner ? { needsCosigner: true } : {}),
+              })),
+              ...(tensor.listings.length > tensorShown.length ? { notShown: tensor.listings.length - tensorShown.length } : {}),
+            }
+          : { note: "Whether this wallet has items listed on Tensor could not be read just now. Items listed there are missing from the lists above." },
       comparison: comparison.note,
       countsComparable: comparison.comparable,
       ...(addressNote ? { addressNote } : {}),

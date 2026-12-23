@@ -124,7 +124,9 @@ no key to use without asking Tensor first. Tensor's sales of Metaplex Core items
 from the chain: each one is a transfer inside Tensor's marketplace program with the payment
 beside it, and `verify_claim` (claim `sale`) or `get_recent_sales` with `chainScan` decode it.
 Given one card's address instead of a collection's, `chainScan` reads that card's own history;
-given a wallet, it says so and reads nothing. Tensor's listings, bids and floor are not read. Rarible relaunched a Solana marketplace in
+given a wallet, it says so and reads nothing. Tensor's fixed-price listings are read from the chain
+too: `get_asset` shows an item's price, seller and end date, and `get_wallet_holdings` lists what a
+wallet has for sale there. Its bids, its pools' offers and a collection's Tensor floor are not read. Rarible relaunched a Solana marketplace in
 August 2026, but its API needs a key with a 100-requests-per-month free tier and cannot label
 a Magic Eden fill as Magic Eden's, so reading it would repeat the marketplace mix-ups this server
 exists to avoid. Both APIs sit in the source catalog as planned, with the trigger for adding them.
@@ -276,8 +278,8 @@ Solana in August 2026 and often prices the same item in USDC, so its floor is no
 comparable to a SOL floor and the server refuses to merge them; you get both, each in
 its own currency. Magic Eden also fills from its own pools beside the ordinary order
 book, and every sale names the program that executed it, so a pool fill is never
-reported as an order-book fill. Tensor's own API is not read, so its listings and bids are
-invisible here and a market that looks quiet in the feeds may be busier there; the coverage
+reported as an order-book fill. Tensor's own API is not read, so a collection's
+Tensor floor and bids are missing here (one item's or one wallet's listings are not) and a market that looks quiet in the feeds may be busier there; the coverage
 note says so instead of implying the market is dead. Its sales of Metaplex Core items, like
 OpenSea's own, can be read from the chain with `chainScan` on recent sales.
 

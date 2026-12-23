@@ -302,7 +302,7 @@ export const SOURCES: readonly SourceEntry[] = [
       "planned: collection-wide bids, the number that actually sets a seller's exit price",
     ],
     cannotSee: [
-      "anything from Tensor's API: it is not called, so Tensor's listings, bids, floor and its own sales feed are a known gap, not a silent one",
+      "anything from Tensor's API: it is not called, so Tensor's bids, collection floors and its own sales feed are a known gap, not a silent one. One item's or one wallet's fixed-price listings are read from its marketplace program on chain instead (get_asset, get_wallet_holdings)",
       "Tensor SALES are the exception, and they come from the chain, not from this API: a Metaplex Core sale through Tensor's marketplace program TCMPhJdwDryooaGtiocG1u3xcYbRpiJzb283XfCZsDp (buy_core, buy_core_spl, take_bid_core) is decoded by verify_claim sale and get_recent_sales chainScan, built on 2026-11-14 against Tensor's published IDL 0.7.1 and six real Candy sales",
       "sales of items that are not Metaplex Core, and fills through Tensor's pool program TSWAPaqyCSx2KABk68Shruf4rp7CxcNi8hAsbdwmHbN, are not decoded",
     ],
@@ -311,7 +311,7 @@ export const SOURCES: readonly SourceEntry[] = [
     lastVerified: "2026-11-14",
     fallback: "magiceden-v2",
     retention: "unknown (not documented)",
-    note: "Tensor's API page (read 2026-11-14) asks for a form to be filled in to get access, so the key is issued on request and cannot be a default source here. Planned as optional, like OpenSea. Tensor's on-chain sales need no key and are read from the chain instead.",
+    note: "Tensor's API page (read 2026-11-14) asks for a form to be filled in to get access, so the key is issued on request and cannot be a default source here. Planned as optional, like OpenSea. Tensor's on-chain sales and fixed-price listings need no key and are read from the chain instead.",
   },
   {
     id: "helius-das",
