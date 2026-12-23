@@ -30,7 +30,7 @@ import { identify, wrongShape, wrongShapeUnlessCollection, base58ByteLength, fun
 import { roleOf, knownIssuer, describeIssuerKey, collectionIssuer } from "./issuers.js";
 import { RECIPES, RECIPE_GOALS, SOURCE_TERMS } from "./recipes.js";
 import { verifyClaim } from "./verify.js";
-import { chainRowsInRange, chainSaleRow, feedSignatures, getProvenanceWithSales, scanCollectionSales } from "./lib/chain-sales.js";
+import { chainRowsInRange, chainSaleRow, chainScanSummary, feedSignatures, getProvenanceWithSales, scanCollectionSales } from "./lib/chain-sales.js";
 import { decodeCoreAccountPlugins, decodeOracleValidation, deriveTrust, oracleAccountsToRead, oracleReadingKey, splMintAuthority, type OracleReading } from "./lib/coreplugins.js";
 import { clean, cleanFields, inspectUntrusted, neutraliseStructure, profileLinkUrl, safeHttpsUrl, withoutLinks } from "./lib/untrusted.js";
 import { summarizeHoldings, summarizeActivity, summarizeOpenSeaEvents, openSeaSalesAgainstMagicEden, floorCeiling, compareReaderCounts, chainCountIsATotal, type FloorQuoteForValue } from "./wallet.js";
@@ -47,7 +47,7 @@ import { NotFoundError, EscrowError, WrongKindError, AmbiguousError, BadInputErr
 import { checkForUpdate, updateNotice } from "./lib/update.js";
 import { ANSWER_BUDGET_BYTES, fitRows, omit } from "./lib/fit.js";
 import { readSafeMetadataUri } from "./lib/metadata-uri.js";
-import { collectorCryptCard, isCollectorCryptCollection, withInsuredValueSource } from "./lib/phygital.js";
+import { CC_COLLECTION_LEGACY, collectorCryptCard, isCollectorCryptCollection, withInsuredValueSource } from "./lib/phygital.js";
 import { findSymbolByName } from "./direct-symbol.js";
 import { HttpError, BusyError, AbortedError, OversizedBodyError, plainReason } from "./lib/http.js";
 import { runWithSignal, ambientSignal, runMeasured, queuedMs, type SourceUse } from "./lib/context.js";
@@ -2829,7 +2829,9 @@ async function withChainScan(enabled: boolean | undefined, collection: string, a
     body = { requested: clean(collection), marketplaceFeeds: `not read: ${why.sentence}`, ...(why.code ? { marketplaceFeedsCode: why.code } : {}) };
   }
   const r = resolve(collection);
-  const core = "coreCollection" in r && typeof r.coreCollection === "string" ? r.coreCollection : null;
+  // Collector Crypt's entry has a Magic Eden symbol and no Core address; its
+  // own marketplace is scanned for either of its two collections.
+  const core = "coreCollection" in r && typeof r.coreCollection === "string" ? r.coreCollection : r.meSymbol === "collector_crypt" ? CC_COLLECTION_LEGACY : null;
   if (!core) {
     return ok({ ...body, summary: typeof body.summary === "string" ? body.summary : `${clean(collection)}: chainScan was not run because no Metaplex Core collection address is known. Pass the collection's Core address to scan the chain.`, chainScan: { status: "not-run", reason: "No Metaplex Core collection address is known for this collection, so its transactions cannot be listed. Pass the collection's on-chain address as collection to scan it." } });
   }
@@ -2840,9 +2842,7 @@ async function withChainScan(enabled: boolean | undefined, collection: string, a
     const scan = await scanCollectionSales(core, { known, signal: ambientSignal() });
     if ("refused" in scan) return ok({ ...body, summary: typeof body.summary === "string" ? body.summary : `${clean(collection)}: chainScan was not run (${scan.refused}).`, chainScan: { status: "not-run", reason: scan.refused } });
     const ranged = chainRowsInRange(scan.sales.map(chainSaleRow), body);
-    const { notRead, undecided } = scan.coverage;
-    const gaps = [notRead ? `${notRead} listed transaction(s) were not read` : "", undecided ? `${undecided} could not be read or decided` : ""].filter(Boolean).join(" and ");
-    const chainNote = `On-chain scan found ${ranged.rows.length} additional sale(s) not in the marketplace rows above.${gaps ? ` ${gaps}, so sales may be missing.` : ""}`;
+    const chainNote = chainScanSummary(scan, ranged.rows);
     const summary = typeof body.summary === "string" ? `${body.summary} ${chainNote}` : `${clean(collection)}: ${chainNote} Use verify_claim with claim sale to recheck any single fill.`;
     return ok(compactRecentSalesPayload({
       ...body,
@@ -2850,6 +2850,7 @@ async function withChainScan(enabled: boolean | undefined, collection: string, a
       chainScan: {
         status: "read",
         readFrom: scan.readFrom,
+        scanned: scan.scanned,
         collection: scan.collection,
         ...(scan.item ? { item: scan.item } : {}),
         sales: ranged.rows,
@@ -2875,8 +2876,8 @@ registerTool(
       "List recent completed sales for a collection or one Core item, with payment currency, buyer, seller, and signature. " +
       "Pass a registry id, Magic Eden symbol, or Core collection address (or, with chainScan: true, one Core item's or older Collector Crypt card's mint). " +
       "Adds OpenSea sales when a slug is known or passed via openseaSlug. Set chainScan: true to decode recent Tensor, " +
-      "OpenSea, and unlisted marketplace fills straight from Solana transactions (Core items, plus one older Collector " +
-      "Crypt card at a time on its own marketplace; up to about 20 s, bounded coverage).",
+      "OpenSea, and unlisted marketplace fills straight from Solana transactions (Core items; for Collector Crypt, " +
+      "its own marketplace or one of its cards; up to about 20 s, bounded coverage).",
     annotations: READ_ONLY,
     inputSchema: {
       collection: z.string().trim().min(1).max(80),
@@ -2887,7 +2888,7 @@ registerTool(
         .max(120)
         .regex(/^[A-Za-z0-9-]+$/, "OpenSea collection slug")
         .optional(),
-      chainScan: z.boolean().optional().describe("Also decode the collection's newest transactions from the chain for sales the marketplace rows miss (Tensor, OpenSea's own). Off by default: slow."),
+      chainScan: z.boolean().optional().describe("Also decode the collection's newest transactions from the chain for sales the marketplace rows miss (Tensor, OpenSea's own; for Collector Crypt, its own marketplace instead). Off by default: slow."),
     },
   },
   guard(async ({ collection, limit = 10, openseaSlug, chainScan }) => withChainScan(chainScan, collection, async () => {

@@ -1362,7 +1362,7 @@ export const MECHANICS: MechanicsEntry[] = [
     category: "question",
     title: "What does chainScan read?",
     plain:
-      "get_recent_sales with chainScan: true reads a Metaplex Core collection's newest transactions and decodes the sales in them, on Magic Eden, its pools, Tensor, OpenSea and Collector Crypt's own marketplace. It also takes one older Collector Crypt card's mint, and reads that card's sales on Collector Crypt's marketplace. It lists only sales neither marketplace feed carries. It is bounded in reads and time: its coverage says how far back it got, and anything older was not checked.",
+      "get_recent_sales with chainScan: true reads a Metaplex Core collection's newest transactions and decodes the sales in them, on Magic Eden, its pools, Tensor, OpenSea and Collector Crypt's own marketplace. For Collector Crypt it reads that marketplace's newest sales, or one card's. It lists only sales neither marketplace feed carries. It is bounded in reads and time: its coverage says how far back it got, and anything older was not checked.",
     pitfall:
       "Adding chain rows to a marketplace's own figures, or reading an empty scan as no sales. Each row is one decoded sale, and verify_claim with claim sale rechecks any one of them.",
     documented:

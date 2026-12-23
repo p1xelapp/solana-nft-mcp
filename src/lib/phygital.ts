@@ -24,6 +24,15 @@ export const CC_PROGRAMS: Record<string, string> = {
   ccvrfu3fSpbnPLiUqdWAt85Zn9nq96ekwGTbHqGtdgQ: "Collector Crypt's gacha randomness (VRF) program",
 };
 
+export const CC_MARKETPLACE = "CcmRKTuZCGJBWQwMHvDYApBRvSZNHqGJXkznqpDTSQUr";
+/**
+ * The marketplace's USDC fee account, which its fills name and its offers do
+ * not: 268 of its newest transactions read on 2026-12-22 held 255 fills and
+ * no offer. Plain USDC transfers name it too. Its history is in effect the
+ * marketplace's list of recent sales.
+ */
+export const CC_MARKETPLACE_FEES = "8YgmKPVmnnf4emLHVTbbyJKDXBLHWnf6NoajF6ELQRZK";
+
 const CC_COLLECTIONS = new Set([CC_COLLECTION_LEGACY, CC_COLLECTION_CORE]);
 
 /** True when the item names one of Collector Crypt's two collections. */

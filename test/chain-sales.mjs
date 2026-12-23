@@ -1165,6 +1165,18 @@ await check("a sale whose inner instruction list came back empty is an incomplet
   assert.equal(decode("5wrdbZQq").status, "sale");
 });
 
+await check("a list as long as was asked for may go on, and a shorter one is the whole history", async () => {
+  const cut = await scanCollectionSales(COLLECTION_TLH, { maxReads: 1, deadlineMs: 60_000, signatures: 3 });
+  assert.deepEqual([cut.coverage.signaturesListed, cut.coverage.olderNotListed], [3, true]);
+  listOverride.set(COLLECTION_TLH, SIGS.slice(0, 2));
+  try {
+    const whole = await scanCollectionSales(COLLECTION_TLH, { maxReads: 1, deadlineMs: 60_000, signatures: 3 });
+    assert.deepEqual([whole.coverage.signaturesListed, whole.coverage.olderNotListed], [2, false]);
+  } finally {
+    listOverride.delete(COLLECTION_TLH);
+  }
+});
+
 await check("two items that cannot be decided in one transaction are one undecided transaction", async () => {
   const s = saltedSig(sig("5wrdbZQq"), "w");
   const venue = decodeSale(tx("5wrdbZQq"), ITEM["5wrdbZQq"]).program;
