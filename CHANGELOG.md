@@ -6,9 +6,9 @@ Items and addresses
 
 - `get_asset` shows an item's fixed-price Tensor listing: price, currency, seller,
   end date and whether it is reserved for one wallet. `get_wallet_holdings` lists
-  what a wallet has for sale on Tensor. Such an item showed an unnamed holder and
-  no price, and was missing from its seller's wallet. Both are read from Tensor's
-  program on chain, with no key.
+  what a wallet has for sale on Tensor, leaving out items since burned or moved.
+  Such an item showed an unnamed holder and no price, and was missing from its
+  seller's wallet. Both are read from Tensor's program on chain, with no key.
 - `get_asset` says whether a Token Metadata item or pNFT is a verified member
   of its collection, read from the item's own metadata account. The public
   asset index leaves that open for a verified item and shows no collection at

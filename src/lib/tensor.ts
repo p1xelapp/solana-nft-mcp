@@ -126,7 +126,7 @@ export async function tensorListingsBy(seller: string, signal?: AbortSignal): Pr
   return { listings, stale: read.stale, cachedAt: read.cachedAt };
 }
 
-/** Whether anybody can buy it right now, as far as the listing itself says. */
+/** Whether the listing itself lets anybody buy. It says nothing about the item, which can be frozen or gone. */
 export const openToAll = (l: TensorListing): boolean => !l.expired && l.reservedFor === null && !l.needsCosigner;
 
 /** One listing in a sentence, for a summary line. */
@@ -140,5 +140,17 @@ export function tensorListingSentence(l: TensorListing): string {
   return `Listed on Tensor at ${price} by ${l.seller}, until ${l.expiresAt}${limits.length ? ` (${limits.join("; ")})` : ""}.`;
 }
 
-export const TENSOR_FEE_NOTE =
-  "The price is what the seller receives. The buyer pays Tensor's 2% fee on top, and the creator royalty where it is enforced, as it is for Core items and programmable NFTs.";
+/**
+ * What a buyer pays beyond the price. The program charges the royalty in full
+ * for Core, programmable and compressed items and leaves it to the buyer for
+ * older token NFTs.
+ */
+export function tensorFeeNote(standard: string | null = null, royaltyPct: number | null = null): string {
+  const royalty =
+    standard === "token-metadata"
+      ? "The creator royalty is the buyer's choice for this older kind of NFT."
+      : standard === null
+        ? "The creator royalty also comes on top, except for older token NFTs, where it is the buyer's choice."
+        : `The creator royalty${royaltyPct !== null ? ` (${royaltyPct}% by the asset index's record)` : ""} also comes on top.`;
+  return `The price is what the seller receives. The buyer pays Tensor's 2% fee on top. ${royalty}`;
+}

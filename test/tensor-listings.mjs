@@ -95,7 +95,7 @@ await check("get_asset shows the listing, its price and who can buy it", async (
   const d = await call("get_asset", { mint: L.sol.mint });
   assert.deepEqual([d.tensorListing.price, d.tensorListing.currency, d.tensorListing.seller, d.tensorListing.buyableByAnyone], [14, "SOL", L.sol.seller, true]);
   assert.match(d.summary, /Listed on Tensor at 14 SOL/);
-  assert.match(d.tensorListing.feeNote, /2% fee/);
+  assert.match(d.tensorListing.feeNote, /2% fee on top.*royalty \(5%.*also comes on top/, "a compressed item's royalty is compulsory");
   assert.match(d.chainIndex.holderNote, /Tensor's listing account/);
   const r = await call("get_asset", { mint: L.reserved.mint });
   assert.equal(r.tensorListing.buyableByAnyone, false);
@@ -103,6 +103,7 @@ await check("get_asset shows the listing, its price and who can buy it", async (
   const e = await call("get_asset", { mint: L.ended.mint });
   assert.equal(e.tensorListing.buyableByAnyone, false);
   assert.match(e.summary, /ended on .* can no longer be bought/);
+  assert.match(e.chainIndex.holderNote, /listing has ended/);
   assert.doesNotMatch(e.summary, /Listed on Tensor/);
 });
 
@@ -116,6 +117,8 @@ await check("a listing that could not be read, or is not this item's, is never '
     const d = await call("get_asset", { mint: L.sol.mint }, { TENSOR_TEST_LISTING: mode });
     assert.equal(d.tensorListing, undefined, mode);
     assert.match(d.tensorListingNote, /closed now: the item was sold or withdrawn/, mode);
+    assert.match(d.chainIndex.holderNote, /closed now/, mode);
+    assert.doesNotMatch(d.chainIndex.holderNote, /tensorListing has/, mode);
   }
 });
 
@@ -129,11 +132,51 @@ await check("an item in a wallet costs no extra read, and a burned one is not li
   assert.match((await call("get_asset", { mint: L.sol.mint }, { TENSOR_TEST_FORBID_READ: "1" })).stderr, /LISTING ACCOUNT READ/);
 });
 
+await check("an item that cannot move, or whose holder is not known, is not called buyable", async () => {
+  const frozen = await call("get_asset", { mint: L.sol.mint }, { TENSOR_TEST_FROZEN: "1" });
+  assert.equal(frozen.tensorListing.buyableByAnyone, false);
+  assert.match(frozen.summary, /frozen or locked, so a purchase would fail/);
+  // A programmable NFT's flag says nothing, and its token record was not found.
+  const pnft = await call("get_asset", { mint: L.sol.mint }, { TENSOR_TEST_FROZEN: "1", TENSOR_TEST_PNFT: "1" });
+  assert.equal(pnft.tensorListing.buyableByAnyone, null);
+  // The index is down: the listing is found by the item's address alone.
+  const alone = await call("get_asset", { mint: L.sol.mint }, { TENSOR_TEST_HOLDER: "unknown", TENSOR_TEST_ME: "10" });
+  assert.deepEqual([alone.tensorListing.price, alone.tensorListing.buyableByAnyone], [14, null]);
+  assert.match(alone.tensorListing.buyableNote, /not confirmed/);
+});
+
+await check("a Core item reads the same, and Magic Eden's row from the seller is no disagreement", async () => {
+  for (const env of [{ TENSOR_TEST_CORE: "1", TENSOR_TEST_ME: "10" }, { TENSOR_TEST_ME: "10" }]) {
+    const d = await call("get_asset", { mint: L.sol.mint }, env);
+    assert.deepEqual([d.tensorListing.price, d.tensorListing.buyableByAnyone], [14, true]);
+    assert.match(d.ownerAgreement, /the wallet that listed it on Tensor, and shows it listed for 10 SOL\. Whether it can be bought through Magic Eden was not checked/);
+    assert.doesNotMatch(d.summary, /two disagree/);
+    assert.equal(d.market.listingNotChecked, true);
+  }
+});
+
+await check("a wallet's burned or departed items are not for sale", async () => {
+  for (const item of ["burned", "moved"]) {
+    const d = await call("get_wallet_holdings", { wallet: L.sol.seller }, { TENSOR_TEST_ITEM: item });
+    assert.deepEqual([d.tensorListings.live, d.tensorListings.itemGone, d.tensorListings.items.length], [0, 1, 0], item);
+    assert.match(d.summary, /; 0 listed for sale on Tensor/, item);
+  }
+});
+
+await check("many listings are counted whole and shown in part, and a hanging scan holds nothing up", async () => {
+  const many = (await call("get_wallet_holdings", { wallet: L.sol.seller }, { TENSOR_TEST_MANY: "120" })).tensorListings;
+  assert.deepEqual([many.live, many.liveUnchecked, many.items.length, many.notShown], [100, 20, 20, 100]);
+  const from = Date.now();
+  const d = await call("get_wallet_holdings", { wallet: L.sol.seller }, { TENSOR_TEST_LISTING: "hangs" });
+  assert.ok(Date.now() - from < 8_000, `took ${Date.now() - from} ms`);
+  assert.match(d.summary, /whether it has items listed on Tensor could not be read/);
+});
+
 await check("get_wallet_holdings lists what the wallet has for sale on Tensor", async () => {
   const d = await call("get_wallet_holdings", { wallet: L.sol.seller });
   assert.deepEqual([d.tensorListings.live, d.tensorListings.ended], [1, 0]);
   assert.deepEqual([d.tensorListings.items[0].mint, d.tensorListings.items[0].name, d.tensorListings.items[0].price], [L.sol.mint, "Named item", 14]);
-  assert.match(d.summary, /1 more listed for sale on Tensor/);
+  assert.match(d.summary, /; 1 listed for sale on Tensor/);
   const e = await call("get_wallet_holdings", { wallet: L.ended.seller });
   assert.deepEqual([e.tensorListings.live, e.tensorListings.ended, e.tensorListings.items[0].expired], [0, 1, true]);
   const none = await call("get_wallet_holdings", { wallet: WALLET });
