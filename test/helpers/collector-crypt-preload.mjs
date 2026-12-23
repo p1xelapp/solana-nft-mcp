@@ -12,10 +12,20 @@ const CC_COLLECTION = "CCryptWBYktukHDQ2vHGtVcmtjXxYzvw8XNVY64YN2Yf";
 export const LIVE_CARD = metadata.mint;
 export const SPOOF_CARD = "4uTKNQ96GsQDULodRNcNtgNnFAr7VpDnN2V9MFSerhfV";
 export const REDEEMED_CARD = "9CCwLhpeZhX4Ekqiv3aEwreMbxsAhh9BXqgtT2B1EpH6";
-const HOLDER = process.env.CC_TEST_HOLDER ?? "6ggBSZLxX84WS1V2CebW6F2H2MDCTG5swWWNwLrBnrSX";
+export const HOLDER = process.env.CC_TEST_HOLDER ?? "6ggBSZLxX84WS1V2CebW6F2H2MDCTG5swWWNwLrBnrSX";
 // Where that marketplace keeps the default holder's listing of the live card.
 const LISTING_ACCOUNT = "7qDxxeLXydngQbw8YaBWo374ze1nHBN9w6UYkFz3A8ue";
 const hex = (s) => [...s].reduce((n, c) => n * 58n + BigInt("123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz".indexOf(c)), 0n).toString(16).padStart(64, "0");
+const listing = (seller, mint, price) => {
+  const b = Buffer.alloc(162);
+  b.write("da2032492b861a3a", 0, "hex");
+  [seller, mint, CC_COLLECTION].forEach((k, i) => b.write(hex(k), 8 + 32 * i, "hex"));
+  b[104] = 255;
+  b.writeBigUInt64LE(BigInt(price) * 1_000_000n, 105);
+  b.writeBigInt64LE(1_797_000_000n, 114);
+  b.writeBigInt64LE(1_797_000_000n, 122);
+  return b;
+};
 const LAST_HOLDER = "Gsn8vth4Ea6NewXj5KksNRBkABNqeqkXuJqMyeQxPAoG";
 const TOKEN_PROGRAM = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
 
@@ -100,17 +110,21 @@ globalThis.fetch = async (input, init) => {
     if (method === "getAccountInfo" && process.env.CC_TEST_PROOF === "hangs" && ![LIVE_CARD, REDEEMED_CARD].includes(target)) {
       return new Promise((_, no) => init.signal?.addEventListener("abort", () => no(init.signal.reason), { once: true }));
     }
+    // Three listings there: a cheap one whose seller has parted with the card, the
+    // live card at 24 USDC, and a dearer one the index does not know.
+    if (method === "getProgramAccounts" && target === "CcmRKTuZCGJBWQwMHvDYApBRvSZNHqGJXkznqpDTSQUr") {
+      if (process.env.CC_TEST_MARKET === "busy") return json({ jsonrpc: "2.0", id, error: { code: -32000, message: "server error" } });
+      const asks = (o) => params[1].filters.find((f) => f.memcmp?.offset === o)?.memcmp.bytes;
+      const rows = process.env.CC_TEST_MARKET ? [[LAST_HOLDER, REDEEMED_CARD, 5], [HOLDER, REDEEMED_CARD, 6], [HOLDER, LIVE_CARD, 24], [HOLDER, SPOOF_CARD, 90]] : [];
+      return json({ jsonrpc: "2.0", id, result: rows.filter(([seller]) => !asks(8) || asks(8) === seller).map(([seller, mint, price], i) => ({ pubkey: [LISTING_ACCOUNT, LIVE_CARD, SPOOF_CARD, REDEEMED_CARD][i], account: { data: [listing(seller, mint, price).toString("base64"), "base64"], owner: target, lamports: 1, executable: false, rentEpoch: 0 } })) });
+    }
+    if (method === "getAssetsByOwner") return json({ jsonrpc: "2.0", id, result: { total: 0, limit: 1000, page: 1, items: [] } });
+    if (method === "getAssetBatch") return json({ jsonrpc: "2.0", id, result: (params.ids ?? []).map((x) => (x === SPOOF_CARD ? null : asset(x, { supply: 1, owner: x === LIVE_CARD ? HOLDER : SPOOF_CARD, name: "Named card", attributes: [] }))) });
     // The holder's listing on Collector Crypt's marketplace at 24 USDC. CC_TEST_LISTED:
     // yes, unapproved, busy, or another (a listing of some other card at that address).
     if (method === "getAccountInfo" && target === LISTING_ACCOUNT && process.env.CC_TEST_LISTED) {
       if (process.env.CC_TEST_LISTED === "busy") return json({ jsonrpc: "2.0", id, error: { code: -32000, message: "server error" } });
-      const b = Buffer.alloc(162);
-      b.write("da2032492b861a3a", 0, "hex");
-      [HOLDER, process.env.CC_TEST_LISTED === "another" ? REDEEMED_CARD : LIVE_CARD, CC_COLLECTION].forEach((k, i) => b.write(hex(k), 8 + 32 * i, "hex"));
-      b[104] = 255;
-      b.writeBigUInt64LE(24_000_000n, 105);
-      b.writeBigInt64LE(1_797_000_000n, 114);
-      b.writeBigInt64LE(1_797_000_000n, 122);
+      const b = listing(HOLDER, process.env.CC_TEST_LISTED === "another" ? REDEEMED_CARD : LIVE_CARD, 24);
       return json({ jsonrpc: "2.0", id, result: { context: { slot: 1 }, value: { data: [b.toString("base64"), "base64"], owner: "CcmRKTuZCGJBWQwMHvDYApBRvSZNHqGJXkznqpDTSQUr", lamports: 1, executable: false, rentEpoch: 0 } } });
     }
     // The pNFT's token record: key, bump, state, no rule set, then a staking delegate or none.

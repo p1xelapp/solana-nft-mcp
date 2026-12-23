@@ -48,8 +48,8 @@ import { NotFoundError, EscrowError, WrongKindError, AmbiguousError, BadInputErr
 import { checkForUpdate, updateNotice } from "./lib/update.js";
 import { ANSWER_BUDGET_BYTES, fitRows, omit } from "./lib/fit.js";
 import { readSafeMetadataUri } from "./lib/metadata-uri.js";
-import { ccListingSentence, readCcListing } from "./lib/cc-listings.js";
-import { CC_COLLECTION_LEGACY, collectorCryptCard, isCollectorCryptCollection, withInsuredValueSource } from "./lib/phygital.js";
+import { ccListings, ccListingSentence, ccMarket, ccWallet, readCcListing } from "./lib/cc-listings.js";
+import { CC_COLLECTION_CORE, CC_COLLECTION_LEGACY, collectorCryptCard, isCollectorCryptCollection, withInsuredValueSource } from "./lib/phygital.js";
 import { findSymbolByName } from "./direct-symbol.js";
 import { HttpError, BusyError, AbortedError, OversizedBodyError, plainReason } from "./lib/http.js";
 import { runWithSignal, ambientSignal, runMeasured, queuedMs, type SourceUse } from "./lib/context.js";
@@ -1887,6 +1887,9 @@ registerTool(
     const bookFor = (out.onchain as { address?: string; currentSize?: number } | undefined) ?? {};
     const bookTooBig = typeof bookFor.currentSize === "number" && bookFor.currentSize > sol.HOLDER_SCAN_MAX_ITEMS;
     const bookAsked = bookFor.address && !bookTooBig ? collectionBook(bookFor.address, AbortSignal.timeout(STATS_LISTINGS_BUDGET_MS)).catch(() => "unread" as const) : null;
+    // Collector Crypt's own marketplace, where most of its cards are listed.
+    const ccCollection = r.coreCollection === CC_COLLECTION_CORE ? CC_COLLECTION_CORE : r.meSymbol === "collector_crypt" ? CC_COLLECTION_LEGACY : null;
+    const ccMarketAsked = ccCollection ? ccMarket(ccCollection, AbortSignal.timeout(STATS_LISTINGS_BUDGET_MS)).catch(() => "unread" as const) : null;
     // Magic Eden and OpenSea are read side by side. Read one after the other,
     // the two added up: 10 s on a quiet evening and past a client's 55 s
     // deadline while other readers shared the endpoints. Each part writes its
@@ -2194,6 +2197,8 @@ registerTool(
           : "Tensor's and OpenSea's listings could not be read from the chain just now, so a cheaper one there may be missing.",
       };
     }
+    const ccBlock = await ccMarketAsked;
+    if (ccBlock) out.collectorCryptMarket = ccBlock === "unread" ? { note: "The listings on Collector Crypt's own marketplace could not be read just now. Most of its cards are listed there." } : ccBlock.block;
     const osBlockAny = out.opensea;
     const osOk = osBlockAny !== null && typeof osBlockAny === "object" && !("error" in osBlockAny);
     if (Object.keys(sourceErrors).length) out.sourceErrors = sourceErrors;
@@ -2370,6 +2375,7 @@ registerTool(
       const missing = unreadSentence(book);
       if (missing) extra.push(missing);
     }
+    if (ccBlock) extra.push("Collector Crypt's own marketplace prices in USDC, so it is in collectorCryptMarket and not in this comparison.");
     if (quotes.length > 0 || osQuote) {
       out.reconciliation = osQuote && !rankable && identity ? { ...withUnrankedQuote(quotes, osQuote, identity, extra), identity } : reconcileFloors(quotes, extra);
     }
@@ -2421,6 +2427,7 @@ registerTool(
         if (from.length) summaryParts.push(`${LISTING_VENUES[v].name} on chain from ${from.join(" and from ")} (${listed} listed${book.stale ? ", cached" : ""})`);
       }
     }
+    if (ccBlock) summaryParts.push(ccBlock === "unread" ? "the listings on Collector Crypt's own marketplace could not be read just now" : ccBlock.summary);
     const missing = book && book !== "unread" ? unreadSentence(book) : null;
     out.summary = `${colLabel}: ${summaryParts.join("; ")}. ${missing ? `${missing} ` : ""}Floors are asking prices; use get_recent_sales for paid prices.`;
     return ok(out);
@@ -3814,6 +3821,7 @@ registerTool(
     // than the readers above it.
     const listingStop = new AbortController();
     const listingsAsked = Promise.all(VENUE_KEYS.map(async (venue) => ({ venue, read: await listingsBy(venue, wallet, AbortSignal.any([scanStop.signal, listingStop.signal])).catch(() => null) })));
+    const ccAsked = isEscrow ? null : ccListings({ seller: wallet }, AbortSignal.any([scanStop.signal, listingStop.signal])).catch(() => "unread" as const);
     const dasRead = das.getAssetsByOwner(wallet, 2000);
     const chainRead = dasRead.then(
       () => null,
@@ -3822,6 +3830,7 @@ registerTool(
     const [[meRes, dasRes], chainScan] = await Promise.all([Promise.allSettled([meRead, dasRead]), chainRead]);
     const listingTimer = setTimeout(() => listingStop.abort(), 2_000);
     const listedBy = await listingsAsked;
+    const ccRead = await ccAsked;
     clearTimeout(listingTimer);
     const listedByWallet = (mint: string | null, venue: ListingVenue): boolean => listedBy.some((x) => x.venue === venue && x.read?.listings.some((l) => l.mint === mint));
     const marketplace = meRes.status === "fulfilled" ? meRes.value : null;
@@ -3996,6 +4005,7 @@ registerTool(
     // A listing account can outlive its item: of 6,000 of Tensor's read on
     // 2026-12-23, ten no longer held theirs. So each item's holder is looked up
     // before it counts.
+    const ccHeldAsked = ccRead && ccRead !== "unread" ? ccWallet(ccRead) : null;
     const venueListings = await Promise.all(
       listedBy.map(async ({ venue, read }) => {
         const { name, possessive } = LISTING_VENUES[venue];
@@ -4056,11 +4066,13 @@ registerTool(
         return { venue, summary, block };
       }),
     );
+    const ccHeld = ccRead === "unread" ? { summary: "", block: { note: "Whether this wallet has cards listed on Collector Crypt's own marketplace could not be read just now." } } : await ccHeldAsked;
     const holdingsSummary =
       `Wallet ${wallet}: ${marketplace ? `${meKept.length} shown on Magic Eden` : "Magic Eden unavailable"}, ` +
       `${coreOnly ? `${idxCount} Metaplex Core item(s) read from the chain (the asset index did not answer, so other standards are missing)` : index ? `${idxCount} indexed on chain${index.truncated ? " (truncated)" : ""}` : "asset index unavailable"}` +
       (tally["not-held"] ? ` (${tally["not-held"]} index row(s) no longer held on chain)` : "") +
       venueListings.map((v) => v.summary).join("") +
+      (ccHeld?.summary ?? "") +
       (spamSummary && spamSummary.likelySpam > 0 ? `; ${spamSummary.likelySpam} likely airdrop spam` : "") +
       ". Call get_wallet_profile to group and price by collection.";
 
@@ -4108,6 +4120,7 @@ registerTool(
           }
         : undefined,
       ...(isEscrow ? {} : Object.fromEntries(venueListings.map((v) => [`${v.venue}Listings`, v.block]))),
+      ...(ccHeld ? { collectorCryptListings: ccHeld.block } : {}),
       comparison: comparison.note,
       countsComparable: comparison.comparable,
       ...(addressNote ? { addressNote } : {}),
