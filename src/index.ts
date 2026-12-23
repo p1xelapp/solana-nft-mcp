@@ -24,7 +24,8 @@ import * as me from "./sources/magiceden.js";
 import * as os from "./sources/opensea.js";
 import * as sol from "./sources/solana.js";
 import { REGISTRY, searchRegistry, registryByAddress, isOpenSeaGroupSlug } from "./registry.js";
-import { reconcileFloors, oneListingTwoVenues, mePayment, type FloorQuote } from "./lib/reconcile.js";
+import { reconcileFloors, withUnrankedQuote, mePayment, type FloorQuote } from "./lib/reconcile.js";
+import { collectionBook, floorOf, LISTING_VENUES, listingFeeNote, listingSentence, listingsBy, listingVenueOf, openToAll, readListing, unreadSentence, VENUE_KEYS, withBookQuotes, type ChainListing, type ListingVenue } from "./lib/chain-listings.js";
 import { GLOSSARY, PRESENTATION_RULES } from "./glossary.js";
 import { identify, wrongShape, wrongShapeUnlessCollection, base58ByteLength, fungibleToken, tokenWording, isLoader, findOnChainByName } from "./identify.js";
 import { roleOf, knownIssuer, describeIssuerKey, collectionIssuer } from "./issuers.js";
@@ -721,6 +722,8 @@ const FLOOR_BUDGET_MS = 40_000;
 const SEARCH_BUDGET_MS = 40_000;
 /** Wall clock OpenSea gets inside one get_collection_stats answer; the chain and Magic Eden parts do not wait past it. */
 const STATS_OPENSEA_BUDGET_MS = 30_000;
+/** The same for the listings read from the chain. */
+const STATS_LISTINGS_BUDGET_MS = 15_000;
 /** Rows a wallet no longer holds are counted in full and shown up to this many, to keep the answer whole. */
 const NO_LONGER_HELD_SHOWN = 25;
 /** Distinct holders of a census whose account kind is read to spot OpenSea listing accounts. */
@@ -804,11 +807,10 @@ const symbolSchema = z
   .regex(/^[A-Za-z0-9_\-.]+$/, "must be a Magic Eden collection symbol (letters, digits, _ - .)")
   .refine((s) => !/^\.+$/.test(s), "must be a Magic Eden collection symbol, not only dots");
 
-/**
- * Said beside a programmable NFT's frozen flag, which is set on every one and
- * so says nothing: a buyer was warned off an ordinary card by it. A staked one
- * reads the same and really cannot move, so the token record decides.
- */
+/** One wallet's listings on one marketplace: how many are shown, and how many have their item looked up. */
+const VENUE_ROWS_SHOWN = 20;
+const VENUE_ROWS_CHECKED = 100;
+const ownListingNote = (v: ListingVenue): string => `in ${LISTING_VENUES[v].possessive} listing account, listed by this wallet: see ${v}Listings`;
 const INCINERATOR = "1nc1nerator11111111111111111111111111111111";
 
 /**
@@ -816,14 +818,27 @@ const INCINERATOR = "1nc1nerator11111111111111111111111111111111";
  * it is was not read, so only a marketplace's known account is named as one:
  * the owners of a shared wallet can hand an item over like anybody else.
  */
-function programHolderNote(owner: string | null): string | undefined {
+function programHolderNote(owner: string | null, mint: string, listing: ChainListing | "unread" | null): string | undefined {
   if (!owner || sol.isOnEd25519Curve(owner)) return undefined;
+  const at = listingVenueOf(owner, mint);
+  if (at) {
+    const venue = LISTING_VENUES[at];
+    const account = `The holder named here is ${venue.possessive} listing account for this item, not a collector's wallet.`;
+    if (listing === null) return `The holder named here was ${venue.possessive} listing account for this item. That account is closed now, so the item has moved since this record was made.`;
+    if (listing === "unread") return `${account} The listing itself could not be read just now. While the item is there, the person who listed it cannot hand it over directly.`;
+    return `${account} While the item is there, the person who listed it cannot hand it over directly: it has to be ${listing.expired ? "withdrawn or listed again first, because the listing has ended" : `bought on ${venue.name} or withdrawn first`}. ${at}Listing has the listing itself.`;
+  }
   if (owner === INCINERATOR) return "The holder named here is Solana's incinerator address. What is sent there cannot be moved again by anyone, so this item is gone for good and nobody can sell it.";
   const venue = owner === sol.MAGIC_EDEN_ESCROW ? "Magic Eden's escrow account" : sol.isOpenSeaListingAccount(owner) ? "an OpenSea listing account" : null;
   if (venue) return `The holder named here is ${venue}, not a collector's wallet. While the item is there, the person who listed it cannot hand it over directly: it has to be bought on that marketplace or withdrawn first.`;
   return "The holder named here is an address that only a program can sign for. If that is a marketplace, or a staking or lending vault, the person offering the item cannot hand it over directly until it is bought there or withdrawn. If it is a shared (multisig) wallet, its owners can. Which one it is was not checked.";
 }
 
+/**
+ * Said beside a programmable NFT's frozen flag, which is set on every one and
+ * so says nothing: a buyer was warned off an ordinary card by it. A staked one
+ * reads the same and really cannot move, so the token record decides.
+ */
 function pnftFrozenNote(record: sol.TokenRecord | null | "unread", held: boolean): string {
   const flag = "Every programmable NFT reads as frozen, because its token account moves only through the Token Metadata program.";
   if (record === "unread") return `${flag} Whether this one is also locked, as staking or lending does, could not be read just now, so do not take it as free to sell.`;
@@ -1781,7 +1796,7 @@ registerTool(
       "Get collection supply, Magic Eden and OpenSea floors, volume, 7-day trend, royalty, and top holders. " +
       "Accepts a registry id, Magic Eden symbol, or Core collection address. Decodes on-chain Core supply (minted and " +
       "current size) even when no marketplace indexes the collection. Adds OpenSea floor, volume, 7-day trend, royalty, " +
-      "and OpenSea top holders when available, checking collection identity before comparing floors. For a full on-chain " +
+      "and OpenSea top holders when available, checking collection identity before comparing floors. Reads Tensor's and OpenSea's listings from the chain with no key, for Core collections of up to 37,000 items. For a full on-chain " +
       "holder census including unlisted items, use get_collection_holders.",
     annotations: READ_ONLY,
     inputSchema: {
@@ -1866,6 +1881,11 @@ registerTool(
     // returned, under a name that says what they are, because the person may
     // well have meant the other collection and now has its address.
     //
+    // Tensor's and OpenSea's own listings, from the chain: no key, and Tensor
+    // has no other source here. Read beside everything else.
+    const bookFor = (out.onchain as { address?: string; currentSize?: number } | undefined) ?? {};
+    const bookTooBig = typeof bookFor.currentSize === "number" && bookFor.currentSize > sol.HOLDER_SCAN_MAX_ITEMS;
+    const bookAsked = bookFor.address && !bookTooBig ? collectionBook(bookFor.address, AbortSignal.timeout(STATS_LISTINGS_BUDGET_MS)).catch(() => "unread" as const) : null;
     // Magic Eden and OpenSea are read side by side. Read one after the other,
     // the two added up: 10 s on a quiet evening and past a client's 55 s
     // deadline while other readers shared the endpoints. Each part writes its
@@ -2144,6 +2164,35 @@ registerTool(
         "Ask again in a minute: the OpenSea reads that finished are kept, so the next answer is faster.";
     }
     Object.assign(out, meOut, osOut);
+    const book = await bookAsked;
+    if (book && book !== "unread") {
+      out.chainListings = {
+        ...Object.fromEntries(
+          VENUE_KEYS.map((v) => {
+            const { cheapest, ...counts } = book.venues[v];
+            return [
+              v,
+              {
+                ...counts,
+                cheapest: cheapest.map((l) => ({ price: l.price, currency: l.currency, ...(l.price === null ? { amountRaw: l.amountRaw } : {}), mint: l.mint, seller: l.seller, expiresAt: l.expiresAt })),
+                ...(cheapest.length ? { feeNote: listingFeeNote(v, "metaplex-core", null) } : {}),
+              },
+            ];
+          }),
+        ),
+        itemsRead: book.itemsRead,
+        ...(book.unread ? { unread: book.unread } : {}),
+        readAt: book.readAt,
+        stale: book.stale,
+        note: (unreadSentence(book) ? `${unreadSentence(book)} The counts are of what was read. ` : "") + "Fixed-price listings held by each marketplace's own program, read from the chain with no key. listed counts what anybody can buy now; restricted ones are reserved or need another signature; ended ones cannot be bought. Tensor's pools and bids are not included, and whether an item is frozen was not checked.",
+      };
+    } else if (bookFor.address) {
+      out.chainListings = {
+        note: bookTooBig
+          ? `Tensor's and OpenSea's listings were not read from the chain: this collection has more than ${sol.HOLDER_SCAN_MAX_ITEMS} items. get_asset shows one item's listing.`
+          : "Tensor's and OpenSea's listings could not be read from the chain just now, so a cheaper one there may be missing.",
+      };
+    }
     const osBlockAny = out.opensea;
     const osOk = osBlockAny !== null && typeof osBlockAny === "object" && !("error" in osBlockAny);
     if (Object.keys(sourceErrors).length) out.sourceErrors = sourceErrors;
@@ -2294,9 +2343,14 @@ registerTool(
       (out.opensea as Record<string, unknown>).identity = identity;
     }
     const rankable = !identity || identity.verdict === "verified" || identity.verdict === "verified-by-source";
-    if (osQuote && rankable) quotes.push(osQuote);
-
     const extra: string[] = [];
+    const osRanked = osQuote && rankable ? osQuote : null;
+    if (book && book !== "unread") {
+      const added = withBookQuotes(quotes, osRanked, book);
+      quotes.splice(0, quotes.length, ...added.quotes);
+      if (added.caveat) extra.push(added.caveat);
+    } else if (osRanked) quotes.push(osRanked);
+
     // Magic Eden's quote is missing because every listing read is stale, or
     // it is the venue's unchecked figure: said where the comparison is read,
     // not only in the market block.
@@ -2306,36 +2360,17 @@ registerTool(
         "On-chain supply counts every asset that exists; a marketplace's listed count only covers what is currently for sale on that marketplace. They answer different questions and will not match.",
       );
     }
-    if (quotes.length > 0 || osQuote) {
-      const rec = reconcileFloors(quotes, extra);
-      if (osQuote && !rankable && identity) {
-        // Two reasons not to rank can apply at once. The currency verdict is
-        // the one a reader acts on ("do not call one cheaper"), so when the
-        // currencies differ that verdict stands and the identity problem
-        // rides beside it as a caveat; only same-currency floors get the
-        // identity verdict in its place.
-        const full = reconcileFloors([...quotes, osQuote], extra);
-        const oneCurrency = new Set([...quotes, osQuote].map((q) => q.currency)).size === 1;
-        const mirror = oneListingTwoVenues([...quotes, osQuote]);
-        out.reconciliation = oneCurrency
-          ? {
-              ...rec,
-              comparable: false,
-              verdict:
-                (mirror ? `${mirror.sentence} ` : "") +
-                (osQuote.listingCustody === "not-backed" ? "The chain shows that listing's item is no longer held by its seller or the venue escrow. " : "") +
-                (identity.verdict === "conflict"
-                  ? `Not compared: the OpenSea slug names a different on-chain collection (${identity.openseaCollection}), so its floor of ${osQuote.value} ${osQuote.currency} is not this collection's floor. Magic Eden's ${quotes[0] ? `${quotes[0].value} ${quotes[0].currency}` : "floor was not returned"}.`
-                  : identity.verdict === "group"
-                    ? `Not ranked: ${identity.note}`
-                    : `Not ranked: the OpenSea slug was supplied by the caller and its collection identity could not be verified. Both floors are listed; ${identity.note}`),
-              floors: [...rec.floors, osQuote],
-              identity,
-            }
-          : { ...full, identity, caveats: [...full.caveats, identity.note] };
-      } else {
-        out.reconciliation = rec;
+    if (book && book !== "unread") {
+      for (const v of VENUE_KEYS) {
+        const used = floorOf(book.venues[v]);
+        const others = book.venues[v].cheapest.filter((l) => used && l.currency !== used.currency).map((l) => (l.price === null ? "another token" : l.currency));
+        if (others.length) extra.push(`${LISTING_VENUES[v].name} also has listings priced in ${others.join(" and ")}; they are in chainListings and not in this comparison.`);
       }
+      const missing = unreadSentence(book);
+      if (missing) extra.push(missing);
+    }
+    if (quotes.length > 0 || osQuote) {
+      out.reconciliation = osQuote && !rankable && identity ? { ...withUnrankedQuote(quotes, osQuote, identity, extra), identity } : reconcileFloors(quotes, extra);
     }
     out.readThis = NOT_ADVICE;
     const colLabel =
@@ -2378,7 +2413,15 @@ registerTool(
       const idTag = osSum.identity?.verdict && osSum.identity.verdict !== "verified" && osSum.identity.verdict !== "verified-by-source" ? ` (${osSum.identity.verdict})` : "";
       summaryParts.push(`OpenSea ${osSum.floor} ${osSum.floorCurrency} floor${idTag}`);
     }
-    out.summary = `${colLabel}: ${summaryParts.join("; ")}. Floors are asking prices; use get_recent_sales for paid prices.`;
+    if (book && book !== "unread") {
+      for (const v of VENUE_KEYS) {
+        const { listed, cheapest } = book.venues[v];
+        const from = cheapest.flatMap((l) => (l.price !== null ? [`${l.price} ${l.currency}`] : []));
+        if (from.length) summaryParts.push(`${LISTING_VENUES[v].name} on chain from ${from.join(" and from ")} (${listed} listed${book.stale ? ", cached" : ""})`);
+      }
+    }
+    const missing = book && book !== "unread" ? unreadSentence(book) : null;
+    out.summary = `${colLabel}: ${summaryParts.join("; ")}. ${missing ? `${missing} ` : ""}Floors are asking prices; use get_recent_sales for paid prices.`;
     return ok(out);
   }),
 );
@@ -2746,7 +2789,7 @@ function chainScanHint(
 /**
  * The opt-in chain scan for get_recent_sales.
  *
- * Tensor is not read at all and Magic Eden's feed misses OpenSea's own fills,
+ * Tensor's sales are in no feed read here and Magic Eden's misses OpenSea's own,
  * so a collection whose sales happen there looked quiet. Every sale of a Core
  * item touches its collection account, so the newest transactions on that
  * account are read and decoded, and the sales found are listed as their own
@@ -3102,7 +3145,8 @@ registerTool(
     description:
       "Inspect one NFT by mint address across on-chain Core bytes, the chain's asset index (DAS), and Magic Eden. " +
       "Returns metadata (name, image, collection, traits, listing state) and checks owner agreement across readers " +
-      "only when both were read live. Also surfaces burned stubs, escrow custody, and marketplace metadata mismatches.",
+      "only when both were read live. Also reads the item's fixed-price Tensor or OpenSea listing from the chain, with no key, and surfaces " +
+      "burned stubs, escrow custody, and marketplace metadata mismatches.",
     annotations: READ_ONLY,
     inputSchema: { mint: addressSchema.describe("Asset mint address") },
   },
@@ -3216,6 +3260,21 @@ registerTool(
     // The chain owner, only when it was read live: a cached owner cannot
     // overrule anybody's record.
     const chainOwner = core?.kind === "asset" && coreRead?.stale === false ? core.owner : null;
+    // Tensor and OpenSea keep a listed item in an account whose address follows
+    // from the item, so a holder read just now that is neither needs no read.
+    // With no holder known, or only an old record of one, both are read anyway.
+    const holder = core?.kind === "asset" ? core.owner : (indexed?.owner ?? null);
+    const holderIsCurrent = core ? coreRead?.stale === false : indexed !== null && !indexStale;
+    const listedAt = listingVenueOf(holder, mint);
+    const gone = coreRead?.burned === true || indexed?.burnt === true || indexed?.zeroSupply === true;
+    // One deadline for this read and the account reads after it, not one each.
+    const extraReads = AbortSignal.timeout(7_000);
+    const listingsAsked = Promise.all(
+      (gone ? [] : holder === null || !holderIsCurrent ? VENUE_KEYS : listedAt ? [listedAt] : []).map(async (venue) => ({
+        venue,
+        read: await readListing(venue, mint, extraReads).catch(() => "unread" as const),
+      })),
+    );
     // What kind of account holds the item, when it is not a person's wallet.
     // OpenSea opens an account per listing, so only its owning program can say
     // it is one; Magic Eden's escrow is a single known address.
@@ -3232,6 +3291,9 @@ registerTool(
       ownerProgramLabel = ownerProgram ? sol.knownProgram(ownerProgram) : null;
     }
 
+    const listingReads = await listingsAsked;
+    /** The listing in the account that holds the item. */
+    const heldListing = listingReads.find((l) => l.venue === listedAt)?.read ?? null;
     // Magic Eden's row against the chain. Its index keeps a listing, and the
     // owner who made it, after the item has moved on; relayed as it stood, a
     // listing nobody can fill read as "listed at 10 SOL" beside a chain owner
@@ -3264,10 +3326,20 @@ registerTool(
     } else if (market && !core && indexed?.zeroSupply && !indexStale) {
       market = null;
       marketAgreement = `The asset index recorded zero supply at ${indexed.readAt}. The marketplace row cannot establish a current holder or an available listing.`;
+    } else if (market && listedAt && holderIsCurrent && heldListing !== null && meOwner !== holder && (listedAt === "tensor" || !chainOwner || (heldListing !== "unread" && !market.listed))) {
+      // Listing there moves the item into this account, so Magic Eden still
+      // naming the seller is no disagreement about who has it. A Core item in
+      // OpenSea's account that Magic Eden shows for sale is judged below.
+      const venue = LISTING_VENUES[listedAt];
+      const sameSeller = heldListing !== "unread" && meOwner === heldListing.seller;
+      marketAgreement =
+        `The item sits in ${venue.possessive} listing account (${holder}). Magic Eden's record names ${meOwner ?? "no owner"}${sameSeller ? `, the wallet that listed it on ${venue.name}` : ""}` +
+        (market.listed ? `, and shows it listed${market.priceSol !== null ? ` for ${market.priceSol} SOL` : ""}. Whether it can be bought through Magic Eden was not checked${heldListing !== "unread" && !heldListing.expired ? `: go by the ${venue.name} listing` : ""}.` : ".");
+      if (market.listed) market = { ...market, listingNotChecked: true };
     } else if (market && chainOwner) {
       const where =
         heldIn === "opensea-listing-account"
-          ? `an OpenSea listing account (${chainOwner}), so it is listed on OpenSea now`
+          ? `an OpenSea listing account (${chainOwner})${heldListing !== null && heldListing !== "unread" ? (heldListing.expired ? ", where its listing has ended" : ", so it is listed on OpenSea now") : ", which is where an OpenSea listing keeps an item"}`
           : ownerIsWallet
             ? `another wallet (${chainOwner})`
             : `${chainOwner}`;
@@ -3282,7 +3354,7 @@ registerTool(
         // of claiming the server could not identify it.
         marketAgreement = ownerProgramLabel
           ? `Magic Eden's record names ${meOwner} while the chain names ${chainOwner}, an account owned by ${ownerProgramLabel} (${ownerProgram}). Whether Magic Eden's listing is live was not checked.`
-          : `Magic Eden's record names ${meOwner} while the chain names ${chainOwner}, an account that is not an ordinary wallet and that this server could not identify. Whether Magic Eden's listing is live was not checked.`;
+          : `Magic Eden's record names ${meOwner} while the chain names ${chainOwner}, ${listedAt ? `${LISTING_VENUES[listedAt].possessive} listing account for this item, which could not be read just now` : "an account that is not an ordinary wallet and that this server could not identify"}. Whether Magic Eden's listing is live was not checked.`;
         market = { ...market, listingNotChecked: true };
       } else if (meOwner && meOwner !== chainOwner && heldIn !== "magic-eden-escrow") {
         const staleMarketRow = {
@@ -3450,21 +3522,44 @@ registerTool(
     // this is what tells the copy apart.
     const indexClaimsCollectorCrypt = isCollectorCryptCollection(indexed?.collection);
     const pnft = indexed?.standard === "programmable-nft";
-    const live = indexed !== null && !core && !indexed.zeroSupply && !indexed.burnt;
+    const live = indexed !== null && !core && !coreRead?.burned && !indexed.zeroSupply && !indexed.burnt;
     // With the index down the item's own record still answers, by its mint alone.
     const noIndex = !indexed && !core && !coreRead?.burned;
     // A compressed item has no metadata account to read.
     const settleCollection = noIndex || live && !indexed.compressed && (pnft || indexed.standard === "token-metadata" || indexClaimsCollectorCrypt) && indexed.collectionVerified !== true;
     // Both reads only add to an answer that is ready, so neither may hold it up.
-    const extraReads = AbortSignal.timeout(7_000);
     // The item's own account could not be read. A Core item keeps its collection
     // there, so finding no metadata account would not mean that it has none.
-    const itemUnread = coreRes.status === "rejected" && !(coreRes.reason instanceof NotFoundError || coreRes.reason instanceof WrongKindError);
+    const itemUnread = (coreRes.status === "rejected" && !(coreRes.reason instanceof NotFoundError || coreRes.reason instanceof WrongKindError)) || (coreRead !== null && !core && !coreRead.burned);
     const [ownRecord, lockRecord] = await Promise.all([
       settleCollection && !(itemUnread && (noIndex || indexed?.standard === "metaplex-core")) ? sol.tokenMetadataCollection(mint, extraReads).then((names) => ({ names }), () => null) : null,
       live && pnft && indexed.frozen === true && indexed.owner ? sol.tokenRecord(mint, indexed.owner, extraReads).catch(() => "unread" as const) : null,
     ]);
-    const holderNote = live ? programHolderNote(indexed.owner) : undefined;
+    const openAt = listingReads.flatMap((l) => (l.read !== null && l.read !== "unread" ? [l.read] : []));
+    // An open listing is no use when the item cannot move. A programmable NFT's
+    // flag says nothing, so its token record is asked instead.
+    const cannotMove = pnft ? lockRecord !== null && lockRecord !== "unread" && lockRecord.state === "locked" : indexed?.frozen === true;
+    const heldBack = !openAt.length
+      ? null
+      : cannotMove
+        ? "The item is also frozen or locked, so a purchase would fail."
+        : !listedAt || !holderIsCurrent
+          ? "Who holds the item could not be read just now, so that it is still in this listing was not confirmed."
+          : indexed === null || indexStale || lockRecord === "unread" || (pnft && indexed.frozen === true && lockRecord === null)
+            ? "Whether the item is frozen or locked could not be read just now."
+            : null;
+    const buyable = (l: ChainListing): boolean | null => (!openToAll(l) || cannotMove ? false : heldBack ? null : true);
+    const unreadAt = listingReads.filter((l) => l.read === "unread").map((l) => LISTING_VENUES[l.venue].name);
+    const atVenue = listedAt ? LISTING_VENUES[listedAt] : null;
+    const unlistedNote = atVenue && heldListing === "unread"
+      ? `The item is held by ${atVenue.possessive} listing account, but the listing could not be read just now, so its price and whether it can still be bought are not known.`
+      : unreadAt.length
+        ? `Whether the item is listed on ${unreadAt.join(" or ")} could not be read just now.`
+        : atVenue && !gone && heldListing === null
+          ? `The holder on record is ${atVenue.possessive} listing account, but that account is closed now: the item was sold or withdrawn, and the record of its holder has not caught up.`
+          : null;
+    const listingNote = [...openAt.map((l) => `${listingSentence(l)}${heldBack && !l.expired ? ` ${heldBack}` : ""}`), ...(unlistedNote ? [unlistedNote] : [])].join(" ") || null;
+    const holderNote = live ? programHolderNote(indexed.owner, mint, heldListing) : undefined;
     // The public index leaves an unproven collection out altogether, so what the
     // item's own account names is reported even when the index named nothing.
     const named = ownRecord?.names ?? null;
@@ -3519,13 +3614,13 @@ registerTool(
       : cleanedCard;
     const assetSummary = burnedBySupply
       ? `${itemLabel}: the chain's asset index, read just now, reports zero supply, so no one holds this token now${isCollectorCrypt || indexClaimsCollectorCrypt ? `. ${isCollectorCrypt ? "It is a Collector Crypt token" : "The asset index lists it under Collector Crypt's collection (that listing could not be verified once the token was burned)"}, and on Collector Crypt zero supply is how a redemption looks (burning the token is how a holder asks for the physical card), but other burns are not told apart here; get_asset_provenance or the burn transaction says which` : ""}.`
-      : core?.kind === "asset"
+      : (core?.kind === "asset"
       ? `${itemLabel}: ${coreRead?.stale ? "cached " : ""}on-chain owner is ${core.owner}${heldIn === "magic-eden-escrow" ? " (Magic Eden escrow)" : heldIn === "opensea-listing-account" ? " (OpenSea listing account)" : ""}${market?.listed ? `, shown listed on Magic Eden${market.priceSol !== null ? ` at ${market.priceSol} SOL` : ""}` : ""}. ${ownerAgreement ?? "Use get_asset_trust for custody rules or get_asset_provenance for transfer history."}`
       : coreRead?.burned
         ? `${itemLabel} was burned on chain (one-byte stub); nobody owns it now. Use get_asset_provenance for its prior history.`
         : indexed?.burnt
           ? `${itemLabel} is marked burned in the chain's asset index; nobody owns it now.`
-          : `${itemLabel}: ${ownerAgreement ?? (indexed?.owner ? `the chain's asset index names ${indexed.owner} as owner.` : "the source records below show what was available.")}`;
+          : `${itemLabel}: ${ownerAgreement ?? (indexed?.owner ? `the chain's asset index names ${indexed.owner} as owner.` : "the source records below show what was available.")}`) + (listingNote ? ` ${listingNote}` : "");
     return ok({
       summary: assetSummary,
       mint,
@@ -3593,7 +3688,20 @@ registerTool(
         : undefined,
       ...(noIndex ? { notChecked: `The chain's asset index gave no record of this item, so its holder on chain and whether it is locked were not checked. ${collectionNote ?? ""}${named ? ` The collection its own record names is ${named.key}; that was not compared with the one Magic Eden files it under, if any.` : ""}`.trim() } : {}),
       ownerAgreement,
-      ...(card ? { card: filedOnly && !indexClaimsCollectorCrypt ? { ...card, membershipNote: "Read as a Collector Crypt card only because Magic Eden files it under that collection. The chain was not read for proof." } : card } : {}),
+      ...Object.fromEntries(
+        openAt.map((l) => [
+          `${l.venue}Listing`,
+          {
+            ...l,
+            buyableByAnyone: buyable(l),
+            ...(heldBack ? { buyableNote: heldBack } : {}),
+            feeNote: listingFeeNote(l.venue, indexed?.standard ?? (core ? "metaplex-core" : null), indexed?.royaltyPct ?? null),
+            readFrom: `${LISTING_VENUES[l.venue].possessive} marketplace program on chain, read just now`,
+          },
+        ]),
+      ),
+      ...(unlistedNote ? { listingNote: unlistedNote } : {}),
+      ...(card ? { card: filedOnly ? { ...card, membershipNote: `Read as a Collector Crypt card only because Magic Eden files it under that collection${indexClaimsCollectorCrypt ? " and the asset index lists it there" : ""}. The item's own record was not read for proof.` } : card } : {}),
       ...(metadataFallback ? { metadataFallback } : {}),
       checkByHand: explorerLinks(mint),
       market: meToken && market ? { ...market, stale: meToken.stale, cachedAt: meToken.cachedAt } : undefined,
@@ -3608,7 +3716,7 @@ registerTool(
               "sellerFeeBasisPoints is the royalty requested by the metadata. Missing or invalid values are null. Enforcement depends on the standard and marketplace; get_asset_trust checks the Royalties plugin on Core assets.",
           }
         : undefined,
-      sources: [core || coreRead?.burned ? "solana-rpc" : null, indexed ? "asset-index" : null, meToken ? "magiceden" : null, metadataFallback?.status === "ok" || cleanedCard?.insuredValueReadFrom === "the card's own metadata file" ? "metadata-uri" : null].filter(Boolean),
+      sources: [core || coreRead?.burned || openAt.length ? "solana-rpc" : null, indexed ? "asset-index" : null, meToken ? "magiceden" : null, metadataFallback?.status === "ok" || cleanedCard?.insuredValueReadFrom === "the card's own metadata file" ? "metadata-uri" : null].filter(Boolean),
       ...(Object.keys(sourceErrors).length ? { sourceErrors } : {}),
     });
   }),
@@ -3661,7 +3769,7 @@ registerTool(
     description:
       "List collectibles held by a wallet across Magic Eden and the chain's asset index, with spam and custody checks. " +
       "Covers every standard (including compressed and unlisted items), checks Core items directly on chain to separate " +
-      "stale migrated rows, flags likely airdrop spam/vouchers, and compares both reader counts. Answers 'what is in " +
+      "stale migrated rows, lists what the wallet has for sale on Tensor and OpenSea, flags likely airdrop spam/vouchers, and compares both reader counts. Answers 'what is in " +
       "this wallet' and 'does this address own anything'. Read-only; never asks for keys.",
     annotations: READ_ONLY,
     inputSchema: {
@@ -3681,12 +3789,21 @@ registerTool(
       if (isEscrow) scanStop.abort();
       throw e;
     });
+    // Items listed on Tensor or OpenSea have left the wallet, so neither reader
+    // shows them. This only adds to the answer, so it gets two seconds more
+    // than the readers above it.
+    const listingStop = new AbortController();
+    const listingsAsked = Promise.all(VENUE_KEYS.map(async (venue) => ({ venue, read: await listingsBy(venue, wallet, AbortSignal.any([scanStop.signal, listingStop.signal])).catch(() => null) })));
     const dasRead = das.getAssetsByOwner(wallet, 2000);
     const chainRead = dasRead.then(
       () => null,
       () => (isEscrow ? null : sol.coreWalletCensus(wallet, { signal: scanStop.signal }).catch(() => null)),
     );
     const [[meRes, dasRes], chainScan] = await Promise.all([Promise.allSettled([meRead, dasRead]), chainRead]);
+    const listingTimer = setTimeout(() => listingStop.abort(), 2_000);
+    const listedBy = await listingsAsked;
+    clearTimeout(listingTimer);
+    const listedByWallet = (mint: string | null, venue: ListingVenue): boolean => listedBy.some((x) => x.venue === venue && x.read?.listings.some((l) => l.mint === mint));
     const marketplace = meRes.status === "fulfilled" ? meRes.value : null;
     const chainItems = isEscrow ? null : chainScan;
     const coreOnly = chainItems !== null && !chainItems.stale && chainItems.items.length > 0 ? chainItems : null;
@@ -3759,6 +3876,7 @@ registerTool(
       if (o.owner === sol.MAGIC_EDEN_ESCROW) return { state: "in-marketplace-custody", note: "in Magic Eden's escrow, which is where a Magic Eden listing keeps it; whose listing it is cannot be read from the chain" };
       const p = ownerPrograms.get(o.owner);
       if (p?.kind === "program" && p.program === sol.OPENSEA_SOLANA_PROGRAM) {
+        if (listedByWallet(mint, "opensea")) return { state: "in-marketplace-custody", note: ownListingNote("opensea") };
         return { state: "in-marketplace-custody", note: `in an OpenSea listing account (${o.owner}); whose listing it is cannot be read from the chain` };
       }
       // "No longer held" is only said about an owner whose kind was read. An
@@ -3775,6 +3893,7 @@ registerTool(
         return { state: "in-marketplace-custody", note: `in an account of ${sol.knownProgram(p.program) ?? "a Magic Eden program"} (${o.owner}); whose listing it is cannot be read from the chain` };
       }
       if (p.kind === "program" && sol.isTensorProgram(p.program)) {
+        if (listedByWallet(mint, "tensor")) return { state: "in-marketplace-custody", note: ownListingNote("tensor") };
         return { state: "in-marketplace-custody", note: `in an account of ${sol.knownProgram(p.program) ?? "a Tensor program"} (${o.owner}); whose listing or pool it belongs to cannot be read from the chain` };
       }
       if (p.kind === "program" && !sol.isWalletProgram(p.program)) {
@@ -3784,6 +3903,7 @@ registerTool(
     };
     const tally: Record<HeldState, number> = { held: 0, "in-marketplace-custody": 0, "not-held": 0, "not-checked": 0, unread: 0 };
     for (const m of rowMints) tally[heldOf(m).state]++;
+    const ownListed = rowMints.filter((m) => VENUE_KEYS.some((v) => heldOf(m).note === ownListingNote(v))).length;
     const meChecked = (marketplace?.tokens ?? []).map((t) => ({ row: t, held: heldOf(t.mint) }));
     const meKept = meChecked.filter((x) => x.held.state !== "not-held").map((x) => ({ ...x.row, heldNow: x.held.state === "held" ? true : x.held.state === "unread" || x.held.state === "not-checked" ? null : false, heldNote: x.held.note }));
     const meGone = meChecked.filter((x) => x.held.state === "not-held").map((x) => ({ mint: x.row.mint, name: x.row.name, why: x.held.note }));
@@ -3798,7 +3918,7 @@ registerTool(
         (tally.unread || tally["not-checked"] || !rowMints.length
           ? `Current ownership was confirmed for ${tally.held} item(s) held directly by this wallet`
           : `${tally.held} of the ${rowMints.length} distinct item(s) shown are held by this wallet now, read from each Core account just now`) +
-        (tally["in-marketplace-custody"] ? `; ${tally["in-marketplace-custody"]} sit in a marketplace's escrow or listing account, where the chain cannot say whose listing it is` : "") +
+        (tally["in-marketplace-custody"] ? `; ${tally["in-marketplace-custody"]} sit in a marketplace's escrow or listing account${ownListed ? `, ${ownListed} of them as this wallet's own Tensor or OpenSea listing(s)` : ""}${ownListed < tally["in-marketplace-custody"] ? ", where the chain cannot say whose listing it is" : ""}` : "") +
         (tally["not-held"] ? `; ${tally["not-held"]} that the indexes still show here are no longer held (moved to another owner or burned) and are listed separately under noLongerHeld` : "") +
         (tally["not-checked"] ? `; current holdings could not be established for ${tally["not-checked"]}` : "") +
         (tally.unread ? `; ${tally.unread} could not be read from the chain just now` : "") +
@@ -3853,10 +3973,74 @@ registerTool(
       : null;
 
     const spamSummary = index ? summariseAirdrops(index.items.map((a) => classifyAirdrop(a))) : null;
+    // A listing account can outlive its item: of 6,000 of Tensor's read on
+    // 2026-12-23, ten no longer held theirs. So each item's holder is looked up
+    // before it counts.
+    const venueListings = await Promise.all(
+      listedBy.map(async ({ venue, read }) => {
+        const { name, possessive } = LISTING_VENUES[venue];
+        if (!read) return { venue, summary: isEscrow ? "" : `; whether it has items listed on ${name} could not be read`, block: { note: `Whether this wallet has items listed on ${name} could not be read just now. Items listed there are missing from the lists above.` } };
+        const rows = [...read.listings].sort((a, b) => Number(a.expired) - Number(b.expired) || (b.price ?? 0) - (a.price ?? 0));
+        // A Core item's own account decides. The index speaks for the rest, and
+        // when it still names the seller it is behind a listing just made.
+        const checked = rows.slice(0, VENUE_ROWS_CHECKED).map((l) => l.mint);
+        const [items, accounts] = rows.length
+          ? await Promise.all([
+              das.getAssetNames(checked, { signal: AbortSignal.timeout(4_000), maxAgeMs: 30_000 }).then((r) => (r.stale ? null : r.names), () => null),
+              sol.readAssetOwners(checked, { fresh: true, signal: AbortSignal.timeout(4_000) }),
+            ])
+          : [null, null];
+        const stateOf = (l: ChainListing): "held" | "gone" | "unchecked" => {
+          const own = accounts?.get(l.mint);
+          if (own?.kind === "burned") return "gone";
+          if (own?.kind === "core-asset") return own.owner === l.account ? "held" : "gone";
+          const item = items?.get(l.mint);
+          if (item?.burnt) return "gone";
+          return !item?.owner || item.owner === l.seller ? "unchecked" : item.owner === l.account ? "held" : "gone";
+        };
+        const count = { live: 0, liveUnchecked: 0, ended: 0, itemGone: 0 };
+        for (const l of rows) count[stateOf(l) === "gone" ? "itemGone" : l.expired ? "ended" : stateOf(l) === "held" ? "live" : "liveUnchecked"]++;
+        const shown = rows.filter((l) => stateOf(l) !== "gone").slice(0, VENUE_ROWS_SHOWN);
+        const summary = rows.length
+          ? `; ${[
+              ...(count.live || !count.liveUnchecked ? [`${count.live} listed for sale on ${name}`] : []),
+              ...(count.liveUnchecked ? [`${count.liveUnchecked} open ${name} listing(s) whose item was not checked`] : []),
+              ...(count.ended ? [`${count.ended} in ${name} listings that have ended`] : []),
+            ].join(", ")}${read.stale ? ` (as of ${read.cachedAt})` : ""}`
+          : "";
+        const block = {
+          ...count,
+          // The full explanation is only worth its length when there is a listing to explain.
+          note: rows.length
+            ? `Fixed-price ${name} listings made by this wallet, read from ${possessive} program on chain. A listed item sits in ${possessive} account, so the lists above usually leave it out. ` +
+              "live: the item was confirmed to still be in the listing. liveUnchecked: that could not be confirmed (itemChecked false on the row). ended: nobody can buy it, and an item still there stays until it is withdrawn or returned. " +
+              `itemGone: a leftover listing whose item was burned or has moved; not shown.${venue === "tensor" ? " Items this wallet offers through a Tensor pool are not included." : ""}`
+            : `This wallet has no fixed-price listing on ${name}, read from ${possessive} program on chain.${venue === "tensor" ? " Tensor's pools were not read." : ""}`,
+          ...(rows.length ? { feeNote: listingFeeNote(venue) } : {}),
+          stale: read.stale,
+          readAt: read.cachedAt,
+          items: shown.map((l) => ({
+            mint: l.mint,
+            name: items?.get(l.mint)?.name ?? null,
+            price: l.price,
+            currency: l.currency,
+            ...(l.price === null ? { amountRaw: l.amountRaw } : {}),
+            expiresAt: l.expiresAt,
+            ...(l.expired ? { expired: true } : {}),
+            ...(l.reservedFor ? { reservedFor: l.reservedFor } : {}),
+            ...(l.needsCosigner ? { needsCosigner: true } : {}),
+            ...(stateOf(l) === "unchecked" ? { itemChecked: false } : {}),
+          })),
+          ...(rows.length - count.itemGone > shown.length ? { notShown: rows.length - count.itemGone - shown.length } : {}),
+        };
+        return { venue, summary, block };
+      }),
+    );
     const holdingsSummary =
       `Wallet ${wallet}: ${marketplace ? `${meKept.length} shown on Magic Eden` : "Magic Eden unavailable"}, ` +
       `${coreOnly ? `${idxCount} Metaplex Core item(s) read from the chain (the asset index did not answer, so other standards are missing)` : index ? `${idxCount} indexed on chain${index.truncated ? " (truncated)" : ""}` : "asset index unavailable"}` +
       (tally["not-held"] ? ` (${tally["not-held"]} index row(s) no longer held on chain)` : "") +
+      venueListings.map((v) => v.summary).join("") +
       (spamSummary && spamSummary.likelySpam > 0 ? `; ${spamSummary.likelySpam} likely airdrop spam` : "") +
       ". Call get_wallet_profile to group and price by collection.";
 
@@ -3903,6 +4087,7 @@ registerTool(
             ...(fittedIndex?.note ? { answerSize: fittedIndex.note } : {}),
           }
         : undefined,
+      ...(isEscrow ? {} : Object.fromEntries(venueListings.map((v) => [`${v.venue}Listings`, v.block]))),
       comparison: comparison.note,
       countsComparable: comparison.comparable,
       ...(addressNote ? { addressNote } : {}),

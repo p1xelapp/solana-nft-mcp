@@ -212,6 +212,14 @@ await check("an item's collection is settled from its own record, and an unsettl
   assert.equal(coreUnread.standard, "metaplex-core");
   assert.equal(coreUnread.collectionVerified, null);
   assert.match(coreUnread.collectionNote, /could not be read just now/);
+  const coreUnknown = (await chainIndexOf(LIVE_CARD, { CC_TEST_CORE: "1", CC_TEST_MINT: "unknown" })).chainIndex;
+  assert.match(coreUnknown.collectionNote, /could not be read just now/, "a Core account of an unknown kind");
+  const coreBurned = await chainIndexOf(LIVE_CARD, { CC_TEST_CORE: "1", CC_TEST_MINT: "stub" });
+  assert.equal(coreBurned.onchain.burned, true);
+  assert.doesNotMatch(coreBurned.chainIndex.collectionNote ?? "", /not proven/, "a burned item is called unproven");
+  // Read as a card on two lists' word alone, and it says so.
+  const coreFiled = await chainIndexOf(LIVE_CARD, { CC_TEST_CORE: "1", CC_TEST_MINT: "503", CC_TEST_FILED: "1" });
+  assert.match(coreFiled.card.membershipNote, /asset index lists it there.*was not read for proof/);
   assert.equal((await chainIndexOf(LIVE_CARD, { CC_TEST_FILED: "1" })).notChecked, undefined, "an ordinary answer says something was not checked");
 
   // A compressed item has no metadata account, so none is spoken of.

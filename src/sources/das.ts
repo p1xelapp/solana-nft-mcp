@@ -1025,11 +1025,13 @@ export async function getAssetsByGroup(
  */
 export async function getAssetNames(
   ids: string[],
-  opts: { signal?: AbortSignal } = {},
-): Promise<{ names: Map<string, { name: string | null; standard: DasAsset["standard"] }>; stale: boolean; unresolved: number; omitted: number }> {
+  /** maxAgeMs: names keep for ten minutes; a caller that reads the owner asks for less. */
+  opts: { signal?: AbortSignal; maxAgeMs?: number } = {},
+): Promise<{ names: Map<string, { name: string | null; standard: DasAsset["standard"]; owner: string | null; burnt: boolean }>; stale: boolean; unresolved: number; omitted: number }> {
   // One deadline for every chunk together: see READ_DEADLINE_MS.
   const deadline = combineSignals(READ_DEADLINE_MS, opts.signal);
-  const names = new Map<string, { name: string | null; standard: DasAsset["standard"] }>();
+  const names = new Map<string, { name: string | null; standard: DasAsset["standard"]; owner: string | null; burnt: boolean }>();
+  const maxAge = opts.maxAgeMs ?? 10 * 60_000;
   const all = [...new Set(ids.filter(isBase58Address))];
   const unique = all.slice(0, MAX_BATCH_IDS);
   // Ids past the cap were never REQUESTED. Reporting them as resolved-and-fine
@@ -1046,11 +1048,11 @@ export async function getAssetNames(
     // collided for [A,B,C] and [A,X,C]: the second caller was served B's row in
     // X's position, the identity check dropped it, and X was reported
     // unresolved for ten minutes although the index knows it perfectly well.
-    const key = `das:batch:${createHash("sha256").update(chunk.join(",")).digest("hex")}`;
+    const key = `das:batch:${maxAge}:${createHash("sha256").update(chunk.join(",")).digest("hex")}`;
     if (deadline.aborted) throw deadlinePassed("naming these mints");
     let read;
     try {
-      read = await cached<{ rows: (RawAsset | null)[]; endpoint: string }>(key, 10 * 60_000, async (producer) => {
+      read = await cached<{ rows: (RawAsset | null)[]; endpoint: string }>(key, maxAge, async (producer) => {
         const { result, endpoint } = await call<(RawAsset | null)[]>("getAssetBatch", { ids: chunk }, combineSignals(READ_DEADLINE_MS, producer));
         if (!Array.isArray(result)) throw new Error(`${SOURCE} returned an unexpected shape for getAssetBatch (outage or API change)`);
         if (result.length > chunk.length) {
@@ -1074,7 +1076,7 @@ export async function getAssetNames(
       const id = chunk[idx];
       if (!id || !raw || typeof raw !== "object" || raw.id !== id) return;
       const iface = typeof raw.interface === "string" ? raw.interface : "unknown";
-      names.set(id, { name: str(raw.content?.metadata?.name), standard: standardOf(iface, raw.compression?.compressed === true, raw.token_info, Boolean(raw.content?.json_uri || raw.content?.metadata?.name)) });
+      names.set(id, { name: str(raw.content?.metadata?.name), standard: standardOf(iface, raw.compression?.compressed === true, raw.token_info, Boolean(raw.content?.json_uri || raw.content?.metadata?.name)), owner: typeof raw.ownership?.owner === "string" ? raw.ownership.owner : null, burnt: raw.burnt === true });
     });
   }
   return { names, stale, unresolved: unique.length - names.size + omitted, omitted };
