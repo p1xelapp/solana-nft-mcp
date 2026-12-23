@@ -822,10 +822,10 @@ export const MECHANICS: MechanicsEntry[] = [
   {
     id: "venue-tensor-sales-from-chain",
     category: "venue",
-    title: "Tensor sales are read from the chain, not from Tensor",
+    title: "Tensor sales and listings are read from the chain, not from Tensor",
     venue: "tensor",
     plain:
-      "This server does not call Tensor's API, which gives access on request. A Tensor sale of a Metaplex Core item still leaves its record on chain: the item's transfer inside Tensor's marketplace program, with the payment beside it. verify_claim with claim sale decodes one such transaction, and get_recent_sales with chainScan lists recent ones for a Core collection. get_asset reads an item's fixed-price Tensor listing the same way, and get_wallet_holdings lists what a wallet has for sale there. Tensor's bids, its pools' offers and a collection's Tensor floor are not read.",
+      "This server does not call Tensor's API, which gives access on request. It reads Tensor's record on chain instead. verify_claim with claim sale decodes one Core sale, and get_recent_sales with chainScan lists a Core collection's recent ones. get_asset shows an item's fixed-price listing, and get_wallet_holdings lists what a wallet has for sale there. Tensor's bids, its pools' offers and a collection's Tensor floor are not read.",
     pitfall:
       "Treating one marketplace feed as the whole market. On 2026-11-14 Magic Eden's sales feed for Batman: The Long Halloween ended on October 8, while an OpenSea sale from it settled on November 12.",
     documented:
