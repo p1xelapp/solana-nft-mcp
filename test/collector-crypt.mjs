@@ -200,6 +200,13 @@ await check("an item's collection is settled from its own record, and an unsettl
   assert.match(blindCopy.notChecked, /NOT verified/);
   const filing = await chainIndexOf(LIVE_CARD, { CC_TEST_INDEX: "down", CC_TEST_FILED: "1", CC_TEST_PROOF: "hangs" });
   assert.match(filing.card.membershipNote, /only because Magic Eden files it/);
+  // The item's own account failed too: a Core item keeps its collection there, so nothing is concluded.
+  for (const CC_TEST_MINT of ["503", "error"]) {
+    const unread = await chainIndexOf(LIVE_CARD, { CC_TEST_INDEX: "down", CC_TEST_FILED: "1", CC_TEST_MINT });
+    assert.match(unread.notChecked, /could not be read just now/, CC_TEST_MINT);
+    assert.doesNotMatch(unread.notChecked, /own record names|names a collection was found/, CC_TEST_MINT);
+    assert.match(unread.card.membershipNote, /only because Magic Eden files it/);
+  }
   assert.equal((await chainIndexOf(LIVE_CARD, { CC_TEST_FILED: "1" })).notChecked, undefined, "an ordinary answer says something was not checked");
 
   // A compressed item has no metadata account, so none is spoken of.

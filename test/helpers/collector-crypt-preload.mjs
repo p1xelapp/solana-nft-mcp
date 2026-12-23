@@ -87,6 +87,10 @@ globalThis.fetch = async (input, init) => {
         return json({ jsonrpc: "2.0", id, result: asset(SPOOF_CARD, { supply: 1, owner: HOLDER, name: "Charizard PSA 10", attributes: spoofTraits }) });
       }
     }
+    // The item's own account cannot be read, though its metadata account can.
+    if (method === "getAccountInfo" && process.env.CC_TEST_MINT && target === LIVE_CARD) {
+      return process.env.CC_TEST_MINT === "503" ? json({}, 503) : json({ jsonrpc: "2.0", id, error: { code: -32000, message: "server error" } });
+    }
     if (method === "getAccountInfo" && process.env.CC_TEST_PROOF === "hangs" && ![LIVE_CARD, REDEEMED_CARD].includes(target)) {
       return new Promise((_, no) => init.signal?.addEventListener("abort", () => no(init.signal.reason), { once: true }));
     }
