@@ -3354,7 +3354,7 @@ registerTool(
         // of claiming the server could not identify it.
         marketAgreement = ownerProgramLabel
           ? `Magic Eden's record names ${meOwner} while the chain names ${chainOwner}, an account owned by ${ownerProgramLabel} (${ownerProgram}). Whether Magic Eden's listing is live was not checked.`
-          : `Magic Eden's record names ${meOwner} while the chain names ${chainOwner}, an account that is not an ordinary wallet and that this server could not identify. Whether Magic Eden's listing is live was not checked.`;
+          : `Magic Eden's record names ${meOwner} while the chain names ${chainOwner}, ${listedAt ? `${LISTING_VENUES[listedAt].possessive} listing account for this item, which could not be read just now` : "an account that is not an ordinary wallet and that this server could not identify"}. Whether Magic Eden's listing is live was not checked.`;
         market = { ...market, listingNotChecked: true };
       } else if (meOwner && meOwner !== chainOwner && heldIn !== "magic-eden-escrow") {
         const staleMarketRow = {

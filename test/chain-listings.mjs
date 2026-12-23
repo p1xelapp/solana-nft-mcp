@@ -306,6 +306,12 @@ check("a stranger's gift to a listing's account does not hide the listing", asyn
   assert.notEqual(only.chainListings.opensea.cheapest[0].mint, O.sol.mint);
 });
 
+check("an unreadable OpenSea listing account is still named as one", async () => {
+  const d = await call("get_asset", { mint: O.sol.mint }, { LISTING_TEST_CORE: "1", LISTING_TEST_ME: "10", LISTING_TEST_LISTING: "busy", LISTING_TEST_HANG: "1" });
+  assert.match(d.ownerAgreement, /OpenSea's listing account for this item, which could not be read just now/);
+  assert.doesNotMatch(JSON.stringify(d), /could not identify/);
+});
+
 check("an ended OpenSea listing is not called listed now", async () => {
   const d = await call("get_asset", { mint: O.ended.mint }, { LISTING_TEST_CORE: "1", LISTING_TEST_ME: "10" });
   assert.match(d.market.staleMarketRow.sentence, /OpenSea listing account \(\w+\), where its listing has ended/);
@@ -349,6 +355,14 @@ check("OpenSea's API and its listings on the chain are one marketplace", () => {
   const stale = listings.withBookQuotes([me], api(20, { listing: same, stale: true, currency: "USDC" }), b);
   assert.doesNotMatch(reconcile.reconcileFloors(stale.quotes).verdict, /two marketplaces/);
   assert.deepEqual(listings.withBookQuotes([me], api(8), b), { quotes: [me, api(8)], caveat: null });
+  // A cheaper API figure that cannot be bought is left out with the reason.
+  for (const [over, why] of [[{ listingCustody: "not-backed" }, /no longer held by its seller/], [{ stale: true }, /did not answer just now/]]) {
+    const gone = listings.withBookQuotes([me], api(5, over), b);
+    const r = reconcile.reconcileFloors(gone.quotes, gone.caveat ? [gone.caveat] : []);
+    assert.match(r.verdict, /^Lowest reported by opensea-onchain at 9 SOL/);
+    assert.match(r.caveats.join(" "), why);
+    assert.equal(gone.caveat, null);
+  }
 });
 
 check("another collection's floor is never ranked, whatever drops out beside it", () => {

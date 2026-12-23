@@ -237,7 +237,8 @@ export const unreadSentence = (book: CollectionBook): string | null =>
  */
 export function withBookQuotes(quotes: FloorQuote[], apiFloor: FloorQuote | null, book: CollectionBook): { quotes: FloorQuote[]; caveat: string | null } {
   const added = bookQuotes(book, apiFloor);
-  const newer = apiFloor && added.find((q) => q.source === "opensea-onchain" && !q.stale && q.currency === apiFloor.currency);
+  // An API figure that is old or no longer for sale stays: the comparison leaves it out and says why.
+  const newer = apiFloor && !apiFloor.stale && apiFloor.listingCustody !== "not-backed" && added.find((q) => q.source === "opensea-onchain" && !q.stale && q.currency === apiFloor.currency);
   return {
     quotes: [...quotes, ...(apiFloor && !newer ? [apiFloor] : []), ...added],
     caveat: apiFloor && newer ? `OpenSea's API gave ${apiFloor.value} ${apiFloor.currency}. The chain shows an OpenSea listing at ${newer.value} ${newer.currency}, so that one is compared.` : null,
