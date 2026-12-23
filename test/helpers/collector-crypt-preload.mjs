@@ -42,7 +42,7 @@ function asset(id, { supply, owner, name, attributes }) {
     interface: id === LIVE_CARD ? "ProgrammableNFT" : "Custom",
     id,
     content: { json_uri: "https://arweave.net/x", metadata: { name, symbol: "CC", attributes }, links: {} },
-    grouping: [{ group_key: "collection", group_value: CC_COLLECTION }],
+    grouping: process.env.CC_TEST_PROOF === "unverified" ? [] : [{ group_key: "collection", group_value: process.env.CC_TEST_PROOF === "elsewhere" ? HOLDER : CC_COLLECTION }],
     royalty: { basis_points: 200 },
     ownership: { owner, frozen: true, delegated: false },
     token_info: { supply, decimals: 0, token_program: TOKEN_PROGRAM },
@@ -60,6 +60,8 @@ const fileTraits = traits.map((t) => (t.trait_type === "Insured Value" ? { ...t,
 
 // CC_TEST_PROOF=unverified serves the same metadata account with its collection
 // flag off, as a copy's own record reads: the flag is the byte before the address.
+// The index then names no collection, as the public one did for a real copy
+// (D5HL4r3XcyZ6uSnHVv72oLu8LbTmfa7UYx2fCvWB2dxW, 2026-12-22). "hangs" never answers.
 const metadataBytes = Buffer.from(metadata.data, "base64");
 if (process.env.CC_TEST_PROOF === "unverified") {
   const digits = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
@@ -83,6 +85,15 @@ globalThis.fetch = async (input, init) => {
         const spoofTraits = [["Grading Company", "PSA"], ["The Grade", "GEM-MT 10"], ["Insured Value", "50000"], ["Card Name", "Charizard 1st Edition"]].map(([trait_type, value]) => ({ trait_type, value }));
         return json({ jsonrpc: "2.0", id, result: asset(SPOOF_CARD, { supply: 1, owner: HOLDER, name: "Charizard PSA 10", attributes: spoofTraits }) });
       }
+    }
+    if (method === "getAccountInfo" && process.env.CC_TEST_PROOF === "hangs" && ![LIVE_CARD, REDEEMED_CARD].includes(target)) {
+      return new Promise((_, no) => init.signal?.addEventListener("abort", () => no(init.signal.reason), { once: true }));
+    }
+    // The pNFT's token record: key, bump, state, no rule set, then a staking delegate or none.
+    if (method === "getAccountInfo" && process.env.CC_TEST_STATE && ![LIVE_CARD, metadata.metadataAccount].includes(target)) {
+      const state = Number(process.env.CC_TEST_STATE);
+      const data = Buffer.from([11, 255, state, 0, ...(state === 1 ? [1, ...new Uint8Array(32), 1, 3] : [0, 0]), ...new Uint8Array(4)]);
+      return json({ jsonrpc: "2.0", id, result: { context: { slot: 1 }, value: { data: [data.toString("base64"), "base64"], owner: metadata.owner, lamports: 1, executable: false, rentEpoch: 0 } } });
     }
     if (method === "getAccountInfo") {
       const value = target === metadata.metadataAccount ? { data: [metadataBytes.toString("base64"), "base64"], owner: metadata.owner, lamports: 5_616_720, executable: false, rentEpoch: 0 } : null;

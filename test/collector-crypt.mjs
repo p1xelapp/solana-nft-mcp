@@ -137,23 +137,59 @@ await check("a card file that was never asked for is not said to have given noth
   assert.match(from(true), /gave no usable figure just now$/);
 });
 
-await check("a pNFT's frozen flag is explained, and its collection is settled from its own record", async () => {
-  const real = (await call("get_asset", { mint: LIVE_CARD })).data;
-  assert.equal(real.chainIndex.frozen, true);
-  assert.match(real.chainIndex.frozenNote ?? "", /not a warning sign/);
-  assert.equal(real.chainIndex.collectionVerified, true);
-  assert.match(real.chainIndex.collectionNote, /verified member/);
+const chainIndexOf = async (mint, env) => (await call("get_asset", { mint }, env)).data;
 
-  const copy = (await call("get_asset", { mint: LIVE_CARD }, { CC_TEST_PROOF: "unverified" })).data;
+await check("a pNFT's frozen flag is read with its token record: free, locked by staking, listed or unread", async () => {
+  const free = (await chainIndexOf(LIVE_CARD, { CC_TEST_STATE: "0" })).chainIndex;
+  assert.equal(free.frozen, true);
+  assert.deepEqual(free.tokenRecord, { state: "unlocked", delegateRole: null });
+  assert.match(free.frozenNote, /not a warning sign/);
+
+  const staked = (await chainIndexOf(LIVE_CARD, { CC_TEST_STATE: "1" })).chainIndex;
+  assert.deepEqual(staked.tokenRecord, { state: "locked", delegateRole: "staking" });
+  assert.match(staked.frozenNote, /LOCKED.*staking.*cannot sell or transfer/);
+  assert.doesNotMatch(staked.frozenNote, /not a warning sign/);
+
+  assert.match((await chainIndexOf(LIVE_CARD, { CC_TEST_STATE: "2" })).chainIndex.frozenNote, /marks it as listed/);
+
+  const unread = (await chainIndexOf(LIVE_CARD)).chainIndex;
+  assert.equal(unread.tokenRecord, undefined);
+  assert.match(unread.frozenNote, /could not be read.*do not take it as free to sell/);
+  assert.equal((await chainIndexOf(SPOOF_CARD)).chainIndex.frozenNote, undefined, "only a pNFT is always frozen");
+
+  // A staked Mad Lads whose record was read on mainnet on 2026-12-22.
+  const { tokenRecordAddress } = await load("sources/solana");
+  assert.equal(tokenRecordAddress("13oLhSJnADiB6demF11T6m2MCRgxqxBjB8yJEc5WsmZ", "BDw9cp6JDBjeih6HsFwFjj2hyHb2dtkAuu6kmUGzt8v2"), "8MH5hns5hyAK1SWWzRCxwqHiL8t1vhGNB69m2wjWHxxF");
+});
+
+await check("an item's collection is settled from its own record, and an unsettled one says so", async () => {
+  const real = (await chainIndexOf(LIVE_CARD)).chainIndex;
+  assert.equal(real.collectionVerified, true);
+  assert.match(real.collectionNote, /verified member/);
+
+  const copy = await chainIndexOf(LIVE_CARD, { CC_TEST_PROOF: "unverified" });
+  assert.equal(copy.chainIndex.collection, "CCryptWBYktukHDQ2vHGtVcmtjXxYzvw8XNVY64YN2Yf", "the claim was not reported");
   assert.equal(copy.chainIndex.collectionVerified, false);
-  assert.match(copy.chainIndex.collectionNote, /not verified/);
+  assert.match(copy.chainIndex.collectionNote, /NOT verified/);
   assert.equal(copy.card, undefined, "an unverified copy got the issuer's card block");
 
-  // A record that could not be read settles nothing, and says nothing.
-  const unread = (await call("get_asset", { mint: SPOOF_CARD })).data;
-  assert.equal(unread.chainIndex.collectionVerified, null);
-  assert.equal(unread.chainIndex.collectionNote, undefined);
-  assert.equal(unread.chainIndex.frozenNote, undefined, "only a pNFT is always frozen");
+  const elsewhere = (await chainIndexOf(LIVE_CARD, { CC_TEST_PROOF: "elsewhere" })).chainIndex;
+  assert.equal(elsewhere.collectionVerified, false);
+  assert.match(elsewhere.collectionNote, /names another collection, CCrypt/);
+
+  // An index claim the item's own account does not back.
+  const claimed = (await chainIndexOf(SPOOF_CARD)).chainIndex;
+  assert.equal(claimed.collectionVerified, null);
+  assert.match(claimed.collectionNote, /not proven/);
+});
+
+await check("a chain endpoint that hangs costs get_asset seconds, and what was not read is said", async () => {
+  const started = Date.now();
+  const r = (await chainIndexOf(LIVE_CARD, { CC_TEST_PROOF: "hangs" })).chainIndex;
+  assert.ok(Date.now() - started < 20_000, `took ${Date.now() - started} ms`);
+  assert.equal(r.collectionVerified, null);
+  assert.match(r.collectionNote, /could not be read just now/);
+  assert.match(r.frozenNote, /could not be read just now/);
 });
 
 await check("the older collection's address reaches Collector Crypt in every tool that takes one", async () => {

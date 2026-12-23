@@ -1443,6 +1443,51 @@ export async function tokenMetadataCollection(mint: string, signal?: AbortSignal
   return { key, verified };
 }
 
+const TOKEN_PROGRAM_ID = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
+const ASSOCIATED_TOKEN_PROGRAM = "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL";
+
+/** Where Token Metadata keeps a programmable NFT's state while this wallet holds it. */
+export function tokenRecordAddress(mint: string, owner: string): string | null {
+  const [m, w, token, metadata] = [mint, owner, TOKEN_PROGRAM_ID, TOKEN_METADATA_PROGRAM].map(base58Decode32);
+  if (!m || !w || !token || !metadata) return null;
+  const account = findProgramAddress([w, token, m], ASSOCIATED_TOKEN_PROGRAM);
+  if (!account) return null;
+  return findProgramAddress([Buffer.from("metadata"), metadata, m, Buffer.from("token_record"), base58Decode32(account)!], TOKEN_METADATA_PROGRAM);
+}
+
+const TOKEN_STATES = ["unlocked", "locked", "listed"] as const;
+const DELEGATE_ROLES = ["sale", "transfer", "utility", "staking", "standard", "locked transfer", "migration"] as const;
+export interface TokenRecord {
+  state: (typeof TOKEN_STATES)[number];
+  /** What the current delegate was approved for, or null when there is none. */
+  delegateRole: (typeof DELEGATE_ROLES)[number] | null;
+}
+
+/**
+ * Whether a programmable NFT is locked, from its token record. The token
+ * account's frozen flag cannot say: it is set on every one of them. Null when
+ * the wallet's usual token account has no record, which is what an owner that
+ * has since changed looks like.
+ */
+export async function tokenRecord(mint: string, owner: string, signal?: AbortSignal): Promise<TokenRecord | null> {
+  const address = tokenRecordAddress(mint, owner);
+  const acct = address ? await getAccountRaw(address, signal) : null;
+  if (!acct) return null;
+  if (acct.owner !== TOKEN_METADATA_PROGRAM) throw new Error("the token record is not owned by the Token Metadata program");
+  const b = Buffer.from(acct.data, "base64");
+  // key, bump, state, then three optional values: rule set revision (8 bytes),
+  // delegate (32) and the delegate's role (1).
+  const state = b[0] === 11 ? TOKEN_STATES[b[2] ?? -1] : undefined;
+  if (!state) throw new Error("not a token record this server can read");
+  let o = 3;
+  if (b[o++] === 1) o += 8;
+  if (b[o++] === 1) o += 32;
+  if (o >= b.length) throw new Error("token record ended early");
+  const role = b[o] === 1 ? DELEGATE_ROLES[b[o + 1] ?? -1] : null;
+  if (role === undefined) throw new Error("the token record names an unknown delegate role");
+  return { state, delegateRole: role };
+}
+
 export interface CoreAccountRead {
   account: CoreAsset | CoreCollection | null;
   group?: { name: string; updateAuthority: string };

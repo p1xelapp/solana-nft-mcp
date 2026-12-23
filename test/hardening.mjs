@@ -675,7 +675,8 @@ const jsonResponse = (body, headers = {}) =>
   // A one-word query that genuinely matches many still returns them all.
   assert.ok(searchRegistry("batman").length > 20, "a real word with many matches still returns them");
   // Filed as "(2024-) #1": the way a person types it used to give the Ashcan edition instead.
-  assert.deepEqual(searchRegistry("Absolute Batman (2024) #1").map((e) => e.name), ["Candy Digital - Absolute Batman (2024-) #1"]);
+  assert.equal(searchRegistry("Absolute Batman (2024) #1")[0]?.name, "Candy Digital - Absolute Batman (2024-) #1");
+  assert.ok(searchRegistry("Crisis on Infinite Earths").length > 1, "an exact name hid the other issues of the same comic");
   assert.equal(searchRegistry("absolute batman ashcan special edition 2024 1")[0]?.name, "Candy Digital - Absolute Batman: Ashcan Special Edition (2024) #1");
   ok("c5 a search for something that does not exist returns nothing, instead of everything sharing one generic word");
 }

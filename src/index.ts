@@ -804,9 +804,19 @@ const symbolSchema = z
   .regex(/^[A-Za-z0-9_\-.]+$/, "must be a Magic Eden collection symbol (letters, digits, _ - .)")
   .refine((s) => !/^\.+$/.test(s), "must be a Magic Eden collection symbol, not only dots");
 
-/** Said beside the flag: a buyer was warned off a card for the way its standard always looks. */
-const PNFT_FROZEN_NOTE =
-  "Normal for a programmable NFT: its token account is always kept frozen so that it moves only through the Token Metadata program. It can still be sold and transferred there, and this is not a warning sign.";
+/**
+ * Said beside a programmable NFT's frozen flag, which is set on every one and
+ * so says nothing: a buyer was warned off an ordinary card by it. A staked one
+ * reads the same and really cannot move, so the token record decides.
+ */
+function pnftFrozenNote(record: sol.TokenRecord | null): string {
+  const flag = "Every programmable NFT reads as frozen, because its token account moves only through the Token Metadata program.";
+  if (record?.state === "unlocked") return `${flag} This one's token record, read just now, says it is not locked, so the flag is not a warning sign.`;
+  if (record?.state === "listed") return `${flag} This one's token record, read just now, marks it as listed, so its holder cannot move it while that listing stands.`;
+  if (record?.state === "locked")
+    return `${flag} This one is also LOCKED: its token record, read just now, says so${record.delegateRole ? `, under a ${record.delegateRole} delegate` : ""}. Its holder cannot sell or transfer it until it is unlocked, which staking and lending programs usually do when the item is withdrawn.`;
+  return `${flag} Whether this one is also locked, as staking or lending does, could not be read just now, so do not take it as free to sell.`;
+}
 
 function resolveSymbolInput(raw: string): string {
   const entry = registryByAddress(raw);
@@ -3419,13 +3429,33 @@ registerTool(
     // the index leaves open: a copied name and picture is the common trick, and
     // this is what tells the copy apart.
     const indexClaimsCollectorCrypt = isCollectorCryptCollection(indexed?.collection);
-    const tokenMetadataItem = indexed?.standard === "programmable-nft" || indexed?.standard === "token-metadata";
-    let collectionProof: boolean | null = null;
-    if (indexed?.collection && (tokenMetadataItem || indexClaimsCollectorCrypt) && indexed.collectionVerified !== true && !core && !indexed.zeroSupply && !indexed.burnt) {
-      const onChain = await sol.tokenMetadataCollection(mint).catch(() => null);
-      // A record naming another collection settles nothing about this one.
-      if (onChain?.key === indexed.collection) collectionProof = onChain.verified;
-    }
+    const pnft = indexed?.standard === "programmable-nft";
+    const live = indexed !== null && !core && !indexed.zeroSupply && !indexed.burnt;
+    const settleCollection = live && (pnft || indexed.standard === "token-metadata" || indexClaimsCollectorCrypt) && indexed.collectionVerified !== true;
+    // Both reads only add to an answer that is ready, so neither may hold it up.
+    const extraReads = AbortSignal.timeout(7_000);
+    const [ownRecord, lockRecord] = await Promise.all([
+      settleCollection ? sol.tokenMetadataCollection(mint, extraReads).then((names) => ({ names }), () => null) : null,
+      live && pnft && indexed.frozen === true && indexed.owner ? sol.tokenRecord(mint, indexed.owner, extraReads).catch(() => null) : null,
+    ]);
+    // The public index leaves an unproven collection out altogether, so what the
+    // item's own account names is reported even when the index named nothing.
+    const named = ownRecord?.names ?? null;
+    const shownCollection = indexed?.collection ?? named?.key ?? null;
+    const collectionProof = named === null ? null : named.key === shownCollection && named.verified;
+    const collectionNote = !settleCollection
+      ? undefined
+      : ownRecord === null
+        ? "Whether this item is a verified member of a collection could not be read just now. Do not take its name, picture or listed collection as proof."
+        : named === null
+          ? shownCollection === null
+            ? "The item's own metadata account names no collection."
+            : "The asset index lists this collection, but the item's own metadata account does not name one, so its membership is not proven."
+          : named.key !== shownCollection
+            ? `The item's own metadata account names another collection, ${named.key}${named.verified ? ", as a verified member" : ", without being verified as a member"}. Do not treat it as part of the collection the index lists.`
+            : named.verified
+              ? "The item's own metadata account marks it as a verified member of this collection, which only the collection's authority can do. It does not say who runs the collection: compare its address with the project's official one."
+              : "The item's own metadata account names this collection but is NOT verified as a member. Anyone can write that, so do not treat it as part of the collection.";
     const isCollectorCrypt =
       (indexClaimsCollectorCrypt && (indexed?.collectionVerified === true || collectionProof === true)) ||
       isCollectorCryptCollection(core?.kind === "asset" ? core.collection : null) ||
@@ -3506,17 +3536,11 @@ registerTool(
             attributes: indexed.attributes,
             attributesOmitted: indexed.attributesOmitted,
             owner: indexed.owner,
-            collection: indexed.collection,
+            collection: shownCollection,
             collectionVerified: collectionProof ?? indexed.collectionVerified,
-            ...(collectionProof === null
-              ? {}
-              : {
-                  collectionNote: collectionProof
-                    ? "The item's own metadata account marks it as a verified member of this collection, which only the collection's authority can do. It does not say who runs the collection: compare its address with the project's official one."
-                    : "The item's own metadata account names this collection but is not verified as a member. Anyone can write that, so do not treat it as part of the collection.",
-                }),
+            ...(collectionNote ? { collectionNote } : {}),
             frozen: indexed.frozen,
-            ...(indexed.frozen === true && indexed.standard === "programmable-nft" ? { frozenNote: PNFT_FROZEN_NOTE } : {}),
+            ...(live && pnft && indexed.frozen === true ? { ...(lockRecord ? { tokenRecord: lockRecord } : {}), frozenNote: pnftFrozenNote(lockRecord) } : {}),
             delegated: indexed.delegated,
             royaltyPct: indexed.royaltyPct,
             ...(indexed.royaltyNote ? { royaltyNote: indexed.royaltyNote } : {}),
