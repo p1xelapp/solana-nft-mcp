@@ -280,8 +280,8 @@ checks current Core ownership against account bytes.
   reported as named gaps, never as empty lists. Holdings and activity cover both.
 - Marketplace feeds: Magic Eden and OpenSea only. Tensor gives API access on request (its API
   page, read 2026-11-14), so its API is not called and its listings, bids and floor stay unread.
-  Its sales of Metaplex Core items, and OpenSea's own Solana sales that Magic Eden's feed misses,
-  are decoded from the chain instead: one transaction at a time by `verify_claim` with
+  Its sales of Metaplex Core items, OpenSea's own Solana sales that Magic Eden's feed misses, and
+  sales on Collector Crypt's own marketplace are decoded from the chain instead: one transaction at a time by `verify_claim` with
   `claim: "sale"`, and as a bounded scan by `get_recent_sales` with `chainScan: true`, each
   reported as its own venue row. Rarible's Solana coverage is unconfirmed. Tensor's API and
   Rarible are catalogued with the condition that would add them.

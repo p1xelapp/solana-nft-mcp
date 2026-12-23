@@ -188,7 +188,7 @@ export const GLOSSARY: GlossaryEntry[] = [
   {
     term: "chainScan",
     meaning:
-      "get_recent_sales with chainScan: true, a bounded read of a Metaplex Core collection's newest transactions that decodes sales the marketplace feeds do not carry, Tensor's among them.",
+      "get_recent_sales with chainScan: true, a bounded read of a Metaplex Core collection's newest transactions that decodes sales the marketplace feeds do not carry, Tensor's and Collector Crypt's own among them.",
     pitfall: "Bounded in reads and time. An empty scan, or one that stopped early, is not proof that nothing sold; its coverage says how far back it read.",
   },
   {
