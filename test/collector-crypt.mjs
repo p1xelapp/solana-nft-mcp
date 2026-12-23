@@ -152,9 +152,18 @@ await check("a pNFT's frozen flag is read with its token record: free, locked by
 
   assert.match((await chainIndexOf(LIVE_CARD, { CC_TEST_STATE: "2" })).chainIndex.frozenNote, /marks it as listed/);
 
-  const unread = (await chainIndexOf(LIVE_CARD)).chainIndex;
-  assert.equal(unread.tokenRecord, undefined);
-  assert.match(unread.frozenNote, /could not be read.*do not take it as free to sell/);
+  const none = (await chainIndexOf(LIVE_CARD)).chainIndex;
+  assert.equal(none.tokenRecord, undefined);
+  assert.match(none.frozenNote, /No token record was found.*Do not take it as free to sell/);
+
+  // Tensor's marketplace held a Mad Lads whose record read unlocked (mainnet, 2026-12-22).
+  assert.equal(free.holderNote, undefined);
+  const vaulted = (await chainIndexOf(LIVE_CARD, { CC_TEST_STATE: "0", CC_TEST_HOLDER: "1BWutmTvYPwDtmw9abTkS4Ssr8no61spGAvW1X6NDix" })).chainIndex;
+  assert.match(vaulted.holderNote, /not an ordinary wallet: Magic Eden's escrow/);
+  assert.match(vaulted.frozenNote, /not locked, but the account holding it is not an ordinary wallet/);
+  assert.doesNotMatch(vaulted.frozenNote, /not a warning sign/);
+  const program = (await chainIndexOf(LIVE_CARD, { CC_TEST_STATE: "0", CC_TEST_HOLDER: "8MH5hns5hyAK1SWWzRCxwqHiL8t1vhGNB69m2wjWHxxF" })).chainIndex;
+  assert.match(program.holderNote, /only a program can move items from/);
   assert.equal((await chainIndexOf(SPOOF_CARD)).chainIndex.frozenNote, undefined, "only a pNFT is always frozen");
 
   // A staked Mad Lads whose record was read on mainnet on 2026-12-22.
@@ -170,8 +179,15 @@ await check("an item's collection is settled from its own record, and an unsettl
   const copy = await chainIndexOf(LIVE_CARD, { CC_TEST_PROOF: "unverified" });
   assert.equal(copy.chainIndex.collection, "CCryptWBYktukHDQ2vHGtVcmtjXxYzvw8XNVY64YN2Yf", "the claim was not reported");
   assert.equal(copy.chainIndex.collectionVerified, false);
-  assert.match(copy.chainIndex.collectionNote, /NOT verified/);
-  assert.equal(copy.card, undefined, "an unverified copy got the issuer's card block");
+  assert.match(copy.chainIndex.collectionNote, /NOT verified.*does not make it a copy/);
+  assert.equal(copy.card, undefined, "an unverified item got the issuer's card block");
+  const filed = await chainIndexOf(LIVE_CARD, { CC_TEST_PROOF: "unverified", CC_TEST_FILED: "1" });
+  assert.equal(filed.market?.collection, "collector_crypt", "the stub's marketplace did not file it");
+  assert.equal(filed.card, undefined, "a marketplace's filing outweighed the item's own record");
+
+  const blind = await chainIndexOf(LIVE_CARD, { CC_TEST_INDEX: "down", CC_TEST_FILED: "1" });
+  assert.equal(blind.chainIndex, undefined);
+  assert.match(blind.notChecked, /proven member.*locked, was not checked/);
 
   const elsewhere = (await chainIndexOf(LIVE_CARD, { CC_TEST_PROOF: "elsewhere" })).chainIndex;
   assert.equal(elsewhere.collectionVerified, false);

@@ -12,7 +12,7 @@ const CC_COLLECTION = "CCryptWBYktukHDQ2vHGtVcmtjXxYzvw8XNVY64YN2Yf";
 export const LIVE_CARD = metadata.mint;
 export const SPOOF_CARD = "4uTKNQ96GsQDULodRNcNtgNnFAr7VpDnN2V9MFSerhfV";
 export const REDEEMED_CARD = "9CCwLhpeZhX4Ekqiv3aEwreMbxsAhh9BXqgtT2B1EpH6";
-const HOLDER = "6ggBSZLxX84WS1V2CebW6F2H2MDCTG5swWWNwLrBnrSX";
+const HOLDER = process.env.CC_TEST_HOLDER ?? "6ggBSZLxX84WS1V2CebW6F2H2MDCTG5swWWNwLrBnrSX";
 const LAST_HOLDER = "Gsn8vth4Ea6NewXj5KksNRBkABNqeqkXuJqMyeQxPAoG";
 const TOKEN_PROGRAM = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
 
@@ -60,7 +60,7 @@ const fileTraits = traits.map((t) => (t.trait_type === "Insured Value" ? { ...t,
 
 // CC_TEST_PROOF=unverified serves the same metadata account with its collection
 // flag off, as a copy's own record reads: the flag is the byte before the address.
-// The index then names no collection, as the public one did for a real copy
+// The index then names no collection, as the public one did for a real unverified item
 // (D5HL4r3XcyZ6uSnHVv72oLu8LbTmfa7UYx2fCvWB2dxW, 2026-12-22). "hangs" never answers.
 const metadataBytes = Buffer.from(metadata.data, "base64");
 if (process.env.CC_TEST_PROOF === "unverified") {
@@ -78,6 +78,7 @@ globalThis.fetch = async (input, init) => {
   if (init?.method === "POST" && typeof init.body === "string" && init.body.includes("jsonrpc")) {
     const { id = 1, method, params } = JSON.parse(init.body);
     const target = Array.isArray(params) ? params[0] : params?.id;
+    if (method === "getAsset" && process.env.CC_TEST_INDEX === "down") return json({ jsonrpc: "2.0", id, error: { code: -32603, message: "internal error" } });
     if (method === "getAsset") {
       if (target === LIVE_CARD) return json({ jsonrpc: "2.0", id, result: asset(LIVE_CARD, { supply: 1, owner: HOLDER, name: "2019 #US74 Elvis Luciano PSA 10 Topps Update Baseball", attributes: traits }) });
       if (target === REDEEMED_CARD) return json({ jsonrpc: "2.0", id, result: asset(REDEEMED_CARD, { supply: 0, owner: LAST_HOLDER, name: "Redeemed card", attributes: traits.slice(0, 10) }) });
@@ -106,6 +107,7 @@ globalThis.fetch = async (input, init) => {
   }
   // Magic Eden knows the collection by its symbol only: asked for the address, it answers nothing.
   if (new URL(url).hostname === "api-mainnet.magiceden.dev") {
+    if (process.env.CC_TEST_FILED && new URL(url).pathname.endsWith(`/tokens/${LIVE_CARD}`)) return json({ mintAddress: LIVE_CARD, name: "Card", owner: HOLDER, collection: "collector_crypt", collectionName: "Collector Crypt", attributes: traits, listStatus: "unlisted" });
     const at = new URL(url).pathname.split("/");
     if (at.at(-2) !== "collector_crypt" && at.at(-1) !== "collector_crypt") return json({}, 404);
     return at.at(-1) === "stats" ? json({ symbol: "collector_crypt", floorPrice: 150_000_000, listedCount: 7 }) : at.at(-1) === "collector_crypt" ? json({ symbol: "collector_crypt", name: "Collector Crypt" }) : json([]);
