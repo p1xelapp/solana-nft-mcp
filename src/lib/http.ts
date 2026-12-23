@@ -546,12 +546,13 @@ export const MAX_BODY_BYTES = 4 * 1024 * 1024;
  * is counted as it arrives so a chunked response with no length, or a lying
  * one, is aborted the moment it crosses the line.
  */
-export async function readBoundedText(res: Response, source = "the upstream"): Promise<string> {
+export async function readBoundedText(res: Response, source = "the upstream", ceiling = MAX_BODY_BYTES): Promise<string> {
+  const mb = Math.round(ceiling / 1_048_576);
   const declared = Number(res.headers.get("content-length"));
-  if (Number.isFinite(declared) && declared > MAX_BODY_BYTES) {
+  if (Number.isFinite(declared) && declared > ceiling) {
     await res.body?.cancel().catch(() => undefined);
     throw new OversizedBodyError(
-      `${source} declared a ${Math.round(declared / 1_048_576)} MB response; this server refuses bodies over 4 MB and did not read it.`,
+      `${source} declared a ${Math.round(declared / 1_048_576)} MB response; this server refuses bodies over ${mb} MB and did not read it.`,
     );
   }
   const body = res.body;
@@ -561,8 +562,8 @@ export async function readBoundedText(res: Response, source = "the upstream"): P
   // an oversized body through this path either.
   if (!body || typeof body.getReader !== "function") {
     const text = await res.text();
-    if (Buffer.byteLength(text, "utf8") > MAX_BODY_BYTES) {
-      throw new OversizedBodyError(`${source} sent more than 4 MB of body; it was discarded at the limit.`);
+    if (Buffer.byteLength(text, "utf8") > ceiling) {
+      throw new OversizedBodyError(`${source} sent more than ${mb} MB of body; it was discarded at the limit.`);
     }
     return text;
   }
@@ -574,9 +575,9 @@ export async function readBoundedText(res: Response, source = "the upstream"): P
     if (done) break;
     if (!value) continue;
     total += value.byteLength;
-    if (total > MAX_BODY_BYTES) {
+    if (total > ceiling) {
       await reader.cancel().catch(() => undefined);
-      throw new OversizedBodyError(`${source} sent more than 4 MB of body; the read was aborted at the limit.`);
+      throw new OversizedBodyError(`${source} sent more than ${mb} MB of body; the read was aborted at the limit.`);
     }
     chunks.push(Buffer.from(value.buffer, value.byteOffset, value.byteLength));
   }
@@ -592,8 +593,8 @@ export class OversizedBodyError extends Error {
 }
 
 /** Parse JSON from a bounded read; the buffer is already capped by readBoundedText. */
-export async function readBoundedJson<T>(res: Response, source: string): Promise<T> {
-  const text = await readBoundedText(res, source);
+export async function readBoundedJson<T>(res: Response, source: string, ceiling = MAX_BODY_BYTES): Promise<T> {
+  const text = await readBoundedText(res, source, ceiling);
   return JSON.parse(text) as T;
 }
 

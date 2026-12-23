@@ -2,7 +2,7 @@
  * Sales proven from the chain itself.
  *
  * Two kinds of sale never reach the marketplace feeds this server reads.
- * Tensor's API needs a key issued on request, so Tensor is not read at all,
+ * Tensor's API needs a key issued on request, so its sales feed is not read,
  * and Magic Eden's feed does not carry OpenSea's own Solana fills (on
  * 2026-11-14 its feed for Batman: The Long Halloween ended on October 8 while
  * OpenSea sold an item from it for 0.3 SOL on November 12). Both leave the

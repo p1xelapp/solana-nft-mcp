@@ -89,6 +89,9 @@ globalThis.fetch = async (input, init) => {
     }
     // The item's own account cannot be read, though its metadata account can.
     if (method === "getAccountInfo" && process.env.CC_TEST_MINT && target === LIVE_CARD) {
+      // A burned Core item's one-byte stub, or a Core account of a kind this server cannot read.
+      const core = { stub: [0], unknown: [9, 1, 2, 3] }[process.env.CC_TEST_MINT];
+      if (core) return json({ jsonrpc: "2.0", id, result: { context: { slot: 1 }, value: { data: [Buffer.from(core).toString("base64"), "base64"], owner: "CoREENxT6tW1HoK8ypY1SxRMZTcVPm7R94rH4PZNhX7d", lamports: 1, executable: false, rentEpoch: 0 } } });
       return process.env.CC_TEST_MINT === "503" ? json({}, 503) : json({ jsonrpc: "2.0", id, error: { code: -32000, message: "server error" } });
     }
     if (method === "getAccountInfo" && process.env.CC_TEST_PROOF === "hangs" && ![LIVE_CARD, REDEEMED_CARD].includes(target)) {

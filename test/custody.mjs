@@ -197,7 +197,8 @@ try {
     const b = await s.call("get_asset", { mint: M.B });
     assert.equal(b.onchain.heldIn, "opensea-listing-account");
     assert.match(b.onchain.note, /OpenSea listing account/);
-    assert.match(b.market.staleMarketRow.sentence, /listed on OpenSea now/);
+    // The stub's account holds no readable listing, so "listed now" is not claimed.
+    assert.match(b.market.staleMarketRow.sentence, /which is where an OpenSea listing keeps an item/);
     // Control: the seller still holds E, so its row stands.
     const e = await s.call("get_asset", { mint: M.E });
     assert.equal(e.market.listed, true);
