@@ -94,7 +94,7 @@ await check("a listed card that is locked is said to be, and a listing read that
   const from = Date.now();
   const slow = (await call("get_asset", { mint: LIVE_CARD }, { CC_TEST_LISTED: "hangs" })).data;
   assert.ok(Date.now() - from < 8_000, `took ${Date.now() - from} ms`);
-  assert.equal(slow.card?.grader, "PSA");
+  assert.equal(slow.card?.gradingCompany, "PSA");
   assert.match(slow.collectorCryptListingNote, /could not be read just now/);
 });
 
