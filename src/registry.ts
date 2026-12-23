@@ -9,6 +9,7 @@
  */
 
 import { createRequire } from "node:module";
+import { collectionNameKey } from "./lib/shapes.js";
 
 export interface RegistryEntry {
   id: string;
@@ -18,6 +19,12 @@ export interface RegistryEntry {
   meSymbol?: string;
   /** Metaplex Core collection address for direct on-chain stats/provenance. */
   coreCollection?: string;
+  /**
+   * The collection's own token, for a collection of the older Token Metadata
+   * standard. It has no Core account to read, so it is kept apart from
+   * coreCollection, and every tool that takes an address reaches the entry by it.
+   */
+  collectionMint?: string;
   /** OpenSea collection slug - used only when OPENSEA_API_KEY is set (optional cross-marketplace view). */
   openseaSlug?: string;
   /**
@@ -336,6 +343,7 @@ export const REGISTRY: RegistryEntry[] = [
     platform: "Solana (graded physical cards, vaulted)",
     meSymbol: "collector_crypt",
     openseaSlug: "collector-crypt",
+    collectionMint: "CCryptWBYktukHDQ2vHGtVcmtjXxYzvw8XNVY64YN2Yf",
     keywords: ["collector crypt", "collectorcrypt", "graded", "psa", "pokemon", "physical", "vault", "slab"],
     notes:
       "Magic Eden reported both SOL and USDC sales on 2026-11-19. Check the payment mint on each sale " +
@@ -424,6 +432,11 @@ export function isOpenSeaGroupSlug(slug: string): boolean {
   return REGISTRY.some((e) => e.openseaGroup === true && e.openseaSlug === slug);
 }
 
+/** The entry whose collection address this is, of either standard. */
+export function registryByAddress(address: string): RegistryEntry | undefined {
+  return REGISTRY.find((e) => e.coreCollection === address || e.collectionMint === address);
+}
+
 /** Simple scored search over names/keywords/ids. */
 export function searchRegistry(query: string): RegistryEntry[] {
   // "Gen 2" and "Gen2" are one token, and a one-character token that is a
@@ -440,19 +453,25 @@ export function searchRegistry(query: string): RegistryEntry[] {
   // best-scoring entries survive, so a query either identifies something or
   // says it found nothing.
   const needed = Math.max(1, Math.ceil(terms.length / 2));
+  const key = collectionNameKey(query);
   const scored = REGISTRY.map((e) => {
     const hay = norm([e.id, e.name, ...e.keywords, ...(e.aliases ?? [])].join(" "));
     const matched = terms.filter((t) => hay.includes(t)).length;
-    // An exact name or alias beats a name that merely contains the query:
+    // An exact name or alias comes before a name that merely contains the query:
     // "Solana Monkey Business" is SMB Gen2's alias and a substring of Gen3's,
     // and the shorter-name tiebreak was handing the query to Gen3.
-    const exact = e.name.toLowerCase() === q || (e.aliases ?? []).some((a) => a.toLowerCase() === q);
-    return { e, matched, score: matched + (hay.includes(q) ? 2 : 0) + (exact ? 3 : 0) };
-  }).filter((x) => x.matched >= needed);
+    // Compared without punctuation or the issuer's name: a comic filed as
+    // "Absolute Batman (2024-) #1" lost to its Ashcan edition when a person
+    // typed "Absolute Batman (2024) #1".
+    const exact = key !== "" && [e.name, ...(e.aliases ?? [])].some((n) => collectionNameKey(n) === key);
+    return { e, matched, exact, score: matched + (hay.includes(q) ? 2 : 0) };
+  }).filter((x) => x.exact || x.matched >= needed);
   if (scored.length === 0) return [];
+  // The exact name first. The best of the rest stay behind it: somebody who
+  // types a comic's name should still see that it has six issues.
   const best = Math.max(...scored.map((x) => x.score));
   return scored
-    .filter((x) => x.score === best)
-    .sort((a, b) => a.e.name.length - b.e.name.length)
+    .filter((x) => x.exact || x.score === best)
+    .sort((a, b) => Number(b.exact) - Number(a.exact) || a.e.name.length - b.e.name.length)
     .map((x) => x.e);
 }

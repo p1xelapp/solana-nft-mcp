@@ -1559,7 +1559,7 @@ export type AddressKind =
 type CollectionStatus = "burned" | "unverified" | "none-found";
 /** A missing record is no proof of a redemption: only a burned token is. */
 const COLLECTION_NOTES: Record<CollectionStatus, string> = {
-  burned: "This card's token has been burned, as a redeemed card's is, and nothing on chain names its collection now.",
+  burned: "This card's token has been burned, as a redeemed card's is, and nothing on chain names a collection for it.",
   unverified: "This card's metadata names a collection that has not verified it, so it is counted in none.",
   "none-found": "No collection was found for this card when it was read.",
 };
@@ -1965,6 +1965,8 @@ export async function scanCollectionSales(
   for (const s of matched) if (decodedOf.has(s.signature)) matchedRead++;
   // Which collection a token belongs to is in its metadata, not in its sale.
   if (scanned === "marketplace") {
+    // A Core card's is in the sale itself, so nothing there is an answer too.
+    for (const d of sales) if (!d.movedAsToken && !d.collection) d.collectionStatus = "none-found";
     const left = bounded(Math.max(until - Date.now(), 2_000));
     await Promise.all(
       sales.filter((d) => d.movedAsToken).map(async (d) => {
@@ -2127,7 +2129,7 @@ export function chainScanSummary(scan: ChainScan, rows: Record<string, unknown>[
   // The marketplace sells both collections, so what was asked for and what
   // sold are not the same thing, and the count says which is which.
   return scan.scanned === "marketplace"
-    ? `On-chain scan of Collector Crypt's own marketplace, which sells both of its collections, found ${rows.length} additional sale(s) not in the marketplace rows above: ${older} of older-collection cards, ${newer} of newer-collection cards${elsewhere ? `, ${elsewhere} in another collection` : ""}${burned ? `, ${burned} burned since, as a redeemed card is, and naming no collection now` : ""}${unverified ? `, ${unverified} naming a collection that has not verified it` : ""}${noneFound ? `, ${noneFound} with no collection found` : ""}${unread ? `, ${unread} whose collection could not be read` : ""}. Sales on Tensor or OpenSea are not part of this scan.${missing}`
+    ? `On-chain scan of Collector Crypt's own marketplace, which sells both of its collections, found ${rows.length} additional sale(s) not in the marketplace rows above: ${older} of older-collection cards, ${newer} of newer-collection cards${elsewhere ? `, ${elsewhere} in another collection` : ""}${burned ? `, ${burned} burned since, as a redeemed card is, with no collection named on chain` : ""}${unverified ? `, ${unverified} naming a collection that has not verified the card` : ""}${noneFound ? `, ${noneFound} with no collection found` : ""}${unread ? `, ${unread} whose collection could not be read` : ""}. Sales on Tensor or OpenSea are not part of this scan.${missing}`
     : `On-chain scan found ${rows.length} additional sale(s) not in the marketplace rows above.${missing}`;
 }
 
