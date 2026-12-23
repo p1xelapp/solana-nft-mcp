@@ -3458,7 +3458,8 @@ registerTool(
     // Both reads only add to an answer that is ready, so neither may hold it up.
     const extraReads = AbortSignal.timeout(7_000);
     const [ownRecord, lockRecord] = await Promise.all([
-      settleCollection ? sol.tokenMetadataCollection(mint, extraReads).then((names) => ({ names }), () => null) : null,
+      // An endpoint that just failed for the item itself is not asked again.
+      settleCollection && !(noIndex && coreRes.status === "rejected" && coreRes.reason instanceof UpstreamUnavailableError) ? sol.tokenMetadataCollection(mint, extraReads).then((names) => ({ names }), () => null) : null,
       live && pnft && indexed.frozen === true && indexed.owner ? sol.tokenRecord(mint, indexed.owner, extraReads).catch(() => "unread" as const) : null,
     ]);
     const holderNote = live ? programHolderNote(indexed.owner) : undefined;
@@ -3588,7 +3589,7 @@ registerTool(
                 : "Second read from the chain's asset index; covers every standard, and only the state the index last wrote down - it can lag a transfer.",
           }
         : undefined,
-      ...(noIndex ? { notChecked: `The chain's asset index gave no record of this item, so its holder on chain and whether it is locked were not checked. ${collectionNote ?? ""}`.trim() } : {}),
+      ...(noIndex ? { notChecked: `The chain's asset index gave no record of this item, so its holder on chain and whether it is locked were not checked. ${collectionNote ?? ""}${named ? ` The collection its own record names is ${named.key}; that was not compared with the one Magic Eden files it under.` : ""}`.trim() } : {}),
       ownerAgreement,
       ...(card ? { card: filedOnly && !indexClaimsCollectorCrypt ? { ...card, membershipNote: "Read as a Collector Crypt card only because Magic Eden files it under that collection. The chain was not read for proof." } : card } : {}),
       ...(metadataFallback ? { metadataFallback } : {}),

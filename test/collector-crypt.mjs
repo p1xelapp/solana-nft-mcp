@@ -192,7 +192,7 @@ await check("an item's collection is settled from its own record, and an unsettl
   // With the index down the item's own record decides, and only without one does the filing.
   const blind = await chainIndexOf(LIVE_CARD, { CC_TEST_INDEX: "down", CC_TEST_FILED: "1" });
   assert.equal(blind.chainIndex, undefined);
-  assert.match(blind.notChecked, /locked were not checked.*verified member/);
+  assert.match(blind.notChecked, /locked were not checked.*verified member.*its own record names is CCryptWBYktukHDQ2vHGtVcmtjXxYzvw8XNVY64YN2Yf/);
   assert.equal(blind.card?.issuer, "Collector Crypt");
   assert.equal(blind.card.membershipNote, undefined);
   const blindCopy = await chainIndexOf(LIVE_CARD, { CC_TEST_INDEX: "down", CC_TEST_FILED: "1", CC_TEST_PROOF: "unverified" });
