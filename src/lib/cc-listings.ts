@@ -98,12 +98,13 @@ export async function ccListings(by: { collection: string } | { seller: string }
 type Standing = "held" | "gone" | "unchecked";
 
 /** Whether each listing's seller still holds the card, and the card's name. */
-async function standing(rows: CcListing[]): Promise<{ of: (l: CcListing) => Standing; name: (l: CcListing) => string | null }> {
+async function standing(rows: CcListing[], signal?: AbortSignal): Promise<{ of: (l: CcListing) => Standing; name: (l: CcListing) => string | null }> {
   if (!rows.length) return { of: () => "unchecked", name: () => null };
   const mints = rows.map((l) => l.mint);
+  const until = AbortSignal.any([AbortSignal.timeout(4_000), ...(signal ? [signal] : [])]);
   const [accounts, items] = await Promise.all([
-    sol.readAssetOwners(mints, { fresh: true, signal: AbortSignal.timeout(4_000) }),
-    getAssetNames(mints, { signal: AbortSignal.timeout(4_000), maxAgeMs: 30_000 }).then((r) => (r.stale ? null : r.names), () => null),
+    sol.readAssetOwners(mints, { fresh: true, signal: until }),
+    getAssetNames(mints, { signal: until, maxAgeMs: 30_000 }).then((r) => (r.stale ? null : r.names), () => null),
   ]);
   return {
     // A Core card's own account decides. The index speaks for the older ones,
@@ -131,7 +132,7 @@ export async function ccMarket(collection: string, signal?: AbortSignal): Promis
   const other = collection === CC_COLLECTION_CORE ? CC_COLLECTION_LEGACY : CC_COLLECTION_CORE;
   const read = await ccListings({ collection }, signal);
   const front = read.listings.slice(0, CHECKED);
-  const { of, name } = await standing(front);
+  const { of, name } = await standing(front, signal);
   const cheapest = front.filter((l) => of(l) !== "gone");
   const gone = front.length - cheapest.length;
   const middle = read.listings.length ? read.listings[read.listings.length >> 1]!.price : null;

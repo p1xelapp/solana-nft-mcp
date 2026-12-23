@@ -1889,7 +1889,8 @@ registerTool(
     const bookAsked = bookFor.address && !bookTooBig ? collectionBook(bookFor.address, AbortSignal.timeout(STATS_LISTINGS_BUDGET_MS)).catch(() => "unread" as const) : null;
     // Collector Crypt's own marketplace, where most of its listings are.
     const ccCollection = r.coreCollection === CC_COLLECTION_CORE ? CC_COLLECTION_CORE : r.meSymbol === "collector_crypt" ? CC_COLLECTION_LEGACY : null;
-    const ccMarketAsked = ccCollection ? ccMarket(ccCollection, AbortSignal.timeout(STATS_LISTINGS_BUDGET_MS)).catch(() => "unread" as const) : null;
+    const ccStop = new AbortController();
+    const ccMarketAsked = ccCollection ? ccMarket(ccCollection, AbortSignal.any([ccStop.signal, AbortSignal.timeout(STATS_LISTINGS_BUDGET_MS)])).catch(() => "unread" as const) : null;
     // Magic Eden and OpenSea are read side by side. Read one after the other,
     // the two added up: 10 s on a quiet evening and past a client's 55 s
     // deadline while other readers shared the endpoints. Each part writes its
@@ -2197,7 +2198,10 @@ registerTool(
           : "Tensor's and OpenSea's listings could not be read from the chain just now, so a cheaper one there may be missing.",
       };
     }
+    // It only adds to the answer, which is ready now: two seconds more, no longer.
+    const ccTimer = setTimeout(() => ccStop.abort(), 2_000);
     const ccBlock = await ccMarketAsked;
+    clearTimeout(ccTimer);
     if (ccBlock) out.collectorCryptMarket = ccBlock === "unread" ? { note: "The listings on Collector Crypt's own marketplace could not be read just now. Most of its listings are there." } : ccBlock.block;
     const osBlockAny = out.opensea;
     const osOk = osBlockAny !== null && typeof osBlockAny === "object" && !("error" in osBlockAny);
