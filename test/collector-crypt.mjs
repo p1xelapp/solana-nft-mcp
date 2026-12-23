@@ -137,6 +137,41 @@ await check("a card file that was never asked for is not said to have given noth
   assert.match(from(true), /gave no usable figure just now$/);
 });
 
+await check("a pNFT's frozen flag is explained, and its collection is settled from its own record", async () => {
+  const real = (await call("get_asset", { mint: LIVE_CARD })).data;
+  assert.equal(real.chainIndex.frozen, true);
+  assert.match(real.chainIndex.frozenNote ?? "", /not a warning sign/);
+  assert.equal(real.chainIndex.collectionVerified, true);
+  assert.match(real.chainIndex.collectionNote, /verified member/);
+
+  const copy = (await call("get_asset", { mint: LIVE_CARD }, { CC_TEST_PROOF: "unverified" })).data;
+  assert.equal(copy.chainIndex.collectionVerified, false);
+  assert.match(copy.chainIndex.collectionNote, /not verified/);
+  assert.equal(copy.card, undefined, "an unverified copy got the issuer's card block");
+
+  // A record that could not be read settles nothing, and says nothing.
+  const unread = (await call("get_asset", { mint: SPOOF_CARD })).data;
+  assert.equal(unread.chainIndex.collectionVerified, null);
+  assert.equal(unread.chainIndex.collectionNote, undefined);
+  assert.equal(unread.chainIndex.frozenNote, undefined, "only a pNFT is always frozen");
+});
+
+await check("the older collection's address reaches Collector Crypt in every tool that takes one", async () => {
+  const ADDRESS = "CCryptWBYktukHDQ2vHGtVcmtjXxYzvw8XNVY64YN2Yf";
+  const id = (await call("identify", { query: ADDRESS })).data;
+  assert.equal(id.kind, "registry-entry");
+  assert.equal(id.identifiers.meSymbol, "collector_crypt");
+  assert.equal(id.identifiers.mint, undefined, "a collection was given as an item");
+  assert.deepEqual(id.lookup, { name: "get_collection_stats", arguments: { collection: ADDRESS } });
+  assert.equal((await call("search_collections", { query: ADDRESS })).data.results?.[0]?.id, "collector-crypt");
+  // The stub's marketplace answers to the symbol and not to the address.
+  for (const [tool, args] of [["get_collection_stats", { collection: ADDRESS }], ["get_recent_sales", { collection: ADDRESS }], ["find_listings", { symbol: ADDRESS }], ["get_collection_sales", { symbol: ADDRESS }]]) {
+    const r = await call(tool, args);
+    assert.equal(r.isError, false, `${tool}: ${r.text.slice(0, 160)}`);
+    assert.match(r.text, /collector_crypt|Collector Crypt/, `${tool}: ${r.text.slice(0, 160)}`);
+  }
+});
+
 await check("a Collector Crypt card with zero supply reads as redeemed, not as owned", async () => {
   const r = await call("get_asset", { mint: REDEEMED_CARD });
   assert.equal(r.isError, false, r.text.slice(0, 200));

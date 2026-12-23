@@ -58,6 +58,17 @@ dns.lookup = async () => [{ address: "93.184.216.34", family: 4 }];
 const fileMode = process.env.CC_TEST_FILE ?? "ok";
 const fileTraits = traits.map((t) => (t.trait_type === "Insured Value" ? { ...t, value: "6" } : fileMode === "other-card" && t.trait_type === "Grading ID" ? { ...t, value: "11111111" } : t));
 
+// CC_TEST_PROOF=unverified serves the same metadata account with its collection
+// flag off, as a copy's own record reads: the flag is the byte before the address.
+const metadataBytes = Buffer.from(metadata.data, "base64");
+if (process.env.CC_TEST_PROOF === "unverified") {
+  const digits = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+  const key = [...CC_COLLECTION].reduce((n, c) => n * 58n + BigInt(digits.indexOf(c)), 0n).toString(16).padStart(64, "0");
+  const at = metadataBytes.indexOf(Buffer.from(key, "hex"));
+  if (at < 1 || metadataBytes[at - 1] !== 1) throw new Error("the saved metadata account does not carry a verified collection");
+  metadataBytes[at - 1] = 0;
+}
+
 const json = (b, s = 200) => new Response(JSON.stringify(b), { status: s, headers: { "content-type": "application/json" } });
 
 globalThis.fetch = async (input, init) => {
@@ -74,7 +85,7 @@ globalThis.fetch = async (input, init) => {
       }
     }
     if (method === "getAccountInfo") {
-      const value = target === metadata.metadataAccount ? { data: [metadata.data, "base64"], owner: metadata.owner, lamports: 5_616_720, executable: false, rentEpoch: 0 } : null;
+      const value = target === metadata.metadataAccount ? { data: [metadataBytes.toString("base64"), "base64"], owner: metadata.owner, lamports: 5_616_720, executable: false, rentEpoch: 0 } : null;
       return json({ jsonrpc: "2.0", id, result: { context: { slot: metadata.slot ?? 1 }, value } });
     }
     if (method === "getMultipleAccounts") {
@@ -82,7 +93,12 @@ globalThis.fetch = async (input, init) => {
     }
     return json({ jsonrpc: "2.0", id, result: null });
   }
-  if (new URL(url).hostname === "api-mainnet.magiceden.dev") return json({}, 404);
+  // Magic Eden knows the collection by its symbol only: asked for the address, it answers nothing.
+  if (new URL(url).hostname === "api-mainnet.magiceden.dev") {
+    const at = new URL(url).pathname.split("/");
+    if (at.at(-2) !== "collector_crypt" && at.at(-1) !== "collector_crypt") return json({}, 404);
+    return at.at(-1) === "stats" ? json({ symbol: "collector_crypt", floorPrice: 150_000_000, listedCount: 7 }) : at.at(-1) === "collector_crypt" ? json({ symbol: "collector_crypt", name: "Collector Crypt" }) : json([]);
+  }
   // As the real gateway answers: a redirect to the item's own subdomain, whose
   // target goes missing from the headers when the request asks for JSON.
   if (new URL(url).hostname === "arweave.net") {

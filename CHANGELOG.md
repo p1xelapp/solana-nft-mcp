@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+Items and addresses
+
+- `get_asset` says whether a Token Metadata item or pNFT is a verified member
+  of its collection, read from the item's own metadata account. The public
+  asset index leaves that open, so a copy looked the same as the real thing.
+- A pNFT's `frozen` flag now comes with a note that every pNFT reads that way.
+  On its own it read as a warning about an ordinary card.
+- The address of Collector Crypt's older collection works in `identify`,
+  search, stats, sales and listings. It was read as a single item, or refused.
+- "Absolute Batman (2024) #1" in `search_collections` finds that issue in the
+  bundled list, which files it as "(2024-) #1", and not its Ashcan edition.
+
 Holders and wallets
 
 - `get_collection_holders` reads a Metaplex Core collection of up to 8,000
