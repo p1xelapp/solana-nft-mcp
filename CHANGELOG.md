@@ -101,7 +101,8 @@ Collector Crypt
   read from the marketplace's own transfers.
 - A self-fill is neither confirmed nor contradicted by the currency claimed for it.
 - `get_recent_sales` with `chainScan: true` on Collector Crypt lists the newest sales
-  on its own marketplace, for both of its collections. On one of its cards, the
+  on its own marketplace, for both of its collections, and says how many are of
+  each. It no longer scans the newer collection's Tensor and OpenSea sales. On one of its cards, the
   card's sales there are read before its offers, so a sale under hundreds of
   newer offers is found.
 - `get_recent_sales` with `chainScan` says in its summary when transactions went
