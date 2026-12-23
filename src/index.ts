@@ -24,8 +24,8 @@ import * as me from "./sources/magiceden.js";
 import * as os from "./sources/opensea.js";
 import * as sol from "./sources/solana.js";
 import { REGISTRY, searchRegistry, registryByAddress, isOpenSeaGroupSlug } from "./registry.js";
-import { reconcileFloors, oneListingTwoVenues, mePayment, type FloorQuote } from "./lib/reconcile.js";
-import { LISTING_VENUES, collectionBook, listingFeeNote, listingSentence, listingsBy, listingVenueOf, openToAll, readListing, VENUE_KEYS, type ChainListing, type ListingVenue } from "./lib/chain-listings.js";
+import { reconcileFloors, withUnrankedQuote, mePayment, type FloorQuote } from "./lib/reconcile.js";
+import { bookQuotes, collectionBook, floorOf, LISTING_VENUES, listingFeeNote, listingSentence, listingsBy, listingVenueOf, openToAll, readListing, VENUE_KEYS, type ChainListing, type ListingVenue } from "./lib/chain-listings.js";
 import { GLOSSARY, PRESENTATION_RULES } from "./glossary.js";
 import { identify, wrongShape, wrongShapeUnlessCollection, base58ByteLength, fungibleToken, tokenWording, isLoader, findOnChainByName } from "./identify.js";
 import { roleOf, knownIssuer, describeIssuerKey, collectionIssuer } from "./issuers.js";
@@ -2169,12 +2169,11 @@ registerTool(
       out.chainListings = {
         ...Object.fromEntries(
           VENUE_KEYS.map((v) => {
-            const { cheapest, unread, ...counts } = book.venues[v];
+            const { cheapest, ...counts } = book.venues[v];
             return [
               v,
               {
                 ...counts,
-                ...(unread ? { unread } : {}),
                 cheapest: cheapest.map((l) => ({ price: l.price, currency: l.currency, ...(l.price === null ? { amountRaw: l.amountRaw } : {}), mint: l.mint, seller: l.seller, expiresAt: l.expiresAt })),
                 ...(cheapest.length ? { feeNote: listingFeeNote(v, "metaplex-core", null) } : {}),
               },
@@ -2182,6 +2181,7 @@ registerTool(
           }),
         ),
         itemsRead: book.itemsRead,
+        ...(book.unread ? { unread: book.unread } : {}),
         readAt: book.readAt,
         stale: book.stale,
         note: "Fixed-price listings held by each marketplace's own program, read from the chain with no key. listed counts what anybody can buy now; restricted ones are reserved or need another signature; ended ones cannot be bought. Tensor's pools and bids are not included, and whether an item is frozen was not checked.",
@@ -2344,15 +2344,7 @@ registerTool(
     }
     const rankable = !identity || identity.verdict === "verified" || identity.verdict === "verified-by-source";
     if (osQuote && rankable) quotes.push(osQuote);
-    // From the chain: Tensor always, OpenSea when its own floor is not already
-    // ranked above.
-    if (book && book !== "unread") {
-      for (const v of VENUE_KEYS) {
-        const l = book.venues[v].cheapest[0];
-        if (!l || l.price === null || (v === "opensea" && osQuote && rankable)) continue;
-        quotes.push({ source: v === "opensea" ? "opensea-onchain" : v, value: l.price, currency: l.currency, priceIs: v === "opensea" ? "buyer-pays-in-total" : "seller-ask", stale: book.stale, listing: { mint: l.mint, maker: l.seller }, listingCustody: "backed" });
-      }
-    }
+    if (book && book !== "unread") quotes.push(...bookQuotes(book, osQuote && rankable ? osQuote : null));
 
     const extra: string[] = [];
     // Magic Eden's quote is missing because every listing read is stale, or
@@ -2364,36 +2356,16 @@ registerTool(
         "On-chain supply counts every asset that exists; a marketplace's listed count only covers what is currently for sale on that marketplace. They answer different questions and will not match.",
       );
     }
-    if (quotes.length > 0 || osQuote) {
-      const rec = reconcileFloors(quotes, extra);
-      if (osQuote && !rankable && identity) {
-        // Two reasons not to rank can apply at once. The currency verdict is
-        // the one a reader acts on ("do not call one cheaper"), so when the
-        // currencies differ that verdict stands and the identity problem
-        // rides beside it as a caveat; only same-currency floors get the
-        // identity verdict in its place.
-        const full = reconcileFloors([...quotes, osQuote], extra);
-        const oneCurrency = new Set([...quotes, osQuote].map((q) => q.currency)).size === 1;
-        const mirror = oneListingTwoVenues([...quotes, osQuote]);
-        out.reconciliation = oneCurrency
-          ? {
-              ...rec,
-              comparable: false,
-              verdict:
-                (mirror ? `${mirror.sentence} ` : "") +
-                (osQuote.listingCustody === "not-backed" ? "The chain shows that listing's item is no longer held by its seller or the venue escrow. " : "") +
-                (identity.verdict === "conflict"
-                  ? `Not compared: the OpenSea slug names a different on-chain collection (${identity.openseaCollection}), so its floor of ${osQuote.value} ${osQuote.currency} is not this collection's floor. Magic Eden's ${quotes[0] ? `${quotes[0].value} ${quotes[0].currency}` : "floor was not returned"}.`
-                  : identity.verdict === "group"
-                    ? `Not ranked: ${identity.note}`
-                    : `Not ranked: the OpenSea slug was supplied by the caller and its collection identity could not be verified. Both floors are listed; ${identity.note}`),
-              floors: [...rec.floors, osQuote],
-              identity,
-            }
-          : { ...full, identity, caveats: [...full.caveats, identity.note] };
-      } else {
-        out.reconciliation = rec;
+    if (book && book !== "unread") {
+      for (const v of VENUE_KEYS) {
+        const used = floorOf(book.venues[v]);
+        const others = book.venues[v].cheapest.filter((l) => used && l.currency !== used.currency).map((l) => (l.price === null ? "another token" : l.currency));
+        if (others.length) extra.push(`${LISTING_VENUES[v].name} also has listings priced in ${others.join(" and ")}; they are in chainListings and not in this comparison.`);
       }
+      if (book.unread) extra.push(`${book.unread} account(s) that hold items of this collection could not be read just now, so a cheaper Tensor or OpenSea listing may be missing.`);
+    }
+    if (quotes.length > 0 || osQuote) {
+      out.reconciliation = osQuote && !rankable && identity ? { ...withUnrankedQuote(quotes, osQuote, identity, extra), identity } : reconcileFloors(quotes, extra);
     }
     out.readThis = NOT_ADVICE;
     const colLabel =
@@ -2439,8 +2411,8 @@ registerTool(
     if (book && book !== "unread") {
       for (const v of VENUE_KEYS) {
         const { listed, cheapest } = book.venues[v];
-        const l = cheapest[0];
-        if (l && l.price !== null) summaryParts.push(`${LISTING_VENUES[v].name} on chain from ${l.price} ${l.currency} (${listed} listed${book.stale ? ", cached" : ""})`);
+        const from = cheapest.flatMap((l) => (l.price !== null ? [`${l.price} ${l.currency}`] : []));
+        if (from.length) summaryParts.push(`${LISTING_VENUES[v].name} on chain from ${from.join(" and from ")} (${listed} listed${book.stale ? ", cached" : ""})`);
       }
     }
     out.summary = `${colLabel}: ${summaryParts.join("; ")}. Floors are asking prices; use get_recent_sales for paid prices.`;
@@ -3361,7 +3333,7 @@ registerTool(
     } else if (market && chainOwner) {
       const where =
         heldIn === "opensea-listing-account"
-          ? `an OpenSea listing account (${chainOwner}), so it is listed on OpenSea now`
+          ? `an OpenSea listing account (${chainOwner})${heldListing !== null && heldListing !== "unread" ? (heldListing.expired ? ", where its listing has ended" : ", so it is listed on OpenSea now") : ""}`
           : ownerIsWallet
             ? `another wallet (${chainOwner})`
             : `${chainOwner}`;
@@ -4009,7 +3981,7 @@ registerTool(
         const [items, accounts] = rows.length
           ? await Promise.all([
               das.getAssetNames(checked, { signal: AbortSignal.timeout(4_000), maxAgeMs: 30_000 }).then((r) => (r.stale ? null : r.names), () => null),
-              sol.readAssetOwners(checked, { fresh: true }),
+              sol.readAssetOwners(checked, { fresh: true, signal: AbortSignal.timeout(4_000) }),
             ])
           : [null, null];
         const stateOf = (l: ChainListing): "held" | "gone" | "unchecked" => {

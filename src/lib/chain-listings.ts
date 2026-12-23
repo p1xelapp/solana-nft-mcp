@@ -17,6 +17,7 @@
  * Not covered: items offered by Tensor's pools, and its older pool program.
  */
 import * as sol from "../sources/solana.js";
+import type { FloorQuote } from "./reconcile.js";
 
 export type ListingVenue = "tensor" | "opensea";
 /** `version` is the first byte after the discriminator, and differs between the two. */
@@ -152,51 +153,56 @@ export interface VenueBook {
   /** Reserved for one wallet, or needing another party's signature. */
   restricted: number;
   ended: number;
-  /** In a listing account that could not be read, so a cheaper one may be missing. */
-  unread: number;
 }
 
 export interface CollectionBook {
   venues: Record<ListingVenue, VenueBook>;
   itemsRead: number;
+  /** Accounts that hold an item and could not be read, so a cheaper listing may be missing. */
+  unread: number;
   stale: boolean;
   readAt: string;
 }
 
 /**
  * Everything a Core collection has listed on either marketplace. One scan names
- * every item's holder; a holder that is this item's own listing address is a
- * listing, and only those accounts are read.
+ * every item's holder. No key can sign for a listing account's address, so only
+ * holders like that are read, and one is a listing when its program is the
+ * marketplace's and the item it names is one it holds.
  */
 export async function collectionBook(collection: string, signal?: AbortSignal): Promise<CollectionBook> {
-  const census = await sol.coreHolderScan(collection, { signal });
-  const held = new Map<string, number>();
-  for (const i of census.items) held.set(i.owner, (held.get(i.owner) ?? 0) + 1);
-  const at: { venue: ListingVenue; mint: string; account: string }[] = [];
+  const scan = await sol.coreHolderScan(collection, { signal });
+  const held = new Map<string, string[]>();
+  for (const { id, owner } of scan.items) {
+    const items = held.get(owner);
+    if (items) items.push(id);
+    else held.set(owner, [id]);
+  }
+  const accounts: string[] = [];
   let worked = 0;
-  for (const { id, owner } of census.items) {
-    // A listing account holds one item, and no key can sign for its address.
-    if (held.get(owner) !== 1) continue;
-    // About half a millisecond each: other questions get a turn in between.
+  for (const owner of held.keys()) {
+    // Other questions get a turn in between.
     if (++worked % 50 === 0) {
       await new Promise((r) => setImmediate(r));
       signal?.throwIfAborted();
     }
-    const venue = sol.isOnEd25519Curve(owner) ? null : listingVenueOf(owner, id);
-    if (venue) at.push({ venue, mint: id, account: owner });
+    if (!sol.isOnEd25519Curve(owner)) accounts.push(owner);
   }
-  const read = await sol.accountsRaw(at.map((a) => a.account), LIST_STATE_SIZE);
-  signal?.throwIfAborted();
-  const empty = (): VenueBook => ({ listed: 0, cheapest: [], restricted: 0, ended: 0, unread: 0 });
+  const empty = (): VenueBook => ({ listed: 0, cheapest: [], restricted: 0, ended: 0 });
   const venues: Record<ListingVenue, VenueBook> = { tensor: empty(), opensea: empty() };
-  for (const { venue, mint, account } of at) {
-    const book = venues[venue];
-    const a = read.get(account);
+  let unread = 0;
+  for (const [account, a] of await sol.accountsRaw(accounts, LIST_STATE_SIZE, signal)) {
     // Closed since the scan: sold or withdrawn.
     if (a === null) continue;
-    const l = a && a !== "unread" && a.owner === LISTING_VENUES[venue].program ? decodeListing(venue, account, a.bytes) : null;
-    if (!l || l.mint !== mint) book.unread++;
-    else if (l.expired) book.ended++;
+    const venue = a === "unread" ? undefined : VENUE_KEYS.find((v) => LISTING_VENUES[v].program === a.owner);
+    if (a !== "unread" && !venue) continue;
+    const l = a !== "unread" && venue ? decodeListing(venue, account, a.bytes) : null;
+    if (!l || !held.get(account)!.includes(l.mint)) {
+      unread++;
+      continue;
+    }
+    const book = venues[l.venue];
+    if (l.expired) book.ended++;
     else if (!openToAll(l)) book.restricted++;
     else {
       book.listed++;
@@ -205,8 +211,26 @@ export async function collectionBook(collection: string, signal?: AbortSignal): 
       else if (BigInt(l.amountRaw) < BigInt(book.cheapest[i]!.amountRaw)) book.cheapest[i] = l;
     }
   }
-  for (const b of Object.values(venues)) b.cheapest.sort((a, z) => Number(z.currency === "SOL") - Number(a.currency === "SOL") || a.currency.localeCompare(z.currency));
-  return { venues, itemsRead: census.items.length, stale: census.stale, readAt: census.cachedAt };
+  const rank = (l: ChainListing): number => (l.currency === "SOL" ? 0 : l.price !== null ? 1 : 2);
+  for (const b of Object.values(venues)) b.cheapest.sort((a, z) => rank(a) - rank(z) || a.currency.localeCompare(z.currency));
+  return { venues, itemsRead: scan.items.length, unread, stale: scan.stale, readAt: scan.cachedAt };
+}
+
+/** The listing that stands for a marketplace's floor: the cheapest in SOL, or in the first priced currency when nothing is in SOL. */
+export const floorOf = (b: VenueBook): (ChainListing & { price: number }) | null => (b.cheapest.find((l) => l.price !== null && l.price > 0) as (ChainListing & { price: number }) | undefined) ?? null;
+
+/**
+ * The book's floors, ready to compare. OpenSea's own floor from its API is the
+ * same number read another way, so the chain's joins it only when the API's is
+ * missing, old, no longer for sale, in another currency, or dearer.
+ */
+export function bookQuotes(book: CollectionBook, apiFloor: FloorQuote | null): FloorQuote[] {
+  return VENUE_KEYS.flatMap((v): FloorQuote[] => {
+    const l = floorOf(book.venues[v]);
+    if (!l) return [];
+    if (v === "opensea" && apiFloor && !apiFloor.stale && apiFloor.listingCustody !== "not-backed" && apiFloor.currency === l.currency && apiFloor.value <= l.price) return [];
+    return [{ source: v === "opensea" ? "opensea-onchain" : v, value: l.price, currency: l.currency, priceIs: v === "opensea" ? "buyer-pays-in-total" : "seller-ask", stale: book.stale, listing: { mint: l.mint, maker: l.seller }, listingCustody: "backed" }];
+  });
 }
 
 /** Whether the listing itself lets anybody buy. It says nothing about the item, which can be frozen or gone. */

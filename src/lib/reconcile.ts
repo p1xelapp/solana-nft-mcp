@@ -110,6 +110,38 @@ export function oneListingTwoVenues(quotes: FloorQuote[]): { sentence: string; s
   return null;
 }
 
+/**
+ * The comparison when OpenSea's figure is shown but may not be ranked, because
+ * its slug is, or may be, a different set of items. What the other marketplaces
+ * say about each other still stands.
+ */
+export function withUnrankedQuote(quotes: FloorQuote[], unranked: FloorQuote, identity: { verdict: string; openseaCollection: string | null; note: string }, extra: string[]): Reconciliation {
+  const all = [...quotes, unranked];
+  // Two reasons not to rank can apply at once. The currency verdict is the one
+  // a reader acts on ("do not call one cheaper"), so when the currencies differ
+  // that verdict stands and the identity problem rides beside it as a caveat.
+  if (new Set(all.map((q) => q.currency)).size > 1) {
+    const full = reconcileFloors(all, extra);
+    return { ...full, caveats: [...full.caveats, identity.note] };
+  }
+  const rec = reconcileFloors(quotes, extra);
+  const mirror = oneListingTwoVenues(all);
+  const me = quotes.find((q) => q.source === "magiceden");
+  return {
+    ...rec,
+    verdict:
+      (mirror ? `${mirror.sentence} ` : "") +
+      (unranked.listingCustody === "not-backed" ? "The chain shows that listing's item is no longer held by its seller or the venue escrow. " : "") +
+      (identity.verdict === "conflict"
+        ? `Not compared: the OpenSea slug names a different on-chain collection (${identity.openseaCollection}), so its floor of ${unranked.value} ${unranked.currency} is not this collection's floor. Magic Eden's ${me ? `${me.value} ${me.currency}` : "floor was not returned"}.`
+        : identity.verdict === "group"
+          ? `Not ranked: ${identity.note}`
+          : `Not ranked: the OpenSea slug was supplied by the caller and its collection identity could not be verified. Both floors are listed; ${identity.note}`) +
+      (quotes.length > 1 ? ` Among the rest: ${rec.verdict}` : ""),
+    floors: [...rec.floors, unranked],
+  };
+}
+
 export interface Reconciliation {
   /** True only when every quote shares a denomination and there are 2+. */
   comparable: boolean;
@@ -191,10 +223,16 @@ export function reconcileFloors(allQuotes: FloorQuote[], extraCaveats: string[] 
     };
   }
 
-  // Both floors are the same listing: there is one ask, not two to rank.
-  if (mirror?.sameFloor && mirror.sources.every((s) => quotes.some((q) => q.source === s))) {
+  // Both floors are the same listing: there is one ask, not two to rank. Any
+  // other marketplace is still compared with it.
+  const mirrored = mirror?.sameFloor && mirror.sources.every((s) => quotes.some((q) => q.source === s));
+  if (mirror && mirrored && quotes.length === 2) {
     return { comparable: false, verdict: mirror.sentence, floors: allQuotes, caveats };
   }
+
+  // The dearer of the two carries the relaying marketplace's own charges.
+  const repeat = mirror && mirrored ? quotes.filter((q) => mirror.sources.includes(q.source)).sort((a, b) => b.value - a.value)[0] : undefined;
+  if (repeat) quotes.splice(quotes.indexOf(repeat), 1);
 
   // Two floors are about to be set beside each other by currency, and one of
   // those currencies rests on a venue's word alone.
@@ -234,7 +272,7 @@ export function reconcileFloors(allQuotes: FloorQuote[], extraCaveats: string[] 
         : `Lowest reported by ${cheapest.source} at ${cheapest.value} ${cheapest.currency}; ` +
           `${sorted.slice(1, -1).map((q) => `${q.source} is at ${q.value} ${q.currency}; `).join("")}${dearest.source} is ${spreadPct}% higher at ${dearest.value} ${dearest.currency}.` +
           (basis ? ` ${basis}` : "")),
-    floors: sorted,
+    floors: repeat ? [...sorted, repeat] : sorted,
     cheapest,
     spreadPct,
     caveats: [

@@ -1616,14 +1616,15 @@ async function multipleAccounts<T>(
   dataLength: number,
   classify: (address: string, value: unknown) => T,
   unread: (reason: string) => T,
-  opts: { commitment?: "confirmed" } = {},
+  /** Past the signal's end every address still to be read comes back unread. */
+  opts: { commitment?: "confirmed"; signal?: AbortSignal } = {},
 ): Promise<Map<string, T>> {
   const out = new Map<string, T>();
   for (let i = 0; i < addresses.length; i += MULTIPLE_ACCOUNTS_MAX) {
     const chunk = addresses.slice(i, i + MULTIPLE_ACCOUNTS_MAX);
     let values: unknown;
     try {
-      const res = await rpc<{ value?: unknown }>("getMultipleAccounts", [chunk, { encoding: "base64", dataSlice: { offset: 0, length: dataLength }, ...(opts.commitment ? { commitment: opts.commitment } : {}) }]);
+      const res = await rpc<{ value?: unknown }>("getMultipleAccounts", [chunk, { encoding: "base64", dataSlice: { offset: 0, length: dataLength }, ...(opts.commitment ? { commitment: opts.commitment } : {}) }], undefined, undefined, opts.signal);
       values = res && typeof res === "object" ? res.value : undefined;
     } catch (e) {
       // In words: callers place it after "could not be read just now", and
@@ -1642,8 +1643,8 @@ async function multipleAccounts<T>(
 }
 
 /** Whole accounts by address, one request per hundred. Null when the account does not exist. */
-export function accountsRaw(addresses: string[], size: number): Promise<Map<string, { owner: string; bytes: Buffer } | null | "unread">> {
-  return multipleAccounts<{ owner: string; bytes: Buffer } | null | "unread">(addresses, size, (_, v) => (v === null ? null : (sliceOf(v) ?? "unread")), () => "unread", { commitment: "confirmed" });
+export function accountsRaw(addresses: string[], size: number, signal?: AbortSignal): Promise<Map<string, { owner: string; bytes: Buffer } | null | "unread">> {
+  return multipleAccounts<{ owner: string; bytes: Buffer } | null | "unread">(addresses, size, (_, v) => (v === null ? null : (sliceOf(v) ?? "unread")), () => "unread", { commitment: "confirmed", signal });
 }
 
 function sliceOf(value: unknown): { owner: string; bytes: Buffer } | null {
@@ -1667,7 +1668,7 @@ function sliceOf(value: unknown): { owner: string; bytes: Buffer } | null {
  * marketplace's listing rows are checked against this, so a listing whose item
  * moved months ago is not presented as something anyone can buy.
  */
-export async function readAssetOwners(addresses: string[], opts: { fresh?: boolean } = {}): Promise<Map<string, AssetOwnerRead>> {
+export async function readAssetOwners(addresses: string[], opts: { fresh?: boolean; signal?: AbortSignal } = {}): Promise<Map<string, AssetOwnerRead>> {
   const out = new Map<string, AssetOwnerRead>();
   const todo: string[] = [];
   for (const a of new Set(addresses)) {
@@ -1695,6 +1696,7 @@ export async function readAssetOwners(addresses: string[], opts: { fresh?: boole
       return { kind: "core-other" };
     },
     (reason) => ({ kind: "unread", reason }),
+    { signal: opts.signal },
   );
   for (const [a, r] of read) {
     out.set(a, r);

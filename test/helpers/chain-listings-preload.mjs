@@ -4,6 +4,8 @@
 // LISTING_TEST_LISTING=hangs never answers the wallet scan.
 // LISTING_TEST_ONLY=<program> applies that mode to one marketplace alone.
 // LISTING_TEST_HOLDER: listing (default), wallet or unknown (the index is down).
+// LISTING_TEST_HANG=1 never answers a batched account read.
+// LISTING_TEST_GIFT=1 has a stranger send a second item to an OpenSea listing's account.
 // LISTING_TEST_BATCH: the owner the index's batch read names instead (it lags).
 // LISTING_TEST_LOCK: the state byte of a programmable item's token record.
 // LISTING_TEST_CORE makes the item a Core one, LISTING_TEST_FROZEN freezes it,
@@ -94,12 +96,13 @@ globalThis.fetch = async (input, init) => {
     }
     if (method === "getProgramAccounts" && target === CORE) {
       if (modeAt(CORE) === "busy") return json({ jsonrpc: "2.0", id, error: { code: -32000, message: "server error" } });
-      const rows = [...all.map((x) => member(x.mint, x.address)), member(encode(Buffer.alloc(32, 201)), WALLET), member(encode(Buffer.alloc(32, 202)), WALLET), member(encode(Buffer.alloc(32, 203)), saved.sol.seller)].map((r) => (params[1].dataSlice?.offset === 1 ? { ...r, account: { ...r.account, data: [Buffer.from(r.account.data[0], "base64").subarray(1, 33).toString("base64"), "base64"] } } : r));
+      const rows = [...all.map((x) => member(x.mint, x.address)), member(encode(Buffer.alloc(32, 201)), WALLET), member(encode(Buffer.alloc(32, 202)), WALLET), member(encode(Buffer.alloc(32, 203)), saved.sol.seller), ...(process.env.LISTING_TEST_GIFT ? [member(encode(Buffer.alloc(32, 204)), OPENSEA_LISTINGS.sol.address)] : [])].map((r) => (params[1].dataSlice?.offset === 1 ? { ...r, account: { ...r.account, data: [Buffer.from(r.account.data[0], "base64").subarray(1, 33).toString("base64"), "base64"] } } : r));
       return answer(params[1].withContext ? { context: { slot: 5 }, value: rows } : rows);
     }
     if (method === "getAssetsByOwner") return answer({ total: 0, limit: 1000, page: 1, items: [] });
     if (method === "getAssetBatch") return answer((params.ids ?? []).map((x) => ({ id: x, interface: "V1_NFT", content: { metadata: { name: "Named item" } }, compression: { compressed: true }, burnt: process.env.LISTING_TEST_ITEM === "burned", ownership: { owner: process.env.LISTING_TEST_ITEM === "moved" ? WALLET : process.env.LISTING_TEST_BATCH ? process.env.LISTING_TEST_BATCH : [...all, ...copies].find((l) => l.mint === x)?.address } })));
     if (method === "getMultipleAccounts") {
+      if (process.env.LISTING_TEST_HANG) return new Promise((_, no) => init.signal?.addEventListener("abort", () => no(init.signal.reason), { once: true }));
       const accounts = (params?.[0] ?? []).map((a) => {
         const item = process.env.LISTING_TEST_CORE && all.find((x) => x.mint === a);
         if (item) return account(CORE, coreItem(process.env.LISTING_TEST_CORE === "moved" ? WALLET : item.address));
