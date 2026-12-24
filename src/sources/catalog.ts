@@ -422,12 +422,6 @@ export const SOURCES: readonly SourceEntry[] = [
   },
 ];
 
-const BY_ID = new Map(SOURCES.map((s) => [s.id, s]));
-
-export function sourceById(id: string): SourceEntry | undefined {
-  return BY_ID.get(id);
-}
-
 /** Sources this server actually calls - the only ones a status check can ping. */
 export const WIRED_SOURCES: readonly SourceEntry[] = SOURCES.filter((s) => s.wired);
 

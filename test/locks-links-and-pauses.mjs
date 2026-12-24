@@ -155,6 +155,9 @@ const oracleBytes = (results) => Buffer.concat([Buffer.alloc(36), Buffer.from(re
   assert.strictEqual(safeHttpsUrl("https://localhost/a.png"), null);
   assert.strictEqual(safeHttpsUrl("https://10.0.0.5/a.png"), null);
   assert.strictEqual(safeHttpsUrl("https://[::1]/a.png"), null);
+  // What comes before the @ is a user name, and it is there to be read as the site.
+  assert.strictEqual(safeHttpsUrl("https://magiceden.io@evil.example.com/a.png"), null);
+  assert.strictEqual(safeHttpsUrl("https://:secret@cdn.example.com/a.png"), null);
   assert.strictEqual(safeHttpsUrl("https://cdn.example.com/a\u{E0041}.png"), null, "tag characters are refused, not percent-encoded through");
   assert.strictEqual(safeHttpsUrl("https://cdn.example.com/a.png"), "https://cdn.example.com/a.png");
   assert.strictEqual(withoutLinks("Visit https://evil.example/claim now, or www.evil.example"), "Visit [link removed] now, or [link removed]");

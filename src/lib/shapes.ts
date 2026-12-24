@@ -84,10 +84,6 @@ export const isCollectionSymbol = (v: unknown): v is string => typeof v === "str
 export const finitePositive = (v: unknown): number | null =>
   typeof v === "number" && Number.isFinite(v) && v > 0 ? v : null;
 
-/** A finite number, or null. For counts and ranks, where zero is meaningful. */
-export const finiteNumber = (v: unknown): number | null =>
-  typeof v === "number" && Number.isFinite(v) ? v : null;
-
 /**
  * One spelling for a collection name, whichever source wrote it.
  *

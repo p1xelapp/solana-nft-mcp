@@ -14,7 +14,7 @@
 
 import { formatChanges } from "./lib/format-check.js";
 import { looksOffline, OFFLINE_WORDING } from "./lib/http.js";
-import { SOURCES, WIRED_SOURCES, type SourceEntry } from "./sources/catalog.js";
+import { SOURCES, type SourceEntry } from "./sources/catalog.js";
 import * as me from "./sources/magiceden.js";
 import * as os from "./sources/opensea.js";
 import * as das from "./sources/das.js";
@@ -376,6 +376,3 @@ function summarize(rows: SourceStatusRow[]): string {
   const offline = checked.length > 0 && answering.length === 0 && looksOffline() ? ` ${OFFLINE_WORDING.headline} ${OFFLINE_WORDING.next}` : "";
   return `${parts.join("; ")}.${offline}`;
 }
-
-/** Wired source ids, so a caller can say what "all sources" currently means. */
-export const WIRED_SOURCE_IDS: readonly string[] = WIRED_SOURCES.map((s) => s.id);
