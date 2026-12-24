@@ -4,16 +4,12 @@
  * Offline: the chain's list and Magic Eden are stubs.
  */
 import assert from "node:assert";
-import fs from "node:fs";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
-import zlib from "node:zlib";
 import { address, collectionBytes, CORE } from "./helpers/core-bytes.mjs";
+import { collectionRows } from "./helpers/saved-collections.mjs";
 
 for (const k of ["SOLANA_RPC_URL", "DAS_RPC_URL", "OPENSEA_API_KEY", "SOLANA_NFT_MCP_OFFLINE"]) delete process.env[k];
 process.env.SOLANA_NFT_MCP_NO_AUTO_KEYS = "1";
-const here = path.dirname(fileURLToPath(import.meta.url));
-const recorded = JSON.parse(zlib.gunzipSync(fs.readFileSync(path.join(here, "fixtures", "collections-by-authority-2026-11-14.json.gz"))).toString());
+const recorded = { reply: { result: collectionRows } };
 const CANDY_ISSUER = "7wixESeixiY4f2A6JaDKNewNoiip9Tk9s5u1dze7nRwL";
 const NAMES = ["2026 MLB World Series ICONs", "2027 MLB All-Star Game ICONs"];
 /** Planted under Candy's address with the name of a collection that trades on Magic Eden. */

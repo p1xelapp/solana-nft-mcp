@@ -260,7 +260,7 @@ const endpointFacts = new Map<string, { value: Promise<boolean | null>; until: n
 const believed = (m: Map<string, number>, key: string): boolean => (m.get(key) ?? 0) > Date.now();
 
 /** One small question about an endpoint itself, outside the retries and fallbacks of rpc(). Undefined when it did not answer. */
-async function askEndpoint(ep: RpcEndpoint, method: string, params: unknown[]): Promise<unknown> {
+async function askEndpoint(ep: RpcEndpoint, method: string, params: unknown[], opts: { maxBytes?: number; signal?: AbortSignal } = {}): Promise<unknown> {
   try {
     assertOnline(ep.url);
     if (originPauseLeftMs(ep.url) > 0) return undefined;
@@ -270,7 +270,7 @@ async function askEndpoint(ep: RpcEndpoint, method: string, params: unknown[]): 
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ jsonrpc: "2.0", id: ++rpcId, method, params }),
       redirect: "manual",
-      signal: AbortSignal.timeout(5_000),
+      signal: opts.signal ? AbortSignal.any([opts.signal, AbortSignal.timeout(5_000)]) : AbortSignal.timeout(5_000),
     });
     if (!res.ok) {
       const pause = res.status === 429 ? retryAfterMs(res.headers.get("retry-after")) : 0;
@@ -278,7 +278,7 @@ async function askEndpoint(ep: RpcEndpoint, method: string, params: unknown[]): 
       await res.body?.cancel().catch(() => undefined);
       return undefined;
     }
-    const j = await readBoundedJson<{ result?: unknown } | null>(res, ep.id, 100_000);
+    const j = await readBoundedJson<{ result?: unknown } | null>(res, ep.id, opts.maxBytes ?? 100_000);
     return j && typeof j === "object" ? j.result : undefined;
   } catch {
     return undefined;
@@ -3317,6 +3317,94 @@ export async function findRecentCollectionAssets(
   return { assets: [...found].slice(0, max), transactionsRead, timedOut: ranOut };
 }
 
+/** The transaction in which a key signed an item into a collection. */
+export interface SignedIn {
+  signature: string;
+  at: string | null;
+}
+
+/** Whether a transaction holds a Core mint into `collection` that `key` itself signed as the authority. */
+export function signsItemInto(tx: unknown, collection: string, key: string): boolean {
+  const t = tx as ParsedTx | null;
+  if (!t?.meta || t.meta.err) return false;
+  const message = t.transaction?.message;
+  if (!Array.isArray(message?.accountKeys) || !message.accountKeys.some((k) => k?.pubkey === key && k.signer === true)) return false;
+  const outer = Array.isArray(message.instructions) ? message.instructions : [];
+  const inner = Array.isArray(t.meta.innerInstructions) ? t.meta.innerInstructions : [];
+  return [...outer, ...inner.flatMap((i) => (Array.isArray(i?.instructions) ? i.instructions : []))].some((ix) => {
+    if (!ix || ix.programId !== CORE_PROGRAM || !Array.isArray(ix.accounts)) return false;
+    const what = discriminator(ix.data);
+    if (what !== IX_CREATE_V1 && what !== IX_CREATE_V2) return false;
+    // Both creates list: asset, collection, authority, payer. An authority
+    // left out is written as the program's own address, and the payer signs.
+    const [, into, authority, payer] = ix.accounts;
+    return into === collection && (authority === CORE_PROGRAM ? payer : authority) === key;
+  });
+}
+
+/** A mint already signed cannot be unsigned, so what is found is kept for as long as the server runs. */
+const signedInFound = new BoundedMap<SignedIn>(500, Number.MAX_SAFE_INTEGER);
+const signedInMissed = new BoundedMap<true>(500, 10 * 60_000);
+
+/**
+ * One transaction in which `key` signed an item into `collection`, null when
+ * the transactions looked at hold none, or "unread" when they could not be
+ * looked at. Null is not "it did not sign": a busy history is sampled.
+ *
+ * Naming a key on a collection needs no signature from it, but minting an item
+ * into the collection does, and nobody else can make that signature. So one
+ * such transaction shows that the holder of the key is issuing there, for a
+ * drop newer than any list this server ships with. On 2026-12-23 two Candy
+ * drops went on chain and were called unverified until the next release.
+ *
+ * Mints sit at the old end of a history, so each page is tried mostly there.
+ * A search that ran to its end without finding one is repeated after ten
+ * minutes.
+ */
+export async function itemSignedInto(collection: string, key: string, opts: { deadlineMs?: number; signal?: AbortSignal } = {}): Promise<SignedIn | null | "unread"> {
+  const id = `${collection}:${key}`;
+  const found = signedInFound.get(id);
+  if (found) return found;
+  if (signedInMissed.get(id)) return null;
+  const timer = AbortSignal.timeout(opts.deadlineMs ?? 5_000);
+  const signal = opts.signal ? AbortSignal.any([opts.signal, timer]) : timer;
+  try {
+    let before: string | undefined;
+    for (let page = 0; page < 5; page++) {
+      const params = [collection, before ? { limit: 1000, before } : { limit: 1000 }];
+      // An endpoint with a short memory is no use for a history, but a mint
+      // found on it is as good as one found anywhere.
+      const sigs = (await rpc<unknown>("getSignaturesForAddress", params, undefined, undefined, signal).catch(async (e: unknown) => {
+        for (const ep of endpoints().filter((x) => x.keepsHistory === false)) {
+          const list = await askEndpoint(ep, "getSignaturesForAddress", params, { signal, maxBytes: 2_000_000 });
+          if (Array.isArray(list) && list.length > 0) return list as unknown[];
+        }
+        throw e;
+      })) as { signature: string; err: unknown }[];
+      if (!Array.isArray(sigs)) return "unread";
+      const oldestFirst = sigs.filter((s) => typeof s?.signature === "string" && !s.err).reverse();
+      const at = (page === 0 ? [0.5, 0.02, 0.08, 0.25, 1, 0] : [0.02, 0.5]).map((f) => Math.ceil(f * (oldestFirst.length - 1)));
+      for (const i of new Set(at)) {
+        const s = oldestFirst[i];
+        if (!s) continue;
+        const tx = await getParsedTransaction<ParsedTx>(s.signature, { signal });
+        if (!signsItemInto(tx, collection, key)) continue;
+        const value = { signature: s.signature, at: isoFromBlockTime(tx!.blockTime) };
+        signedInFound.set(id, value);
+        return value;
+      }
+      if (sigs.length < 1000) break;
+      before = sigs.at(-1)!.signature;
+    }
+    signedInMissed.set(id, true);
+  } catch {
+    // It only adds to an answer that stands without it, so a read that fails
+    // or runs out of time is said, and the next question tries again.
+    return "unread";
+  }
+  return null;
+}
+
 // ------------------------------------------ collections under one key
 
 /** One Core collection the chain lists under an update authority. */
@@ -3532,7 +3620,21 @@ export async function collectionsByAuthority(authority: string, opts: { signal?:
       try {
         const trace: RpcTrace = {};
         const result = await rpc<unknown>("getProgramAccounts", discoveryParams(authority), trace, undefined, AbortSignal.timeout(30_000));
-        const decoded = decodeCollectionsByAuthority(authority, result, opts.expected);
+        let decoded = decodeCollectionsByAuthority(authority, result, opts.expected);
+        if (decoded.state === "failed" && opts.expected?.length && Array.isArray(result)) {
+          // The table is older than the chain: a collection it lists may have
+          // been closed or handed to another key since. Each one missing is
+          // asked for by itself, so that one of them leaving does not switch
+          // off this list, and with it every new drop, until the next release.
+          const returned = new Set(result.map((r) => (r as { pubkey?: unknown } | null)?.pubkey));
+          const missing = opts.expected.filter((a) => !returned.has(a));
+          const now = missing.length > 0 && missing.length < opts.expected.length ? await accountsRaw(missing, 33, AbortSignal.timeout(10_000)) : null;
+          const left = new Set(missing.filter((a) => {
+            const account = now?.get(a);
+            return account === null || (account !== undefined && account !== "unread" && (account.owner !== CORE_PROGRAM || account.bytes[0] !== 5 || base58Encode(account.bytes.subarray(1, 33)) !== authority));
+          }));
+          if (left.size > 0) decoded = decodeCollectionsByAuthority(authority, result, opts.expected.filter((a) => !left.has(a)));
+        }
         if (decoded.state !== "ok") {
           // A refused, partial or unusable answer is never kept as a list.
           discoveryFailed(authority, decoded.note, decoded.state === "refused");

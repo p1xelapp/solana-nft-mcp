@@ -15,7 +15,7 @@ for (const k of ["SOLANA_RPC_URL", "DAS_RPC_URL", "OPENSEA_API_KEY", "SOLANA_NFT
 process.env.SOLANA_NFT_MCP_NO_AUTO_KEYS = "1";
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const unzip = (...p) => JSON.parse(zlib.gunzipSync(fs.readFileSync(path.join(root, ...p))).toString());
-const recorded = unzip("test", "fixtures", "collections-by-authority-2026-11-14.json.gz").reply.result;
+const { collectionRows: recorded } = await import("./helpers/saved-collections.mjs");
 const directory = new Map(unzip("data", "me-collections.json.gz").collections.map((c) => [c.s, c.n]));
 const CANDY = "7wixESeixiY4f2A6JaDKNewNoiip9Tk9s5u1dze7nRwL";
 /** On the chain under Candy's address, and in no list this server ships. */

@@ -39,8 +39,11 @@ const collections = new Map([
   [col("longname"), { size: 3, scan: [item("long-1", col("longname"), alice, `Gold Series ${"x".repeat(90)}`), item("long-2", col("longname"), alice, `Plain ${"y".repeat(100)}`), item("long-3", col("longname"), bob, "Card 3")] }],
   [col("foreign"), { size: 3, scan: [...three("foreign").slice(0, 2), item("foreign-x", col("other"), bob)] }],
 ]);
-/** A real registry collection, so the wallet fallback can name it. */
+/** A real registry collection, so the wallet fallback can name it, and so can somebody asking who holds it. */
 const REGISTERED = process.env.SOLANA_NFT_MCP_TEST_REGISTERED;
+if (REGISTERED) collections.set(REGISTERED, { size: 2, scan: [item("r1", REGISTERED, alice), item("r2", REGISTERED, bob)] });
+/** Items listed under "mad_lads" here belong to the collection the tests call whole. */
+const LISTED = new Set(Array.from({ length: 150 }, (_, i) => address(`list-${i}`)));
 
 const json = (body, status = 200, headers = {}) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", ...headers } });
 const note = (line) => log && fs.appendFileSync(log, `${line}\n`);
@@ -96,6 +99,7 @@ globalThis.fetch = async (url, init = {}) => {
     const cut = c.scan.map((r) => ({ ...r, account: { ...r.account, data: [Buffer.from(r.account.data[0], "base64").subarray(0, body.params[1].dataSlice.length).toString("base64"), "base64"] } }));
     return reply({ context: c.slot === undefined ? context : c.slot === null ? {} : { slot: c.slot }, value: cut });
   }
+  if (body.method === "getAsset" && LISTED.has(body.params?.id)) return reply({ id: body.params.id, interface: "MplCoreAsset", grouping: [{ group_key: "collection", group_value: col("whole") }], ownership: { owner: alice }, content: { metadata: { name: "Listed" } } });
   if (body.method === "getAsset") return reply({ id: body.params?.id, interface: "MplCoreCollection" });
   if (body.method === "getAssetsByOwner") return json({ jsonrpc: "2.0", id: body.id, error: { code: -32000, message: "Database Error: statement timeout" } });
   if (body.method === "getAssetsByGroup" && body.params.groupValue === col("giant")) return json({ jsonrpc: "2.0", id: body.id, error: { code: -32000, message: "Database Error: statement timeout" } });

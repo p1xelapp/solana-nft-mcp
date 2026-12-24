@@ -165,6 +165,19 @@ const found = new BoundedMap<FoundSymbol>(2_000, TTL_MS);
 const SYMBOL = /^[a-z0-9_.-]{1,80}$/i;
 
 /**
+ * The other way round: the address of the collection a symbol's items belong
+ * to, for the tools that read by address and are given a name. It rests on one
+ * item listed under the symbol and the asset index's word for its collection.
+ */
+export async function addressForSymbol(symbol: string): Promise<{ address: string; detail: string } | { address: null; detail: string }> {
+  // Held against no address, so any collection the item names is "another" one.
+  const found = await checkSymbolMatchesCollection(symbol, "");
+  return found.sampledCollection
+    ? { address: found.sampledCollection, detail: `${found.sampledMint}, an item listed under "${symbol}" on Magic Eden, belongs to it by the asset index.` }
+    : { address: null, detail: found.detail };
+}
+
+/**
  * Magic Eden's symbol for a Core collection known only by its address, which
  * is how identify and search_collections hand one over. Without it Magic Eden
  * was never asked, and a collection with 90 listings there from 0.0092 SOL was

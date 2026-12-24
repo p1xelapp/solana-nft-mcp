@@ -20,10 +20,10 @@ let failed = 0;
 const check = async (what, fn) => { try { await fn(); console.log(`  ok  ${what}`); } catch (e) { failed++; console.log(`  FAIL ${what}\n       ${String(e.message).slice(0, 400)}`); } };
 
 await check("a drop that has not minted is not said to match its neighbours", async () => {
-  const r = await identify("2026 MLB Postseason ICONs");
+  const r = await identify("2026 MLB Rainout ICONs");
   assert.doesNotMatch(r.summary, /matches \d+/);
-  assert.match(r.summary, /No exact match for "2026 MLB Postseason ICONs"/);
-  assert.match(r.summary, /"postseason"/);
+  assert.match(r.summary, /No exact match for "2026 MLB Rainout ICONs"/);
+  assert.match(r.summary, /"rainout"/);
   assert.match(r.summary, /not minted yet/);
 });
 await check("a name several collections really share still lists them as matches", async () => {
@@ -31,11 +31,11 @@ await check("a name several collections really share still lists them as matches
   assert.strictEqual(r.kind, "ambiguous");
   assert.match(r.summary, /matches \d+ collections/);
 });
-for (const q of ["postseason icons", "absolute batman #99", "detective comics 27"]) {
+for (const q of ["rainout icons", "absolute batman #99", "detective comics 27"]) {
   await check(`"${q}": entries that only share a word are not called matches`, async () => {
     const r = await identify(q);
     assert.doesNotMatch(r.summary, /matches \d+/);
-    assert.match(r.summary, /No exact match for .* does not contain "(postseason|99|27)"/);
+    assert.match(r.summary, /No exact match for .* does not contain "(rainout|99|27)"/);
     if (/\d/.test(q)) assert.match(r.summary, /one item's serial/);
   });
 }
@@ -125,7 +125,7 @@ await check("a year the collection does not carry is not taken for a serial, and
 });
 await check("which words count", () => {
   assert.deepStrictEqual(wordsMissingFrom("batman '89", "Batman 1989"), []);
-  assert.deepStrictEqual(wordsMissingFrom("2026 MLB Postseason ICONs", "2026 MLB All-Star Game ICONs"), ["postseason"]);
+  assert.deepStrictEqual(wordsMissingFrom("2026 MLB Rainout ICONs", "2026 MLB All-Star Game ICONs"), ["rainout"]);
   assert.deepStrictEqual(wordsMissingFrom("madlads NFT collection", "Mad Lads"), [], "spacing and filler words are not a difference");
   assert.deepStrictEqual(wordsMissingFrom("SMB Gen3", "SMB Gen2"), ["gen3"]);
   assert.deepStrictEqual(wordsMissingFrom("SMB gen 3", "SMB Gen3"), []);

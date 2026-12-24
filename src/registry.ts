@@ -479,6 +479,10 @@ export function searchRegistry(query: string): RegistryEntry[] {
   // best-scoring entries survive, so a query either identifies something or
   // says it found nothing.
   const needed = Math.max(1, Math.ceil(terms.length / 2));
+  // Where it is sold is not its name: "popular on opensea" matched the one
+  // entry with OpenSea in its id, on that word alone.
+  const unsold = q.replace(/\b(?:magic\s*eden|opensea|tensor)\b/g, " ").split(/\s+/);
+  const naming = terms.filter((t) => unsold.includes(t));
   const key = collectionNameKey(query);
   const scored = REGISTRY.map((e) => {
     const hay = norm([e.id, e.name, ...e.keywords, ...(e.aliases ?? [])].join(" "));
@@ -490,8 +494,8 @@ export function searchRegistry(query: string): RegistryEntry[] {
     // "Absolute Batman (2024-) #1" lost to its Ashcan edition when a person
     // typed "Absolute Batman (2024) #1".
     const exact = key !== "" && [e.name, ...(e.aliases ?? [])].some((n) => collectionNameKey(n) === key);
-    return { e, matched, exact, score: matched + (hay.includes(q) ? 2 : 0) };
-  }).filter((x) => x.exact || x.matched >= needed);
+    return { e, hay, matched, exact, score: matched + (hay.includes(q) ? 2 : 0) };
+  }).filter((x) => x.exact || (x.matched >= needed && (naming.length === 0 || naming.some((t) => x.hay.includes(t)))));
   if (scored.length === 0) return [];
   // The exact name first. The best of the rest stay behind it: somebody who
   // types a comic's name should still see that it has six issues.

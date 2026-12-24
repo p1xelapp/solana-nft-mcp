@@ -1,9 +1,9 @@
 {
  "source": "CandyScan tracker (p1xel.app/candymigration), reconciled against the chain daily",
- "takenAt": "2026-10-08",
- "count": 401,
+ "takenAt": "2026-12-24",
+ "count": 403,
  "categories": {
-  "MLB": 103,
+  "MLB": 105,
   "Other": 26,
   "DC": 272
  },
@@ -519,6 +519,11 @@
    "category": "MLB"
   },
   {
+   "address": "ECffcW9xU1vA75XuykVHhb1fRirj9G65XiCsEzyEW1kM",
+   "name": "2026 MLB Award Winners",
+   "category": "MLB"
+  },
+  {
    "address": "68RmmVKLMSNoh6vJdfTvkQBabg4m4zfCNfDP8W9nhekg",
    "name": "2026 MLB Base Icons - Prototype 2",
    "category": "MLB"
@@ -541,6 +546,11 @@
   {
    "address": "8BvHMsQZ2vihNBWFw3NcLYdpJzKsuz3kSrJUUwC5Lx4K",
    "name": "2026 MLB Gold Series ICONs - Candy Digital",
+   "category": "MLB"
+  },
+  {
+   "address": "3KQDEBqDnrnhXWHG4JMvX8XfNTHsqUB69pTs4x71Az94",
+   "name": "2026 MLB Postseason ICONs",
    "category": "MLB"
   },
   {

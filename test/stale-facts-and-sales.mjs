@@ -88,11 +88,11 @@ await check("the current Candy key is named as current and the old one as former
   assert.ok(old && old.former === true && old.collections === 0, "the old key is kept, as former");
   const curText = describeIssuerKey(cur);
   const oldText = describeIssuerKey(old);
-  assert.match(curText, /current update authority of 401/);
+  assert.match(curText, new RegExp(`current update authority of ${registryAddresses.length} `));
   assert.match(oldText, /FORMER key/);
   assert.match(oldText, /2026-10-08/, "the last date it was seen as the authority");
   assert.match(oldText, /mint authority of FsrQuCFEGaokcnFtaSAM2zdczrPcRzcWeDHqZjzQu8ox/, "what it still controls");
-  assert.ok(!/authority of 401/.test(oldText), "the old key is not described as the authority of the collections");
+  assert.ok(!/authority of \d{3}/.test(oldText), "the old key is not described as the authority of the collections");
   // A key the table does not know stays unknown.
   assert.strictEqual(knownIssuer("11111111111111111111111111111111"), null);
   // As a holder of some other collection, the old key is named as former.

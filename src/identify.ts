@@ -27,7 +27,7 @@ import * as sol from "./sources/solana.js";
 import * as das from "./sources/das.js";
 import { splMintAuthority } from "./lib/coreplugins.js";
 import { REGISTRY, searchRegistry, type RegistryEntry, copiedNameWarning, registryByAddress } from "./registry.js";
-import { collectionIssuer, currentIssuerKeys, describeIssuerKey, knownIssuer, namedWallet, tableCollectionsOf, type CollectionIssuer } from "./issuers.js";
+import { collectionIssuer, collectionIssuerLive, currentIssuerKeys, describeIssuerKey, knownIssuer, namedWallet, tableCollectionsOf, type CollectionIssuer } from "./issuers.js";
 import { WalletSecretError, walletSecretIn } from "./lib/private-key.js";
 import { baitWarning } from "./spam.js";
 import { resolveName, symbolForCollectionName, symbolsForCollectionName, collectionNameKey, findLookalikes, nameForSymbol, LOOKALIKE_WARNING, type Lookalike } from "./names.js";
@@ -117,7 +117,13 @@ export async function findOnChainByName(
       });
     }
   }
-  return { matches: matches.slice(0, 10), searched, failed, stale, setAside };
+  // The few that are left are asked about on chain, so a drop newer than the
+  // bundled table is called the issuer's when its key signed for it.
+  const shown = matches.slice(0, 10);
+  await Promise.all(shown.slice(0, 3).map(async (m) => {
+    m.issuer = await collectionIssuerLive(m.address, m.issuer.updateAuthority, m.numMinted, { signal: opts.signal, deadlineMs: 4_000 });
+  }));
+  return { matches: shown, searched, failed, stale, setAside };
 }
 
 /** Words that say what kind of thing is meant, or what is being asked, not which one. */
@@ -1357,7 +1363,9 @@ async function runIdentify(q: string, signal: AbortSignal, timedOut: () => boole
         const c = await sol.getCoreAccount(inside, { signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(5_000)]) : AbortSignal.timeout(5_000) }).catch(() => null);
         const collectionName = c?.kind === "collection" ? c.name : null;
         summary += ` It belongs to ${collectionName ? `a collection called "${collectionName}"` : "a collection"} at ${inside}, which is not in the bundled registry.`;
-        authenticityWarning = copiedNameWarning(inside, collectionName);
+        const by = c?.kind === "collection" && knownIssuer(c.updateAuthority) ? await collectionIssuerLive(inside, c.updateAuthority, c.numMinted, { signal, deadlineMs: 4_000 }) : null;
+        if (by) summary += ` About that collection: ${by.note}`;
+        authenticityWarning = by?.verdict === "issued" ? undefined : copiedNameWarning(inside, collectionName);
         if (authenticityWarning) summary += ` ${authenticityWarning}`;
       }
     }
@@ -1370,14 +1378,14 @@ async function runIdentify(q: string, signal: AbortSignal, timedOut: () => boole
     // Who issued it, by the one rule every tool uses: a known key on an
     // empty or unlisted collection is named, never taken as the issuer.
     if (coreCollectionAccount && identifiers.coreCollection) {
-      issuer = collectionIssuer(identifiers.coreCollection, coreCollectionAccount.updateAuthority, coreCollectionAccount.numMinted);
+      issuer = await collectionIssuerLive(identifiers.coreCollection, coreCollectionAccount.updateAuthority, coreCollectionAccount.numMinted, { signal });
       summary += ` ${issuer.note}`;
     }
-    authenticityWarning = copiedNameWarning(identifiers.coreCollection, coreName);
+    authenticityWarning = issuer?.verdict === "issued" ? undefined : copiedNameWarning(identifiers.coreCollection, coreName);
     if (authenticityWarning) summary += ` ${authenticityWarning}`;
     // A collection that names an issuer's key without being in the registry
     // is exactly what a planted copy looks like: anybody can name the key.
-    confidence = chainFound || issuer?.verdict === "not-in-registry" ? "low" : "high";
+    confidence = issuer?.verdict !== "issued" && (chainFound || issuer?.verdict === "not-in-registry") ? "low" : "high";
     next.push("get_collection_stats", "get_asset_provenance");
     // A collection address cannot be fed to the per-item tools, and "pick a
     // recent card" was the step the assistant kept failing at. Hand it a few
@@ -1649,7 +1657,7 @@ async function runIdentify(q: string, signal: AbortSignal, timedOut: () => boole
   // After the marketplace bump on purpose: a venue listing a copy does not
   // make it any less a copy, and neither does it make a collection that names
   // an issuer's key from outside the registry that issuer's.
-  if (authenticityWarning || (kind === "core-collection" && (chainFound || issuer?.verdict === "not-in-registry"))) confidence = "low";
+  if (authenticityWarning || (kind === "core-collection" && issuer?.verdict !== "issued" && (chainFound || issuer?.verdict === "not-in-registry"))) confidence = "low";
 
   const elsewhere = looksLikeAddress(q) ? null : knownElsewhere(q);
   if (elsewhere) summary = kind === "unknown" ? `${elsewhere} ${summary}` : `${summary} ${elsewhere}`;

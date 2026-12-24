@@ -289,8 +289,13 @@ await check("part of one collection's name finds it, and part of several names l
 await check("a player's name is told to be an item inside a set, and a group's name reaches the group", async () => {
   const judge = await call("search_collections", { query: "Aaron Judge gold" });
   assert.match(judge.text, /inside a collection, not a collection/);
-  // "2024 MLB Postseason Gems" is in the list too, so no one word is missing from every match.
-  assert.match((await call("search_collections", { query: "2026 MLB Postseason ICONs" })).data.summary, /^No collection found here has all of those words in its name: the nearest, "[^"]*2026 MLB[^"]*", lacks "postseason"/);
+  // "2022 All-Star Tricons" is in the list too, so no one word is missing from every match.
+  assert.match((await call("search_collections", { query: "2026 MLB Tricons" })).data.summary, /^No collection found here has all of those words in its name: the nearest, "[^"]*", lacks "(?:tricons|2026)"/);
+  // Last year's drop is not this year's: the year counts as a word of the name.
+  assert.match((await call("search_collections", { query: "2021 MLB Postseason ICONs" })).data.summary, /^No collection found here has all of those words in its name: the nearest, "[^"]*", lacks "(?:2021|postseason)"/);
+  assert.match((await call("search_collections", { query: "2031 MLB All-Star ICONs" })).data.summary, /^No collection found here has "2031" in its name; these are the nearest. A collection from another year is a different one/);
+  assert.doesNotMatch((await call("search_collections", { query: "2026 MLB Postseason ICONs" })).data.summary, /^No collection found/);
+  assert.doesNotMatch((await call("search_collections", { query: "Mad Lads #2024" })).data.summary, /has "2024" in its name/);
   assert.match((await call("search_collections", { query: "Absolute Batman Postseason" })).data.summary, /^No collection found here has "postseason" in its name; these are the nearest/);
   const pen = await call("search_collections", { query: "The Bullpen" });
   assert.ok((pen.data.results ?? []).length < 10, `"the" matched ${pen.data.results?.length} collections`);

@@ -37,7 +37,6 @@ import "./endpoint-probes.mjs";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import zlib from "node:zlib";
 import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { syncBuiltinESMExports } from "node:module";
@@ -92,7 +91,8 @@ if (process.env.SOLANA_NFT_MCP_TEST_HOME) {
   const log = process.env.SOLANA_NFT_MCP_TEST_LOG;
   const fixtures = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "fixtures");
   const TX = JSON.parse(fs.readFileSync(path.join(fixtures, "transaction-versions-2026-11-14.json"), "utf8"));
-  const GPA = JSON.parse(zlib.gunzipSync(fs.readFileSync(path.join(fixtures, "collections-by-authority-2026-11-14.json.gz"))).toString("utf8"));
+  const { collectionRows, savedList } = await import("./saved-collections.mjs");
+  const GPA = { ...savedList, reply: { ...savedList.reply, result: collectionRows } };
   const CARD = JSON.parse(fs.readFileSync(path.join(fixtures, "asset-record-2026-11-14.json"), "utf8"));
   const COLLECTION_RECORD = JSON.parse(fs.readFileSync(path.join(fixtures, "das-core-collection-2026-11-15.json"), "utf8")).reply;
 

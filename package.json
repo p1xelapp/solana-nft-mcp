@@ -42,6 +42,7 @@
     "check:images": "node scripts/scan-images.mjs assets",
     "docs:sources": "npm run build && node scripts/sources-md.mjs",
     "docs:architecture": "npm run build && node scripts/build-architecture.mjs",
+    "data:candy": "npm run build && node scripts/candy-registry.mjs --write && node scripts/issuers.mjs",
     "data:issuers": "npm run build && node scripts/issuers.mjs",
     "snapshot": "node scripts/snapshot-collections.mjs",
     "bundle": "node scripts/bundle-mcpb.mjs && node scripts/verify-bundle.mjs",

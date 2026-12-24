@@ -72,6 +72,26 @@ Names
   come back as `lil_chillers`, another collection, is taken as the answer. An
   ordinary word is not, unless the collection is called that.
 
+New drops and who made them
+
+- A Candy drop newer than the bundled list is called Candy's on the day it goes
+  on chain, when a transaction shows Candy's own key signing an item into it;
+  the answer names that transaction. Naming a key needs no signature and a mint
+  does, so a copy that only names the key stays "unverified". `identify`,
+  `search_collections` and `get_collection_holders` all ask, and say so when the
+  look itself failed.
+- "2026 MLB Postseason ICONs" and "2026 MLB Award Winners", both put on chain on
+  2026-12-23, are in the bundled list, which now holds 403 Candy collections.
+- One bundled collection being closed or handed to another key no longer stops
+  the search for new drops.
+- A registered collection whose update authority has changed says whose it was,
+  not only that the new key is unknown.
+- `get_collection_holders` takes a collection's name, registry id or Magic Eden
+  symbol, not only its address, and its summary says when only part of a large
+  collection was counted.
+- The wallet that received the cards sold back in Candy's buyback (29 November to
+  11 December 2026) is named, and is not counted as a collector.
+
 Listings
 
 - `find_listings` with a small limit no longer answers "0 listings" for a

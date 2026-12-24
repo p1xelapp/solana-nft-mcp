@@ -599,7 +599,8 @@ const kinds = (r) => r.events.map((e) => e.event);
 
     // R5-10: a 2,000-row census fits what a client carries; the counts are whole.
     const big = await read("big");
-    assert.strictEqual(big.body.assetsInCollection, 2000);
+    assert.strictEqual(big.body.matched, 2000);
+    assert.strictEqual(big.body.assetsInCollection, big.body.truncated ? null : 2000, "a read that stopped early does not say how many the collection has");
     assert.strictEqual(big.body.distinctHolders, 2000);
     assert.ok(big.bytes <= 100_000, `a default census must fit a client: ${big.bytes} bytes`);
     assert.ok(big.body.holdersOmitted > 0 && big.body.assetsOmitted > 0, "the lists are bounded and say so");

@@ -31,7 +31,7 @@ import { collectionBook, floorOf, LISTING_VENUES, listingFeeNote, listingSentenc
 import { GLOSSARY, PRESENTATION_RULES } from "./glossary.js";
 import { entryText, identify, INSIDE_A_SET, wordsMissingFrom, wrongShape, wrongShapeUnlessCollection, base58ByteLength, fungibleToken, tokenWording, isLoader, findOnChainByName } from "./identify.js";
 import { knownElsewhere } from "./lib/elsewhere-names.js";
-import { roleOf, knownIssuer, namedWallet, describeIssuerKey, collectionIssuer } from "./issuers.js";
+import { roleOf, knownIssuer, namedWallet, describeIssuerKey, collectionIssuerLive } from "./issuers.js";
 import { RECIPES, RECIPE_GOALS, SOURCE_TERMS } from "./recipes.js";
 import { verifyClaim } from "./verify.js";
 import { chainRowsInRange, chainSaleRow, chainScanSummary, feedSignatures, getProvenanceWithSales, scanCollectionSales } from "./lib/chain-sales.js";
@@ -45,7 +45,7 @@ import { summarizeSales, bestDeals, dedupeEvents, breakdownByName, parseSerial, 
 import { resolveName, symbolForCollectionName, collectionNameKey, nameForSymbol, directorySpelling, numbersNotFound } from "./names.js";
 import { baitWarning, classifyAirdrop, summariseAirdrops } from "./spam.js";
 import { refuseWalletSecrets } from "./lib/private-key.js";
-import { checkSymbolMatchesCollection, symbolForCoreCollection } from "./symbol-check.js";
+import { addressForSymbol, checkSymbolMatchesCollection, symbolForCoreCollection } from "./symbol-check.js";
 import { explainMechanics, unknownWords, mechanicsForTrust, mentions } from "./mechanics.js";
 import { PROMPT_TEXTS, PROMPT_LIST } from "./prompts.js";
 import { NotFoundError, EscrowError, WrongKindError, AmbiguousError, BadInputError, TypedError, UpstreamUnavailableError, firstTypedFailure } from "./lib/errors.js";
@@ -733,7 +733,10 @@ const guard =
         // response; embedded newlines and instruction text reached the model
         // unchanged. It is neutralised and capped before either copy is built.
         const raw = err instanceof Error ? err.message : String(err);
-        const detail = inspectUntrusted(redactSecrets(raw).replace(/\s+/g, " ").trim().slice(0, 300)).value;
+        // The chain reader opens with sentences the headline already gives. With
+        // them in front, the cap cut off what each endpoint had answered.
+        const plain = redactSecrets(raw).replace(/\s+/g, " ").trim().replace(/^public Solana RPC is not answering right now\..{0,300}?(?=Every endpoint )/, "");
+        const detail = inspectUntrusted(plain.slice(0, 300)).value;
         const e = explain(err, tool);
         const other = /^Magic Eden\b/.test(raw) && SOURCE_TROUBLE.has(e.kind) ? WITHOUT_MAGIC_EDEN[tool] : undefined;
         if (other) e.next = `${e.next} ${other}`;
@@ -1789,7 +1792,11 @@ registerTool(
     // The words no match carries: six collections came back for "2026 MLB
     // Postseason ICONs" with nothing to say that none is called Postseason.
     const candidates = [...results.map((r) => ({ name: r.name, text: entryText(r) })), ...foundNames.map((n) => ({ name: n, text: n }))].filter((c) => c.name !== "");
-    const lacking = nothing ? [] : candidates.map((c) => wordsMissingFrom(query, c.text).filter((w) => !/^\d+$/.test(w)));
+    // A year is part of a drop's name: "2021 MLB Postseason ICONs" came back
+    // with the 2026 drop and no word about it. Any other number, or one behind
+    // a "#", can be an item's own, and numberNotFound speaks for those.
+    const isYear = (w: string) => /^(?:19|20)\d\d$/.test(w) && !new RegExp(`#\\s*${w}(?!\\d)`).test(query);
+    const lacking = nothing ? [] : candidates.map((c) => wordsMissingFrom(query, c.text).filter((w) => !/^\d+$/.test(w) || isYear(w)));
     const missingWords = lacking.length && lacking.every((l) => l.length > 0) ? lacking[0]!.filter((w) => lacking.every((l) => l.includes(w))) : [];
     // Each lacks a word, but not the same one ("2024 MLB Postseason Gems" beside
     // "2026 MLB Base Series ICONs"): name the nearest and what it lacks.
@@ -1800,10 +1807,11 @@ registerTool(
       nearest = { name: candidates[at]!.name, lacks: lacking[at]! };
     }
     const quotedWords = (words: readonly string[]) => words.slice(0, 3).map((w) => `"${clean(w)}"`).join(" or ");
+    const hint = (words: readonly string[]) => (words.every(isYear) ? "A collection from another year is a different one, with its own prices." : INSIDE_A_SET);
     const notNamed = missingWords.length
-      ? `No collection found here has ${quotedWords(missingWords)} in its name; these are the nearest. ${INSIDE_A_SET} `
+      ? `No collection found here has ${quotedWords(missingWords)} in its name; these are the nearest. ${hint(missingWords)} `
       : nearest
-        ? `No collection found here has all of those words in its name: the nearest, "${clean(nearest.name)}", lacks ${quotedWords(nearest.lacks)}. ${INSIDE_A_SET} `
+        ? `No collection found here has all of those words in its name: the nearest, "${clean(nearest.name)}", lacks ${quotedWords(nearest.lacks)}. ${hint(nearest.lacks)} `
         : "";
     // A broad word like "batman" matches 77 registry entries, and their notes
     // and keywords made that 35 KB on their own. The notes are context for one
@@ -1832,8 +1840,13 @@ registerTool(
         ].filter(Boolean);
         const late = notReadInTime.length ? ` ${notReadInTime.join(" and ")} could not be read in time.` : "";
         if (nothing) return `${knownElsewhere(query) ? `${knownElsewhere(query)} ` : ""}No collection matched this search in the places listed below.${late} That is what was searched, not proof that no such collection exists. ${INSIDE_A_SET}`;
+        // The one asked for, found only on chain, is a drop newer than the
+        // bundled list. "1 among the collections the chain lists" hid it.
+        const exact = (onChain?.matches ?? []).filter((m) => wordsMissingFrom(query, m.name, true).length === 0);
+        const newer = exact.length === 1 && !candidates.some((c) => c.name !== exact[0]!.name && wordsMissingFrom(query, c.text).length === 0) ? exact[0]! : null;
+        const lead = newer ? `"${clean(newer.name)}" is on chain at ${newer.address}${typeof newer.currentSize === "number" ? `, with ${newer.currentSize} item(s)` : ""}, and is newer than the list bundled here; ${newer.issuer.issuer ? `${newer.issuer.issuer}'s own key signed items into it` : "foundOnChain says whose key it names, which does not show who made it"}. ` : "";
         return (
-          `${notNamed}Found ${found.join("; ")}.${late} ` +
+          `${lead}${notNamed}Found ${found.join("; ")}.${late} ` +
           (results.length ? "Registry entries carry the identifiers the other tools take." : "None is in the curated registry, so check the name and address of the one you mean before using its figures; look-alike collections share names.")
         );
       })(),
@@ -1857,7 +1870,7 @@ registerTool(
               ...(onChain.stale.length ? { stale: onChain.stale } : {}),
               ...(onChain.setAside ? { accountsSetAside: onChain.setAside } : {}),
               readThis: onChain.matches.length
-                ? "These collections are on the chain under a known issuer's key and are not in the bundled registry. Each carries its issuer verdict: naming a key needs no signature from it, so only a collection with items that the issuer table lists is called the issuer's, and one with no items yet is unverified."
+                ? "These collections are on the chain under a known issuer's key and are not in the bundled registry. Each carries its issuer verdict: naming a key needs no signature from it, so one is called the issuer's only when the key was seen signing an item into it (signedItem is that transaction), and one with no items yet is unverified."
                 : onChain.failed.length
                   ? "The chain's list of collections under the known issuer keys was not read whole (notRead says why), so only the bundled registry was searched for them. A drop newer than the registry may exist; its address still works with every tool."
                   : onChain.stale.length
@@ -2583,6 +2596,7 @@ registerTool(
     const colLabel =
       (typeof (out.onchain as { name?: unknown } | undefined)?.name === "string" && (out.onchain as { name: string }).name) ||
       (typeof r.name === "string" && r.name) ||
+      (r.meSymbol && nameForSymbol(r.meSymbol)) ||
       collection;
     const oc = out.onchain as { currentSize?: number; numMinted?: number } | undefined;
     const mk = out.market as { floorPriceSol?: number | null; listedCount?: number | null; stale?: boolean } | undefined;
@@ -4410,14 +4424,14 @@ registerTool(
       "mint to trace who handed it over.",
     annotations: READ_ONLY,
     inputSchema: {
-      collection: addressSchema.describe("Core collection ADDRESS. Use identify or search_collections to turn a name into one."),
+      collection: z.string().trim().min(1).max(200).describe("Collection address, or its registry id, name or Magic Eden symbol"),
       trait: z.string().trim().min(1).max(64).optional().describe("Trait name to filter on, e.g. 'Item Type'. Case-insensitive. Needs `value` too."),
       value: z.string().trim().min(1).max(128).optional().describe("Trait value to keep, e.g. 'Pack'. Case-insensitive."),
       namePrefix: z.string().trim().min(1).max(120).optional().describe("Keep only assets whose name starts with this, e.g. 'Gold Series - Aces'. Case-insensitive."),
       max: z.number().int().finite().min(1).max(5000).optional().describe("Most assets to read when the asset index is used. Default 2000. A chain read is always whole."),
     },
   },
-  guard(async ({ collection, trait, value, namePrefix, max = 2000 }) => {
+  guard(async ({ collection: asked, trait, value, namePrefix, max = 2000 }) => {
     const lower = foldName;
     const wantTrait = trait ? lower(trait) : null;
     const wantValue = value ? lower(value) : null;
@@ -4434,6 +4448,25 @@ registerTool(
           : `The value "${clean(value ?? "").slice(0, 64)}" came without a trait name, and a trait filter needs both.`,
         next: "Pass trait and value together (for example trait \"Item Type\" with value \"Pack\"), or leave both out to count the whole collection. Nothing was read.",
       });
+    }
+
+    // People ask by name. The reads below go by address.
+    let collection = asked;
+    let namedAs: { name: string; address: string; note: string } | null = null;
+    if (!sol.isBase58Address(asked) || base58ByteLength(asked) !== 32) {
+      const r = resolve(asked);
+      const found = r.coreCollection
+        ? { address: r.coreCollection, detail: "The address is this collection's entry in the curated registry." }
+        : r.meSymbol ? await addressForSymbol(r.meSymbol) : { address: null, detail: "" };
+      const name = clean(r.name ?? (r.meSymbol ? nameForSymbol(r.meSymbol) : null) ?? asked);
+      if (!found.address) {
+        throw new BadInputError(`No collection address for "${clean(asked)}"`, {
+          headline: `Holders are read by the collection's address, and the one for "${name}" could not be worked out. ${found.detail}`.trim(),
+          next: "Pass the collection's address. identify on any item of the collection, or on its marketplace link, names it.",
+        });
+      }
+      collection = found.address;
+      namedAs = { name, address: found.address, note: found.detail };
     }
 
     // The collection account names its update authority: the issuer's own
@@ -4548,7 +4581,7 @@ registerTool(
       : authorityRead.reason;
     // A name only on the verdict: an empty collection, or one the table does
     // not list, can name an issuer's key without being the issuer's.
-    const issuerVerdict = authorityRead.account?.kind === "collection" && !authorityStale ? collectionIssuer(collection, authorityRead.account.updateAuthority, authorityRead.account.numMinted) : null;
+    const issuerVerdict = authorityRead.account?.kind === "collection" && !authorityStale ? await collectionIssuerLive(collection, authorityRead.account.updateAuthority, authorityRead.account.numMinted) : null;
     const issuerName = issuerVerdict?.issuer ?? null;
 
     // A row either MATCHES the filter, or does not, or cannot be decided:
@@ -4733,10 +4766,13 @@ registerTool(
     const topHolder = top
       ? ` The most in one place: ${top.held}, held by ${top.owner}${topRole ?? ""}.${topRole && collector ? ` The largest other wallet, ${collector.owner}, holds ${collector.held}.` : ""}`
       : "";
+    const label = namedAs ? `${namedAs.name}: ` : "";
+    const partRead = page.truncated ? ` These counts cover the ${page.items.length} items read${coreSize ? ` of ${coreSize}` : ""}, not the whole collection${max < 5000 ? "; max reads up to 5000" : ""}.` : "";
     return ok({
+      ...(namedAs ? { askedFor: clean(asked), collectionFrom: namedAs.note } : {}),
       summary: census
-        ? `${rows.length} ${wantName ? "matching " : ""}item(s) held by ${byOwner.size} address(es), every owner read from the chain. ${undecided > 0 ? `${undecided} more could not be checked against the filter. ` : ""}Marketplace escrow counts as a holder here; heldByCollectors leaves it out.${topHolder}`
-        : `The index returned ${rows.length} matching item(s) across ${byOwner.size} known holder address(es) in the pages read. ${undecided > 0 ? `${undecided} more could not be checked against the filter. ` : ""}Individual owners were not verified on chain.${topHolder}`,
+        ? `${label}${rows.length} ${wantName ? "matching " : ""}item(s) held by ${byOwner.size} address(es), every owner read from the chain. ${undecided > 0 ? `${undecided} more could not be checked against the filter. ` : ""}Marketplace escrow counts as a holder here; heldByCollectors leaves it out.${topHolder}`
+        : `${label}The index returned ${rows.length} matching item(s) across ${byOwner.size} known holder address(es) in the pages read. ${undecided > 0 ? `${undecided} more could not be checked against the filter. ` : ""}Individual owners were not verified on chain.${topHolder}${partRead}`,
       collection,
       filter: {
         trait: trait ? clean(trait) : null,
