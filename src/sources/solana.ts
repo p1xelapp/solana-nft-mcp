@@ -1495,6 +1495,8 @@ export interface CoreAccountRead {
   group?: { name: string; updateAuthority: string };
   /** Set when the account is a burned asset's stub: one zero byte, still owned by the Core program. */
   burned?: true;
+  /** An item's own bytes in base64, for its plugins. */
+  data?: string;
   /**
    * The slot the endpoint says this account read describes, when it reported
    * one. It is the anchor for the rest of a walk: every later read in the same
@@ -1553,7 +1555,8 @@ export async function getCoreAccountWithMeta(
       if (end > slice.bytes.length) throw new Error("Incomplete Core group account");
       return { decoded: null, group: { ...accountName(name.value), updateAuthority: base58Encode(slice.bytes.subarray(1, 33)) }, slot };
     }
-    return { decoded: decodeCoreAccount(info.value.data[0]), burned: isBurnedCoreStub(info.value.data[0]), slot };
+    const decoded = decodeCoreAccount(info.value.data[0]);
+    return { decoded, burned: isBurnedCoreStub(info.value.data[0]), bytes: decoded?.kind === "asset" ? info.value.data[0] : undefined, slot };
   };
   // `fresh` bypasses the stale-on-error cache: a verification must never
   // confirm ownership or supply from a value kept alive by a failed refresh.
@@ -1567,7 +1570,7 @@ export async function getCoreAccountWithMeta(
       `account ${address} is owned by ${data.owner}, not Metaplex Core. ` +
         `v1 decodes Metaplex Core assets only (SPL/compressed NFTs: use get_asset, which reads Magic Eden instead).`,
     );
-  return { account: data.decoded, ...(data.group ? { group: data.group } : {}), ...(data.burned ? { burned: true as const } : {}), contextSlot: data.slot, stale: hit.stale, cachedAt: hit.cachedAt };
+  return { account: data.decoded, ...(data.group ? { group: data.group } : {}), ...(data.bytes ? { data: data.bytes } : {}), ...(data.burned ? { burned: true as const } : {}), contextSlot: data.slot, stale: hit.stale, cachedAt: hit.cachedAt };
 }
 
 export async function getCoreAccount(

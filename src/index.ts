@@ -32,7 +32,7 @@ import { roleOf, knownIssuer, describeIssuerKey, collectionIssuer } from "./issu
 import { RECIPES, RECIPE_GOALS, SOURCE_TERMS } from "./recipes.js";
 import { verifyClaim } from "./verify.js";
 import { chainRowsInRange, chainSaleRow, chainScanSummary, feedSignatures, getProvenanceWithSales, scanCollectionSales } from "./lib/chain-sales.js";
-import { decodeCoreAccountPlugins, decodeOracleValidation, deriveTrust, oracleAccountsToRead, oracleReadingKey, splMintAuthority, type OracleReading } from "./lib/coreplugins.js";
+import { coreFrozenBy, decodeCoreAccountPlugins, decodeOracleValidation, deriveTrust, oracleAccountsToRead, oracleReadingKey, splMintAuthority, type OracleReading } from "./lib/coreplugins.js";
 import { clean, cleanFields, inspectUntrusted, neutraliseStructure, profileLinkUrl, safeHttpsUrl, withoutLinks } from "./lib/untrusted.js";
 import { summarizeHoldings, summarizeActivity, summarizeOpenSeaEvents, openSeaSalesAgainstMagicEden, floorCeiling, compareReaderCounts, chainCountIsATotal, type FloorQuoteForValue } from "./wallet.js";
 import * as das from "./sources/das.js";
@@ -1890,6 +1890,7 @@ registerTool(
     // Collector Crypt's own marketplace, where most of its listings are.
     const ccCollection = r.coreCollection && CC_LISTED_COLLECTIONS.includes(r.coreCollection) ? r.coreCollection : r.meSymbol === "collector_crypt" ? CC_COLLECTION_LEGACY : null;
     const ccStop = new AbortController();
+    const ccFrom = Date.now();
     const ccMarketAsked = ccCollection ? ccMarket(ccCollection, AbortSignal.any([ccStop.signal, AbortSignal.timeout(STATS_LISTINGS_BUDGET_MS)])).catch(() => "unread" as const) : null;
     // Magic Eden and OpenSea are read side by side. Read one after the other,
     // the two added up: 10 s on a quiet evening and past a client's 55 s
@@ -2198,8 +2199,9 @@ registerTool(
           : "Tensor's and OpenSea's listings could not be read from the chain just now, so a cheaper one there may be missing.",
       };
     }
-    // It only adds to the answer, which is ready now: two seconds more, no longer.
-    const ccTimer = setTimeout(() => ccStop.abort(), 2_000);
+    // It only adds to the answer, which is ready now: two seconds more. The newer
+    // collection has little else to read, so its scan gets six from its own start.
+    const ccTimer = setTimeout(() => ccStop.abort(), Math.max(2_000, 6_000 - (Date.now() - ccFrom)));
     const ccBlock = await ccMarketAsked;
     clearTimeout(ccTimer);
     if (ccBlock) out.collectorCryptMarket = ccBlock === "unread" ? { note: "The listings on Collector Crypt's own marketplace could not be read just now. Most of its listings are there." } : ccBlock.block;
@@ -3558,6 +3560,22 @@ registerTool(
     // An open listing is no use when the item cannot move. A programmable NFT's
     // flag says nothing, so its token record is asked instead.
     const cannotMove = pnft ? lockRecord !== null && lockRecord !== "unread" && lockRecord.state === "locked" : indexed?.frozen === true;
+    // Collector Crypt freezes a Core card itself while it is listed there and
+    // unfreezes it in the sale, so only a freeze by somebody else stops one.
+    const ccOpen = ccListing && ccListing !== "unread" ? ccListing : null;
+    const frozenBy = core ? coreFrozenBy(coreRead?.data) : null;
+    const ccLocked = !ccOpen
+      ? null
+      : core
+        ? (frozenBy?.some((a) => a !== ccOpen.account) ?? null)
+        : cannotMove
+          ? pnft || indexed?.delegate !== ccOpen.account || null
+          : indexed === null || indexStale || lockRecord === "unread" || (pnft && indexed.frozen === true && lockRecord === null)
+            ? null
+            : false;
+    const frozenByListing = ccOpen !== null && frozenBy !== null && frozenBy.length > 0 && !ccLocked;
+    // A record from before the listing cannot show its approval.
+    const ccJustListed = ccOpen !== null && Date.now() - Date.parse(ccOpen.changedAt) < 120_000;
     const heldBack = !openAt.length
       ? null
       : cannotMove
@@ -3583,7 +3601,7 @@ registerTool(
         : ccListing === "unread"
           ? "Whether it is listed on Collector Crypt's own marketplace could not be read just now."
           : ccListing
-            ? ccListingSentence(ccListing, { holderIsCurrent, locked: cannotMove, approved: indexed === null || indexStale ? null : indexed.delegate ? indexed.delegate === ccListing.account : indexed.delegated === false ? false : null })
+            ? ccListingSentence(ccListing, { holderIsCurrent, locked: ccLocked, approved: indexed === null || indexStale || ccJustListed ? null : indexed.delegate ? indexed.delegate === ccListing.account : indexed.delegated === false ? false : null })
             : holderIsCurrent
               ? core
                 ? "Its holder has not listed it on Collector Crypt's own marketplace."
@@ -3700,6 +3718,7 @@ registerTool(
             collectionVerified: collectionProof ?? indexed.collectionVerified,
             ...(collectionNote ? { collectionNote } : {}),
             frozen: indexed.frozen,
+            ...(frozenByListing ? { frozenNote: "Frozen by its listing on Collector Crypt's own marketplace, which unfreezes it when it is sold or taken off sale. It can be bought there." } : {}),
             ...(live && pnft && indexed.frozen === true ? { ...(lockRecord && lockRecord !== "unread" ? { tokenRecord: lockRecord } : {}), frozenNote: pnftFrozenNote(lockRecord, holderNote !== undefined) } : {}),
             delegated: indexed.delegated,
             royaltyPct: indexed.royaltyPct,
@@ -3732,7 +3751,7 @@ registerTool(
         ]),
       ),
       ...(unlistedNote ? { listingNote: unlistedNote } : {}),
-      ...(ccListing && ccListing !== "unread" ? { collectorCryptListing: { ...ccListing, currency: "USDC", priceIs: "buyer-pays-in-total", feeNote: "The marketplace adds no fee; its 2% comes out of what the seller gets. Network costs are extra. Whether the marketplace is paused was not checked.", readFrom: "Collector Crypt's marketplace program on chain, read just now" } } : {}),
+      ...(ccListing && ccListing !== "unread" ? { collectorCryptListing: { ...ccListing, currency: "USDC", priceIs: "no-marketplace-fee-on-top", feeNote: "The marketplace adds no fee; its 2% comes out of what the seller gets. Network costs are extra. Whether the marketplace is paused was not checked.", readFrom: "Collector Crypt's marketplace program on chain, read just now" } } : {}),
       ...(ccNote && (!ccListing || ccListing === "unread") ? { collectorCryptListingNote: ccNote } : {}),
       ...(card ? { card: filedOnly ? { ...card, membershipNote: `Read as a Collector Crypt card only because Magic Eden files it under that collection${indexClaimsCollectorCrypt ? " and the asset index lists it there" : ""}. The item's own record was not read for proof.` } : card } : {}),
       ...(metadataFallback ? { metadataFallback } : {}),
@@ -3828,14 +3847,13 @@ registerTool(
     const listingStop = new AbortController();
     const listingsAsked = Promise.all(VENUE_KEYS.map(async (venue) => ({ venue, read: await listingsBy(venue, wallet, AbortSignal.any([scanStop.signal, listingStop.signal])).catch(() => null) })));
     const dasRead = das.getAssetsByOwner(wallet, 2000);
-    // After the owner read, not beside it: a scan the endpoint refuses can make
-    // it pause, and that must never cost anybody the list of what they hold.
-    const readCc = () => (isEscrow ? null : ccListings({ seller: wallet }, AbortSignal.any([scanStop.signal, listingStop.signal])).catch(() => "unread" as const));
-    const ccAsked = dasRead.then(readCc, readCc);
     const chainRead = dasRead.then(
       () => null,
       () => (isEscrow ? null : sol.coreWalletCensus(wallet, { signal: scanStop.signal }).catch(() => null)),
     );
+    // After the reads of what the wallet holds, not beside them: a scan the endpoint
+    // refuses can make it pause, and that must never cost anybody their list.
+    const ccAsked = chainRead.then(() => (isEscrow ? null : ccListings({ seller: wallet }, AbortSignal.any([scanStop.signal, listingStop.signal])).catch(() => "unread" as const)));
     const [[meRes, dasRes], chainScan] = await Promise.all([Promise.allSettled([meRead, dasRead]), chainRead]);
     const listingTimer = setTimeout(() => listingStop.abort(), 2_000);
     const listedBy = await listingsAsked;

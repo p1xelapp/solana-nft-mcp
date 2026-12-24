@@ -76,7 +76,7 @@ export async function readCcListing(mint: string, seller: string, signal?: Abort
 }
 
 /** One listing in a sentence, with what a buyer needs to know before relying on it. */
-export function ccListingSentence(l: CcListing, seen: { holderIsCurrent: boolean; approved: boolean | null; locked: boolean }): string {
+export function ccListingSentence(l: CcListing, seen: { holderIsCurrent: boolean; approved: boolean | null; locked: boolean | null }): string {
   return (
     `It is listed on Collector Crypt's own marketplace for ${l.price} USDC, with no marketplace fee on top.` +
     (seen.holderIsCurrent ? "" : " Who holds it could not be read just now, so that the seller still has it was not confirmed.") +
@@ -84,7 +84,9 @@ export function ccListingSentence(l: CcListing, seen: { holderIsCurrent: boolean
       ? " It is also frozen or locked, so a purchase would fail."
       : seen.approved === false
         ? " The asset index shows no approval for this listing to move it, so a purchase may fail."
-        : "")
+        : seen.locked === null
+          ? " Whether the item is frozen or locked could not be read just now."
+          : "")
   );
 }
 
@@ -152,7 +154,7 @@ export async function ccMarket(collection: string, signal?: AbortSignal): Promis
     block: {
       listed: read.listings.length,
       currency: "USDC",
-      priceIs: "buyer-pays-in-total",
+      priceIs: "no-marketplace-fee-on-top",
       middlePrice: middle,
       cheapest: cheapest.slice(0, SHOWN).map((l) => ({ price: l.price, mint: l.mint, name: name(l), seller: l.seller, listedAt: l.listedAt, ...(of(l) === "unchecked" ? { sellerChecked: false } : {}) })),
       ...(gone ? { leftOut: gone } : {}),
@@ -163,7 +165,8 @@ export async function ccMarket(collection: string, signal?: AbortSignal): Promis
         "Listings on Collector Crypt's marketplace program, read from the chain with no key. An item stays with its seller while it is listed. " +
         `Of the ${front.length} cheapest, ${checked} could be checked for that` +
         (gone ? `, and ${gone} of them were left out because the seller no longer has the item` : "") +
-        ". listed and middlePrice are of every listing, checked or not. Whether an item is locked, or the marketplace paused, was not checked. Each card is a different card, so the cheapest is not a price for the others. Collector Crypt's other collections are not counted here.",
+        ". listed and middlePrice are of every listing, checked or not. Whether an item is locked, or the marketplace paused, was not checked. Each card is a different card, so the cheapest is not a price for the others. Collector Crypt's other collections are not counted here." +
+        (cheapest.length && cheapest.slice(0, SHOWN).every((l) => name(l) === null) ? " The names could not be read just now." : ""),
     },
   };
 }

@@ -758,6 +758,23 @@ export function deriveTrust(
 }
 
 /**
+ * Who has frozen a Core item, from its own account: none, one or more
+ * addresses. Null when that could not be read. A marketplace that leaves the
+ * item with its seller may freeze it for as long as it is listed.
+ */
+export function coreFrozenBy(b64: string | undefined): string[] | null {
+  if (!b64) return null;
+  try {
+    const account = decodeCoreAccountPlugins(b64);
+    const freezes = account.plugins.filter((p) => p.type === "FreezeDelegate" || p.type === "PermanentFreezeDelegate");
+    if (account.decodeNote || freezes.some((p) => p.unreadable || typeof p.data?.frozen !== "boolean")) return null;
+    return freezes.filter((p) => p.data?.frozen === true).map((p) => p.authority);
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Convenience for a single account with no collection context (tests, quick
  * looks). The result is marked incomplete for assets because the collection
  * was not read; callers with the collection bytes should use
