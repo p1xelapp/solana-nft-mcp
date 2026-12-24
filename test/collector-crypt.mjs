@@ -14,7 +14,7 @@ const build = path.resolve(process.argv[2] || path.resolve(here, ".."));
 const load = (rel) => import(pathToFileURL(path.join(build, "dist", `${rel}.js`)).href);
 const preload = path.join(here, "helpers", "collector-crypt-preload.mjs");
 // Importing the stub here also stubs this process's fetch, which nothing here uses.
-const { CORE_CARDS, FROZEN_CARD, FROZEN_CARD_HOLDER, HOLDER, LIVE_CARD, REDEEMED_CARD, SPOOF_CARD } = await import(pathToFileURL(preload).href);
+const { CORE_CARDS, FROZEN_CARD, FROZEN_CARD_HOLDER, HOLDER, LIVE_CARD, PACK, REDEEMED_CARD, SPOOF_CARD } = await import(pathToFileURL(preload).href);
 
 let passed = 0;
 let failed = 0;
@@ -110,13 +110,22 @@ check("a listed card that is locked is said to be, and a listing read that hangs
 
 check("a newer card frozen by its own listing can be bought, and one its issuer froze cannot", async () => {
   const at = async (mode) => (await call("get_asset", { mint: FROZEN_CARD }, { CC_TEST_FROZEN: mode })).data;
-  const [own, issuer, unread] = await Promise.all(["listing", "issuer", "unread"].map(at));
-  for (const d of [own, issuer, unread]) assert.equal(d.collectorCryptListing.price, 40);
+  const [own, issuer, unread, refused] = await Promise.all(["listing", "issuer", "unread", "refused"].map(at));
+  for (const d of [own, issuer, unread, refused]) assert.equal(d.collectorCryptListing.price, 40);
   assert.match(own.summary, /for 40 USDC, with no marketplace fee on top\.$/);
   assert.match(own.chainIndex.frozenNote, /Frozen by its listing on Collector Crypt's own marketplace/);
   assert.match(issuer.summary, /It is also frozen or locked, so a purchase would fail/);
+  for (const d of [unread, refused]) assert.match(d.summary, /Whether the item is frozen or locked could not be read just now/);
+  for (const d of [issuer, unread, refused]) assert.equal(d.chainIndex.frozenNote, undefined);
+});
+
+check("a sealed pack's freeze is also looked for on its collection", async () => {
+  const at = async (mode) => (await call("get_asset", { mint: PACK }, { CC_TEST_FROZEN: mode })).data;
+  const [open, frozen, unread] = await Promise.all(["pack", "pack-collection", "pack-unread"].map(at));
+  assert.match(open.summary, /for 14000 USDC, with no marketplace fee on top\.$/);
+  assert.equal(open.card, undefined);
+  assert.match(frozen.summary, /It is also frozen or locked, so a purchase would fail/);
   assert.match(unread.summary, /Whether the item is frozen or locked could not be read just now/);
-  for (const d of [issuer, unread]) assert.equal(d.chainIndex.frozenNote, undefined);
 });
 
 check("a refused scan of the marketplace never costs a wallet its list, even with the asset index down", async () => {
@@ -130,6 +139,14 @@ check("a marketplace scan that takes a while is still shown", async () => {
   const d = (await call("get_collection_stats", { collection: "CCryptUfeFSZ3Fgc9FLeKrhLVAP67FSqi1GuVoj9CRac" }, { CC_TEST_MARKET: "slow" })).data;
   assert.equal(d.collectorCryptMarket.listed, 3);
   assert.match(d.collectorCryptMarket.note, /The names could not be read just now/);
+});
+
+check("a marketplace scan that never answers does not hold up the rest", async () => {
+  const from = Date.now();
+  const d = (await call("get_collection_stats", { collection: "collector_crypt" }, { CC_TEST_MARKET: "hangs" })).data;
+  assert.ok(Date.now() - from < 11_000, `took ${Date.now() - from} ms`);
+  assert.equal(d.market.listedCount, 7);
+  assert.match(d.collectorCryptMarket.note, /could not be read just now/);
 });
 
 check("get_collection_stats says when the cheapest listing was not checked", async () => {

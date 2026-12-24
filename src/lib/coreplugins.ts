@@ -758,17 +758,22 @@ export function deriveTrust(
 }
 
 /**
- * Who has frozen a Core item, from its own account: none, one or more
- * addresses, or "update authority" or "owner". Null when that could not be read. A marketplace that leaves the
- * item with its seller may freeze it for as long as it is listed.
+ * Who has frozen a Core item or collection, from its own account: addresses,
+ * "update authority" or "owner". `permanent` says it carries a permanent freeze
+ * delegate of its own; an item without one takes its collection's. Null when
+ * that could not be read. A marketplace that leaves an item with its seller may
+ * freeze it for as long as it is listed.
  */
-export function coreFrozenBy(b64: string | undefined): string[] | null {
+export function coreFreeze(b64: string | undefined): { by: string[]; permanent: boolean } | null {
   if (!b64) return null;
   try {
     const account = decodeCoreAccountPlugins(b64);
     const freezes = account.plugins.filter((p) => p.type === "FreezeDelegate" || p.type === "PermanentFreezeDelegate");
     if (account.decodeNote || freezes.some((p) => p.unreadable || typeof p.data?.frozen !== "boolean")) return null;
-    return freezes.filter((p) => p.data?.frozen === true).map((p) => p.authority.replace(/^address /, ""));
+    return {
+      by: freezes.filter((p) => p.data?.frozen === true).map((p) => p.authority.replace(/^address /, "")),
+      permanent: freezes.some((p) => p.type === "PermanentFreezeDelegate"),
+    };
   } catch {
     return null;
   }

@@ -32,7 +32,7 @@ import { roleOf, knownIssuer, describeIssuerKey, collectionIssuer } from "./issu
 import { RECIPES, RECIPE_GOALS, SOURCE_TERMS } from "./recipes.js";
 import { verifyClaim } from "./verify.js";
 import { chainRowsInRange, chainSaleRow, chainScanSummary, feedSignatures, getProvenanceWithSales, scanCollectionSales } from "./lib/chain-sales.js";
-import { coreFrozenBy, decodeCoreAccountPlugins, decodeOracleValidation, deriveTrust, oracleAccountsToRead, oracleReadingKey, splMintAuthority, type OracleReading } from "./lib/coreplugins.js";
+import { coreFreeze, decodeCoreAccountPlugins, decodeOracleValidation, deriveTrust, oracleAccountsToRead, oracleReadingKey, splMintAuthority, type OracleReading } from "./lib/coreplugins.js";
 import { clean, cleanFields, inspectUntrusted, neutraliseStructure, profileLinkUrl, safeHttpsUrl, withoutLinks } from "./lib/untrusted.js";
 import { summarizeHoldings, summarizeActivity, summarizeOpenSeaEvents, openSeaSalesAgainstMagicEden, floorCeiling, compareReaderCounts, chainCountIsATotal, type FloorQuoteForValue } from "./wallet.js";
 import * as das from "./sources/das.js";
@@ -3551,8 +3551,12 @@ registerTool(
     // The item's own account could not be read. A Core item keeps its collection
     // there, so finding no metadata account would not mean that it has none.
     const itemUnread = (coreRes.status === "rejected" && !(coreRes.reason instanceof NotFoundError || coreRes.reason instanceof WrongKindError)) || (coreRead !== null && !core && !coreRead.burned);
-    const [ccListing, ownRecord, lockRecord] = await Promise.all([
+    // Collector Crypt's sealed packs leave the issuer's freeze to their collection.
+    const ownFreeze = core ? coreFreeze(coreRead?.data) : null;
+    const askCollectionFreeze = ccAsked !== null && core?.kind === "asset" && core.collection && ownFreeze !== null && !ownFreeze.permanent ? core.collection : null;
+    const [ccListing, collectionFreeze, ownRecord, lockRecord] = await Promise.all([
       ccAsked,
+      askCollectionFreeze ? sol.getAccountRaw(askCollectionFreeze, extraReads).then((a) => (a?.owner === sol.CORE_PROGRAM ? coreFreeze(a.data) : null), () => null) : null,
       settleCollection && !(itemUnread && (noIndex || indexed?.standard === "metaplex-core")) ? sol.tokenMetadataCollection(mint, extraReads).then((names) => ({ names }), () => null) : null,
       live && pnft && indexed.frozen === true && indexed.owner ? sol.tokenRecord(mint, indexed.owner, extraReads).catch(() => "unread" as const) : null,
     ]);
@@ -3563,13 +3567,13 @@ registerTool(
     // Collector Crypt freezes a Core card itself while it is listed there and
     // unfreezes it in the sale, so only a freeze by somebody else stops one.
     const ccOpen = ccListing && ccListing !== "unread" ? ccListing : null;
-    const frozenBy = core ? coreFrozenBy(coreRead?.data) : null;
+    const frozenBy = ownFreeze === null || (askCollectionFreeze && collectionFreeze === null) ? null : [...ownFreeze.by, ...(collectionFreeze?.by ?? [])];
     const ccLocked = !ccOpen
       ? null
       : core
         ? (frozenBy?.some((a) => a !== ccOpen.account) ?? null)
         : cannotMove
-          ? pnft || indexed?.delegate !== ccOpen.account || null
+          ? pnft || (!indexStale && indexed?.delegate !== ccOpen.account) || null
           : indexed === null || indexStale || lockRecord === "unread" || (pnft && indexed.frozen === true && lockRecord === null)
             ? null
             : false;
@@ -3718,7 +3722,7 @@ registerTool(
             collectionVerified: collectionProof ?? indexed.collectionVerified,
             ...(collectionNote ? { collectionNote } : {}),
             frozen: indexed.frozen,
-            ...(frozenByListing ? { frozenNote: "Frozen by its listing on Collector Crypt's own marketplace, which unfreezes it when it is sold or taken off sale. It can be bought there." } : {}),
+            ...(frozenByListing ? { frozenNote: "Frozen by its listing on Collector Crypt's own marketplace, which unfreezes it when it is sold or taken off sale." } : {}),
             ...(live && pnft && indexed.frozen === true ? { ...(lockRecord && lockRecord !== "unread" ? { tokenRecord: lockRecord } : {}), frozenNote: pnftFrozenNote(lockRecord, holderNote !== undefined) } : {}),
             delegated: indexed.delegated,
             royaltyPct: indexed.royaltyPct,

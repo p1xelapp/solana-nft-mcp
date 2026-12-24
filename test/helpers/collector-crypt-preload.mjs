@@ -23,12 +23,21 @@ export const CORE_CARDS = ["7q6f6XRoN6JYifmxmQ33atKRReYKZMLdGFRg1W7vGfj3", "5GWY
 const coreAccount = (bytes) => ({ data: [bytes.toString("base64"), "base64"], owner: "CoREENxT6tW1HoK8ypY1SxRMZTcVPm7R94rH4PZNhX7d", lamports: 1, executable: false, rentEpoch: 0 });
 // A real newer card as its account and the asset index read on 2026-12-23, while listed
 // at 40 USDC: the listing itself has frozen it. CC_TEST_FROZEN=issuer switches on the
-// issuer's own freeze as well, and unread cuts the account short.
+// issuer's own freeze as well, unread cuts the account short and refused fails its read.
+// The pack modes serve a real sealed pack instead, whose issuer's freeze sits on the
+// collection: pack as read, pack-collection with it switched on, pack-unread unreadable.
 export const FROZEN_CARD = "2vb5ZXRQFd2bNPFHMbXtPVPKTZRw8W4bKwU1uQHYQfaG";
 const FROZEN_LISTING = "D5Ma4UJ5zHDLabbSdAcrAQd8toeQVycGfVBnCgNhMgx7";
 const FROZEN_HOLDER = FROZEN_CARD_HOLDER;
 const frozenBytes = Buffer.from("Aan7/5P5HSKor0RIniFAQvjwqWhxuzh2vvzHQ902esDrAqZ6dRaY8L8+Hhp++hRPRifaIbCLArWnKuZKz/eETB71IAAAADIwMDEgIzQgQ3JvYmF0IENHQyA2IE5lbyBSZXZlbGF0PwAAAGh0dHBzOi8vYXJ3ZWF2ZS5uZXQvUkZpbWM5X3VRUVVuWUFqRDdPajBTZDBwUFJZU0dFYlhSdW41NlExZkpSSQADuAAAAAAAAAAFAAMBAQQDAAAABQKzAAAAAAAAAAMDs2nTLh9CPVvvNeFYSq1IDhnXRXz3EE/FYcv9ur4j8Pi1AAAAAAAAAAEDs2nTLh9CPVvvNeFYSq1IDhnXRXz3EE/FYcv9ur4j8Pi2AAAAAAAAAAAAAAA=", "base64");
 if (process.env.CC_TEST_FROZEN === "issuer") frozenBytes[180] = 1;
+export const PACK = "J1sQY64rk2vtBc8ZYAcDbWjKR5p2pgBfftzyUfPmkEpf";
+const PACKS = "CGq5TajpcznCwkwXp5u99Tv1CmU2Hkb5pEajHxkMn63n";
+const PACK_LISTING = "6GTN5p7zSrEfmXBxVUXsKd6wUK8KEc5ayLhSdyw5DvBP";
+const PACK_HOLDER = "21dVzSABYUntu6gRCTMX6atH1iGtVHihmo2kszafBwLM";
+const packBytes = Buffer.from("AQ8E9RlR7PJil5VmQHhVVFMg7ngyGeCH7lhZsx2Wv/fKAqd+oQcCPsMeIcu793bLmOwCGs2y4yDvIMBrVItqy7I9GgAAAENvbGxlY3RvciBDcnlwdCBQYWNrICMxMTUyWwAAAGh0dHBzOi8vYmFmeWJlaWdpZDQzemVjcXJrczRlMmNqYXJsbXRhZnBwY2hmcWhzd2did29wcG91cDVwZ201cXo3bjQuaXBmcy53M3MubGluay8xMTUyLmpzb24AA8wAAAAAAAAAAwEBBAIAAAADA04/9MEfybiXn8VHJHV22LElx5sSkZFwzoJ/P+D4kFWuyQAAAAAAAAABA04/9MEfybiXn8VHJHV22LElx5sSkZFwzoJ/P+D4kFWuygAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=", "base64");
+const packsBytes = Buffer.from("BWhB1RxHsU44Y0ZnWdOHl5jSu8FjdmrWcgD26Eh1ak1JFAAAAENvbGxlY3RvciBDcnlwdCBQYWNrYQAAAGh0dHBzOi8vYmFmeWJlaWdpZDQzemVjcXJrczRlMmNqYXJsbXRhZnBwY2hmcWhzd2did29wcG91cDVwZ201cXo3bjQuaXBmcy53M3MubGluay9jb2xsZWN0aW9uLmpzb27oAwAA5wMAAANBAQAAAAAAAAD0AQMAAAAyH3RENxyxGldM+QzekIHfOvtFXS+kTsvH7KGoEl0kGwAGQZwGRTD21kJnQtk7/M2bR4LbJ1qfCp5pT9KVv8777Ql4Zi3CmUbTjhhshoux6bYA1pIYwaIDwITfoRePWNJ4m1sABQAEAQAAADIfdEQ3HLEaV0z5DN6Qgd86+0VdL6ROy8fsoagSXSQbBAMAAAAAAq8AAAAAAAAABQIaAQAAAAAAAAQCHAEAAAAAAAAAAAAA", "base64");
+if (process.env.CC_TEST_FROZEN === "pack-collection") packsBytes[283] = 1;
 let ownersRead = false;
 const listing = (seller, mint, price, collection = CC_COLLECTION) => {
   const b = Buffer.alloc(162);
@@ -106,6 +115,14 @@ globalThis.fetch = async (input, init) => {
     const { id = 1, method, params } = JSON.parse(init.body);
     const target = Array.isArray(params) ? params[0] : params?.id;
     if (method === "getAsset" && process.env.CC_TEST_INDEX === "down") return json({ jsonrpc: "2.0", id, error: { code: -32603, message: "internal error" } });
+    if (process.env.CC_TEST_FROZEN === "refused" && target === FROZEN_CARD && method === "getAccountInfo") return json({ jsonrpc: "2.0", id, error: { code: -32000, message: "server error" } });
+    if (process.env.CC_TEST_FROZEN?.startsWith("pack")) {
+      const account = (value) => json({ jsonrpc: "2.0", id, result: { context: { slot: 1 }, value } });
+      if (method === "getAsset" && target === PACK) return json({ jsonrpc: "2.0", id, result: { interface: "MplCoreAsset", id: PACK, content: { metadata: { name: "Collector Crypt Pack #1152" } }, grouping: [{ group_key: "collection", group_value: PACKS }], ownership: { frozen: true, delegated: true, delegate: PACK_LISTING, ownership_model: "single", owner: PACK_HOLDER }, burnt: false, mutable: true } });
+      if (method === "getAccountInfo" && target === PACK) return account(coreAccount(packBytes));
+      if (method === "getAccountInfo" && target === PACKS) return process.env.CC_TEST_FROZEN === "pack-unread" ? json({ jsonrpc: "2.0", id, error: { code: -32000, message: "server error" } }) : account(coreAccount(packsBytes));
+      if (method === "getAccountInfo" && target === PACK_LISTING) return account({ ...coreAccount(listing(PACK_HOLDER, PACK, 14_000, PACKS)), owner: "CcmRKTuZCGJBWQwMHvDYApBRvSZNHqGJXkznqpDTSQUr" });
+    }
     if (process.env.CC_TEST_FROZEN && target === FROZEN_CARD) {
       if (method === "getAsset") return json({ jsonrpc: "2.0", id, result: { interface: "MplCoreAsset", id: FROZEN_CARD, content: { metadata: { name: "2001 #4 Crobat CGC 6 Neo Revelat" } }, grouping: [{ group_key: "collection", group_value: CC_CORE }], ownership: { frozen: true, delegated: true, delegate: FROZEN_LISTING, ownership_model: "single", owner: FROZEN_HOLDER }, burnt: false, mutable: true } });
       if (method === "getAccountInfo") return json({ jsonrpc: "2.0", id, result: { context: { slot: 1 }, value: coreAccount(process.env.CC_TEST_FROZEN === "unread" ? frozenBytes.subarray(0, 190) : frozenBytes) } });
@@ -133,11 +150,12 @@ globalThis.fetch = async (input, init) => {
     // live card at 24 USDC, and two whose seller has parted with the card. The newer
     // one's: a Core card its seller holds, one that moved and one that was burned.
     // CC_TEST_MARKET=early refuses a scan that comes before the owner list has answered,
-    // slow takes 2.5 s over it, and pause refuses it with a 30 s pause.
+    // slow takes 2.5 s over it, hangs never answers, and pause refuses it with a 30 s pause.
     // CC_TEST_OWNERS=down fails the owner list, which leaves the wallet's own Core accounts.
     if (method === "getProgramAccounts" && target === "CcmRKTuZCGJBWQwMHvDYApBRvSZNHqGJXkznqpDTSQUr") {
       if (process.env.CC_TEST_MARKET === "busy" || (process.env.CC_TEST_MARKET === "early" && !ownersRead)) return json({ jsonrpc: "2.0", id, error: { code: -32000, message: "server error" } });
       if (process.env.CC_TEST_MARKET === "pause") return new Response("{}", { status: 429, headers: { "retry-after": "30" } });
+      if (process.env.CC_TEST_MARKET === "hangs") return new Promise((_, no) => init.signal?.addEventListener("abort", () => no(init.signal.reason), { once: true }));
       if (process.env.CC_TEST_MARKET === "slow") await new Promise((r) => setTimeout(r, 2_500));
       const asks = (o) => params[1].filters.find((f) => f.memcmp?.offset === o)?.memcmp.bytes;
       const rows = process.env.CC_TEST_MARKET ? [[HOLDER, SPOOF_CARD, 90], [HOLDER, LIVE_CARD, 24], [HOLDER, REDEEMED_CARD, 6], [LAST_HOLDER, REDEEMED_CARD, 5], [HOLDER, CORE_CARDS[0], 40, CC_CORE], [HOLDER, CORE_CARDS[1], 3, CC_CORE], [HOLDER, CORE_CARDS[2], 2, CC_CORE]] : [];
