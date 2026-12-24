@@ -52,12 +52,12 @@ ours, say so: hiding it makes the same failure cost somebody a second afternoon.
 > That means it is unindexed, misspelled, or on another chain. Paste a mint address from one of
 > the items and it can be identified from the chain instead of from a name.
 
-### 7. The standard is not Metaplex Core
+### 7. The transactions of an older item cannot be listed
 
-> This is a legacy SPL NFT, not a Metaplex Core asset. Marketplace data works normally: holdings,
-> listings, sales, floor. Decoded ownership history and the custody decode do not, because those
-> read the Core account layout directly and this asset does not have one. Better to name the
-> gap than to hand back an empty list that looks like "never traded".
+> This is an older token NFT, and the free endpoint that keeps its history is not listing its
+> transactions right now. This rests on 3 that are known without that list: two sales Magic Eden
+> recorded and one move from today. What sits between them is missing and marked. Ask again in a
+> few minutes for the rest.
 
 ### 8. A number is stale
 

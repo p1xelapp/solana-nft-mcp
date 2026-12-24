@@ -115,7 +115,7 @@ or marketplace listing alone cannot identify who holds the card.
 | "has anyone traded this in the last month" | Recent sales plus window sales count | ANSWERS NOW |
 | "can the team still mint more" | Update authority and collection state from the chain; mint authority behaviour is read from the collection account | PARTIAL (authority visible, future intent is not) |
 | "did they burn the supply they said they burned" | Collection account reports minted versus current size. The difference also moves when assets change collection, so it is a size difference, not a burn count; burns need each asset's decoded history | PARTIAL |
-| "is the royalty they advertise real" | Royalty plugin decode: the declared rate and any program rule set, versus advisory only | ANSWERS NOW (Core only) |
+| "is the royalty they advertise real" | The declared rate, and whether a rule on chain enforces it or it is only a request, for Core items, pNFTs and older tokens | ANSWERS NOW |
 | "are they listed on both marketplaces" | Collection stats reports presence per marketplace, plus the OpenSea Solana index with a key | ANSWERS NOW |
 | "what happened to the floor after the announcement" | Daily series of completed sales around the date. Sale prices are not past asks, so it shows what sold, not where the floor sat; OpenSea's floor history covers recent windows only | PARTIAL |
 | "how many unique buyers this month" | Top buyers and window sales give the buyer side; unique-buyer count is derived from the same window | ANSWERS NOW |
@@ -205,7 +205,7 @@ or marketplace listing alone cannot identify who holds the card.
 | "what are the odds on this pack" | Odds are an operator claim the chain cannot verify, and the answer says so | NOT YET (odds are unverifiable on chain) |
 | "does opening a pack destroy it" | Depends on the product; the custody decode shows permissions, while opening behaviour needs a linked opening record | ANSWERS NOW |
 | "how many of this card exist" | Chain supply for the card's collection, plus the population printed on the card where present | ANSWERS NOW |
-| "trace these auction packs to their winners" | Transfer decoding walks each pack to its final owner | ANSWERS NOW (Core only) |
+| "trace these auction packs to their winners" | Transfer decoding walks each pack to its final owner | ANSWERS NOW |
 | "is the announced print run accurate" | Claim verification against the collection account | ANSWERS NOW |
 | "show me every card in this set" | The asset index pages a Metaplex Core collection in full; the answer is size-capped and says how many rows it left out | PARTIAL (by collection address) |
 | "how many were burned" | Minted minus current size is a size difference, not a burn count: moves between collections change it too. A burn count needs decoded history | PARTIAL |

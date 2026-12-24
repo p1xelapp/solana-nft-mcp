@@ -122,7 +122,19 @@ Older NFTs
   listings. A royalty is added to a price only when every item owes it, and
   the answer says why when it is not.
 - A slow or broken-off list of transactions gives what was read, with the gap
-  named, within the time a client waits.
+  named, within the time a client waits. When no endpoint lists an item's
+  transactions at all, the answer is built from the sales Magic Eden recorded and
+  the newest transactions a second endpoint still has, and says so.
+- `verify_claim` checks "never sold" against an older item's own transactions. One
+  sold on Tensor used to be "cannot be told", because only Magic Eden was asked.
+- In a purchase of several items, a payment is told as its seller's own and not as
+  the price of everything in it. A sale paid in USDC is told in USDC. An item put in
+  a pool and taken back is not counted as a possible sale.
+- A wallet whose own accounts no longer hold the item is never named as its holder.
+- A transfer fee that has ended is no warning. A fee or a blocking program that
+  somebody can still turn on is.
+- A count of a collection no longer ends at a page the index served short, or at
+  one that holds nothing but burned items.
 
 Holders and wallets
 
@@ -328,7 +340,12 @@ Safety
 - A pasted private key or recovery phrase is refused before anything is sent, with
   what to do next, also when it is split over lines, numbered, encoded or has one
   word mistyped. API keys and mail addresses are refused and not repeated either.
-  Links to copies of known sites and claim pages are flagged.
+  Links to copies of known sites and claim pages are flagged, also in the middle of
+  a sentence and with a real link beside them.
+- More ways of writing a secret are caught: a phrase inside a sentence, a key as hex
+  pairs or a list of numbers, one glued to a word. Of 69,657 ordinary names, texts
+  and questions, none was taken for a secret except 14 image links that carry a
+  token.
 - A collection that borrows a known collection's name carries a warning with the real
   address. That now covers 20 older projects such as Mad Lads, Okay Bears and DeGods,
   whose addresses were read from verified members on 2026-12-24, and names dressed
@@ -359,9 +376,20 @@ Everyday questions
 - A search says which word no collection carries. "The Bullpen" no longer matches 89
   collections on the word "the".
 - Lowest serials are found when Magic Eden leaves the names out.
+- A site that asks for a fee or a tax before it pays you out is called what it is. After
+  a drained wallet the advice is a new recovery phrase, because a new account under
+  the old one is just as open.
+- A question about money at risk is recognised in the larger European languages and in
+  Russian, Ukrainian, Chinese, Japanese, Korean, Arabic and Hindi. The entries
+  themselves are in English.
+- Whoever accepts an offer pays the fee and the royalty out of it; the entries on
+  offers said otherwise.
+- With the chain down, `get_collection_stats` still gives the market's figures and says
+  what is missing.
 
 Apps and installing
 
+- The MCP SDK is 1.32.3.
 - The update notice fits how this copy was installed. Claude Desktop's extension is
   updated by installing the new `.mcpb` over the old one; it used to be told to run
   npm, which cannot update it. If you have the 1.18.0 extension, do that once.
