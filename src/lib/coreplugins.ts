@@ -799,3 +799,20 @@ export function collectionRoyaltyPct(b64: string): number | null {
     return null;
   }
 }
+
+const POWERS: Record<string, string> = { PermanentTransferDelegate: "move", PermanentFreezeDelegate: "freeze", PermanentBurnDelegate: "burn" };
+
+/**
+ * Who besides its holder can act on an item, in one clause. The issuer is
+ * named for powers held by the collection's own key only: the same power given
+ * to another key is another party, and one name must not stand for both.
+ */
+export function controlSentence(plugins: readonly DecodedPlugin[], who: { owner: string | null; updateAuthority: string | null; issuer: string | null }): string {
+  const powers = plugins.filter((p) => POWERS[p.type] !== undefined);
+  const of = (rows: readonly DecodedPlugin[]) => [...new Set(rows.map((p) => POWERS[p.type]!))].join(", ");
+  const own = powers.filter((p) => p.authority === "update authority" || (who.updateAuthority !== null && p.authority === who.updateAuthority));
+  if (!who.issuer || own.length === 0) return "someone besides the owner can move, freeze or burn it (see the plugins below for who and whether the owner approved it)";
+  const others = powers.filter((p) => !own.includes(p) && p.authority !== "owner" && p.authority !== "none" && p.authority !== who.owner);
+  const names = [...new Set(others.map((p) => p.authority))];
+  return `${who.issuer}, with the collection's own key, can ${of(own)} it without the holder's signature${others.length ? `, and so can ${names.join(" and ")} (${of(others)})` : ""} (the plugins below show each power)`;
+}

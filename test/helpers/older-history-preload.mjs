@@ -7,7 +7,7 @@
 import "./endpoint-probes.mjs";
 import dns from "node:dns/promises";
 import { createHash } from "node:crypto";
-import { address, assetBytes, base58, CORE, unbase58 } from "./core-bytes.mjs";
+import { address, assetBytes, base58, collectionBytes, CORE, unbase58 } from "./core-bytes.mjs";
 
 const { isOnEd25519Curve } = await import(new URL("../../dist/sources/solana.js", import.meta.url).href);
 const { listingAddress } = await import(new URL("../../dist/lib/chain-listings.js", import.meta.url).href);
@@ -237,11 +237,34 @@ export const place = (label, holder, { listed } = {}) => {
   if (listed) accounts.set(listingAddress("tensor", mint), [TENSOR, listingBytes("tensor", mint, listed)]);
   return { mint, at: listingAddress("tensor", mint), add: (o) => add(mint, o) };
 };
+const CORE_COLLECTION = address("a core collection of this world");
+accounts.set(CORE_COLLECTION, [CORE, collectionBytes(DAVE, "Core Cards", 10, 10)]);
+/** A Metaplex Core item of a holder, minted to them; `move` sends it on, in its list and its account at once. */
+export const placeCore = (label, owner) => {
+  const mint = address(label);
+  const put = (who) => accounts.set(mint, [CORE, assetBytes(who, CORE_COLLECTION, "Core Card #7")]);
+  const row = (from, to) => {
+    const signer = from ?? to;
+    const sig = add(mint, { token: false, instructions: [{ programId: CORE, accounts: from ? [mint, CORE_COLLECTION, signer, signer, to] : [mint, CORE_COLLECTION, CORE, signer, to, CORE], data: base58(Buffer.from([from ? 14 : 0, 0, 1])), stackHeight: 1 }] });
+    const tx = transactions.get(sig);
+    tx.transaction.message.accountKeys[0].pubkey = signer;
+    tx.meta.logMessages = [`Program log: Instruction: ${from ? "Transfer" : "Create"}`];
+  };
+  put(owner);
+  row(null, owner);
+  return { mint, move: (from, to) => { put(to); row(from, to); } };
+};
 export const PROGRAMS = { M2, TENSOR, BUBBLEGUM };
 export const holdersByIndex = holders;
+export const holdersOnChain = truth;
+/** Magic Eden's own row for a sale of this item. This world's clock is years ahead by now, and a sale from the future is refused. */
+export const recordSale = (mint, sig, seller, buyer, price) => {
+  transactions.get(sig).blockTime = 1_760_000_000;
+  sold(mint, sig, seller, buyer, price);
+};
 /** Every transaction the endpoint was asked for. */
 export const asked = [];
-export const world = { slowIndex: 0, seller: null, index: process.env.OLDER_INDEX ?? "up", accounts: "up", unreadable: null, lists: process.env.OLDER_LISTS ?? "up" };
+export const world = { slowIndex: 0, seller: null, index: process.env.OLDER_INDEX ?? "up", accounts: "up", unreadable: null, lists: process.env.OLDER_LISTS ?? "up", magicEden: "up", down: null };
 dns.lookup = async () => [{ address: "93.184.216.34", family: 4 }];
 const json = (b, status = 200) => new Response(JSON.stringify(b), { status, headers: { "content-type": "application/json" } });
 globalThis.fetch = async (input, init) => {
@@ -249,6 +272,7 @@ globalThis.fetch = async (input, init) => {
   if (typeof init?.body === "string" && init.body.includes("jsonrpc")) {
     const { id = 1, method, params } = JSON.parse(init.body);
     const answer = (result) => json({ jsonrpc: "2.0", id, result });
+    if (world.down?.includes(method)) return json({ jsonrpc: "2.0", id, error: { code: -32603, message: "internal error" } });
     if (method === "getAccountInfo") {
       const a = accounts.get(params[0]);
       const slice = params[1]?.dataSlice;
@@ -281,6 +305,8 @@ globalThis.fetch = async (input, init) => {
   const one = /\/tokens\/([^/]+)$/.exec(url.pathname)?.[1];
   // Magic Eden's record of an item it has for sale names its seller, not its escrow.
   if (url.hostname === "api-mainnet.magiceden.dev" && one && world.seller) return json({ mintAddress: one, owner: world.seller, name: "Older #1", listStatus: "listed" });
+  // "second-down": page one comes, the next is refused.
+  if (url.hostname === "api-mainnet.magiceden.dev" && (world.magicEden === "down" || (token && world.magicEden === "second-down" && url.searchParams.get("offset") !== "0"))) return json({ message: "busy" }, 500);
   if (url.hostname === "api-mainnet.magiceden.dev" && token) return json(url.searchParams.get("offset") === "0" ? (sales.get(token) ?? []) : []);
   return json({}, 404);
 };

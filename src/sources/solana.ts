@@ -3292,7 +3292,12 @@ export async function getProvenance(
       }
     }
     const cachedCopies = fromCache ? { accountReadAt: accountRead.stale ? accountRead.cachedAt : null, listReadAt: walkFromCache as string | null } : null;
-    return { account, burned, events, skipped, abandoned, unreadable, logsDisagreed, walk, okCount: ok.length, anchorSlot, slotFloorHonoured, slotNote, issuerRead, decodedRows, cachedCopies };
+    // The account is an old copy and the list was read just now: the newest move
+    // in the list says who has it, and the copy named the wallet that sold it.
+    const lastMove = [...events].reverse().find((e) => e.event !== "marketplace_activity" && e.event !== "other");
+    const movedTo = cachedCopies?.accountReadAt && !cachedCopies.listReadAt && abandoned === 0 && !burned ? (lastMove?.newOwner ?? lastMove?.firstOwner ?? null) : null;
+    if (cachedCopies && movedTo) cachedCopies.accountReadAt = null;
+    return { account: movedTo ? { ...account, owner: movedTo } : account, ownerFromList: movedTo !== null, burned, events, skipped, abandoned, unreadable, logsDisagreed, walk, okCount: ok.length, anchorSlot, slotFloorHonoured, slotNote, issuerRead, decodedRows, cachedCopies };
   };
 
   // A fresh read is a verification walk: one endpoint for the whole thing, or
@@ -3313,7 +3318,7 @@ export async function getProvenance(
     const retry = await walkOnce().catch(() => null);
     if (retry && retry.value.okCount > 0) ({ value, endpointPinned } = retry);
   }
-  const { account, burned, events, skipped, abandoned, unreadable, logsDisagreed, walk, okCount, anchorSlot, slotFloorHonoured, slotNote, issuerRead, decodedRows, cachedCopies } = value;
+  const { account, ownerFromList, burned, events, skipped, abandoned, unreadable, logsDisagreed, walk, okCount, anchorSlot, slotFloorHonoured, slotNote, issuerRead, decodedRows, cachedCopies } = value;
 
   // OpenSea opens one account per listing, so unlike Magic Eden's escrow the
   // recipient cannot be recognised by address. Its owning program says it.
@@ -3418,7 +3423,10 @@ export async function getProvenance(
     ...(cachedCopies
       ? {
           stale: true,
-          staleNote:
+          /** When the account that names the owner was read, for an old copy. Null when the owner is not from one. */
+          ownerReadAt: cachedCopies.accountReadAt,
+          listReadAt: cachedCopies.listReadAt,
+          staleNote: ownerFromList ? "The item's own account could not be read just now, so its owner is taken from the newest move in its transaction list, which was." :
             `The Solana endpoint did not answer just now, so ${[cachedCopies.accountReadAt ? `the item's account is the copy read at ${cachedCopies.accountReadAt}` : null, cachedCopies.listReadAt ? `its transaction list is the copy read at ${cachedCopies.listReadAt}` : null].filter(Boolean).join(" and ")}. ` +
             "The owner and the history are as they stood then: a transfer or sale since is not in them. Ask again in a minute for a live read.",
         }

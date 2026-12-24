@@ -183,6 +183,8 @@ interface IxDef {
    * an accepted offer. Its money is the venue's and is read with the fill.
    */
   companion?: true;
+  /** Moves its signer's own money between their wallet and their own escrow at the venue. */
+  ownEscrow?: true;
 }
 /**
  * `published-unchecked` is a layout from the venue's published code that no
@@ -323,8 +325,8 @@ venue("CcmRKTuZCGJBWQwMHvDYApBRvSZNHqGJXkznqpDTSQUr", {
     cancel_offer_n_withdraw: { kind: "bid" },
     set_offer_expiry: { kind: "bid" },
     close_expired_offer: { kind: "bid" },
-    deposit_to_user_escrow: { kind: "bid" },
-    withdraw_from_user_escrow: { kind: "bid" },
+    deposit_to_user_escrow: { kind: "bid", ownEscrow: true },
+    withdraw_from_user_escrow: { kind: "bid", ownEscrow: true },
   },
 });
 venue(sol.OPENSEA_SOLANA_PROGRAM, {
@@ -982,6 +984,24 @@ function networkCostPaid(p: Parsed, t: number, sale: { seller: string; buyer: st
   return `The buyer also sent ${units(BigInt(raw), 6)} USDC to OpenSea for the network cost. It is not part of the price.`;
 }
 
+/** The most lamports read as a tip for getting a transaction in: a hundredth of the smallest sale worth looking at. */
+const MOST_TIP = 100_000;
+
+/**
+ * The buyer sending a few lamports to somebody outside the sale, as wallets do
+ * to have a transaction taken in sooner (5,000 beside a real 14.83 USDC sale,
+ * 2026-12-24). Only beside a sale that is not paid in SOL, so it can change no
+ * figure, and never to anybody the sale names.
+ */
+function tipPaid(p: Parsed, t: number, sale: { seller: string; buyer: string }, paidIn: string | null, parties: Set<string>): string | null {
+  const n = p.nodes[t]!;
+  if (paidIn === null || paidIn === "SOL" || n.programId !== SYSTEM || n.parsedType !== "transfer") return null;
+  const to = addr(n.info?.destination);
+  const lamports = n.info?.lamports;
+  if (addr(n.info?.source) !== sale.buyer || !to || parties.has(to) || typeof lamports !== "number" || !Number.isInteger(lamports) || lamports < 0 || lamports > MOST_TIP) return null;
+  return `The buyer also sent ${lamports / 1e9} SOL to ${to}, which looks like a tip for getting the transaction in. It is not part of the price.`;
+}
+
 /**
  * Why the money of a sale cannot be read from this transaction, or null when
  * it can: the first top-level instruction other than the sale's own that
@@ -1041,11 +1061,21 @@ function unaccountedBeside(
     }
     if (n.programId === vn.programId && table[anchorHex(n) ?? ""]?.companion) continue;
     if (allowedDelists?.has(t)) continue;
+    // A buyer pays with what they had in their own escrow by taking it out
+    // first: three of 94 real Collector Crypt sales read on 2026-12-24. It
+    // says nothing about the price as long as the seller has no part in it.
+    if (n.programId === vn.programId && table[anchorHex(n) ?? ""]?.ownEscrow && n.accounts[0] === sale.buyer) {
+      const theirs = (a: string) => a === sale.seller || p.tokenAccounts.get(a)?.owner === sale.seller;
+      if (![...touchedBy(nodes, t)].some(theirs)) {
+        notes.push(`The buyer also moved money between their wallet and their own ${sale.venue} escrow in this transaction, which is no part of the price.`);
+        continue;
+      }
+    }
     if (fundsOnlyItself(nodes, t)) continue;
     if (n.programId === NOOP && !nodes.some((c) => c.parent === t)) continue;
     const hit = [...touchedBy(nodes, t)].find((a) => parties.has(a));
     if (!hit) continue;
-    const cost = networkCostPaid(p, t, sale, paidIn);
+    const cost = networkCostPaid(p, t, sale, paidIn) ?? tipPaid(p, t, sale, paidIn, parties);
     if (cost) {
       notes.push(cost);
       continue;

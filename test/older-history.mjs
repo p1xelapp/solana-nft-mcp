@@ -548,6 +548,112 @@ check("a trade is told as one, and the last sale is found behind a run of offers
   assert.ok(moves(await olderHistory(offers.mint, 15)).some((e) => e.buyer === BOB), "the sale is among the rows");
 });
 
+check("an item that left by a transfer nobody lists is not still its seller's, nor \"never sold\"", async () => {
+  // Asked, then moved by a transfer that names no item. The index and the wallets' accounts know it, the list does not.
+  const moved = w.place("looked at, then moved quietly", ALICE);
+  moved.add({ to: ALICE });
+  assert.equal((await olderHistory(moved.mint, 25)).currentOwner, ALICE);
+  w.holdersByIndex.set(moved.mint, BOB);
+  assert.notEqual((await verifyClaim({ claim: "never-traded", subject: moved.mint })).verdict, "confirmed");
+  // The index is behind and agrees with the newest listed transaction. The wallet itself does not hold it.
+  const behind = w.place("moved quietly, with the index behind", ALICE);
+  behind.add({ to: ALICE });
+  w.holdersOnChain.set(behind.mint, BOB);
+  const h = await olderHistory(behind.mint, 25);
+  assert.notEqual(h.currentOwner, ALICE, h.currentOwnerNote);
+  assert.notEqual((await verifyClaim({ claim: "never-traded", subject: behind.mint })).verdict, "confirmed");
+});
+check("a recorded sale is kept when Magic Eden's next page is refused", async () => {
+  const item = w.place("sold among many price changes", BOB);
+  item.add({ to: ALICE });
+  item.add({ from: ALICE, to: item.at, programs: [w.PROGRAMS.M2] });
+  for (let n = 0; n < 30; n++) item.add({ from: item.at, to: item.at, programs: [w.PROGRAMS.M2] });
+  const sale = item.add({ from: item.at, to: BOB, programs: [w.PROGRAMS.M2], pays: [ALICE, 4.9] });
+  for (let n = 0; n < 30; n++) item.add({ programs: [w.PROGRAMS.M2] });
+  w.recordSale(item.mint, sale, ALICE, BOB, 5);
+  w.world.magicEden = "second-down";
+  try {
+    assert.ok(moves(await olderHistory(item.mint, 15)).some((e) => e.signature === sale && e.magicEdenRecord?.price === 5), "the recorded sale is among the rows");
+    assert.equal((await verifyClaim({ claim: "sale", subject: sale, item: item.mint, value: 5 })).verdict, "confirmed");
+  } finally {
+    w.world.magicEden = "up";
+  }
+});
+check("two records of a sale: what the second one shows is said, whatever it is", async () => {
+  const made = (label, last, [seller, buyer, price]) => {
+    const item = w.place(label, last.to);
+    item.add({ to: ALICE });
+    item.add({ from: ALICE, to: item.at, programs: [w.PROGRAMS.M2] });
+    const sale = item.add({ from: item.at, programs: [w.PROGRAMS.M2], ...last });
+    w.recordSale(item.mint, sale, seller, buyer, price);
+    return (more = {}) => verifyClaim({ claim: "sale", subject: sale, item: item.mint, ...more });
+  };
+  const other = await made("recorded with another buyer", { to: CAROL, pays: [ALICE, 4.9] }, [ALICE, BOB, 5])({ value: 5 });
+  assert.equal(other.verdict, "unverifiable", other.explanation);
+  assert.match(other.explanation, new RegExp(`records of this transaction disagree: Magic Eden names ${BOB} as the buyer, and on chain the item went to ${CAROL}`));
+  const unpaid = await made("recorded with no payment seen", { to: BOB }, [ALICE, BOB, 5])();
+  assert.equal(unpaid.verdict, "confirmed");
+  assert.match(unpaid.explanation, /No payment to the seller was seen on chain, so the price rests on Magic Eden alone/);
+  const tenfold = await made("recorded at ten times the payment", { to: BOB, pays: [ALICE, 4.9] }, [ALICE, BOB, 50])();
+  assert.match(tenfold.explanation, /The two amounts do not fit each other, so the price is not settled/);
+  // Rent that came back beside a sale for next to nothing is no part of its price.
+  const cheap = await made("sold for less than the rent beside it", { to: BOB, pays: [ALICE, 0.038] }, [ALICE, BOB, 0.02])({ value: 0.038 });
+  assert.notEqual(cheap.verdict, "confirmed", cheap.explanation);
+  const asked = made("sold, with Magic Eden out", { to: BOB, pays: [ALICE, 4.9] }, [ALICE, BOB, 5]);
+  w.world.magicEden = "down";
+  try {
+    const r = await asked({ value: 5 });
+    assert.equal(r.verdict, "unverifiable");
+    assert.match(r.explanation, /Magic Eden's own record of the sale, which could settle it, could not be read just now: ask again in a minute/);
+  } finally {
+    w.world.magicEden = "up";
+  }
+});
+check("a Core item sold since it was last read is not said to be its seller's now", async () => {
+  const load = (rel) => import(pathToFileURL(path.join(build, "dist", rel)).href);
+  const { getProvenance } = await load("sources/solana.js");
+  const { coreHistorySummary } = await load("lib/core-history.js");
+  const told = async (mint) => coreHistorySummary(await getProvenance(mint, 15));
+  // The whole chain is out: the copy says so in the sentence that names the holder.
+  const out = w.placeCore("a core card sold while the chain is out", ALICE);
+  assert.match(await told(out.mint), new RegExp(`${ALICE} holds it now`));
+  out.move(ALICE, BOB);
+  w.world.down = ["getAccountInfo", "getMultipleAccounts", "getSignaturesForAddress", "getTransaction"];
+  try {
+    const summary = await told(out.mint).catch((e) => `${e.name}`);
+    assert.doesNotMatch(summary, /holds it now/, summary);
+    // Only its account is out, and the list shows the move.
+    const half = w.placeCore("a core card sold while its account is unread", ALICE);
+    w.world.down = null;
+    await told(half.mint);
+    half.move(ALICE, BOB);
+    w.world.down = ["getAccountInfo", "getMultipleAccounts"];
+    const second = await told(half.mint).catch((e) => `${e.name}`);
+    assert.match(second, new RegExp(`${BOB} holds it now`), second);
+  } finally {
+    w.world.down = null;
+  }
+});
+check("a Core item in an address only a program can sign for may still be the wallet's before", async () => {
+  const { getProvenance } = await import(pathToFileURL(path.join(build, "dist", "sources", "solana.js")).href);
+  const { coreHistorySummary } = await import(pathToFileURL(path.join(build, "dist", "lib", "core-history.js")).href);
+  const card = w.placeCore("a core card that was staked", ALICE);
+  card.move(ALICE, VAULT);
+  const summary = coreHistorySummary(await getProvenance(card.mint, 15));
+  assert.match(summary, new RegExp(`held by ${VAULT} now, an address only a program can sign for.* ${ALICE}, who held it before, may still be its owner`));
+});
+check("a swap with no money in it is told as a trade", async () => {
+  const item = w.place("swapped for another item", BOB);
+  item.add({ to: ALICE });
+  item.add({ from: ALICE, to: BOB, programs: [], beside: [[w.SWEPT, BOB, ALICE]] });
+  const label = moves(await olderHistory(item.mint, 25)).at(-1).label;
+  assert.match(label, /^traded by .+ for another item, .+, with no money seen in the transaction/);
+  assert.doesNotMatch(label, /a gift/);
+  const never = await verifyClaim({ claim: "never-traded", subject: item.mint });
+  assert.equal(never.verdict, "unverifiable");
+  assert.doesNotMatch(never.explanation, / {2}/, "one space between sentences");
+});
+
 for (const [name, fn] of queue) {
   if (process.env.ONLY && !name.includes(process.env.ONLY)) continue;
   try {

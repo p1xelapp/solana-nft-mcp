@@ -248,7 +248,7 @@ await check("a wallet's USDC spending is totalled in USDC, not named as an examp
   const usdc = events.filter((e) => e.buyer === USDC_BUYER && e.seller !== USDC_BUYER && e.priceInfo?.splPrice?.address === USDC_MINT);
   const total = usdc.reduce((s, e) => s + Number(e.priceInfo.splPrice.rawAmount) / 1e6, 0);
   assert.equal(total, 875, "the captured feed: 800 and 75 USDC");
-  assert.deepEqual(a.otherCurrencies, [{ currency: "USDC", paymentToken: USDC_MINT, buys: usdc.length, boughtAmount: total, sells: 0, soldAmount: 0, amountsUnread: 0 }]);
+  assert.deepEqual(a.otherCurrencies, [{ currency: "USDC", paymentToken: USDC_MINT, buys: usdc.length, boughtAmount: total, sells: 0, soldAmount: 0, amountsUnread: 0, buyAmountsUnread: 0 }]);
   assert.match(a.caveats.join(" "), /2 buys for 875 USDC/);
   assert.doesNotMatch(a.caveats.join(" "), /USDC, for example/);
   // Control: the SOL total is still the SOL purchases alone.

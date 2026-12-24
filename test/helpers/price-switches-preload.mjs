@@ -24,7 +24,7 @@ globalThis.fetch = async (input, init) => {
   const from = Number(url.searchParams.get("offset") ?? 0);
   const cut = (rows, size) => rows.slice(from, from + Number(url.searchParams.get("limit") ?? size));
   if (url.hostname === "api-mainnet.magiceden.dev") {
-    if (on.meDown) return json({}, 503);
+    if (on.meDown || (on.listingsDown && url.pathname.endsWith("/listings"))) return json({}, 503);
     if (on.meListings && url.pathname.endsWith("/listings")) return json(on.firstPageEmpty && from < 100 ? [] : cut(on.meListings, 100));
     if (on.meStats && url.pathname.endsWith("/stats")) return json(on.meStats);
     if (on.meSales && url.pathname.endsWith("/activities")) {

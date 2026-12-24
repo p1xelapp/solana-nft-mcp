@@ -36,7 +36,7 @@ Items and addresses
   addresses, getting money to a bank, taxes, a lost phone, sending to a friend,
   copyright, rarity, offers, whether something is worth buying, making an NFT,
   sending to all holders, time zones, two tools naming two owners, what happens
-  when a company closes, and when Candy moved to Solana. A name from another
+  when a company closes, what a whitelist is, and when Candy moved to Solana. A name from another
   chain or app, such as VeVe or Bored Ape, is said to be one.
 - `explain_mechanics` understands a worried question. "Someone hacked me and
   took everything" was answered with Magic Eden's order book; it now leads with
@@ -149,9 +149,17 @@ Older NFTs
   an item, bought it and looked again within two minutes was shown the seller.
 - An NFT that used to be a compressed one is said to have a life before the first
   transaction in its list, so it is no longer "never sold".
-- A trade of one item for another with money on top is told as a trade.
+- A trade of one item for another is told as a trade, with money on top or without.
+- A last holder is confirmed by the wallet's own accounts. An item that left by a
+  transfer its own list does not have was still said to be with the wallet before,
+  and "never sold".
+- When only an older copy of an item's account can be had, its history says at what
+  time that was read, or names the buyer from the item's transactions.
+- `get_asset_trust` names each party that can move, freeze or burn an item without its
+  holder, where one name used to stand for all of them.
 - `verify_claim` settles a sale of an older item from two records, Magic Eden's and
-  the chain's, and says so when the two disagree.
+  the chain's. It says so when the two disagree, when the chain shows no payment, and
+  when Magic Eden's could not be read.
 - The same for a Metaplex Core item, such as a Candy card, and for a compressed one: when
   its transactions are not listed in time, the answer gives the sales Magic Eden recorded,
   names a Core item's holder, and says what is missing. It used to be an error.
@@ -173,6 +181,8 @@ Holders and wallets
   profile.
 - How many people hold an older collection is counted over all of it, up to 20,000
   items. It was answered from the first 2,000.
+- What a wallet bought and sold on Magic Eden is told in each currency it was paid in.
+  Three purchases in USDC used to be left out beside one in SOL.
 - The first lines say more of what was asked: which items a wallet holds, what it
   bought and sold and over which stretch of time, how much of its value rests on
   one collection, who the biggest trader is, and which floor could not be read.
@@ -229,7 +239,9 @@ Listings
   cheapest 200. A low serial number is often the dearest listing, so "the lowest
   serial for sale" named the wrong one. When not all were read, the answer says so.
 - `find_listings` answers from Tensor, OpenSea and Collector Crypt on chain when
-  Magic Eden is down, and keeps the pages it had read when a later one fails.
+  Magic Eden is down, and keeps the pages it had read when a later one fails. A
+  search for the lowest serial does both too.
+- Listings that could not be read are never told as none for sale by `find_in_group`.
 - A card with thirty traits is shown by the eight that say what it is.
 - `find_listings` with a small limit no longer answers "0 listings" for a
   collection that has thousands. Magic Eden drops some rows from a page after
@@ -244,7 +256,9 @@ Pasted secrets
   before anything is looked up, is not repeated, and comes with what to do next.
   That holds for a key split over lines, in hexadecimal or with an invisible
   character in it, and for a phrase run together, shortened to four letters a word,
-  or one word short.
+  or one word short. A key's seed written as 32 numbers is known by the words around it.
+- A site such as "walletsupport.me" or "nftrefund.help" is warned about by name,
+  wherever it stands in a sentence.
 
 Busy sources
 
@@ -295,6 +309,9 @@ Collector Crypt
   agreeing, or no sale is called. `verify_claim` settles a price claim on such
   a card, and `get_recent_sales` with `chainScan` takes one card's mint. Sales
   of token NFTs on other marketplaces are still not decoded from the chain.
+- A purchase paid out of the buyer's own escrow there is read too, with a tip of a few
+  lamports beside it. Of 94 sales on 24 December 2026, 88 now have their price; the
+  others say that it could not be told.
 - A note left through the SPL Noop program beside a sale no longer hides a price
   read from the marketplace's own transfers.
 - A self-fill is neither confirmed nor contradicted by the currency claimed for it.

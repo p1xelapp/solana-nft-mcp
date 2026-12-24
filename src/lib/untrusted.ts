@@ -408,6 +408,9 @@ function claimWords(text: string): string | null {
   return null;
 }
 
+/** "walletsupport.me", "nftrefund.help": no wallet's own help desk stands at an address like that. */
+const RUN_TOGETHER = /^(?:my|the|get|web3)?(?:wallets?|nfts?|sol|solana|crypto|tokens?|coins?)(support|helpdesk|refund|recovery|restore|verify|validate|sync|gift|reward|bonus)s?$/;
+
 /** The same, for a link a person asks about: in its host or its path, or run together in the host ("solclaim"). */
 export function claimWordIn(u: URL): string | null {
   let route = u.pathname;
@@ -416,8 +419,10 @@ export function claimWordIn(u: URL): string | null {
   } catch {
     // Read as it stands.
   }
-  const joined = u.hostname.toLowerCase().split(".").slice(0, -1).find((label) => isConcatenatedDrainerLabel(label));
-  return claimWords(`${u.hostname} ${route}`) ?? (joined ? /(airdrop|claim)s?$/.exec(joined)![1]! : null);
+  const labels = u.hostname.toLowerCase().split(".").slice(0, -1);
+  const joined = labels.find((label) => isConcatenatedDrainerLabel(label));
+  const together = labels.map((label) => RUN_TOGETHER.exec(label.replace(/-/g, ""))?.[1]).find((w) => w !== undefined);
+  return claimWords(`${u.hostname} ${route}`) ?? (joined ? /(airdrop|claim)s?$/.exec(joined)![1]! : (together ?? null));
 }
 
 /**

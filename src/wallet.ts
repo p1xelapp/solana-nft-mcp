@@ -160,6 +160,8 @@ export interface OtherCurrencyTrades {
   soldAmount: number;
   /** Trades whose amount could not be read or whose copies disagreed. */
   amountsUnread: number;
+  /** How many of those were buys. */
+  buyAmountsUnread: number;
 }
 
 export interface ActivitySummary {
@@ -169,8 +171,9 @@ export interface ActivitySummary {
   window: { from: string | null; to: string | null; events: number; truncated: boolean };
   byType: Record<string, number>;
   venues: Record<string, number>;
-  buys: { count: number; totalSol: number; collections: Record<string, number> };
-  sells: { count: number; totalSol: number; collections: Record<string, number> };
+  /** pricedInSol: how many of `count` the SOL total is made of. The rest were paid in another token or have no usable amount. */
+  buys: { count: number; totalSol: number; pricedInSol: number; collections: Record<string, number> };
+  sells: { count: number; totalSol: number; pricedInSol: number; collections: Record<string, number> };
   netFlowSol: number;
   /**
    * Buys and sells paid in something other than SOL, one row per payment
@@ -242,8 +245,8 @@ export function summarizeActivity(
   const byType: Record<string, number> = {};
   const holds: number[] = [];
   const venues: Record<string, number> = {};
-  const buys = { count: 0, totalSol: 0, collections: {} as Record<string, number> };
-  const sells = { count: 0, totalSol: 0, collections: {} as Record<string, number> };
+  const buys = { count: 0, totalSol: 0, pricedInSol: 0, collections: {} as Record<string, number> };
+  const sells = { count: 0, totalSol: 0, pricedInSol: 0, collections: {} as Record<string, number> };
   const perCollection: Record<string, number> = {};
   // Per mint, a FIFO of buys not yet matched to a later sell, so a wallet that
   // buys, sells and re-buys the same item gets one flip per cycle. Every buy
@@ -344,19 +347,22 @@ export function summarizeActivity(
         // Spending in USDC is spending: it is totalled in its own currency
         // rather than named only as an example of what was left out.
         const key = pay.paymentToken ?? "unknown";
-        const row = otherPaid.get(key) ?? { currency: pay.currency, paymentToken: pay.paymentToken, buys: 0, boughtAmount: 0, sells: 0, soldAmount: 0, amountsUnread: 0 };
+        const row = otherPaid.get(key) ?? { currency: pay.currency, paymentToken: pay.paymentToken, buys: 0, boughtAmount: 0, sells: 0, soldAmount: 0, amountsUnread: 0, buyAmountsUnread: 0 };
         if (side === "buy") row.buys++;
         else row.sells++;
         if (settled && pay.amount !== null) {
           if (side === "buy") row.boughtAmount = round(row.boughtAmount + pay.amount);
           else row.soldAmount = round(row.soldAmount + pay.amount);
-        } else row.amountsUnread++;
+        } else {
+          row.amountsUnread++;
+          if (side === "buy") row.buyAmountsUnread++;
+        }
         otherPaid.set(key, row);
       } else if (side && quoted) tensorRelayed++;
       else if (side && price === null) unpricedTrades++;
       if (side === "buy") {
         buys.count++;
-        if (price !== null) buys.totalSol += price;
+        if (price !== null) { buys.totalSol += price; buys.pricedInSol++; }
         if (col) bump(buys.collections, col);
         if (mintKey) {
           purchases++;
@@ -367,7 +373,7 @@ export function summarizeActivity(
         }
       } else if (side === "sell") {
         sells.count++;
-        if (price !== null) sells.totalSol += price;
+        if (price !== null) { sells.totalSol += price; sells.pricedInSol++; }
         if (col) bump(sells.collections, col);
         // A sale consumes the oldest open lot of that item whatever its price:
         // inventory moved. P&L is arithmetic on two prices and two times, so

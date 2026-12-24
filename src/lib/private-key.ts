@@ -77,7 +77,8 @@ function holdsRecoveryPhrase(text: string): boolean {
     let run = 0;
     for (let i = 0; bare.length < words.length && i < bare.length; i++) {
       run = RECOVERY_WORDS.has(bare[i]!) ? run + 1 : 0;
-      if (run >= 12 && new Set(bare.slice(i - 11, i + 1)).size >= 11) return true;
+      // One phrase in two thousand has two words twice, so as many may repeat here as above.
+      if (run >= 12 && new Set(bare.slice(i - 11, i + 1)).size >= 9) return true;
     }
     return false;
   });
@@ -145,12 +146,16 @@ function holdsApiKey(t: string, isSymbol: (s: string) => boolean): boolean {
   return false;
 }
 
-/** 32 numbers from 0 to 255: the seed alone, as some tools write it. Without brackets they are told from a list of serial numbers by nothing else being there, by being in no order and by going past 100. */
+/** 32 numbers from 0 to 255: the seed alone, as some tools write it. Without square brackets they are told from a list of serial numbers by being in no order, by going past 100, and by standing alone, in braces, or beside a word such as "seed". */
 function holdsSeedNumbers(t: string): boolean {
   const list = /\[\s{0,3}(\d{1,3}(?:\s{0,3},\s{0,3}\d{1,3}){31})\s{0,3},?\s{0,3}\]/.exec(t);
   if (list !== null && list[1]!.split(",").every((n) => Number(n) <= 255)) return true;
-  if (!/^\s*\d{1,3}(?:[\s,;]{1,4}\d{1,3}){31}[\s,;]*$/.test(t)) return false;
-  const bare = t.trim().split(/[\s,;]+/).filter(Boolean).map(Number);
+  const run = /(?<![\d.#]|\d[\s,;]{1,4})\d{1,3}(?:[\s,;]{1,4}\d{1,3}){31}(?![\s,;]{0,4}\d)/.exec(t);
+  if (run === null) return false;
+  const around = `${t.slice(0, run.index)} ${t.slice(run.index + run[0].length)}`;
+  const alone = /^[\s,;(){}]*$/.test(around);
+  if (!alone && (!/\b(?:seed|secret|private|key|keypair)\b/i.test(around) || /\b(?:serials?|editions?|numbers?|cards?)\b/i.test(around))) return false;
+  const bare = run[0].split(/[\s,;]+/).map(Number);
   return bare.every((n) => n <= 255) && bare.filter((n) => n > 100).length >= 8 && bare.some((n, i) => i > 0 && n < bare[i - 1]!);
 }
 

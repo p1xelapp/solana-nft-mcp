@@ -40,7 +40,7 @@ const ROUTES: readonly Route[] = [
   // Asked by a parent before anything happened. After, the rules on theft and refunds below are the ones that fit.
   {
     show: ["q-child-and-wallet", "q-is-this-a-scam"],
-    when: /\b(?:\d{1,2} ?(?:year|yr) ?old|parental|under ?age|minors?|age limit|old enough|(?:my|our) (?:son|daughter|kid|kids|child|children|grandson|granddaughter|nephew|niece|teenager|teen))\b/,
+    when: /\b(?:\d{1,2} ?(?:year|yr) ?old|parental|under ?age|minors?(?! league)|age limit|old enough|(?:my|our) (?:son|daughter|kid|kids|child|children|grandson|granddaughter|nephew|niece|teenager|teen))\b/,
     unless: new RegExp(`\\b(?:bought|buyed|spent|purchased|charged|paid|ordered|hacked|stole|stolen|scammed|sent|gave|clicked|lost|gift|give|send|christmas|birthday|sold|deleted|burned|downloaded|installed|missing|gone|empty|connected|shared|told|showed|tried|pressed|opened|link|tax\\w*)\\b|\\b(?:son|daughter|kid|child|teenager)s? (?:used|typed|signed|approved|opened)\\b|${SECRET}`),
   },
   {
@@ -50,7 +50,7 @@ const ROUTES: readonly Route[] = [
   },
   {
     show: ["q-who-owns-this-wallet"],
-    when: /\bwho(?:s| is| are| was)?\b(?: \w+){0,4} (?:behind|in real life|irl)\b|\b(?:person|guy|human|real name|identity|name) (?:behind|of|for)\b(?: \w+){0,4} (?:wallet|address|account)\b|\bwhose (?:wallet|address)\b|\b(?:dox+|unmask|identify the (?:person|owner))\b/,
+    when: /\bwho(?:s| is| are| was)?\b(?: \w+){0,4} (?:in real life|irl|behind (?:it|this|that|them|these|[1-9a-z]{25,}|(?:\w+ ){0,3}(?:wallets?|address(?:es)?|accounts?|usernames?|profiles?|sellers?|buyers?|traders?|bids?|offers?|sales?|listings?|sniper|bot)))\b(?! (?:project|collection|nfts?|art|artwork|drop|comic|cards?)\b)|\b(?:person|guy|human|real name|identity|name) (?:behind|of|for)\b(?: \w+){0,4} (?:wallet|address|account)\b|\bwhose (?:wallet|address)\b|\b(?:dox+|unmask|identify the (?:person|owner))\b/,
     unless: /\b(?:holds?|own(?:s|ed)? (?:this|the) (?:nft|card|item|collection)|behind the (?:project|collection))\b/,
   },
   // "I must pay taxes before I can withdraw" is not a tax question.
@@ -103,7 +103,7 @@ const ROUTES: readonly Route[] = [
         // Approved something.
         "\\b(?:signed|approved|accepted|authorized|confirmed)\\b(?: \\w+){0,5} (?:weird|strange|something|wrong|suspicious|bad|fake|transaction|popup|pop up|request|contract|without reading|by mistake)\\b",
         "\\b(?:gone|missing|disappeared|vanished|empty) (?:right )?(?:after|when|since|once) i (?:\\w+ )?(?:minted|signed|clicked|connected|approved|opened|claimed|entered|installed|downloaded)\\b",
-        "\\ball (?:of )?(?:my|our)(?: \\w+){1,3} (?:are|is|have|has)(?: all| just| been)? (?:gone|missing|disappeared|vanished|taken)\\b",
+        "\\ball (?:of )?(?:my|our)(?!(?: \\w+){0,2} (?:bids?|offers?|listings?|pictures?|images?|photos?|traits?|names?|alerts?|messages?|points?|filters?)\\b)(?: \\w+){1,3} (?:are|is|have|has)(?: all| just| been)? (?:gone|missing|disappeared|vanished|taken)\\b(?! (?:their |the |its )?(?:pictures?|images?|photos?|art|artwork|traits?|names?|metadata|info\\w*|prices?|serials?|numbers?)\\b)",
         "\\b(?:the )?police\\b|\\breport (?:a |the |this |my |him |her )?(?:theft|scam\\w*|fraud|crime|thief)\\b|\\b(?:someone|somebody|they|he|she) (?:has|have|is in|got into|got in|have access to) (?:access to )?my (?:wallet|phantom|account|nfts?)\\b",
       ].join("|"),
     ),
@@ -147,7 +147,9 @@ const ROUTES: readonly Route[] = [
     when: new RegExp(
       [
         "\\bmet (?:\\w+ )?(?:online|on (?:discord|telegram|instagram|facebook|twitter|x|tinder|whatsapp|reddit|a dating \\w+))\\b.*\\b(?:invest\\w*|withdraw\\w*|money|sol|trad(?:e|ing))\\b",
-        "\\bguarante\\w*(?: \\w+){0,3} (?:profits?|returns?|income|money|gains?)\\b|\\b(?:presale|pre sale|whitelist|investment group|trading group|signals? group)\\b",
+        "\\bguarante\\w*(?: \\w+){0,3} (?:profits?|returns?|income|money|gains?)\\b|\\b(?:investment group|trading group|signals? group)\\b",
+        // On its own the word is a question about how a mint works.
+        "\\b(?:presale|pre sale|white ?list|allow ?list)\\b.*\\b(?:link|dm|dms|dmed|messaged?|texted|join\\w*|sen[dt]|pay|paid|deposit\\w*|sign\\w*|connect\\w*|spots? for|got nothing|nothing)\\b|\\b(?:link|dm|dms|dmed|messaged?|texted|join\\w*|sen[dt]|pay|paid|deposit\\w*|sign\\w*|connect\\w*|offer\\w*)\\b.*\\b(?:presale|pre sale|white ?list|allow ?list)\\b",
         "\\b(?:traded|swapped|exchanged)\\b(?: \\w+){0,8} (?:fake|worthless|not real)\\b|\\b(?:sent|paid)\\b(?: \\w+){0,10} (?:got|received|gave me) nothing\\b",
         "\\b(?:legit|legitimate|scams?|scam+(?:er|ers|ing|y)|phish\\w*|fraud\\w*|suspicious|sus|sketchy|shady|fishy|trustworthy|bait|trap|trick|too good to be true|guaranteed|10x|100x|screen ?shar\\w*|anydesk|teamviewer|remote access)\\b",
         "\\b(?:ask|asks|asked|asking|told|tells|telling|wants|wanted|pushing|pressuring|begging) (?:me|us|my \\w+) (?:to|for|that)\\b",
@@ -209,7 +211,7 @@ const ROUTES: readonly Route[] = [
         "\\bmy (?:credit|debit) card\\b|\\bwant my money\\b|\\bripped off\\b|\\brip ?off\\b",
       ].join("|"),
     ),
-    unless: /\b(?:mint|price wrong|wrong price shown|tax\w*)\b/,
+    unless: /^(?!.*\brefund).*\b(?:mint|price wrong|wrong price shown|tax\w*)\b/,
   },
   {
     show: ["q-closed-marketplaces"],
@@ -338,6 +340,11 @@ const ROUTES: readonly Route[] = [
     when: /\b(?:snapshot|air ?drop (?:to|something to|a|my)|send (?:something |tokens? |nfts? )?to (?:all )?(?:my |our |the )?holders|list of (?:my |our |all )?holders)\b/,
   },
   {
+    show: ["q-whitelist"],
+    when: /\b(?:white ?list(?:s|ed)?|allow ?list(?:s|ed)?|presales?|pre sales?|wl (?:spot|mint|place))\b/,
+    unless: /\b(?:royalt\w*|programs?|rule ?set|plugins?|transfer\w*)\b/,
+  },
+  {
     show: ["q-mint-my-own"],
     when: /\b(?:how (?:do|can|to|much)(?: \w+){0,4} mint\w*|make (?:my|our|an?|some) (?:own )?(?:nfts?|collection)|creat(?:e|ing) (?:my|our|an?|some) (?:own )?(?:nfts?|collection)|launch (?:my|our|an?) (?:own )?(?:nft|collection)|turn my (?:art|photos?|drawings?|pictures?|music)|cost to mint|mint (?:my|our|\d+))\b/,
   },
@@ -384,7 +391,7 @@ const ROUTES: readonly Route[] = [
   },
   {
     show: ["q-how-to-buy", "q-is-it-genuine"],
-    when: /\b(?:how|where|help|want|wanna|need|trying|like|ready|steps?|can i|best (?:way|place))\b(?: \w+){0,6} (?:buy|purchase|buying|get (?:a|an|my first|one|some))\b/,
+    when: /\b(?:how|where|help|want|wanna|need|trying|like|ready|steps?|can i|best (?:way|place))\b(?: \w+){0,6} (?:buy|purchase|buying|get (?:a|an|my first|one|some)(?! (?:refund|reply|answer|error|message|response|warning|alert|notification)))\b/,
     unless: /\b(?:cant|cannot|wont|unable|buy ?back|he|she|they|someone|anyone|anybody|who|tax\w*|did|last|token|coin|bids?|offers?)\b/,
   },
   {

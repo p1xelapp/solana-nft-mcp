@@ -10,6 +10,7 @@ import { listingVenueOf } from "./chain-listings.js";
 
 type History = Awaited<ReturnType<typeof getProvenance>>;
 
+const minute = (t: string) => `${t.slice(0, 16).replace("T", " ")} UTC`;
 const day = (t: string | null) => (t ? t.slice(0, 10) : "an unknown date");
 
 /** The wallets that held it, oldest first. `sure` is false once something before the next one was not read. */
@@ -49,12 +50,20 @@ export function coreHistorySummary(h: History): string {
   const listedAt = owner === null ? null : (listingVenueOf(owner, h.mint) ?? (owner === sol.MAGIC_EDEN_ESCROW ? "magiceden" : null));
   const inVenue = owner !== null && (listedAt !== null || sol.knownVenueAccount(owner) !== null || moves[moves.length - 1]?.openSeaListing === "into");
   const last = held[held.length - 1];
+  // An address only a program can sign for: a stake, a loan, a shared vault. The older kinds of item say the same.
+  const inProgram = owner !== null && !inVenue && !sol.isOnEd25519Curve(owner);
   // In a listing the seller is the last wallet that held it; otherwise that one is the owner itself.
   const previous = inVenue || last?.wallet === owner ? held[held.length - 2] : last ? { ...last, sure: false } : undefined;
   const sale = sales[sales.length - 1];
   const forced = moves.filter((e) => e.withoutOwnerSignature === true && e.authorizedBy !== undefined);
   const movers = [...new Set(forced.map(moverOf))];
-  const coverage = h.historyComplete
+  // From an old copy when the chain did not answer: "holds it now" was said of a wallet that had just sold it.
+  const ownerAt = h.ownerReadAt ? minute(h.ownerReadAt) : null;
+  const coverage = h.stale
+    ? h.listReadAt
+      ? `The chain did not list its transactions just now, so they are as they stood at ${minute(h.listReadAt)}: a move since then is not here.`
+      : "Its own account could not be read just now, so this is not checked against it."
+    : h.historyComplete
     ? h.mintObserved
       ? "This is its complete history."
       : "This is every transaction the endpoint listed; the mint itself was not recognised."
@@ -64,8 +73,12 @@ export function coreHistorySummary(h: History): string {
     owner === null
       ? "It has no holder now."
       : inVenue
-        ? `It is in a marketplace's own account now${last?.sure ? `, put there by ${last.wallet}` : ""}, which is where a listing keeps an item.`
-        : `${owner} holds it now.`,
+        ? `It ${ownerAt ? `was in a marketplace's own account when that was last read, at ${ownerAt}` : "is in a marketplace's own account now"}${last?.sure ? `, put there by ${last.wallet}` : ""}, which is where a listing keeps an item.`
+        : ownerAt
+          ? `${owner} held it when its account was last read, at ${ownerAt}. A sale or a transfer since then is not in this.`
+          : inProgram
+            ? `It is held by ${owner} now, an address only a program can sign for, as when an item is staked or borrowed against${previous ? `. ${previous.wallet}, who held it before, may still be its owner` : ""}.`
+            : `${owner} holds it now.`,
     previous ? `${previous.sure ? "Before that it was held by" : "The last other wallet seen holding it is"} ${previous.wallet}${previous.until ? `, until ${day(previous.until)}` : ""}${previous.sure ? "" : "; another may have held it in between"}.` : null,
     forced.length ? `It was moved without its holder's signature ${forced.length === 1 ? "once" : `${forced.length} times`} (${forced.slice(-4).map((e) => day(e.time)).join(", ")}), by ${movers.slice(0, 2).join(" and ")}.` : null,
     sale ? `Last sale${h.historyComplete ? "" : " seen"}, on ${day(sale.time)}: ${sale.sale!.price != null ? `${sale.sale!.price} ${sale.sale!.currency ?? "in another token"} paid in all` : "price not settled"}, on ${sale.sale!.venue}.` : null,

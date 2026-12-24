@@ -103,6 +103,9 @@ await check("a phrase with a word wrong, or told in a sentence, is still a phras
     if (/[0OIl_-]/.test(other)) refused("a seed in the other base64", `secret: ${other}`);
     refused("each word with its place", pick(12).map((w, n) => `${["first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth", "eleventh", "twelfth"][n]} ${w}`).join(", "));
   }
+  // Two words that stand in it twice, which chance makes once in two thousand phrases.
+  const twice = [...words.slice(100, 110), words[100], words[101]];
+  refused("each word labelled, two of them twice", twice.map((w, n) => `${n + 1}st is ${w}`).join(", "));
   // Ordinary text of the same length is not.
   for (const text of [Array.from({ length: 32 }, (_, n) => n * 7 + 1).join(", "), ["key:", "J1S9H3QjnRtBbbuD4HjPV6RpRhwuk4zKbxsnCHuTgh9w"].join(" "), ["update authority key:", "J1S9H3QjnRtBbbuD4HjPV6RpRhwuk4zKbxsnCHuTgh9"].join(" "), "You swap, and the same few things decide what you receive: what you pay, what you add and what you left", "https://xray.helius.xyz/token/J1S9H3QjnRtBbbuD4HjPV6RpRhwuk4zKbxsnCHuTgh9w", "is the floor of the collection higher today than what it was before the last sale of that rare card"]) assert.equal(walletSecretIn(text), null, text);
   const long = JSON.stringify({ symbols: Array.from({ length: 50 }, () => "aB3".repeat(7_000)) });
@@ -129,6 +132,13 @@ await check("a key that was split, encoded or written in hexadecimal is still a 
     assert.equal(walletSecretIn(`${base58(randomBytes(32))} ${base58(randomBytes(32))}`), null);
     assert.equal(walletSecretIn(`${base58(randomBytes(64))}\n${base58(randomBytes(64))}`), null);
   }
+});
+
+await check("a seed written as 32 numbers is one with words or braces around it, and a list of serial numbers is not", () => {
+  const seed = Array.from({ length: 32 }, (_, n) => (n * 97 + 41) % 256);
+  const list = seed.join(", ");
+  for (const text of [list, `my seed: ${list}`, `is this my private key ${list} ?`, `{${list}}`, `(${seed.join(" ")})`]) assert.equal(walletSecretIn(text), "key-shape", text);
+  for (const text of [`my serials are ${list}`, `which cards have the numbers ${list}`, `my key cards: ${list}`, `seed: ${list}, 12, 13`]) assert.equal(walletSecretIn(text), null, text);
 });
 
 await check("an API key is recognised, and an id inside a marketplace link is not one", () => {

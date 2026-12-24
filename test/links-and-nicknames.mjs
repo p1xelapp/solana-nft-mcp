@@ -185,6 +185,8 @@ await check("a second link standing right behind a real one is the one spoken of
 
 await check("a full stop with no space behind it is no site, and a site in a sentence still is one", async () => {
   for (const text of ["my wallet was drained.help me", "I sold it.me too"]) assert.doesNotMatch((await call("explain_mechanics", { topic: text })).all, /That link leads to/, text);
+  // A word run together with "support" or "refund" is a site's name, not the end of a sentence.
+  for (const text of ["they sent me to walletsupport.me", "solgift.us has my nft", "nftrefund.help told me to wait"]) for (const [tool, args] of [["explain_mechanics", { topic: text }], ["identify", { query: text }]]) assert.match((await call(tool, args)).all, /That link leads to [a-z.]+, and nothing about it should be trusted/, `${tool}: ${text}`);
   for (const text of ["is drained.help legit", "they told me nfts.live is giving stuff", "should i connect to claim.live"]) assert.match((await call("explain_mechanics", { topic: text })).all, /That link leads to/, text);
 });
 

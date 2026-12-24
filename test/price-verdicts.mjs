@@ -231,6 +231,10 @@ await check("the lowest serial names its own marketplace, and says when the list
   const [two] = await ask([{ meListings: [row(b.mint, "Shohei Ohtani Gold (4/25)", 15.5), row(a.mint, "Shohei Ohtani Gold (5/25)", 9)] }], [["find_listings", { symbol: V.SYMBOL, lowestSerials: true, nameContains: "Ohtani" }]]);
   assert.match(two.summary, /the lowest listed is #4 on Magic Eden for 15\.5 SOL; the lowest on (OpenSea|Tensor) is #\d+ for/);
   assert.doesNotMatch(two.summary, /, then #/);
+  // Magic Eden's listings are out: the lowest of the other marketplaces, and that its own are missing.
+  const [out] = await ask([{ listingsDown: true }], [["find_listings", { symbol: V.COLLECTION, lowestSerials: true }]]);
+  assert.equal(out.isError, false, JSON.stringify(out).slice(0, 300));
+  assert.match(out.summary, /Magic Eden's listings could not be read just now .*so its listings are missing here\. The lowest serial seen elsewhere is #\d+, on (OpenSea|Tensor) for .*A lower one can be on Magic Eden/);
 });
 
 await check("a year is only missing beside a result from another year, which is named", async () => {

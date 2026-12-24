@@ -337,7 +337,7 @@ async function untradedFromOlderHistory(mint: string, base: { claim: string; sub
   if (last) {
     return say("contradicted", `Contradicted: the item's own history shows ${sold.length} sale(s) of it. The latest${last.time ? `, at ${last.time},` : ""} is transaction ${last.signature}: ${last.label}.`, evidence, ["get_asset_provenance shows every move that was read. The transaction can be opened in any explorer."]);
   }
-  const gaps = h.historyComplete ? "" : read === h.totalSignatures && !h.totalIsAtLeast ? ` ${h.mintObserved ? (h.holderUnsettled ? "Who holds it now could not be confirmed, so it may have moved since." : "A move that names no item leaves no transaction in that list, so a sale can be missing from it.") : "Its life before the first of them is not in that list, so an earlier sale can be missing."}` : `  Not all of its history was read (${read} of ${h.totalIsAtLeast ? "at least " : ""}${h.totalSignatures} transactions), so a sale can sit in the rest.`;
+  const gaps = h.historyComplete ? "" : read === h.totalSignatures && !h.totalIsAtLeast ? ` ${h.mintObserved ? (h.holderUnsettled ? "Who holds it now could not be confirmed, so it may have moved since." : "A move that names no item leaves no transaction in that list, so a sale can be missing from it.") : "Its life before the first of them is not in that list, so an earlier sale can be missing."}` : ` Not all of its history was read (${read} of ${h.totalIsAtLeast ? "at least " : ""}${h.totalSignatures} transactions), so a sale can sit in the rest.`;
   const unsure = maybe[maybe.length - 1];
   if (unsure) return say("unverifiable", `No sale is proven, and ${maybe.length} move(s) of it may have been one. The newest of those${unsure.time ? `, at ${unsure.time}` : ""}: ${unsure.label}.${gaps}`, evidence);
   if (changed === 0 && h.historyComplete) {
@@ -1054,6 +1054,14 @@ async function olderSale(signature: string, item: string, claimed: number | unde
   const s = await recordedSaleOf(item, signature);
   if (!s) return null;
   const unit = s.currency ?? "units of another token";
+  if (s.differs) {
+    return {
+      verdict: "unverifiable",
+      explanation: `The two records of this transaction disagree: ${s.differs}. So the sale is neither confirmed nor contradicted.`,
+      evidence: [{ source: `Magic Eden token activity for ${item}`, method: "The marketplace's own row for this transaction.", observed: `a sale, seller ${s.seller}, buyer ${s.buyer}` }, { source: `Solana transaction ${signature}`, method: "The item's holder before and after.", observed: s.differs }],
+      caveats: ["get_asset_provenance shows who held the item before and after it."],
+    };
+  }
   const evidence: Evidence[] = [
     { source: `Magic Eden token activity for ${item}`, method: "The marketplace's own row for this transaction.", observed: `a sale${s.price !== null ? ` for ${s.price} ${unit}` : ""}, seller ${s.seller}, buyer ${s.buyer}` },
     { source: `Solana transaction ${signature}`, method: "The item's holder before and after, and what the seller's own balance gained.", observed: `the item went to ${s.buyer}${s.gained !== null ? `, and ${s.seller} received ${s.gained} ${unit}` : ""}${s.time ? `, block time ${s.time}` : ""}` },
@@ -1064,7 +1072,9 @@ async function olderSale(signature: string, item: string, claimed: number | unde
   ];
   const story = `Magic Eden recorded this transaction as a sale of the item${s.price !== null ? ` for ${s.price} ${unit}` : ""}, and the chain shows the item going to that buyer in it${s.gained !== null ? ` and the seller receiving ${s.gained} ${unit}` : ""}`;
   const answer = (verdict: Verdict, explanation: string) => ({ verdict, explanation, evidence, caveats });
-  if (claimed === undefined && !currencyAsked) return answer("confirmed", `Confirmed by two records: ${story}.`);
+  // No price was claimed: the sale is what is confirmed, and the money is said to fit or not.
+  const money = s.paid || s.price === null ? "" : s.gained === null ? " No payment to the seller was seen on chain, so the price rests on Magic Eden alone." : " The two amounts do not fit each other, so the price is not settled by this.";
+  if (claimed === undefined && !currencyAsked) return answer("confirmed", `Confirmed by two records: ${story}.${money}`);
   // A price is settled only where the money on chain fits the record.
   if (!s.paid || s.price === null || s.currency === null) return answer("unverifiable", `${story}. What was paid could not be matched on chain, so ${claimed === undefined ? "the currency" : "the price"} is neither confirmed nor contradicted.`);
   if (wanted.code !== s.currency) return answer("contradicted", `Contradicted: ${story}. It was paid in ${s.currency}, not ${wanted.label}.`);
@@ -1135,12 +1145,17 @@ async function verifySale(signature: string, item: string, claimed: number | und
   const at = read.time ? `, block time ${read.time}` : "";
   const itemMove = read.movedAsToken ? "token transfer" : "Metaplex Core transfer";
   if (read.status === "cannot-tell") {
-    const settled = await olderSale(signature, item, claimed, wanted, currencyArg !== undefined).catch(() => null);
+    // The second record was not read, which is another thing than having no such sale.
+    let unasked = false;
+    const settled = await olderSale(signature, item, claimed, wanted, currencyArg !== undefined).catch(() => {
+      unasked = true;
+      return null;
+    });
     if (settled) return { ...base, ...settled };
     return {
       ...base,
       verdict: "unverifiable",
-      explanation: `${read.reason} The claim is neither confirmed nor contradicted.`,
+      explanation: `${read.reason} ${unasked ? "Magic Eden's own record of the sale, which could settle it, could not be read just now: ask again in a minute. " : ""}The claim is neither confirmed nor contradicted.`,
       evidence: [{ source: where, method: `Read with getTransaction and decoded for this item's ${itemMove}.`, observed: `could not decide${at}` }],
       caveats: [...read.notes, ...(read.movedAsToken ? ["get_asset_provenance shows who gave the item up in this transaction and what that wallet was paid."] : [])],
     };

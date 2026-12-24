@@ -474,7 +474,7 @@ const questions = (x) => {
   const old = (stale, a) => stale === true && !/cache|copy|as of|read at|earlier|old/i.test(a.summary) && "an old copy summed up as current";
   const goneWords = /does not (?:exist|match)|not found|no such|has no collection|unknown collection|nothing matched|never (?:sold|traded|changed)/i;
   // "This does not mean that ... does not exist" is the opposite of saying so.
-  const gone = (words) => goneWords.test(words.replace(/does not mean that [^.]*? does not exist/g, ""));
+  const gone = (words) => goneWords.test(words.replace(/does not mean that [^.]*? (?:does not exist|was never sold)/g, ""));
   return [
     ["identify item", "identify", { query: held }, (a) => [a.kind === "unknown" && !/could not be read/.test(a.words) && "kind unknown", gone(a.words) && "said not to exist"]],
     ["identify name", "identify", { query: "Absolute Batman (2024-) #1" }, (a) => [gone(a.words) && "said not to exist"]],

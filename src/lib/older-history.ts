@@ -226,18 +226,21 @@ const PAGES = 5;
 export async function recordedSaleOf(mint: string, signature: string) {
   const [feed, raw] = await Promise.all([me.tokenSales(mint, { maxPages: 3, every: true, signal: AbortSignal.timeout(10_000) }), readTransaction(signature)]);
   const record = feed.sales.find((s) => s.signature === signature);
+  // Its record could have been cut before this sale: then nothing says that Magic Eden has none.
   if (!record?.buyer || !record.seller) return null;
   const token = readOf(raw, mint, false);
   const r = token?.moved ? token : readOf(raw, mint, true);
-  if (!r?.moved || r.after !== record.buyer) return null;
-  // Straight from a wallet that is not the recorded seller: the two tell different stories.
-  if (typeof r.before === "string" && r.before !== record.seller && venueAccount(r.before, mint) === null && sol.isOnEd25519Curve(r.before)) return null;
+  if (!r?.moved) return null;
+  // Another buyer, or straight from a wallet that is not the recorded seller: the two tell different stories.
+  const differs = r.after !== record.buyer ? `Magic Eden names ${record.buyer} as the buyer, and on chain the item went to ${r.after ?? "an account whose owner is not named"}` : typeof r.before === "string" && r.before !== record.seller && venueAccount(r.before, mint) === null && sol.isOnEd25519Curve(r.before) ? `Magic Eden names ${record.seller} as the seller, and on chain the item came from ${r.before}` : null;
   const items = itemsMoved(r.tx).all;
   const tokens = gainedTokens(r.tx, record.seller);
   const inSol = record.currency === "SOL";
   const gained = inSol ? (gainedSol(r.tx, record.seller, items) ?? (tokens && /SOL/.test(tokens.currency) ? tokens.amount : null)) : tokens?.currency === record.currency ? tokens.amount : null;
-  const paid = record.price !== null && gained !== null && gained >= record.price * 0.7 && gained <= record.price * 1.02 + (inSol ? 0.02 : 0);
-  return { price: record.price, currency: record.currency, buyer: record.buyer, seller: record.seller, gained, paid, items, time: r.time };
+  // Rent that comes back can stand on top of a price, and never be most of what is called one.
+  const rent = inSol ? Math.min(0.02, record.price === null ? 0 : record.price * 0.25) : 0;
+  const paid = record.price !== null && gained !== null && gained >= record.price * 0.7 && gained <= record.price * 1.02 + rent;
+  return { differs, price: record.price, currency: record.currency, buyer: record.buyer, seller: record.seller, gained, paid, items, time: r.time };
 }
 
 interface Listed { all: string[]; complete: boolean; burns?: Set<string>; mints?: Set<string> }
@@ -281,9 +284,16 @@ async function signaturesOf(mint: string, compressed: boolean, limit: AbortSigna
  * wallets' own token accounts settle it. A compressed NFT has none, so there
  * the index is asked again, and if they still differ nobody is named.
  */
-async function holderNowOf(mint: string, compressed: boolean, index: string | null, seen: string | null, seenIsNewest: boolean): Promise<{ now: string | null; indexBehind: string | null; doubt: string | null; /** Only a transaction names it, and nothing could say whether it moved on since. */ unconfirmed?: boolean }> {
+async function holderNowOf(mint: string, compressed: boolean, index: string | null, seen: string | null, seenIsNewest: boolean, /** How old the index's record is, in ms. */ indexAge: number): Promise<{ now: string | null; indexBehind: string | null; doubt: string | null; /** Only a transaction names it, and nothing could say whether it moved on since. */ unconfirmed?: boolean }> {
   const newest = seenIsNewest ? seen : null;
-  if (index !== null && index === newest) return { now: index, indexBehind: null, doubt: null };
+  // A plain transfer that names no mint is not in the item's list, so the two can
+  // agree and both be old: the wallet's own token account is asked as well. A
+  // compressed NFT has none, and its record is read again unless it is seconds old.
+  if (compressed && index !== null && index === newest) {
+    if (indexAge < 5_000) return { now: index, indexBehind: null, doubt: null };
+    index = (await das.getAsset(mint, { fresh: true, signal: AbortSignal.timeout(5_000) }).catch(() => null))?.asset?.owner ?? index;
+    if (index === newest) return { now: index, indexBehind: null, doubt: null };
+  }
   const wallets = [...new Set([newest, index, seen].filter((w): w is string => w !== null))];
   const signal = AbortSignal.timeout(6_000);
   const holds = compressed ? [] : await Promise.all(wallets.map((w) => sol.walletHoldsMint(w, mint, { signal })));
@@ -298,6 +308,7 @@ async function holderNowOf(mint: string, compressed: boolean, index: string | nu
     return { now: null, indexBehind: null, doubt: `Its newest listed transaction left it with ${newest}, and that wallet no longer holds it${index !== null && denied(index) ? `; neither does ${index}, whom the asset index names` : ""}. It has moved on since, in a transfer that does not name the item, and who has it is not known yet. Ask again in a few minutes.` };
   }
   if (newest !== null && index !== null && denied(index)) return { now: newest, indexBehind: index, doubt: null, unconfirmed: true };
+  if (index !== null && index === newest) return { now: index, indexBehind: null, doubt: null };
   if (index !== null && newest === null) return denied(index) ? { now: null, indexBehind: null, doubt: `The asset index names ${index} as its holder, and that wallet no longer holds it. Who does was not in what was read.` } : { now: index, indexBehind: null, doubt: null };
   if (index === null) return { now: newest, indexBehind: null, doubt: null, unconfirmed: newest !== null };
   const again = await das.getAsset(mint, { fresh: true, signal: AbortSignal.timeout(5_000) }).catch(() => null);
@@ -574,7 +585,11 @@ export async function olderHistory(mint: string, depth: number, budgetMs = 42_00
       else if (got) e.label = `moved between two wallets, and ${paid}. No marketplace this server knows ran in it, so it may have been a sale on another one`;
       else if (giver && r.after && !couldHavePaid(r.tx, mint)) e.label = "moved from one wallet to another, with no marketplace and no payment seen: a gift, or one person's own wallets";
       if (got && !e.label?.startsWith("sold") && !e.sale && r.after !== seller) e.maybeSale = true;
-      if (swapped.length > 0) e.label = `${e.label ? `${e.label}. ` : ""}${seller} was also given ${swapped.length === 1 ? `another item in it, ${swapped[0]}` : `${swapped.length} other items in it`}, so this looks like a trade and the money is only part of the price`;
+      const given = `${swapped.length === 1 ? `another item, ${swapped[0]}` : `${swapped.length} other items`}`;
+      if (swapped.length > 0 && !paid && !where && !e.sale) {
+        e.label = `traded by ${seller} for ${given}, with no money seen in the transaction`;
+        e.maybeSale = true;
+      } else if (swapped.length > 0) e.label = `${e.label ? `${e.label}. ` : ""}${seller} was also given ${swapped.length === 1 ? `another item in it, ${swapped[0]}` : `${swapped.length} other items in it`}, so this looks like a trade${paid ? " and the money is only part of the price" : ""}`;
       if (program(r.after)) {
         const kept = !record && !e.sale && !e.seller;
         if (kept && got) e.label = `moved into an address only a program can sign for, and ${paid}. A loan against the item looks like this, and so does a sale into another marketplace's pool. The wallet before it may still be its owner`;
@@ -593,7 +608,7 @@ export async function olderHistory(mint: string, depth: number, budgetMs = 42_00
   hidden += order.length > 0 ? Math.min(...order) : 0;
   loose = pieces;
   const beforeEnd = holder;
-  const { now, indexBehind, doubt, unconfirmed } = gone ? { now: null, indexBehind: null, doubt: null, unconfirmed: false } : await holderNowOf(mint, compressed, item && !record!.stale ? item.owner : null, typeof holder === "string" ? holder : null, hidden === 0 && !pieces);
+  const { now, indexBehind, doubt, unconfirmed } = gone ? { now: null, indexBehind: null, doubt: null, unconfirmed: false } : await holderNowOf(mint, compressed, item && !record!.stale ? item.owner : null, typeof holder === "string" ? holder : null, hidden === 0 && !pieces, record?.cachedAt ? Date.now() - Date.parse(record.cachedAt) : 0);
   closeRun(now);
   if (now && typeof beforeEnd === "string" && beforeEnd !== now && events[events.length - 1]?.event !== "unread_gap") {
     unlisted++;

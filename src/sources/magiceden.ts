@@ -705,9 +705,16 @@ export async function tokenSales(mint: string, opts: { signal?: AbortSignal; max
   };
 
   for (let p = 0; p < (opts.maxPages ?? 5); p++) {
-    const rows = page<MeActivity>("token activities", await me<unknown>(`/tokens/${encodeURIComponent(mint)}/activities?offset=${p * 100}&limit=100`, opts.signal));
-    assertPageSize("Magic Eden", "token activities", rows, 100);
-    assertEvents("item history", rows);
+    let rows: MeActivity[];
+    try {
+      rows = page<MeActivity>("token activities", await me<unknown>(`/tokens/${encodeURIComponent(mint)}/activities?offset=${p * 100}&limit=100`, opts.signal));
+      assertPageSize("Magic Eden", "token activities", rows, 100);
+      assertEvents("item history", rows);
+    } catch (e) {
+      // The sales already read stand; `reachedEnd` stays false, so nobody takes them for all of them.
+      if (sales.length === 0) throw e;
+      break;
+    }
     pagesRead++;
     // Only an empty page reports the end of the feed; Magic Eden has served
     // short pages mid-feed and more rows on the next offset.

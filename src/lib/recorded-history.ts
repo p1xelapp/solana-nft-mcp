@@ -12,10 +12,12 @@ import { clean } from "./untrusted.js";
 /** Null when neither source answered, so that the first failure stands. */
 export async function recordedHistory(mint: string) {
   const [account, recorded] = await Promise.all([
-    sol.getCoreAccount(mint, { signal: AbortSignal.timeout(8_000) }).catch(() => null),
+    sol.getCoreAccountWithMeta(mint, { live: true, signal: AbortSignal.timeout(8_000) }).catch(() => null),
     me.tokenSales(mint, { maxPages: 3, every: true, signal: AbortSignal.timeout(10_000) }).catch(() => null),
   ]);
-  const item = account?.kind === "asset" ? account : null;
+  const item = account?.account?.kind === "asset" ? account.account : null;
+  /** When the holder is from an old copy, the minute it was read. */
+  const copyOf = account?.stale ? `${account.cachedAt.slice(0, 16).replace("T", " ")} UTC` : null;
   if (!item && !recorded?.sales.length) return null;
   const sales = [...(recorded?.sales ?? [])].sort((a, b) => Date.parse(a.time) - Date.parse(b.time));
   const events = [
@@ -44,8 +46,10 @@ export async function recordedHistory(mint: string) {
     owner === null
       ? "Who holds it now could not be read."
       : venue
-        ? `It is in ${venue}'s own account now, where a listing keeps an item, and still belongs to the wallet that listed it until it sells.`
-        : `${owner} holds it now, by the item's own account on chain.`;
+        ? `It ${copyOf ? `was in ${venue}'s own account when that was last read, at ${copyOf}` : `is in ${venue}'s own account now`}, where a listing keeps an item, and still belongs to the wallet that listed it until it sells.`
+        : copyOf
+          ? `${owner} held it when its account was last read, at ${copyOf}. A sale or a transfer since then is not in this.`
+          : `${owner} holds it now, by the item's own account on chain.`;
   const last = sales[sales.length - 1];
   const name = item?.name ? clean(item.name) : null;
   return {
@@ -65,6 +69,7 @@ export async function recordedHistory(mint: string) {
     collection: item?.collection ?? null,
     currentOwner: owner,
     currentOwnerNote,
+    ...(copyOf ? { stale: true, ownerReadAt: account!.cachedAt } : {}),
     events,
     historyComplete: false,
     mintObserved: false,

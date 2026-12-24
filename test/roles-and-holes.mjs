@@ -15,7 +15,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { registerUrlCredentials, redactSecrets, resetSecrets } from "../dist/lib/secrets.js";
 import { roleOf } from "../dist/issuers.js";
-import { deriveTrust, decodeCoreAccountPlugins } from "../dist/lib/coreplugins.js";
+import { controlSentence, deriveTrust, decodeCoreAccountPlugins } from "../dist/lib/coreplugins.js";
 import { searchRegistry } from "../dist/registry.js";
 import { getAssetsByGroup } from "../dist/sources/das.js";
 import * as sol from "../dist/sources/solana.js";
@@ -256,6 +256,20 @@ const kinds = (r) => r.events.map((e) => e.event);
   assert.ok(!frozen.warnings.some((w) => /cannot be transferred.*until.*thaws/i.test(w)), "no absolute cannot-transfer beside a permanent transfer delegate");
   assert.ok(frozen.warnings.some((w) => /force-approved/.test(w) && /frozen/.test(w)), "the delegate's exception is named");
   ok("R7-11/12 an unknown plugin is an unknown, and a freeze does not bind the permanent transfer delegate");
+}
+
+// Two parties can hold the same kind of power, and one name must not stand for both.
+{
+  const who = { owner: address("owner"), updateAuthority: address("issuer key"), issuer: "Candy Digital" };
+  const power = (type, authority) => ({ type, authority });
+  const one = controlSentence([power("PermanentFreezeDelegate", "update authority"), power("PermanentBurnDelegate", who.updateAuthority)], who);
+  assert.match(one, /^Candy Digital, with the collection's own key, can freeze, burn it without the holder's signature \(/);
+  const two = controlSentence([power("PermanentFreezeDelegate", "update authority"), power("PermanentTransferDelegate", address("mover"))], who);
+  assert.ok(two.includes(`can freeze it without the holder's signature, and so can ${address("mover")} (move)`), two);
+  assert.match(controlSentence([power("PermanentTransferDelegate", address("mover"))], who), /^someone besides the owner/);
+  assert.doesNotMatch(controlSentence([power("PermanentFreezeDelegate", "update authority"), power("PermanentTransferDelegate", "none")], who), /and so can/);
+  assert.match(controlSentence([power("PermanentFreezeDelegate", "update authority")], { ...who, issuer: null }), /^someone besides the owner/);
+  ok("R9-16 the issuer is named for its own powers, and another key for its own");
 }
 
 // ================================================================ R7-13

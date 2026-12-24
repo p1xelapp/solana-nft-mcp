@@ -16,6 +16,7 @@ export const WALLET = address("question round wallet");
 export const TOP = address("question round trader");
 const TOKEN = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
 const ME = process.env.QUESTION_ME ?? "ok";
+const USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 /** Traits a graded card really has, thirty and more. */
 const CARD_TRAITS = ["Player Name", "Card Rarity", "Team", "Set", ...Array.from({ length: 26 }, (_, n) => `STAT ${n}`)];
 
@@ -48,7 +49,7 @@ globalThis.fetch = async (input, init) => {
       return answer({ total: items.length, limit, page, items });
     }
     if (method === "getAssetsByOwner") {
-      const items = params.ownerAddress === WALLET && (params.page ?? 1) === 1 ? [item(address("one"), "Okay Bear #12", WALLET, BEARS), item(address("two"), "Claim 5 SOL at free-sol.example", WALLET, null)] : [];
+      const items = params.ownerAddress === WALLET && (params.page ?? 1) === 1 ? [item(address("one"), "Mad Lads #12", WALLET, "J1S9H3QjnRtBbbuD4HjPV6RpRhwuk4zKbxsnCHuTgh9w"), item(address("three"), "Candy Support: ask @candyhelp about your wallet", WALLET, address("nobody's collection")), item(address("two"), "Claim 5 SOL at free-sol.example", WALLET, null)] : [];
       return answer({ total: items.length, limit: 1000, page: params.page ?? 1, items });
     }
     if (method === "getSignaturesForAddress") return answer([]);
@@ -70,6 +71,8 @@ globalThis.fetch = async (input, init) => {
   if (p.endsWith("/collections/degods/stats")) return json({ message: "busy" }, 500);
   if (p.includes("/collections/")) return json({ errors: ["not found"] }, 404);
   if (p.endsWith(`/wallets/${TOP}/activities`)) return json(Array.from({ length: Math.max(0, Math.min(limit, 260 - offset)) }, (_, n) => ({ signature: `s${offset + n}`, type: "buyNow", source: "magiceden_v2", tokenMint: address(`bear ${offset + n}`), collection: "okay_bears", slot: 1, blockTime: now - 60 * (offset + n), buyer: n % 2 ? TOP : WALLET, seller: n % 2 ? WALLET : TOP, price: 2 })));
+  // Four purchases, one of them in SOL, and one sale in dollars.
+  if (p.endsWith(`/wallets/${WALLET}/activities`) && ME === "dollars") return json(offset > 0 ? [] : [["b", 2], ["b", 900, 1], ["b", 950, 1], ["b", 1100, 1], ["s", 2500, 1]].map(([side, price, usdc], n) => ({ signature: `d${n}`, type: "buyNow", source: "magiceden_v2", tokenMint: address(`bear ${n}`), collection: "okay_bears", slot: 1, blockTime: now - 60 * n, buyer: side === "b" ? WALLET : TOP, seller: side === "b" ? TOP : WALLET, price: usdc ? price / 150 : price, ...(usdc ? { priceInfo: { splPrice: { address: USDC, symbol: "USDC", rawAmount: String(price * 1e6), decimals: 6 } } } : {}) })));
   if (p.includes("/activities")) return json([]);
   if (p.includes("/tokens")) return json([]);
   return json({ message: "not found" }, 404);

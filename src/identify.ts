@@ -484,6 +484,9 @@ const SITE = /^(?:([a-z][a-z0-9+.-]{0,20}:\/\/)|(www\.))?(?:[^\s/@?#]{1,100}@)?(
 /** Endings that sites have and names of collections seldom do. ".eth" and ".sol" are names here. */
 const SITE_ENDING = /\.(?:com|io|xyz|net|org|app|gg|co|me|fi|dev|site|online|shop|store|info|link|click|top|vip|club|fun|live|life|pro|cc|to|ly|us|uk|in|ru|cn|tv|art|market|trade|finance|exchange|network|claims?|events?|digital|cloud|space|website|world|zone|page|pages|web|help|support|zip|mov|biz|icu|buzz|rest|cfd|sbs|lol|bet|money|cash|gift|gifts|promo|ai)$/i;
 
+/** Two words with a full stop and no space between them, the first one a word that ends a sentence about a loss. */
+const SENTENCE_END = /^(?:drained|emptied|empty|gone|stolen|hacked|scammed|robbed|compromised|fake|lost|missing|disappeared|vanished|frozen|stuck|locked|broken|wrong|sold|burned|everything|anything|nothing|something|it|that|this|them|all|too|again|yesterday|today|tonight|now|there|here|money|ok|okay|thanks|please|worried|scared|confused)\.(?:help|me|my|it|is|so|in|to|us|now|how|do|can|please|be|at|am|as|no)$/i;
+
 /** The words of a text that are a site's address, each one whole: cut out of "evilmagiceden.io/...", "magiceden.io/..." was read as the real one. */
 function sitesIn(text: string): string[] {
   if (!text.includes(".") && !text.includes("://")) return [];
@@ -514,8 +517,9 @@ function sitesIn(text: string): string[] {
     const known = LINK_HOSTS.includes(host.toLowerCase());
     if (known) return words.length === 1 ? [w] : [];
     if (borrowedName(host) === null && !SITE_ENDING.test(host)) return [];
-    // "my wallet was drained.help me": a full stop with no space after it, between two plain words.
-    if (borrowedName(host) === null && words.length > 2 && !aboutASite && /^\p{L}+\.(?:help|me|my|it|is|so|in|to|us|now|how|do|can|please|be|at|am|as|no)$/iu.test(host)) return [];
+    // "my wallet was drained.help me": a full stop with no space after it. Only behind a word that ends such a
+    // sentence: "walletsupport.me" and "nftrefund.help" have the same shape and are the sites to warn of.
+    if (words.length > 2 && !aboutASite && SENTENCE_END.test(host)) return [];
     // "LaserCat397.eth" and "PUMP.RPG Genesis" are collections, not sites.
     return isKnownText(w) ? [] : [w];
   });

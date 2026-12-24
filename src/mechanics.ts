@@ -1647,6 +1647,21 @@ export const MECHANICS: MechanicsEntry[] = [
     keywords: ["investment", "invest", "good buy", "worth buying", "should i buy", "should i sell", "first nft", "expensive", "why so expensive", "overpriced", "price prediction", "will it go up", "go up", "going up", "moon", "profit", "make money", "undervalued"],
   },
   {
+    id: "q-whitelist",
+    category: "question",
+    title: "What is a whitelist, an allowlist or a presale?",
+    plain:
+      "A list of wallets a project lets mint before everybody else, sometimes at a lower price or with a guaranteed item. A presale is that early round. Being on the list gives the right to mint and nothing more: you still pay the mint price, and nothing arrives by itself. The project's own site says who is on it and when it opens.",
+    pitfall:
+      "Fake whitelist links are a common way to empty wallets. A place on one is given by the project, not sold in a private message, and joining never needs your recovery phrase. Money sent to a stranger for a place is gone.",
+    documented:
+      "The Allow List guard validates the minting wallet against a predefined list of wallets.",
+    verified: true,
+    source: "https://www.metaplex.com/docs/smart-contracts/core-candy-machine/guards/allow-list",
+    sourceRead: "2026-12-24",
+    keywords: ["whitelist", "whitelisted", "presale"],
+  },
+  {
     id: "q-mint-my-own",
     category: "question",
     title: "How do I make my own NFT or collection?",

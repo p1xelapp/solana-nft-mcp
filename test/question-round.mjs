@@ -80,8 +80,31 @@ check("a wallet's activity says what was bought and sold and over which stretch 
 
 check("what a wallet holds is named, and a junk item's sales pitch is not", async () => {
   const d = await ask("get_wallet_holdings", { wallet: WALLET });
-  assert.match(d.summary, /Among them: Okay Bear #12\./, d.summary);
-  assert.doesNotMatch(d.summary, /free-sol/);
+  assert.match(d.summary, /From collections this server knows: "Mad Lads #12"\. /, d.summary);
+  assert.doesNotMatch(d.summary, /free-sol|candyhelp/);
+});
+
+check("purchases in dollars are told in dollars, beside the ones in SOL", async () => {
+  const d = await ask("get_wallet_activity", { wallet: WALLET }, { QUESTION_ME: "dollars" });
+  assert.match(d.summary, /4 buy\(s\): 1 for 2 SOL, 3 for 2950 USDC; 1 sale\(s\) for 2500 USDC/, d.summary);
+});
+
+check("listings that were refused are not told as none for sale", async () => {
+  for (const [args, never] of [[{ lowestOnly: true }, /the lowest serial listed/], [{ serials: [1] }, /none has #1/]]) {
+    const down = await ask("find_in_group", { collections: ["okay_bears"], ...args }, { QUESTION_ME: "listings-down" });
+    assert.match(down.summary, /No collection's listings were read, so this says nothing about what is for sale/, down.summary);
+    const part = await ask("find_in_group", { collections: ["okay_bears"], ...args }, { QUESTION_ME: "page-two-down" });
+    assert.doesNotMatch(part.summary, never, part.summary);
+    assert.match(part.summary, /in what was read|the lowest serial seen/, part.summary);
+  }
+});
+
+check("the lowest-serial search keeps the pages it got when a later one is refused", async () => {
+  const d = await ask("find_listings", { symbol: "okay_bears", lowestSerials: true }, { QUESTION_ME: "page-two-down" });
+  assert.equal(d.isError, false, d.text.slice(0, 300));
+  assert.equal(d.lowestSerials[0].serial, 151);
+  assert.match(d.summary, /the lowest found is #151.* a lower one may be listed there/, d.summary);
+  assert.match(d.coverage.note, /then Magic Eden did not answer for the next page/);
 });
 
 check("a floor that could not be read is named in the first line", async () => {

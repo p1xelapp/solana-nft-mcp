@@ -82,6 +82,19 @@ await check("a fee before the money comes is a fraud, and an ordinary question d
   assert.notEqual(safetyPointer("почему моя карта пропала", []), null);
 });
 
+await check("a word with two uses is read by the words around it", () => {
+  const first = (q) => explainMechanics(q)[0]?.id;
+  assert.notEqual(first("which minor league cards does candy have"), "q-age-limit");
+  assert.equal(first("what is a whitelist"), "q-whitelist");
+  assert.equal(first("how does a presale work"), "q-whitelist");
+  assert.equal(first("someone sent me a whitelist link, should I connect"), "q-is-this-a-scam");
+  assert.equal(first("I sent 5 sol to a presale and got nothing"), "q-is-this-a-scam");
+  assert.notEqual(first("all my bids are gone"), "q-wallet-drained");
+  assert.equal(first("all my mad lads are gone"), "q-wallet-drained");
+  assert.match(first("how do I get a refund for a mint") ?? "", /refund/);
+  assert.notEqual(first("how do I get a refund"), "q-how-to-buy");
+});
+
 await check("the advice says who pays when an offer is accepted, and what a new wallet needs", () => {
   const text = (id) => { const e = MECHANICS.find((m) => m.id === id); return `${e.plain} ${e.pitfall} ${e.documented ?? ""}`; };
   for (const id of ["venue-tensor", "q-make-an-offer", "q-cost-to-buy-or-sell", "q-who-gets-paid"]) assert.match(text(id), /accept/, id);
