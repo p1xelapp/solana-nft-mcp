@@ -397,7 +397,7 @@ check("the verdict names every marketplace, and one listing seen twice does not 
   assert.match(r.verdict, /Lowest reported by tensor at 10 SOL; magiceden is 40% higher at 14 SOL/);
   assert.deepEqual([r.cheapest.source, r.floors.length], ["tensor", 3]);
   assert.equal(reconcile.reconcileFloors([me, relayed]).comparable, false);
-  const three = reconcile.reconcileFloors([{ ...me, listing: undefined }, tensor, { ...tensor, source: "opensea-onchain", value: 12, listing: undefined }]);
+  const three = reconcile.reconcileFloors([{ ...me, listing: undefined }, tensor, { ...tensor, source: "opensea-onchain", value: 12, listing: undefined, priceIs: "buyer-pays-in-total" }]);
   assert.match(three.verdict, /lowest total for a buyer is tensor 10 SOL plus its 2% fee and any royalty\. The rest: opensea-onchain 12 SOL, everything included; magiceden 14 SOL plus/);
 });
 

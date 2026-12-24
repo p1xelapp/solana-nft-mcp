@@ -53,12 +53,16 @@ claude mcp add solana-nft -- npx -y solana-nft-mcp
 
 ```bash
 git clone https://github.com/p1xelapp/solana-nft-mcp.git
-cd solana-nft-mcp && npm install && npm run build
+cd solana-nft-mcp
+npm install
+npm run build
 ```
 
 Use an absolute path to the built file in each example. On Windows, a path
 such as `C:/projects/solana-nft-mcp/dist/index.js` works in JSON. If the app
-cannot find Node, use the full path to the Node executable for `command`.
+cannot find Node or `solana-nft-mcp`, give the full path to the Node program as
+`command`. For an npm install the file is in the folder `npm root -g` prints, at
+`solana-nft-mcp/dist/index.js`. This is common on a Mac with Homebrew's Node, and on Windows.
 
 **Claude Desktop.** Add this entry in Settings > Developer > Edit Config and
 restart Desktop. You can also install the release's `.mcpb` from extension settings.
@@ -73,25 +77,26 @@ restart Desktop. You can also install the release's `.mcpb` from extension setti
 claude mcp add --transport stdio solana-nft -- node "/absolute/path/to/dist/index.js"
 ```
 
-**Cursor.** Add to `.cursor/mcp.json`.
+**Cursor.** Add to `.cursor/mcp.json` in a project, or `~/.cursor/mcp.json` for all of them.
 
 ```json
-{"mcpServers":{"solana-nft":{"command":"node","args":["/absolute/path/to/dist/index.js"]}}}
+{"mcpServers":{"solana-nft":{"type":"stdio","command":"node","args":["/absolute/path/to/dist/index.js"]}}}
 ```
 
-**VS Code with Copilot.** Add to the workspace root's `.mcp.json` (or `.vscode/mcp.json` using `"servers"` instead of `"mcpServers"`).
+**VS Code with Copilot.** Add to the workspace root's `.mcp.json`. Copilot CLI reads the same file, or takes `copilot mcp add solana-nft -- npx -y solana-nft-mcp`.
 
 ```json
 {"mcpServers":{"solana-nft":{"type":"stdio","command":"node","args":["/absolute/path/to/dist/index.js"],"tools":["*"]}}}
 ```
 
-**Windsurf (now Devin Desktop).** For Devin Local, add to `.devin/mcp_config.local.json`.
+**Windsurf (now Devin Desktop).** For Devin Local, add to `.devin/mcp_config.local.json` in a project, or for all of them
+`~/.config/devin/mcp_config.json` (`%APPDATA%\devin\mcp_config.json` on Windows).
 
 ```json
 {"mcpServers":{"solana-nft":{"command":"node","args":["/absolute/path/to/dist/index.js"]}}}
 ```
 
-**Gemini CLI.** Add to `~/.gemini/settings.json`.
+**Gemini CLI.** Google replaced it with Antigravity (below) in June 2026. If you still run it, add to `~/.gemini/settings.json`.
 
 ```json
 {"mcpServers":{"solana-nft":{"command":"node","args":["/absolute/path/to/dist/index.js"]}}}
@@ -107,7 +112,10 @@ codex mcp add solana-nft -- node "/absolute/path/to/dist/index.js"
 [mcp_servers.solana-nft]
 command = "node"
 args = ["/absolute/path/to/dist/index.js"]
+tool_timeout_sec = 120
 ```
+
+Codex stops waiting for an answer after 60 s unless `tool_timeout_sec` says otherwise.
 
 **Google Antigravity (agy CLI and IDE).** Run this, or add the same entry under `mcpServers` in `~/.gemini/config/mcp_config.json`:
 
@@ -127,7 +135,7 @@ agy mcp add solana-nft node "/absolute/path/to/dist/index.js"
 {"mcpServers":{"solana-nft":{"command":"node","args":["/absolute/path/to/dist/index.js"]}}}
 ```
 
-**Goose.** Add under `extensions` in `config.yaml`.
+**Goose.** Add under `extensions` in `~/.config/goose/config.yaml`.
 
 ```yaml
 extensions:
@@ -139,6 +147,9 @@ extensions:
     args: ["/absolute/path/to/dist/index.js"]
 ```
 
+**JetBrains AI Assistant, LM Studio.** Both take the Cursor block above: in JetBrains under
+Settings > Tools > AI Assistant > Model Context Protocol, in LM Studio in its `mcp.json`.
+
 **ChatGPT developer mode.** ChatGPT accepts an HTTPS MCP URL or a Secure MCP Tunnel.
 For this stdio package, the tunnel client runs Node on your computer. Use an
 existing tunnel ID, workspace access and a Platform runtime credential supplied
@@ -148,6 +159,8 @@ to the tunnel client. Choose Tunnel when adding the server in ChatGPT. [Tunnel g
 tunnel-client init --sample sample_mcp_stdio_local --profile solana-nft --tunnel-id YOUR_TUNNEL_ID --mcp-command "node /absolute/path/to/dist/index.js"
 tunnel-client run --profile solana-nft
 ```
+
+The second command has to stay open while you use it.
 
 **Claude Messages API.** Its MCP connector calls tools on a publicly reachable Streamable HTTP or SSE server. Local SDK clients can call this package over stdio. The API's programmatic tool calling feature excludes connector-provided tools. [Connector](https://platform.claude.com/docs/en/agents-and-tools/mcp-connector) and [programmatic calling](https://platform.claude.com/docs/en/agents-and-tools/tool-use/programmatic-tool-calling)
 

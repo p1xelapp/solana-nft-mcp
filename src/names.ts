@@ -62,6 +62,40 @@ function loadSnapshot(): Snapshot | null {
   return snapshot;
 }
 
+/** The snapshot as it is searched: symbols that obey the grammar, names cleaned. Built once, because the snapshot does not change while the server runs. */
+let snapshotIndex: { symbol: string; name: string; isBadged: boolean; layer: "snapshot" }[] | null = null;
+function indexOf(snap: Snapshot) {
+  // The bundled snapshot is a captured venue payload, so it gets the same
+  // boundary treatment as a live directory read: a "symbol" that does not
+  // obey the symbol grammar is not an identifier and is dropped, and a name
+  // is neutralised and capped before it can be indexed, scored or returned.
+  snapshotIndex ??= snap.collections
+    .filter((c) => c && isCollectionSymbol(c.s))
+    .map((c) => ({ symbol: c.s, name: clean(c.n ?? "").slice(0, 120), isBadged: c.b === 1, layer: "snapshot" as const }));
+  return snapshotIndex;
+}
+
+/** Symbols with a capital letter in them, by their small-letter form; null when two share it. */
+let capitalised: Map<string, string | null> | null = null;
+/**
+ * A symbol the way the directory spells it. Asked for in small letters always,
+ * 550 of its symbols ("MajorFrog") were asked for by a name it does not hold.
+ */
+export function directorySpelling(symbol: string): string {
+  if (nameForSymbol(symbol) !== null) return symbol;
+  const small = symbol.toLowerCase();
+  if (nameForSymbol(small) !== null) return small;
+  if (!capitalised) {
+    capitalised = new Map();
+    for (const c of loadSnapshot()?.collections ?? []) {
+      if (!c || !isCollectionSymbol(c.s) || c.s === c.s.toLowerCase()) continue;
+      const k = c.s.toLowerCase();
+      capitalised.set(k, capitalised.has(k) ? null : c.s);
+    }
+  }
+  return capitalised.get(small) ?? small;
+}
+
 /**
  * The directory's own name for a symbol.
  *
@@ -111,7 +145,11 @@ function warmLive(): boolean {
   if (process.env.SOLANA_NFT_MCP_OFFLINE === "1") return false;
   liveWarming = runDetached(() => me.collectionsIndex(LIVE_PAGES))
     .then((r) => {
-      liveReady = r;
+      // The venue lists more collections every month. A walk that ends with
+      // under half of the bundled count is a list cut short, however cleanly
+      // it ended, and it must not vouch that a name is missing.
+      const known = loadSnapshot()?.collections.length ?? 0;
+      liveReady = r.collections.length * 2 < known ? { ...r, partial: true } : r;
       liveReadyAt = Date.now();
       liveWarming = null;
       // The name-to-symbol index is built once and cached; a fresh live layer
@@ -226,8 +264,28 @@ export interface CloseSpelling {
  * anything that matched what the person actually typed, so a correction can
  * never be mistaken for a match.
  */
+type SpellingEntry = { symbol: string; name: string; isBadged?: boolean; layer?: "snapshot" | "live" };
+/** The spellings of each entry, worked out once: a name nothing matched took seconds on a busy computer. */
+const spellings = new WeakMap<SpellingEntry, { nSymbol: string; nName: string; tokens: string[] }>();
+function spellingOf(c: SpellingEntry): { nSymbol: string; nName: string; tokens: string[] } {
+  let s = spellings.get(c);
+  if (s) return s;
+  const nSymbol = normaliseName(c.symbol);
+  const nName = normaliseName(c.name ?? "");
+  s = { nSymbol, nName, tokens: [...new Set([...tokensOf(nSymbol), ...tokensOf(nName)])] };
+  spellings.set(c, s);
+  return s;
+}
+
+/** The live directory in the form the spelling fallback searches, kept as long as that read is. */
+let liveIndex: { from: me.CollectionsIndexRead; rows: SpellingEntry[] } | null = null;
+function liveEntries(read: me.CollectionsIndexRead): SpellingEntry[] {
+  if (liveIndex?.from !== read) liveIndex = { from: read, rows: read.collections.map((c) => ({ symbol: c.symbol, name: c.name ?? "", isBadged: c.isBadged, layer: "live" as const })) };
+  return liveIndex.rows;
+}
+
 export function closeSpellings(
-  index: { symbol: string; name: string; isBadged?: boolean; layer?: "snapshot" | "live" }[],
+  index: SpellingEntry[],
   query: string,
   limit = 5,
 ): CloseSpelling[] {
@@ -237,8 +295,7 @@ export function closeSpellings(
   const ranked: { whole: boolean; nameLength: number; hit: CloseSpelling }[] = [];
   for (const c of index) {
     if (!c || typeof c.symbol !== "string" || !c.symbol) continue;
-    const nSymbol = normaliseName(c.symbol);
-    const nName = normaliseName(c.name ?? "");
+    const { nSymbol, nName, tokens: candidateTokens } = spellingOf(c);
     // Whole-string first: "claynosaurs" against "claynosaurz".
     let distance = Math.min(
       boundedDamerau(q, nSymbol, MAX_EDITS),
@@ -253,7 +310,6 @@ export function closeSpellings(
       // Token by token: "mad ladz" against the tokens of "mad_lads". Every
       // query token has to find a partner, or this is a different collection
       // rather than a misspelling of this one.
-      const candidateTokens = [...new Set([...tokensOf(nSymbol), ...tokensOf(nName)])];
       if (candidateTokens.length === 0) continue;
       let total = 0;
       let matchedAll = true;
@@ -472,21 +528,15 @@ export function resolveName(query: string, limit = 8): NameResolution {
 
   // The same entries the layers above scored, kept for the spelling fallback
   // with the layer they came from so a correction cites its own source.
-  let fuzzyIndex: { symbol: string; name: string; isBadged?: boolean; layer?: "snapshot" | "live" }[] = [];
+  let fuzzyIndex: SpellingEntry[] = [];
   const snap = loadSnapshot();
   // A snapshot taken at the venue's paging ceiling is not the catalogue, even
   // when the file says complete: both flags have to agree.
   const snapshotComplete = snap ? layerComplete(snap.complete !== true, snap.atVenuePagingLimit === true) : null;
   if (snap) {
-    // The bundled snapshot is a captured venue payload, so it gets the same
-    // boundary treatment as a live directory read: a "symbol" that does not
-    // obey the symbol grammar is not an identifier and is dropped, and a name
-    // is neutralised and capped before it can be indexed, scored or returned.
-    const index = snap.collections
-      .filter((c) => c && isCollectionSymbol(c.s))
-      .map((c) => ({ symbol: c.s, name: clean(c.n ?? "").slice(0, 120), isBadged: c.b === 1 }));
+    const index = indexOf(snap);
     out.push(...toMatches(findByName(index, q).slice(0, limit), "snapshot"));
-    fuzzyIndex = index.map((c) => ({ ...c, layer: "snapshot" as const }));
+    fuzzyIndex = index;
     searched.push(
       `Magic Eden directory snapshot (${snap.count.toLocaleString("en-US")} collections, taken ${snap.takenAt.slice(0, 10)}${snapshotComplete ? "" : ", short of the full catalogue"})`,
     );
@@ -499,7 +549,7 @@ export function resolveName(query: string, limit = 8): NameResolution {
   if (liveReady) {
     liveCompleteLayer = layerComplete(liveReady.partial, liveReady.atVenuePagingLimit);
     out.push(...toMatches(findByName(liveReady.collections, q).slice(0, limit), "live"));
-    fuzzyIndex = fuzzyIndex.concat(liveReady.collections.map((c) => ({ symbol: c.symbol, name: c.name ?? "", isBadged: c.isBadged, layer: "live" as const })));
+    fuzzyIndex = fuzzyIndex.concat(liveEntries(liveReady));
     searched.push(
       `Magic Eden live directory (${liveReady.collections.length.toLocaleString("en-US")} collections, read ${liveReady.cachedAt.slice(0, 16)}Z` +
         (liveCompleteLayer ? "" : ", short of the full catalogue") +

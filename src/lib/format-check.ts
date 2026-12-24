@@ -39,8 +39,13 @@ export function assertUsable(source: string, what: string, read: number, usable:
   });
 }
 
-/** Fields that are numbers on Magic Eden, which another version of its API may send as text. */
-const NUMBERS = new Set(["price", "floorPrice", "floor", "listedCount", "volumeAll", "volume7d", "avgPrice24hr", "totalVolume", "blockTime", "lastTradeAt", "slot", "sellerFeeBasisPoints", "supply"]);
+/**
+ * Fields that are numbers on Magic Eden, which another version of its API may
+ * send as text. `price` is not one: it is in SOL where others are in lamports,
+ * and an API that turned it into text may have changed the unit with it. A
+ * price as text stays unread.
+ */
+const NUMBERS = new Set(["floorPrice", "floor", "listedCount", "volumeAll", "volume7d", "avgPrice24hr", "totalVolume", "blockTime", "lastTradeAt", "slot", "sellerFeeBasisPoints", "supply"]);
 
 /** The same body with those fields as numbers where plain digits came as text. Nothing else is touched. */
 export function numbersFromText(value: unknown, depth = 0): unknown {

@@ -529,8 +529,15 @@ export function noteReach(url: string, what: "headers" | "answered" | "no-reply"
   } else unreached.set(origin, Date.now());
 }
 
+/** The host was reached and the secure connection to it refused: a filter, proxy or certificate, not a computer that is offline. */
+const REFUSED_SECURE = /^(?:ERR_SSL_|ERR_TLS_|CERT_|DEPTH_ZERO_SELF_SIGNED_CERT|SELF_SIGNED_CERT|UNABLE_TO_)/;
+
 /** Fetch's own error for a request that never reached the host. */
-export const noConnection = (e: unknown): boolean => e instanceof TypeError && (e.message === "fetch failed" || (e.cause as { code?: unknown } | undefined)?.code !== undefined);
+export function noConnection(e: unknown): boolean {
+  if (!(e instanceof TypeError)) return false;
+  const code = (e.cause as { code?: unknown } | undefined)?.code;
+  return !(typeof code === "string" && REFUSED_SECURE.test(code)) && (e.message === "fetch failed" || code !== undefined);
+}
 
 /** True when at least two hosts could not be reached and none has answered since: this computer's connection, not a source. */
 export function looksOffline(): boolean {
@@ -1126,6 +1133,8 @@ export function plainReason(err: unknown): { sentence: string; code: string | nu
     // Every endpoint refusing TLS is about this machine's connection, not the
     // endpoints being busy, and the sentence says so.
     if (/Every endpoint refused the TLS connection/.test(msg)) return { sentence: "every Solana endpoint asked refused the secure (TLS) connection from this machine", code: listCode() };
+    const ownCode = /Solana RPC (-?\d{1,6}) from your SOLANA_RPC_URL/.exec(msg);
+    if (ownCode) return { sentence: `your own Solana endpoint (SOLANA_RPC_URL) answered with an error, and none of the public ones answered${paused ? "; at least one asked for a pause after too many requests" : ""}`, code: `solana-rpc ${ownCode[1]}` };
     return { sentence: `none of the Solana endpoints asked answered${paused ? ", and at least one asked for a pause after too many requests" : ""}`, code: listCode() };
   }
   const listed = OWN_FAILURE_WITH_LIST.exec(msg);

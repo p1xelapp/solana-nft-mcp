@@ -42,6 +42,26 @@ jobs:
           fetch-depth: 0 # gitleaks scans history
           persist-credentials: false
 
+      # A commit made from a machine with other git settings carries that
+      # person's name and address, and a public history cannot take it back.
+      # Only this repository's own branches: a contributor signs as they like.
+      # The commit is named, never what it carries: this log is public too.
+      - name: Commit identity (this repository's branches)
+        if: github.repository == 'p1xelapp/solana-nft-mcp' && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository)
+        run: |
+          set -euo pipefail
+          bad=0
+          while IFS='|' read -r sha an ae cn ce; do
+            [ -n "$sha" ] || continue
+            for who in "$an|$ae" "$cn|$ce"; do
+              if ! printf '%s' "$who" | grep -Eq '^(p1xel|p1xelapp|GitHub|[a-zA-Z-]+\[bot\])\|([^@ ]+@users\.noreply\.github\.com|noreply@github\.com)$'; then
+                echo "::error::commit $sha is not signed as this repository's owner or a bot; amend its author before it is merged"
+                bad=1
+              fi
+            done
+          done < <(git log origin/main..HEAD --format='%h|%an|%ae|%cn|%ce')
+          exit "$bad"
+
       # Full-history scan, not a diff of the pushed range. The gitleaks action
       # derives a commit range from the push event, which has no valid parent
       # for a repo's first push - it scanned ~0 bytes and still printed

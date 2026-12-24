@@ -117,6 +117,18 @@ async function verifySupply(collectionAddress: string, claimed: number): Promise
   try {
     acct = await sol.getCoreAccount(collectionAddress, { fresh: true });
   } catch (e) {
+    if (e instanceof WrongKindError) {
+      const older = await das.getAsset(collectionAddress).then((r) => r.asset, () => null);
+      if (older && !older.collection && older.name) {
+        return { ...base, verdict: "unverifiable",
+          explanation: `${collectionAddress} is recorded as "${older.name}" and is not a Metaplex Core collection. An older kind of collection keeps no count of its items in its own account, so a supply claim about it cannot be settled here. That says nothing against the claim.`,
+          evidence: [], caveats: ["get_collection_holders counts the items the asset index lists under the address, which is an index's count and not the collection's own."] };
+      }
+      if (older?.collection) {
+        return { ...base, verdict: "unverifiable", explanation: `${collectionAddress} is a single item, not a collection.`,
+          evidence: [], caveats: [`Its collection is ${older.collection}: check the claim against that address.`] };
+      }
+    }
     if (e instanceof WrongKindError || e instanceof NotFoundError) {
       return { ...base, verdict: "unverifiable", explanation: e instanceof NotFoundError
         ? "The node returned no account at that address."
@@ -680,7 +692,7 @@ async function verifyOwnership(mint: string, wallet: string): Promise<Omit<Verif
       verdict: "unverifiable",
       explanation:
         `The item's owner on chain is ${venue}. ` +
-        `The seller of that listing cannot be read from the chain here, so whether ${wallet} is that seller, and so still owns the item, cannot be checked.`,
+        `${acct.owner === sol.MAGIC_EDEN_ESCROW ? "The escrow does not name the seller" : "The listing's own account, which names the seller, could not be read just now"}, so whether ${wallet} is that seller, and so still owns the item, cannot be checked.`,
       evidence,
       caveats: [
         "Use get_asset_provenance to trace the transfer into custody. That transfer alone cannot identify the current seller.",
@@ -1155,7 +1167,11 @@ const short = (s: string) => (s.length > 12 ? s.slice(0, 4) + "…" + s.slice(-4
 
 export function buildReceipt(r: Omit<VerificationResult, "receipt">, at = new Date()): string {
   const observed = r.evidence.map((e) => e.observed).join(", ");
-  const onChain = r.evidence.length > 0 && r.evidence.every((e) => /Solana|Core|account|transaction/i.test(e.source));
+  // How this file starts the name of a chain read. The rest can hold a
+  // collection's symbol, and "solana_monkey_business" made Magic Eden's floor
+  // "checked on-chain".
+  const onChain = r.evidence.length > 0 && r.evidence.every((e) => /^Solana (RPC endpoint|accounts?|token accounts?|transactions?)\b/.test(e.source));
+  const market = r.evidence.some((e) => /^(Magic Eden|OpenSea) /.test(e.source));
   const venue = (src: string) => src.split(/ (collection|stats|account|for) /)[0] ?? src;
   const srcLabel = r.evidence.length === 0 ? "" : onChain ? "chain shows" : `${[...new Set(r.evidence.map((e) => venue(e.source)))].join(" + ")} shows`;
   // A receipt with nothing read still says when the check was tried: an
@@ -1165,7 +1181,7 @@ export function buildReceipt(r: Omit<VerificationResult, "receipt">, at = new Da
       ? ` · attempted via solana-nft-mcp at ${at.toISOString()}`
       : onChain
         ? ` · checked on-chain via solana-nft-mcp at ${at.toISOString()}, reproducible with no key`
-        : ` · marketplace read via solana-nft-mcp at ${at.toISOString()}, reproducible with no key`;
+        : ` · ${market ? "marketplace read" : "read"} via solana-nft-mcp at ${at.toISOString()}, reproducible with no key`;
   return (
     `${MARK[r.verdict]}: "${r.claim}" for ${short(r.subject)}` +
     (observed ? ` - ${srcLabel} ${observed}` : "") +

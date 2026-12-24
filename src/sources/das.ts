@@ -763,6 +763,8 @@ export interface DasOwnerPage {
    * what could be identified, never the wallet's total.
    */
   rowsRejected: number;
+  /** True when an item came on two pages: the list changed while it was read, so the count is not a total. */
+  movedDuringRead: boolean;
   readFrom: string;
   /** True when any page came from cache after a failed refresh: the holdings may have moved since. */
   stale: boolean;
@@ -781,6 +783,8 @@ export async function getAssetsByOwner(owner: string, max = 2000, opts: { signal
   refuseIfWithdrawn(cap);
   const limit = 1000;
   const items: DasAsset[] = [];
+  const seen = new Set<string>();
+  let moved = false;
   let page = 1;
   let truncated = false;
   let rowsRejected = 0;
@@ -834,6 +838,12 @@ export async function getAssetsByOwner(owner: string, max = 2000, opts: { signal
     if (hit.cachedAt < cachedAt) cachedAt = hit.cachedAt;
     for (const raw of data.items) {
       const asset = normalise(raw, data.endpoint, hit.cachedAt);
+      // The list moved between two pages, so an item came twice and another may not have come at all.
+      if (seen.has(asset.id)) {
+        moved = true;
+        continue;
+      }
+      seen.add(asset.id);
       if (asset.standard !== "metaplex-core-group" && !asset.zeroSupply) items.push(asset);
     }
     // A short page is short of the PAGE SIZE the endpoint was asked for, so
@@ -846,7 +856,7 @@ export async function getAssetsByOwner(owner: string, max = 2000, opts: { signal
     }
     page++;
   }
-  return { items: items.slice(0, max), pagesRead: page, truncated: truncated || items.length > max, rowsRejected, readFrom: `${SOURCE} via ${readFrom}`, stale, cachedAt };
+  return { items: items.slice(0, max), pagesRead: page, truncated: truncated || items.length > max, movedDuringRead: moved, rowsRejected, readFrom: `${SOURCE} via ${readFrom}`, stale, cachedAt };
 }
 
 export interface DasGroupPage {

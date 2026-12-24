@@ -11,7 +11,9 @@
  *   identify              -> the routing that decides which source to ask
  * and three direct collection reads that hold data/issuers.json to the chain,
  * the chain's list of each issuer key's collections held against the
- * registry, and one version-1 transaction read and decoded.
+ * registry, and one version-1 transaction read and decoded. Last, the fields
+ * every price and sale is built from: Magic Eden's listing and sale rows, and
+ * the listing accounts of Tensor, OpenSea and Collector Crypt.
  *
  * The two DAS checks exist because the asset and wallet coverage added in 1.8
  * rests entirely on an UNDOCUMENTED capability: the public RPC can withdraw
@@ -22,7 +24,7 @@
  * when this fails: nothing here tests our own logic deeply (test/protocol.mjs
  * does that offline), it tests whether the outside world moved.
  *
- * Run: node test/live.mjs   (after npm run build). Budget: 150 seconds - the
+ * Run: node test/live.mjs   (after npm run build). Budget: 240 seconds - the
  * status probe reads every endpoint, and the shared RPC gate paces them.
  */
 
@@ -38,7 +40,7 @@ const ME_SYMBOL = "mad_lads";
 const CORE_MINT = "5eEj95egk28LLieVkEnGcE5JnwhZ4Z6Vnmi3ooua3J91";
 const NAME_QUERY = "mad lads";
 
-const BUDGET_MS = 145_000;
+const BUDGET_MS = 235_000;
 const started = Date.now();
 const elapsed = () => `${((Date.now() - started) / 1000).toFixed(1)}s`;
 
@@ -306,6 +308,49 @@ try {
   else pass("public Solana RPC", "version-1 transaction", `version ${tx.version}, asked as ${sol.transactionVersionRequested()}, Core transfer decoded`);
 } catch (e) {
   fail("public Solana RPC", "version-1 transaction", e.message);
+}
+
+// -- the fields prices and sales are read from ----------------------------
+// A renamed field answers 200 and reads as "no listings" or "no sales", so an
+// answering venue is not enough: the rows have to carry what is used.
+try {
+  const me = await import("../dist/sources/magiceden.js");
+  const book = await me.collectionListings(ME_SYMBOL, { limit: 20 });
+  const good = book.listings.filter((l) => typeof l.tokenMint === "string" && typeof l.seller === "string" && typeof l.price === "number" && typeof l.token?.name === "string");
+  if (!book.listings.length) fail("Magic Eden v2", "listing rows", `none came back for ${ME_SYMBOL}`);
+  else if (good.length < book.listings.length / 2) fail("Magic Eden v2", "listing rows", `${good.length} of ${book.listings.length} carry an item, seller, price and name; the first has: ${Object.keys(book.listings[0]).join(", ")}`);
+  else pass("Magic Eden v2", "listing rows", `${good.length} of ${book.listings.length} carry every field used`);
+  const feed = await me.collectionActivities(ME_SYMBOL, { types: ["buyNow"], maxPages: 1 });
+  const sales = feed.events.filter((e) => e.type === "buyNow" && typeof e.blockTime === "number" && typeof e.price === "number" && e.buyer && e.seller && e.signature && e.tokenMint);
+  if (!feed.events.length) fail("Magic Eden v2", "sale rows", `none came back for ${ME_SYMBOL}`);
+  else if (sales.length < feed.events.length / 2) fail("Magic Eden v2", "sale rows", `${sales.length} of ${feed.events.length} carry a time, price, buyer, seller and signature; the first has: ${Object.keys(feed.events[0]).join(", ")}`);
+  else pass("Magic Eden v2", "sale rows", `${sales.length} of ${feed.events.length} carry every field used`);
+} catch (e) {
+  fail("Magic Eden v2", "listing and sale rows", e.message);
+}
+try {
+  const { collectionBook, VENUE_KEYS, LISTING_VENUES } = await import("../dist/lib/chain-listings.js");
+  // Everdraw: small enough for one scan and listed on both marketplaces.
+  const book = await collectionBook("CjhpNNUFGiFU8oF6kCLajySuHBEura8qsQTVLpUeSahW", null);
+  if (book.unread > 0) fail("listing accounts", "Tensor and OpenSea", `${book.unread} account(s) holding an item could not be read; a marketplace may have changed its layout`);
+  for (const venue of VENUE_KEYS) {
+    const n = book.open.filter((l) => l.venue === venue).length;
+    if (n > 0) pass("listing accounts", LISTING_VENUES[venue].name, `${n} open listing(s) decoded from ${book.itemsRead} items`);
+    else {
+      degraded.push(`${LISTING_VENUES[venue].name} listing accounts: none found in the sample collection`);
+      console.log(`⚠️  ${LISTING_VENUES[venue].name} had no open listing in the sample collection, so its layout was not proven (${elapsed()})`);
+    }
+  }
+  const { ccListings, CC_CARD_COLLECTIONS } = await import("../dist/lib/cc-listings.js");
+  const cards = await ccListings({ collection: CC_CARD_COLLECTIONS[0] });
+  if (cards.listings.length === 0 || cards.unread > cards.listings.length / 10) fail("listing accounts", "Collector Crypt", `${cards.listings.length} read, ${cards.unread} not; the marketplace may have changed its layout`);
+  else pass("listing accounts", "Collector Crypt", `${cards.listings.length} listing(s) decoded, ${cards.unread} not read`);
+} catch (e) {
+  // The public endpoint limits scans by the minute: a pause is not a changed layout.
+  if (/pause|rate limit|too many requests|\b429\b/i.test(e.message)) {
+    degraded.push(`listing accounts not compared: ${e.message}`);
+    console.log(`⚠️  listing accounts not compared: ${e.message} (${elapsed()})`);
+  } else fail("listing accounts", "Tensor, OpenSea and Collector Crypt", e.message);
 }
 
 // -----------------------------------------------------------------------

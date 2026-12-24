@@ -136,7 +136,7 @@ const cases = {
       const net = serve((host) => (host === BETA ? status : at(account)));
       const sol = await import(`../dist/sources/solana.js?${status}`);
       await sol.getAccountRaw(ITEM);
-      assert.ok(!net.asked.some((a) => a.startsWith(NEW_NAME)), `HTTP ${status}`);
+      assert.ok(!net.asked.some((a) => a.split(" ")[0] === NEW_NAME), `HTTP ${status}`);
     }
   },
   async "the asset index is asked by its other name too"() {
@@ -146,7 +146,7 @@ const cases = {
     assert.deepEqual(net.of("getAsset").slice(0, 2), [BETA, NEW_NAME]);
     net.clear();
     await das.getAsset(WALLET).catch(() => undefined);
-    assert.ok(!net.of("getAsset").includes(BETA), "the failed name is asked first again");
+    assert.ok(net.of("getAsset").every((host) => host !== BETA), "the failed name is asked first again");
   },
   async "a caller that gives up is not held by the check of its node"() {
     process.env.SOLANA_RPC_URL = OWN;

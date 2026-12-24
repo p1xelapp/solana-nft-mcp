@@ -21,7 +21,8 @@ import * as me from "./sources/magiceden.js";
 import * as das from "./sources/das.js";
 import { BoundedMap } from "./lib/bounded.js";
 import { clean } from "./lib/untrusted.js";
-import { symbolForCollectionName } from "./names.js";
+import { nameForSymbol, symbolForCollectionName, symbolsForCollectionName } from "./names.js";
+import { TypedError } from "./lib/errors.js";
 import * as sol from "./sources/solana.js";
 import { venueAddress } from "./sources/solana.js";
 
@@ -134,6 +135,32 @@ export type FoundSymbol =
   /** `why` is one sentence for the answer: Magic Eden was not read for this collection, and what is known instead. */
   | { symbol: null; why: string; inEscrow: number | null };
 
+/**
+ * The symbol of a collection of the older kind (Token Metadata), given its
+ * address: by the name in the asset index's record, checked on an item listed
+ * under it. Magic Eden also files some collections under the address itself.
+ */
+async function olderCollectionSymbol(address: string, signal?: AbortSignal): Promise<FoundSymbol> {
+  const { asset } = await das.getAsset(address, { signal });
+  const no = (why: string): FoundSymbol => ({ symbol: null, why, inEscrow: null });
+  if (!asset) return no("The asset index has no record of it.");
+  if (asset.collection) return no(`It is a single item of the collection ${asset.collection}, whose address or symbol this needs.`);
+  if (!asset.name) return no("The asset index gives it no name to find its symbol by.");
+  const candidates = [...new Set([...(nameForSymbol(address) !== null ? [address] : []), ...symbolsForCollectionName(asset.name)])].slice(0, 3);
+  let open: { symbol: string; check: SymbolCheck } | null = null;
+  for (const symbol of candidates) {
+    const check = await checkSymbolMatchesCollection(symbol, address);
+    if (check.verdict === "matches") {
+      const f: FoundSymbol = { symbol, note: `Magic Eden's symbol was found by the collection's name, ${asset.name}, and an item listed under it belongs to this collection.`, check };
+      found.set(address, f);
+      return f;
+    }
+    if (check.verdict === "unknown") open ??= { symbol, check };
+  }
+  if (open && candidates.length === 1) return { ...open, note: `Magic Eden's symbol was found by the collection's name, ${asset.name}, and could not be checked: ${open.check.detail}` };
+  return no(`It is recorded as "${asset.name}", and no Magic Eden symbol could be shown to be that collection's.`);
+}
+
 const found = new BoundedMap<FoundSymbol>(2_000, TTL_MS);
 const SYMBOL = /^[a-z0-9_.-]{1,80}$/i;
 
@@ -152,7 +179,11 @@ export async function symbolForCoreCollection(core: string, known: { name?: stri
   if (kept) return kept;
   let { name, currentSize } = known;
   if (name === undefined) {
-    const c = await sol.getCoreAccount(core, { signal });
+    const c = await sol.getCoreAccount(core, { signal }).catch((e: unknown) => {
+      if (e instanceof TypedError && e.kind === "wrong-kind") return "not-core" as const;
+      throw e;
+    });
+    if (c === "not-core") return olderCollectionSymbol(core, signal);
     if (c?.kind !== "collection") return { symbol: null, why: "The address is not a Metaplex Core collection.", inEscrow: null };
     ({ name, currentSize } = c);
   }

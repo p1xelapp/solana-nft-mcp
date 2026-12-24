@@ -1,9 +1,8 @@
 /**
  * Builds the one-click install bundle for Claude Desktop (an .mcpb file).
  *
- * A user who cannot edit a JSON config drags the bundle onto Claude Desktop's
- * Settings > Extensions page instead (double-clicking does not open it). It
- * carries the built server, the collection snapshot, production dependencies
+ * A user who cannot edit a JSON config opens the bundle, or drags it onto
+ * Claude Desktop's Settings > Extensions page, instead. It carries the built server, the collection snapshot, production dependencies
  * and a manifest; Claude Desktop reads the manifest and registers the server.
  *
  *   npm run build && node scripts/bundle-mcpb.mjs
@@ -96,6 +95,8 @@ const manifest = {
       // treats an empty value, an unfilled placeholder and "false" as unset
       // (src/lib/env.ts), so a box left blank changes nothing.
       env: {
+        // Read by src/lib/update.ts: this copy is updated with a new bundle, not npm.
+        SOLANA_NFT_MCP_INSTALLED_AS: "mcpb",
         OPENSEA_API_KEY: "${user_config.opensea_api_key}",
         SOLANA_RPC_URL: "${user_config.solana_rpc_url}",
         DAS_RPC_URL: "${user_config.das_rpc_url}",

@@ -591,7 +591,7 @@ await check("a failed list is not kept as the list, and the next question does n
   assert.deepStrictEqual(first.collections, []);
   const second = await sol.collectionsByAuthority(KEY);
   assert.strictEqual(second.state, "failed", "the next question hears that the list was not read, never an empty list");
-  assert.match(second.note, /not asked for again within half an hour/);
+  assert.match(second.note, /asked for again 1 minute\(s\) after a failure/);
   // Asked fresh, the next answer is read and used.
   const keyBytes = createHash("sha256").update("discovery-not-kept").digest();
   const good = GPA.reply.result.slice(0, 3).map((r) => {
@@ -651,7 +651,7 @@ await check("the list is read once and kept, and a failure is not asked again pe
   assert.strictEqual(first.collections.length, 5);
   assert.deepStrictEqual(second.collections, first.collections);
   assert.strictEqual(requests.filter((r) => r.method === "getProgramAccounts").length, 1, "one request for both");
-  // A refusal by the node is remembered for half an hour.
+  // A refusal by the node is remembered, for longer each time.
   const KEY_B = keyOf("discovery-cache-b").address;
   requests.length = 0;
   script = (body) => (body.method === "getProgramAccounts" ? { jsonrpc: "2.0", error: { code: -32010, message: "this endpoint does not serve that query" } } : null);
@@ -660,7 +660,7 @@ await check("the list is read once and kept, and a failure is not asked again pe
   assert.strictEqual(failedOnce.state, "failed");
   assert.deepStrictEqual(failedOnce.collections, []);
   assert.strictEqual(failedAgain.state, "failed");
-  assert.match(failedAgain.note, /not asked for again within half an hour/);
+  assert.match(failedAgain.note, /asked for again 1 minute\(s\) after a failure/);
   assert.strictEqual(requests.filter((r) => r.method === "getProgramAccounts").length, 1);
 });
 
@@ -890,7 +890,8 @@ await check("an arweave picture is the same picture through any gateway or proxy
       assert.strictEqual(res.isError, true);
       const text = res.content[0].text;
       assert.ok(!/-32603|not relayed|\(its message/.test(text), `plumbing in the prose: ${text}`);
-      assert.match(text, /your own Solana endpoint \(SOLANA_RPC_URL\) answered with an error/);
+      assert.match(text, /Your own Solana endpoint \(SOLANA_RPC_URL\) answered with an error, and the public ones did not answer either/);
+      assert.doesNotMatch(text, /not your setup|set SOLANA_RPC_URL/, "it is set already");
       assert.strictEqual(res.structuredContent.code, "solana-rpc -32603");
       assert.match(res.structuredContent.detail, /-32603/, "the raw detail is kept for whoever debugs it");
     });

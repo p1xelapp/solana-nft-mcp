@@ -291,7 +291,7 @@ const WIDE = { windowStartUnix: 0, windowEndUnix: 4_000_000_000 };
   // every money figure.
   const differing = summarizeSales([{ ...base, tokenMint: "M", price: 3 }, { ...base, tokenMint: "M", price: 5 }], WIDE);
   assert.strictEqual(differing.sales, 1, "one fill answered twice is one sale");
-  assert.strictEqual(differing.volumeSol, 0, "neither contested price is counted as volume");
+  assert.strictEqual(differing.volumeSol, null, "neither contested price is counted, and one unpriced sale is not 0 SOL of sales");
   assert.strictEqual(differing.pricedSales, 0, "a contested fill carries no usable price");
   assert.strictEqual(differing.coverage.duplicateEvents, 1);
   assert.strictEqual(differing.coverage.conflictingDuplicates, 1, "the disagreement is reported, not counted as volume");

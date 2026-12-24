@@ -258,9 +258,12 @@ function loadStoredKey(): StoredKey | null {
  * ~/.solana-nft-mcp" would never look for that.
  */
 function storeKey(k: StoredKey): boolean {
-  const tmp = `${keyFile()}.${process.pid}.${randomBytes(8).toString("hex")}.tmp`;
+  let tmp = "";
   let created = false;
   try {
+    // Inside the try: a container user with no home folder at all makes the
+    // path itself throw, and the answer that asked for the key was lost with it.
+    tmp = `${keyFile()}.${process.pid}.${randomBytes(8).toString("hex")}.tmp`;
     fs.mkdirSync(keyDir(), { recursive: true, mode: 0o700 });
     if (fs.lstatSync(keyDir()).isSymbolicLink()) return false;
     // Written to a private, random temporary file and renamed into place.
@@ -460,7 +463,7 @@ export function openSeaState(): OpenSeaState {
       // Read by the startup banner, which otherwise promised a key would be
       // requested on first use, contradicting the switch the operator set.
       unavailableReason: "turned off by SOLANA_NFT_MCP_NO_AUTO_KEYS=1",
-      note: "off - automatic key issue is disabled by SOLANA_NFT_MCP_NO_AUTO_KEYS=1. Set OPENSEA_API_KEY to turn OpenSea back on.",
+      note: "off - automatic key issue is disabled by SOLANA_NFT_MCP_NO_AUTO_KEYS=1. Set OPENSEA_API_KEY to turn OpenSea back on",
     };
   }
   if (usable(stored)) {
@@ -1063,9 +1066,10 @@ export async function slugByNameForCollection(
 const OPENSEA_FEE_RECIPIENT = /^0x0000a26b/i;
 
 /** One collection's detail by slug: supply, on-chain address, royalty, links. */
-export async function collectionDetail(slug: string) {
-  const { data, stale, cachedAt } = await cached(`os:detail:${slug}`, 3_600_000, () =>
-    os<OsSolanaCollection>(`/collections/${encodeURIComponent(slug)}`),
+export async function collectionDetail(slug: string, opts: { signal?: AbortSignal } = {}) {
+  const { data, stale, cachedAt } = await cached(`os:detail:${slug}`, 3_600_000, (producer) =>
+    os<OsSolanaCollection>(`/collections/${encodeURIComponent(slug)}`, producer),
+    { signal: opts.signal },
   );
   if (!data?.collection) throw new NotFoundError(`OpenSea has no collection "${slug}"`);
   // Every field below is OpenSea's text or OpenSea's number, and each has a
@@ -1111,6 +1115,8 @@ export async function collectionDetail(slug: string) {
     // whether two floors may be ranked together.
     onchainCollection: onchainCollections[0] ?? null,
     onchainCollections,
+    /** The other chains OpenSea names when none of its contracts is on Solana. A slug can be any chain's: "boredapeyachtclub" is Ethereum's. */
+    elsewhere: onchainCollections.length > 0 || contracts.some((c) => c.chain === "solana") ? [] : [...new Set(contracts.map((c) => (typeof c.chain === "string" ? clean(c.chain).slice(0, 30) : "")).filter((c) => /^[a-z0-9_-]+$/i.test(c)))].slice(0, 5),
     creatorRoyaltyPct,
     listedOn: typeof data.created_date === "string" ? clean(data.created_date).slice(0, 40) : null,
     url: safeHttpsUrl(data.opensea_url, { host: "opensea.io" }),

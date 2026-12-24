@@ -199,7 +199,7 @@ const oracleBytes = (results) => Buffer.concat([Buffer.alloc(36), Buffer.from(re
 }
 {
   const W = "J1S9H3QjnRtBbbuD4HjPV6RpRhwuk4zKbxsnCHuTgh9w";
-  const rows = (n, tag) => Array.from({ length: n }, (_, i) => ({ signature: `${tag}${i}`, type: "buyNow" }));
+  const rows = (n, tag) => Array.from({ length: n }, (_, i) => ({ signature: `${tag}${i}`, type: "buyNow", blockTime: 1_794_092_057 - i }));
   route = (u) => {
     const off = Number(new URL(u).searchParams.get("offset"));
     return json(off === 0 ? rows(99, "a") : off === 100 ? rows(1, "b") : []);

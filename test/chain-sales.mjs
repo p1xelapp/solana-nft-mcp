@@ -224,6 +224,27 @@ await check("Tensor buy_core and take_bid_core decode, including a take_bid with
   assert.equal(decode("4LpSHwhD").sellerReceived, 0.44);
 });
 
+await check("a creator's wallet that was empty before the sale still counts as paid", () => {
+  // The same real sale, with each account that gained SOL starting from zero.
+  let changed = 0;
+  for (const short of ["2gAgsKK7", "3NoxXys3"]) {
+    const real = decode(short);
+    const pre = tx(short).meta.preBalances;
+    for (let i = 0; i < pre.length; i++) {
+      const copy = structuredClone(tx(short));
+      const gained = copy.meta.postBalances[i] - copy.meta.preBalances[i];
+      if (copy.meta.preBalances[i] === 0 || gained <= 0) continue;
+      copy.meta.preBalances[i] = 0;
+      copy.meta.postBalances[i] = gained;
+      const sale = decodeSale(copy, ITEM[short] ?? firstMoved(copy), sig(short));
+      if (sale.status !== "sale") continue;
+      assert.equal(sale.price, real.price, `${short}, account ${i}`);
+      changed++;
+    }
+  }
+  assert.ok(changed >= 3, `only ${changed} account(s) were tried`);
+});
+
 await check("OpenSea accepted offers decode from the four real ones read on 19 Nov, formats 0 and 1", () => {
   // Read from each transaction: the owner signs the Core transfer, the bid's
   // maker receives the item, and both match what Magic Eden's feed, OpenSea's

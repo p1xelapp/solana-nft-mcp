@@ -239,7 +239,7 @@ export const MECHANICS: MechanicsEntry[] = [
     verified: true,
     source: "https://www.metaplex.com/docs/smart-contracts/bubblegum-v2/faq",
     sourceRead: READ,
-    keywords: ["decompress", "redeem", "cancel redeem", "v1", "v2", "one way", "irreversible"],
+    keywords: ["decompress", "cancel redeem", "v1", "v2", "one way", "irreversible"],
   },
   {
     id: "standard-bubblegum-v2",
@@ -892,10 +892,10 @@ export const MECHANICS: MechanicsEntry[] = [
   {
     id: "venue-candy-buyback",
     category: "venue",
-    title: "Candy Digital ICON buybacks transfer cards rather than burning or selling them",
+    title: "Candy Digital's ICON buyback (ended 11 December 2026) transferred cards rather than burning or selling them",
     venue: "candy",
     plain:
-      "Candy's MLB ICON buyback (announced 2026-11-29, running through 2026-12-11 or a $50,000 cap) trades ICONs back for off-chain Candy Credits. On chain (2026-12-09), bought-back cards move by direct Metaplex Core TransferV1 to one wallet holding no SOL, with no burn and no SOL or SPL payment. The post says sold-back ICONs become Candy's property; that this wallet is Candy's is read from the transactions. This server never records a buyback transfer as a market sale.",
+      "Candy's MLB ICON buyback ended on 2026-12-11; it had opened on 2026-11-29, with a $50,000 cap. It traded ICONs for off-chain Candy Credits. On chain (2026-12-09), bought-back cards moved by direct Metaplex Core TransferV1 to one wallet holding no SOL, with no burn and no SOL or SPL payment. The post says sold-back ICONs became Candy's property; that this wallet is Candy's is read from the transactions. This server never records a buyback transfer as a market sale.",
     pitfall:
       "Because bought-back items are transferred rather than burned, they still count in supply (2026 MLB Base Series ICONs read numMinted equal to currentSize on 2026-12-09) while holdings concentrate into the receiving wallet. If an old marketplace listing remains after a card moves to an unfunded wallet, the listing is stale and unbuyable; check custody against the chain rather than trusting a venue's floor.",
     documented:
@@ -935,11 +935,11 @@ export const MECHANICS: MechanicsEntry[] = [
     pitfall:
       "A burn in this collection is a redemption, not destruction of value. Counting it as a burn in supply maths overstates what vanished.",
     documented:
-      "Your cards must be graded; ship them to us, we inspect them and store them in the vault; once a card is vaulted you receive an NFT for it. You burn the NFT for the card you're withdrawing and pay for shipping.",
+      "Your cards must be graded; ship them to us, we inspect them and store them in the vault; once a card is vaulted you receive an NFT for it. You burn the NFT for the card you're withdrawing and pay for shipping. No withdrawal fee; shipping for one card was $5.99 in the US, $20.99 to Canada, $29.99 to Europe and $34.99 elsewhere, $3 for each further card, and the site shows the total before you confirm.",
     verified: true,
     source: "https://docs.collectorcrypt.com/vault/withdraw",
-    sourceRead: READ,
-    keywords: ["collector crypt", "vault", "redeem", "withdraw", "burn", "physical", "graded", "slab"],
+    sourceRead: "2026-12-23",
+    keywords: ["collector crypt", "vault", "redeem", "withdraw", "burn", "physical", "physical card", "real card", "graded", "graded card back", "slab", "ship", "shipping", "shipping cost", "shipped", "mail", "mailed", "delivery", "house", "home", "carta fisica"],
   },
   {
     id: "venue-collector-crypt-insured-value",
@@ -1022,6 +1022,54 @@ export const MECHANICS: MechanicsEntry[] = [
     source: "https://docs.collectorcrypt.com/official-addresses",
     sourceRead: "2026-12-09",
     keywords: ["collector crypt", "collection", "core", "programmable", "frozen", "permanent delegate", "official address"],
+  },
+  {
+    id: "venue-phygitals",
+    category: "venue",
+    title: "Phygitals - packs of vaulted cards, with its own sell-back rules",
+    venue: "phygitals",
+    plain:
+      "Phygitals sells random packs of graded cards kept in a vault, and is one of the two sources behind Jupiter's Gacha. Its cards are items on Solana, so identify, get_asset and get_wallet_holdings can read them. A pull can be sold back for seven days, at a share of the market value Phygitals itself sets.",
+    pitfall:
+      "Its sell-back rules are not Collector Crypt's (three days, a share of insured value), nor Candy's. And a sell-back is a price the company sets, not a market sale. This server does not collect Phygitals' own sales.",
+    documented:
+      "Jupiter's page gives seven days for Phygitals and a rate of 100% of its market value on the day it was read.",
+    verified: true,
+    source: "https://docs.jup.ag/user-docs/trade/gacha/instant-buyback",
+    sourceRead: "2026-12-23",
+    keywords: ["phygitals","phygital","phygitals buyback"],
+  },
+  {
+    id: "venue-beezie",
+    category: "venue",
+    title: "Beezie - vaulted cards, reported on Solana since May 2026",
+    venue: "beezie",
+    plain:
+      "Beezie sells vaulted collectibles and random draws. It is reported to have come to Solana in May 2026 and to have left Base in October 2026. An item of theirs can be looked up here by its address like any other; this server has no list of their collections and does not collect their sales.",
+    pitfall:
+      "A Magic Eden symbol or name that says Beezie is not proof that Beezie made it. Start from an item in your own wallet.",
+    documented:
+      "A Solana Compass report describes Beezie closing on Base and keeping its marketplace on Solana.",
+    verified: false,
+    unverifiedReason:
+      "Beezie's own site did not say which chain it uses when it was read; the move is taken from a news report.",
+    source: "https://solanacompass.com/news/beezie-winds-down-base-and-consolidates-its-claws-and-collectibles-marketplace-on-solana",
+    sourceRead: "2026-12-23",
+    keywords: ["beezie","beezie claw","beezie buyback"],
+  },
+  {
+    id: "venue-courtyard",
+    category: "venue",
+    title: "Courtyard - vaulted cards, not found on Solana",
+    venue: "courtyard",
+    plain:
+      "Courtyard's card tokens are reported to be on Polygon, another chain. No Courtyard release on Solana was found, and this server reads Solana only, so it cannot price or look up a Courtyard card.",
+    pitfall: "An item on Solana that calls itself Courtyard is not shown to be theirs.",
+    verified: false,
+    unverifiedReason: "Courtyard's own site and documentation did not name the chain when they were read.",
+    source: "https://docs.courtyard.io/",
+    sourceRead: "2026-12-23",
+    keywords: ["courtyard","courtyard.io","courtyard cards"],
   },
   {
     id: "venue-panini",
@@ -1143,6 +1191,68 @@ export const MECHANICS: MechanicsEntry[] = [
 
   // ---------------------------------------------------------------- questions
   {
+    id: "q-wallet-drained",
+    category: "question",
+    title: "I was scammed, or my wallet was emptied. What now?",
+    plain:
+      "If anyone got your recovery phrase, that wallet is unsafe for good: make a new wallet and move what is left to it. If you only approved something on a site, disconnect the site and cancel its approvals. A transfer on Solana cannot be undone, not by your wallet app, a marketplace or this server. Then report it, with the transaction links.",
+    pitfall:
+      "Whoever offers to get it back for a fee, or asks for access to your wallet to help, is usually the second scam. And look first whether it was a theft: an item you listed for sale also sits at an address you do not know. get_asset_provenance shows where it went.",
+    documented:
+      "Phantom's guide, in order: disconnect unknown apps, cancel approvals, move to a new wallet if the phrase, key or device may be exposed, then report it to Chainabuse and the police (in the US also IC3). It says Phantom cannot reverse transactions, freeze assets or recover funds.",
+    verified: true,
+    source: "https://help.phantom.com/hc/en-us/articles/5487893286291-I-was-scammed-or-my-wallet-was-drained-What-can-I-do",
+    sourceRead: "2026-12-23",
+    keywords: ["scammed","hacked","hack","drained","drainer","emptied","stolen","stole","compromised","phished","robbed","theft","i signed","signed a transaction","approved","malicious","report","police","get it back","recover"],
+  },
+  {
+    id: "q-is-this-a-scam",
+    category: "question",
+    title: "Is this message, link or free NFT a scam?",
+    plain:
+      "Nobody real needs your recovery phrase or private key: not support, not a marketplace, not a wallet, not a project. A message that your wallet must be validated, synced, verified or upgraded is a scam. An NFT or token you did not expect, saying you won something or must claim it on a site, is bait: receiving it does no harm, following it does. Open sites by typing their address yourself.",
+    pitfall:
+      "This server cannot tell you that a site, a person or an offer is safe. It can say what an item or an address really is: give it the address, not the link. In a direct swap, whoever sends first has only the other side's word; check the item's address, not its picture.",
+    documented:
+      "Phantom says its support never asks for a recovery phrase, that a scam token does no harm by arriving, and not to follow links in token names or NFT descriptions, nor to swap, sell or send unknown tokens. Its wallet can hide them and report them as spam.",
+    verified: true,
+    source: "https://help.phantom.com/hc/en-us/articles/5487893286291-I-was-scammed-or-my-wallet-was-drained-What-can-I-do",
+    sourceRead: "2026-12-23",
+    keywords: ["scam","scams","scammer","phishing","fake support","support","support asked","seed phrase","recovery phrase","secret phrase","private key","12 words","24 words","validate wallet","wallet validation","sync wallet","verify wallet","free nft","claim reward","claim","reward","you won","giveaway","suspicious","is it safe","safe","legit","is it real","discord message","spam nft","spam","swap directly","directly","trade directly","fake site"],
+  },
+  {
+    id: "q-cost-to-buy-or-sell",
+    category: "question",
+    title: "What does it cost to buy or sell?",
+    plain:
+      "On Magic Eden and Tensor a buyer pays the asking price, plus a 2% marketplace fee, plus the creator's royalty where it applies, and the seller receives the asking price. The price OpenSea shows is the whole total, and its seller receives less than that. Every transaction also costs a network fee (gas) paid in SOL, which is a tiny part of one SOL.",
+    pitfall:
+      "Magic Eden's printed price beside OpenSea's makes Magic Eden look cheaper than it is. get_collection_stats puts them on the same basis.",
+    documented:
+      "Tensor: 2% for the buyer, nothing for the seller. Magic Eden's help centre gives 2% on Solana and no fee for listing; that page refuses automated reading, so it was read in a search engine's copy.",
+    observed:
+      "On a Candy card sold on Magic Eden the buyer paid 0.224 SOL and the seller received 0.2: the price, 2% and the 10% royalty.",
+    verified: true,
+    source: "https://docs.tensor.trade/trade/fees-and-royalties.md",
+    sourceRead: "2026-12-23",
+    keywords: ["fee","fees","cost","costs","gas","gas fee","network fee","transaction fee","how much does it cost","magic eden fee","opensea fee","tensor fee","fees when i buy","fees when selling","seller fee","buyer fee","cheapest place to buy","cheapest"],
+  },
+  {
+    id: "q-not-showing-in-my-wallet",
+    category: "question",
+    title: "Why can I not see my item in my wallet?",
+    plain:
+      "Usually one of four things. It is listed for sale and a marketplace holds it until it sells or you cancel. Your wallet app hid it as spam. You are looking at another account, or an older wallet. Or the app's list is behind the chain. The chain decides, not the app: get_wallet_holdings on your public address, or get_asset on the item, shows what is there.",
+    pitfall:
+      "Not shown is not gone. Never type a recovery phrase into a site that promises to bring items back into view.",
+    documented:
+      "Phantom hides tokens and collectibles that look like spam, and keeps them in a hidden list where they can be shown again.",
+    verified: true,
+    source: "https://help.phantom.com/hc/en-us/search?query=spam+nft",
+    sourceRead: "2026-12-23",
+    keywords: ["not showing","see my nfts","can't see","cannot see","wont show","won't show","show my","see","show","hidden","invisible","missing from my wallet","not visible"],
+  },
+  {
     id: "q-moved-to-unknown-wallet",
     category: "question",
     title: "Why did my item move to a wallet I do not recognise?",
@@ -1192,7 +1302,7 @@ export const MECHANICS: MechanicsEntry[] = [
     category: "question",
     title: "Who gets paid when this sells?",
     plain:
-      "The seller, the marketplace, and sometimes the creators. Marketplace fees are fixed and small - Tensor charges buyers 2%, OpenSea 1% of the sale. The creator's cut is the variable one: enforced when the collection's rules make the chain refuse non-compliant transfers, and otherwise a courtesy the buyer or the marketplace can reduce.",
+      "The seller, the marketplace, and sometimes the creators. Marketplace fees are fixed and small - Magic Eden and Tensor charge buyers 2%, OpenSea takes 1% out of the sale. The creator's cut is the variable one: enforced when the collection's rules make the chain refuse non-compliant transfers, and otherwise a courtesy the buyer or the marketplace can reduce.",
     pitfall:
       "A listed royalty percentage is a rate, not a receipt. Whether it is actually paid depends on the collection's rule set and the marketplace.",
     documented:
@@ -1400,6 +1510,9 @@ export const MECHANICS: MechanicsEntry[] = [
  * worse) handed to anyone who types a common word.
  */
 const SYNONYM_SOURCE: Record<string, string[]> = {
+  scammed: ["hacked", "drained", "stolen"],
+  dmed: ["scam", "discord message"],
+  dm: ["scam", "discord message"],
   stolen: ["escrow", "moved", "listed"],
   gone: ["escrow", "moved", "burn"],
   missing: ["escrow", "das", "indexer"],
@@ -1448,6 +1561,10 @@ const STOPWORDS = new Set([
   // "plugin" appears in the title of every plugin entry; as a search term it
   // selects the whole knowledge base and adds nothing to the words beside it.
   "plugin", "plugins",
+  // Every entry is about Solana, and these stand in every sentence: "is VeVe
+  // on Solana" matched 53 entries, the first about Panini.
+  "solana", "is", "on", "in", "to", "of", "or", "do", "be", "at", "by", "as", "if", "it", "so", "an", "am", "we",
+  "up", "no", "where", "which", "while", "much", "many", "long", "please", "here", "someone", "something", "my",
 ]);
 
 /** Longest query this will consider. A question is a question, not a payload. */
@@ -1470,7 +1587,7 @@ const MIN_SCORE = 2;
  */
 function terms(topic: unknown): { phrase: string; words: string[] } {
   if (typeof topic !== "string") return { phrase: "", words: [] };
-  const phrase = topic.slice(0, MAX_TOPIC).toLowerCase().replace(/[^a-z0-9 +/-]+/g, " ").replace(/\s+/g, " ").trim();
+  const phrase = topic.slice(0, MAX_TOPIC).normalize("NFKD").replace(/\p{M}+/gu, "").toLowerCase().replace(/[^a-z0-9 +/-]+/g, " ").replace(/\s+/g, " ").trim();
   if (!phrase) return { phrase: "", words: [] };
   const words: string[] = [];
   for (const w of phrase.split(" ")) {
@@ -1573,10 +1690,22 @@ export function explainMechanics(topic: string): MechanicsEntry[] {
     }
     if (score >= MIN_SCORE) scored.push({ entry, score });
   }
+  // Entries far behind the best one share a word with the question, not its subject.
+  const best = Math.max(0, ...scored.map((s) => s.score));
   return [
     ...exact.sort((a, b) => a.id.localeCompare(b.id)),
-    ...scored.sort((a, b) => b.score - a.score || a.entry.id.localeCompare(b.entry.id)).map((s) => s.entry),
+    ...scored.filter((s) => s.score >= best * 0.35).sort((a, b) => b.score - a.score || a.entry.id.localeCompare(b.entry.id)).map((s) => s.entry),
   ];
+}
+
+/** The words of a topic that no entry has anywhere: what the entries found are not about. */
+export function unknownWords(topic: string): string[] {
+  const { phrase } = terms(topic);
+  return phrase
+    .split(" ")
+    .filter((w, i, all) => w.length > 3 && !STOPWORDS.has(w) && !SYNONYMS.has(w) && all.indexOf(w) === i)
+    .filter((w) => !MECHANICS.some((e) => mentions(`${e.id} ${e.title} ${e.plain} ${e.pitfall} ${e.documented ?? ""} ${e.observed ?? ""} ${e.keywords.join(" ")}`, w)))
+    .slice(0, 3);
 }
 
 export interface TrustMechanics {

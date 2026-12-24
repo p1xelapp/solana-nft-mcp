@@ -312,7 +312,9 @@ const SOL_B = "EZhbvFzQyGgbaaUuSB9rBYKnfFrS8ny6ypRN5szDGDWc";
   child.kill();
   const ids = [...out.matchAll(/"id":(\d+)/g)].map((m) => Number(m[1]));
   assert.ok(ids.includes(1) && ids.includes(3), `the messages around the oversized one are answered: ${ids}`);
-  assert.ok(!ids.includes(2), "the oversized message is not answered");
+  const second = out.split("\n").filter(Boolean).map((l) => JSON.parse(l)).find((m) => m.id === 2);
+  assert.match(second?.error?.message ?? "no answer", /Message too large/, "the oversized message is answered with an error, not silence");
+  assert.ok(!second.result, "and never with a result");
   assert.ok(/discarded an incoming message/.test(err), "the discard is said on stderr");
   ok("a client message over the size ceiling is discarded whole, and the next message still works");
 }

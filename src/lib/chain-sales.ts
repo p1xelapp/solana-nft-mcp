@@ -82,6 +82,7 @@
 import { createHash } from "node:crypto";
 import * as sol from "../sources/solana.js";
 import { isoFromBlockTime, usableBlockTime } from "./time.js";
+import { clean } from "./untrusted.js";
 import { AbortedError, cached, plainReason } from "./http.js";
 import { NATIVE_SOL, WRAPPED_SOL, classifyPaymentToken, currencyByMint, type KnownCurrency } from "./reconcile.js";
 import { farAboveRange, isSelfFill } from "../market.js";
@@ -588,11 +589,13 @@ function parse(raw: unknown): Parsed | string {
   // instruction its caller, which is how a transfer is tied to the venue
   // instruction that made it.
   const nodes: Node[] = [];
+  let unread: string | null = null;
   const toNode = (v: unknown, depth: number, parent: number | null): Node | null => {
     const r = rec(v);
     const programId = addr(r?.programId);
     if (!r || !programId) return null;
     const parsed = rec(r.parsed);
+    unread ??= unreadInstruction(r, programId, parsed);
     const accounts = Array.isArray(r.accounts) ? r.accounts.filter((a): a is string => typeof a === "string") : [];
     return { programId, accounts, data: typeof r.data === "string" ? r.data : null, parsedType: typeof parsed?.type === "string" ? parsed.type : null, info: rec(parsed?.info), depth, parent };
   };
@@ -626,6 +629,7 @@ function parse(raw: unknown): Parsed | string {
       stack.push(nodes.length - 1);
     }
   }
+  if (unread && !failed) return unread;
   // A marketplace sale that succeeded called Metaplex Core to move the item,
   // so a sale instruction with nothing recorded under it is the node's record
   // being incomplete (an empty list where its calls belong), not a sale that
@@ -645,6 +649,35 @@ function parse(raw: unknown): Parsed | string {
     Array.isArray(meta.logMessages) &&
     meta.logMessages.some((l) => typeof l === "string" && /permanent_transfer_delegate\.rs:\d+:ForceApprove/i.test(l));
   return { keys, pre, post, fee, nodes, tokenAccounts, tokenRehomed, tokenOwnerless, tokenPre, tokenPost, blockTime: usableBlockTime(tx.blockTime), slot, signature, failed, permanentDelegateForced };
+}
+
+/** The token instructions that move an amount, by the first byte of their data: transfer, mint, burn, their checked forms, the fee extension and a batch. */
+const MOVES_TOKENS = new Set([3, 7, 8, 12, 14, 15, 26, 255]);
+
+/**
+ * Why an instruction that is there cannot be read, or null. One that moves
+ * money and came without its details was passed over in silence, and a real
+ * 0.3 SOL sale was told as 0.297; a Core transfer without its accounts became
+ * "the item did not change owner".
+ */
+function unreadInstruction(r: Record<string, unknown>, programId: string, parsed: Record<string, unknown> | null): string | null {
+  const isToken = TOKEN_PROGRAMS.has(programId);
+  if (programId !== SYSTEM && !isToken) {
+    return (r.parsed === undefined || r.parsed === null) && !Array.isArray(r.accounts) ? "an instruction in the transaction came without the accounts it names" : null;
+  }
+  const missing = "an instruction in the transaction that can move money came without its details";
+  const type = parsed?.type;
+  if (typeof type !== "string") {
+    // A token instruction the endpoint does not know is harmless when its own data says it moves nothing.
+    const first = isToken && typeof r.data === "string" ? base58Bytes(r.data)?.[0] : undefined;
+    return first !== undefined && !MOVES_TOKENS.has(first) ? null : missing;
+  }
+  const info = rec(parsed?.info);
+  if (programId === SYSTEM ? type === "transfer" || type === "transferWithSeed" : type === "transfer" || type === "transferChecked") {
+    const amount = isToken ? rawAmount(info?.amount ?? rec(info?.tokenAmount)?.amount) : lamports(info?.lamports);
+    if (!addr(info?.source) || !addr(info?.destination) || amount === null) return missing;
+  }
+  return null;
 }
 
 const coreDisc = (n: Node): number | null => {
@@ -830,6 +863,41 @@ function signatureProblem(p: Parsed, expectSignature: string | undefined): strin
     : "The endpoint answered with a different transaction from the one asked for, so nothing in it is evidence about this signature.";
 }
 
+/** What an account of one item, or one closed here, may lose as returned rent and nothing more: 0.01 SOL. */
+const MOST_RENT = 10_000_000n;
+
+/**
+ * Money or another item that changed hands beside a direct transfer, in words,
+ * or null when there was none. "No payment" used to mean "none from the
+ * receiver to the sender": a deal paid from the buyer's other wallet, to the
+ * seller's other wallet, through a program or with another item was told as
+ * a transfer with no payment.
+ */
+function paidBeside(p: Parsed, item: string, senders: Set<string>): string | null {
+  const nodes = p.nodes;
+  const back = nodes.find((n) => isTransfer(n) && n.accounts[0] !== item && senders.has(n.accounts[4]!));
+  if (back) return `another item (${back.accounts[0]}) went to the sender in the same transaction, so this may be a swap`;
+  const rentOnly = (i: number): boolean => {
+    let top = i;
+    while (nodes[top]!.parent !== null) top = nodes[top]!.parent!;
+    return fundsOnlyItself(nodes, top);
+  };
+  const leg = legsOf(p, nodes.map((_, i) => i).filter((i) => !rentOnly(i))).find((l) => l.from !== l.to && !senders.has(l.from));
+  if (leg) return `${leg.currency === "SOL" ? `${units(leg.raw, 9)} SOL` : `an amount of the token ${leg.currency}`} went from ${leg.from} to ${leg.to} in the same transaction`;
+  // Money a program moved leaves no transfer to read, only balances.
+  const at = (k: string) => p.keys.indexOf(k);
+  const opened = p.keys.reduce((s, _, i) => (p.pre[i] === 0n && p.post[i]! > 0n ? s + p.post[i]! : s), 0n);
+  const items = new Set(nodes.filter(isTransfer).map((n) => n.accounts[0]!));
+  for (const [currency, owners] of balanceChanges(p)) {
+    for (const [who, change] of owners) {
+      if (change >= 0n || senders.has(who)) continue;
+      const rent = currency !== "SOL" ? 0n : items.has(who) || (at(who) >= 0 && p.post[at(who)] === 0n) ? MOST_RENT : opened;
+      if (-change > rent) return `the balance of ${who} fell by ${currency === "SOL" ? `${units(-change, 9)} SOL` : `an amount of the token ${currency}`} in the same transaction`;
+    }
+  }
+  return null;
+}
+
 /** Every address an instruction and the calls it made name, as accounts or in their parsed fields. */
 function touchedBy(nodes: Node[], top: number): Set<string> {
   const out = new Set<string>();
@@ -886,7 +954,7 @@ function describeInstruction(n: Node): string {
   const venue = VENUES[n.programId];
   if (venue) return `${venue.venue.name} ${venue.table[anchorHex(n) ?? ""]?.name ?? "instruction this decoder does not know"}`;
   const program = PROGRAM_NAMES[n.programId] ?? `program ${n.programId}`;
-  return n.parsedType ? `${program}'s ${n.parsedType}` : program;
+  return n.parsedType ? `${program}'s ${clean(n.parsedType).slice(0, 60)}` : program;
 }
 
 /** The wallet OpenSea's purchases send their network cost to (seen on 5 of 13 buys read on 2026-12-23). */
@@ -1133,6 +1201,8 @@ export function decodeSale(raw: unknown, item: string, expectSignature?: string)
     if (paid) {
       return { ...shared, status: "cannot-tell", reason: "The item was transferred directly, with no marketplace program, and the receiver paid the sender in the same transaction. That is how a private sale looks, but no venue recorded it, so it is neither confirmed nor ruled out as a sale here." };
     }
+    const beside = paidBeside(p, item, senders);
+    if (beside) return { ...shared, status: "cannot-tell", reason: `The item was transferred directly, with no marketplace program, and ${beside}. Whether that was the price of a private sale cannot be told.` };
     const who = present(t.accounts[3]) ? `authority ${authority}` : `its owner ${payer}`;
     if (p.permanentDelegateForced) {
       // The log is per transaction and does not name the holder, so this says
@@ -1153,8 +1223,8 @@ export function decodeSale(raw: unknown, item: string, expectSignature?: string)
       kind: "direct-transfer",
       reason:
         itemsMoved > 1
-          ? `The item was moved directly by ${who}, together with ${itemsMoved - 1} other item(s) in one transaction, with no marketplace program and no payment: a batch move such as a wallet migration or a delegate's transfer, not a sale.`
-          : `The item was moved directly by ${who}, with no marketplace program and no payment: a transfer, not a sale.`,
+          ? `The item was moved directly by ${who}, together with ${itemsMoved - 1} other item(s) in one transaction, with no marketplace program and no payment in the same transaction: a batch move such as a wallet migration or a delegate's transfer, not a sale.`
+          : `The item was moved directly by ${who}, with no marketplace program and no payment in the same transaction: a transfer, not a sale.`,
     };
   }
 
@@ -1377,7 +1447,15 @@ function priceFill(
       const m = changes.get(cur)!;
       let sellerRaw = 0n;
       for (const s of sellerSide) sellerRaw += (m.get(s) ?? 0n) > 0n ? m.get(s)! : 0n;
-      const created = new Set(p.keys.filter((_, i) => p.pre[i] === 0n));
+      // An account set up in this transaction holds its own rent, not a
+      // payment. A wallet that was merely empty is different: a creator's first
+      // royalty lands in one, and leaving it out read a 9 SOL sale as 8.55.
+      const setUp = new Set(p.tokenAccounts.keys());
+      for (const n of nodes) {
+        if (n.programId !== SYSTEM) continue;
+        for (const a of [n.info?.newAccount, ...(n.parsedType === "allocate" || n.parsedType === "assign" ? [n.info?.account] : [])]) if (typeof a === "string") setUp.add(a);
+      }
+      const created = new Set(p.keys.filter((k, i) => p.pre[i] === 0n && setUp.has(k)));
       const others = [...m.entries()].filter(([who, val]) => val > 0n && namedByVenue.has(who) && !sellerSide.has(who) && !notPaidTo.has(who) && who !== rentTo && !(cur === "SOL" && created.has(who)));
       const rentKnownElsewhere = rentTo !== null && !sellerSide.has(rentTo);
       const slack = cur === "SOL" && !rentKnownElsewhere ? closedRent : 0n;

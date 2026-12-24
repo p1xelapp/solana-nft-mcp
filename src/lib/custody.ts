@@ -350,7 +350,7 @@ export async function checkedFloor(symbol: string, venueFloorSol: number | null,
         floorSol: price,
         checked: true,
         floorListing: { mint: l.tokenMint as string, seller: sol.venueAddress(l.seller), priceSol: price },
-        sentence: `Checked against the chain: ${price} SOL is the cheapest of Magic Eden's ${rows.length} cheapest listings whose item is still held by its seller or Magic Eden's escrow.${skipped}${venueFloorSol !== null && venueFloorSol !== price ? ` Magic Eden's own reported floor is ${venueFloorSol} SOL.` : ""}`,
+        sentence: `Checked against the chain: ${price} SOL is the cheapest of the ${rows.length} listings Magic Eden returned whose item is still held by its seller or Magic Eden's escrow.${skipped}${venueFloorSol !== null && venueFloorSol !== price ? ` Magic Eden's own reported floor is ${venueFloorSol} SOL.${stale === 0 && venueFloorSol < price ? " That cheaper ask, probably one of its pools, was not in the list it returned, so it was not checked." : ""}` : ""}`,
       };
     }
     if (c.state === "unread") {

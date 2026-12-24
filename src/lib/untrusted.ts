@@ -348,12 +348,30 @@ export function profileLinkUrl(v: unknown): string | null {
     }
   }
   if (/%[0-9a-f]{2}/i.test(route)) return null;
-  const words = `${parsed.hostname} ${route}`.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
-  if (words.some((w) => CLAIM_WORDS.has(w))) return null;
+  return claimWords(`${parsed.hostname} ${route}`) === null ? u : null;
+}
+
+/** The first word, or pair of words, of a wallet-emptying page in this text; null when there is none. */
+function claimWords(text: string): string | null {
+  const words = text.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+  const one = words.find((w) => CLAIM_WORDS.has(w));
+  if (one) return one;
   for (let i = 0; i + 1 < words.length; i++) {
-    if (CLAIM_PAIRS.some(([a, b]) => words[i] === a && words[i + 1] === b)) return null;
+    if (CLAIM_PAIRS.some(([a, b]) => words[i] === a && words[i + 1] === b)) return `${words[i]} ${words[i + 1]}`;
   }
-  return u;
+  return null;
+}
+
+/** The same, for a link a person asks about: in its host or its path, or run together in the host ("solclaim"). */
+export function claimWordIn(u: URL): string | null {
+  let route = u.pathname;
+  try {
+    route = decodeURIComponent(route);
+  } catch {
+    // Read as it stands.
+  }
+  const joined = u.hostname.toLowerCase().split(".").slice(0, -1).find((label) => isConcatenatedDrainerLabel(label));
+  return claimWords(`${u.hostname} ${route}`) ?? (joined ? /(airdrop|claim)s?$/.exec(joined)![1]! : null);
 }
 
 /**

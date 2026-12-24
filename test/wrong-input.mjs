@@ -160,7 +160,7 @@ await check("identify reads the address out of an explorer link", async () => {
 });
 await check("identify refuses a link to another host in a sentence and never opens it", async () => {
   const r = await call("identify", { query: "https://magiceden.io.evil.example/marketplace/mad_lads" });
-  assert.match(r.data.summary, /only reads the identifier out of links to/);
+  assert.match(r.data.summary, /leads to magiceden\.io\.evil\.example.*Magic Eden's name in it and is not Magic Eden's site, which is magiceden\.io/s);
   assert.ok(!fetched().some((u) => u.includes("evil.example")), "the foreign link was opened");
   const plain = await call("identify", { query: "http://magiceden.io/marketplace/mad_lads" });
   assert.match(plain.data.summary, /Only https links/);
@@ -246,7 +246,8 @@ await check("find_listings #13 matches the serial printed as (13/810)", async ()
 });
 await check("a bare number is never labelled a match on the surrounding title", async () => {
   const r = await call("find_listings", { symbol: "fixture_batman", nameContains: "13" });
-  assert.equal(r.data.search.matched, 2);
+  // #13 only: the 13 inside #213 is another number.
+  assert.equal(r.data.search.matched, 1);
   assert.equal(r.data.search.nameMatchNote, undefined);
 });
 await check("a serial with no match says what was tried and gives the find_in_group call", async () => {
@@ -257,6 +258,44 @@ await check("control: a word search still matches by text", async () => {
   const r = await call("find_listings", { symbol: "fixture_batman", nameContains: "Batman" });
   assert.equal(r.data.search.matched, 3);
   assert.equal(r.data.search.serialNote, undefined);
+});
+
+// ------------------------------------------------- the wrong kind of thing, and other places' names
+await check("a card or a wallet given where a collection belongs is named for what it is", async () => {
+  const card = await call("get_collection_stats", { collection: F.ASSET });
+  assert.equal(card.isError, true);
+  assert.match(card.data.message, /is a single item, not a collection/);
+  const wallet = await call("get_collection_stats", { collection: F.WALLET });
+  assert.match(wallet.data.message, /is a wallet, not a collection/, wallet.text.slice(0, 300));
+});
+await check("a supply claim about a symbol says to pass the address, and never that an endpoint failed", async () => {
+  const r = await call("verify_claim", { claim: "supply", subject: "mad_lads", value: 10000 });
+  assert.equal(r.isError, true);
+  assert.match(r.data.message, /"mad_lads" is a marketplace symbol/);
+  assert.doesNotMatch(r.text, /endpoint|-32602|Retry the same/);
+});
+await check("a shortened address and two addresses at once are named as such, with nothing looked up", async () => {
+  const before = fetched().length;
+  const short = await call("identify", { query: `${F.WALLET.slice(0, 4)}...${F.WALLET.slice(-4)}` });
+  assert.match(short.data.summary, /shortened for show/);
+  const two = await call("identify", { query: `${F.WALLET} ${F.ASSET}` });
+  assert.match(two.data.summary, /holds 2 addresses/);
+  assert.equal(fetched().length, before, "nothing was read for them");
+});
+await check("part of one collection's name finds it, and part of several names lists them", async () => {
+  const several = await call("get_collection_stats", { collection: "Absolute Batman" });
+  assert.match(several.text, /fits \d+ collections here/, several.text.slice(0, 300));
+});
+await check("a player's name is told to be an item inside a set, and a group's name reaches the group", async () => {
+  const judge = await call("search_collections", { query: "Aaron Judge gold" });
+  assert.match(judge.text, /inside a collection, not a collection/);
+  const dc = await call("search_collections", { query: "DC comics" });
+  assert.match(dc.data.summary, /Found \d{2,} in the curated registry/, dc.data.summary);
+});
+await check("a coin and collectibles from elsewhere are said to be that", async () => {
+  assert.match((await call("identify", { query: "BONK" })).data.summary, /also the name of a coin/);
+  assert.match((await call("identify", { query: "NBA Top Shot" })).data.summary, /on the Flow chain/);
+  assert.doesNotMatch((await call("identify", { query: "Mad Lads" })).data.summary, /name of a coin|Solana only/);
 });
 
 // ------------------------------------------------- slow and busy sources

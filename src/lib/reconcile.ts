@@ -310,7 +310,7 @@ export function reconcileFloors(allQuotes: FloorQuote[], extraCaveats: string[] 
           ? `Which one costs a buyer less depends on the royalty, which was not read here: ${sorted.map(say).join("; ")}.`
           : `${gaps ? "Of the marketplaces read, the" : "The"} lowest total for a buyer is ${say(cheapest)}. The rest: ${sorted.slice(1).map(say).join("; ")}.`) +
         gaps,
-      floors: repeat ? [...sorted, repeat] : sorted,
+      floors: [...sorted, ...(repeat ? [repeat] : []), ...staleQuotes, ...deadQuotes],
       ...(named ? { cheapest } : {}),
       ...(flips ? {} : { spreadPct }),
       caveats: [...caveats, TIMING_CAVEAT],
@@ -321,13 +321,13 @@ export function reconcileFloors(allQuotes: FloorQuote[], extraCaveats: string[] 
     comparable: true,
     verdict:
       lead +
-      (spreadPct === 0
+      (cost(cheapest) === cost(dearest)
         ? `${sorted.length === 2 ? "Both" : `All ${sorted.length}`} sources report the same floor (${cheapest.value} ${cheapest.currency}).${basis ? ` ${basis}` : ""}`
         : `${gaps ? "Of the marketplaces read, lowest" : "Lowest"} reported by ${cheapest.source} at ${cheapest.value} ${cheapest.currency}; ` +
-          `${sorted.slice(1, -1).map((q) => `${q.source} is at ${q.value} ${q.currency}; `).join("")}${dearest.source} is ${spreadPct}% higher at ${dearest.value} ${dearest.currency}.` +
+          `${sorted.slice(1, -1).map((q) => `${q.source} is at ${q.value} ${q.currency}; `).join("")}${dearest.source} is ${spreadPct > 0 ? `${spreadPct}%` : "less than 0.1%"} higher at ${dearest.value} ${dearest.currency}.` +
           (basis ? ` ${basis}` : "")) +
       gaps,
-    floors: repeat ? [...sorted, repeat] : sorted,
+    floors: [...sorted, ...(repeat ? [repeat] : []), ...staleQuotes, ...deadQuotes],
     ...(gaps ? {} : { cheapest }),
     spreadPct,
     caveats: [...caveats, TIMING_CAVEAT],

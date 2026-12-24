@@ -165,7 +165,7 @@ export const GLOSSARY: GlossaryEntry[] = [
   {
     term: "mint count vs current supply",
     meaning: "How many were ever created, versus how many still exist after burns and closures.",
-    pitfall: "They diverge over time. Quoting mint count as 'supply' overstates scarcity for any set that has burned items.",
+    pitfall: "They diverge over time. Quoting the mint count as 'supply' makes any set that has burned items look less scarce than it is.",
   },
   {
     term: "self-fill",
@@ -200,7 +200,7 @@ export const GLOSSARY: GlossaryEntry[] = [
     term: "holders vs owners",
     meaning: "The number of distinct wallets holding at least one item.",
     pitfall:
-      "One person can hold many wallets and marketplace escrows count as wallets, so holder counts are an upper bound on the number of real collectors.",
+      "One person can hold many wallets and marketplace escrows count as wallets, so the number can be too high (one person, several wallets) or too low (one escrow stands for every seller with an item in it).",
   },
 ];
 

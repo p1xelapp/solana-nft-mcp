@@ -463,6 +463,9 @@ export function searchRegistry(query: string): RegistryEntry[] {
   const norm = (s: string) => s.toLowerCase().replace(/\bgen\s+(\d+)\b/g, "gen$1");
   const q = norm(query).trim();
   if (!q) return REGISTRY;
+  // "DC comics" and "MLB cards" name a whole group, as "DC" and "MLB" do.
+  const bare = q.replace(/\b(?:comics?|cards?|collectibles?|nfts?|collections?)\b/g, " ").trim();
+  if (bare !== q && /^(?:dc|mlb)$/.test(bare)) return searchRegistry(bare);
   const terms = q.split(/\s+/).filter((t) => t.length > 1 || /\d/.test(t));
   if (terms.length === 0) return [];
   // Matching ANY one term was too generous once the registry held 400 Candy

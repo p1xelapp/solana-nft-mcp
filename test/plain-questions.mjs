@@ -1,0 +1,124 @@
+/**
+ * Questions people really type, and the explanation that has to come first or
+ * second. Taken from 78 questions asked in December 2026, of which 44 led to
+ * the wrong page or to none. Also the links people are sent. Offline.
+ */
+import assert from "node:assert/strict";
+const { explainMechanics, unknownWords, MECHANICS } = await import("../dist/mechanics.js");
+const { readLink } = await import("../dist/identify.js");
+const { borrowedName } = await import("../dist/lib/site.js");
+
+const WANT = {
+  "q-wallet-drained": ["my NFT was stolen can I get it back", "I signed a transaction and my wallet was drained", "report stolen NFT", "hacked", "stolen", "I got scammed, my NFT is gone"],
+  "q-is-this-a-scam": ["scam", "is this a scam", "support asked for my seed phrase", "Magic Eden support DMed me asking for my 12 words", "free NFT says claim reward USDC", "wallet validation sync wallet", "is it safe to swap NFTs directly with someone", "free NFT"],
+  "q-cost-to-buy-or-sell": ["gas", "what fees do I pay when I buy on Magic Eden", "fees when selling on Magic Eden", "Magic Eden fee", "OpenSea fee", "Tensor fee", "Tensor fees seller", "cheapest place to buy Tensor or Magic Eden fees"],
+  "q-not-showing-in-my-wallet": ["why can't I see my NFTs in my wallet", "why won't it show my cards"],
+  "venue-collector-crypt": ["I want my real card mailed to my house", "get my graded card back", "redeem", "shipping cost", "withdraw my card from the vault", "how do I redeem my Collector Crypt card for the physical card", "quiero mi carta física"],
+  "venue-collector-crypt-buyback": ["Collector Crypt sell back how long do I have"],
+  "venue-collector-crypt-gacha": ["gacha pack"],
+  "venue-collector-crypt-insured-value": ["insured value"],
+  "venue-candy-buyback": ["is the Candy ICON buyback still open"],
+  "venue-candy-sealed-item": ["sealed item"],
+  "venue-phygitals": ["Phygitals buyback", "phygitals"],
+  "venue-beezie": ["Is Beezie on Solana?"],
+  "venue-courtyard": ["Courtyard"],
+  "venue-panini": ["Panini on Solana"],
+  "venue-magiceden-mmm-pools": ["AMM pool"],
+  "q-moved-to-unknown-wallet": ["what does it mean that my card is in escrow"],
+  "q-floor-differs": ["What is a floor price?", "why is the floor different from Magic Eden's page"],
+  "q-wash-trading": ["wash trading"],
+  "q-prices-not-converted-to-dollars": ["price of SOL in USD"],
+  "q-stale-listing-after-move": ["my listed NFT shows a different owner"],
+  "q-can-i-list-this": ["my NFT is frozen"],
+  "plugin-royalties": ["royalties", "how do I enforce royalties", "are royalties always enforced"],
+  "plugin-burn-delegate": ["burn"],
+};
+
+let failed = 0;
+{
+  const source = (await import("node:fs")).readFileSync(new URL("../src/index.ts", import.meta.url), "utf8").replaceAll("\r\n", "\n");
+  const first = JSON.parse(/const INSTRUCTIONS = \[\n {2}(".*"),\n/.exec(source)[1]);
+  assert.ok(first.length <= 512, `the first paragraph of the instructions is ${first.length} characters; some apps cut at 512`);
+  assert.match(first, /not proof that something does not exist/);
+}
+const check = (name, fn) => {
+  try {
+    fn();
+    console.log(`ok - ${name}`);
+  } catch (e) {
+    failed++;
+    console.error(`FAIL - ${name}: ${e.message}`);
+  }
+};
+
+for (const [id, topics] of Object.entries(WANT))
+  check(id, () => {
+    const wrong = topics.map((t) => [t, explainMechanics(t).slice(0, 2).map((e) => e.id)]).filter(([, got]) => !got.includes(id));
+    assert.deepEqual(wrong, []);
+  });
+
+check("a place this server knows nothing about is said to be unknown, not answered with another place", () => {
+  assert.deepEqual(explainMechanics("is VeVe on Solana"), []);
+  assert.deepEqual(unknownWords("is VeVe on Solana"), ["veve"]);
+  assert.deepEqual(unknownWords("how do royalties work"), []);
+});
+
+check("a question does not match most of the knowledge base", () => {
+  for (const t of Object.values(WANT).flat()) assert.ok(explainMechanics(t).length <= MECHANICS.length / 3, `${t}: ${explainMechanics(t).length}`);
+});
+
+check("nobody is told to share a phrase, and every new page names where it was read", () => {
+  for (const id of ["q-wallet-drained", "q-is-this-a-scam", "q-cost-to-buy-or-sell", "q-not-showing-in-my-wallet"]) {
+    const e = MECHANICS.find((m) => m.id === id);
+    assert.ok(e.plain.split(/\s+/).length <= 85, `${id} is ${e.plain.split(/\s+/).length} words`);
+    assert.match(e.source, /^https:\/\//);
+  }
+});
+
+// ---- links people are sent
+
+const ADDRESS = "515mThv1QTjBM3P3PAbdPJijFZsPzB3E9z95q12zBZwi";
+const said = (q) => {
+  const r = readLink(q);
+  assert.equal(r?.ok, false, `${q} was read as an ordinary link`);
+  return `${r.wording.headline} ${r.wording.next}`;
+};
+
+check("a copy of a known site is named as one, and nobody is sent to it", () => {
+  for (const [q, name] of [
+    [`https://magic-eden.claim-drop.example/${ADDRESS}`, "Magic Eden"],
+    [`https://magiceden-io.example/item-details/${ADDRESS}`, "Magic Eden"],
+    [`https://magiceden.io@wallet-check.example/item-details/${ADDRESS}`, "Magic Eden"],
+    ["https://candy-digital.verify-wallet.example", "Candy Digital"],
+    ["magiceden.io.verify-login.example/mad_lads", "Magic Eden"],
+    ["https://0pensea.example/x", "OpenSea"],
+    ["https://collector-crypt.example", "Collector Crypt"],
+  ]) {
+    const text = said(q);
+    assert.match(text, new RegExp(`has ${name}'s name in it and is not ${name}'s site`), text);
+    assert.match(text, /Do not connect a wallet, approve anything or type a recovery phrase/);
+    assert.match(text, /Nothing was opened/);
+    assert.doesNotMatch(text, /shown on that page|open the page/i);
+    if (q.includes(ADDRESS)) assert.match(text, new RegExp(`address ${ADDRESS}`));
+  }
+});
+
+check("a claim page is flagged, an ordinary unknown shop is not called a scam", () => {
+  assert.match(said("https://free-airdrop.example/connect-wallet"), /pages that empty wallets often do/);
+  for (const shop of ["https://cards-and-comics.example/batman-1", "https://www.tensorflow.org/tutorials", "https://candycrush.example/play"]) {
+    const text = said(shop);
+    assert.match(text, /a site this server does not know, so it cannot tell you whether it is safe/);
+    assert.doesNotMatch(text, /empty wallets|name in it|trusted/);
+  }
+});
+
+check("the real sites' own links still work, with and without https://, and names with a dot stay names", () => {
+  assert.deepEqual([readLink("https://magiceden.io/marketplace/mad_lads").part, readLink("magiceden.io/marketplace/mad_lads").part], ["mad_lads", "mad_lads"]);
+  assert.equal(readLink(`www.solscan.io/token/${ADDRESS}`).usedAs, "address");
+  for (const name of ["LaserCat397.eth", "Pixeltoy.sol", "mad lads", "okay_bears", "St. Louis", "1/1", "Batman #1.5"]) assert.equal(readLink(name), null, name);
+  assert.equal(borrowedName("help.magiceden.io"), null);
+  assert.match(said("https://help.magiceden.io/en/articles/1"), /a page of help\.magiceden\.io that is not an item's/);
+});
+
+console.log(`plain-questions: ${failed ? `${failed} failed` : "ok"}`);
+process.exit(failed ? 1 : 0);

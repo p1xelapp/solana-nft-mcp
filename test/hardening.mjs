@@ -77,7 +77,7 @@ const ok = (what) => {
     { windowStartUnix: at - 10, windowEndUnix: at + 10 },
   );
   assert.strictEqual(s.sales, 1, "one fill, answered twice");
-  assert.strictEqual(s.volumeSol, 0, "a contested price contributes no volume");
+  assert.strictEqual(s.volumeSol, null, "a contested price contributes no volume, and the one sale was not free");
   assert.strictEqual(s.coverage.unsettled, 1);
   ok("a10 an event whose copies disagree is a sale with no money attached");
 }
@@ -383,6 +383,13 @@ const jsonResponse = (body, headers = {}) =>
   assert.strictEqual(u.latest, "1.9.0");
   assert.match(updateNotice(u), /1\.8\.2 is behind: 1\.9\.0 is published/);
   assert.match(u.howTo, /npm run build/);
+  assert.doesNotMatch(u.howTo, /&&/, "Windows PowerShell 5.1 refuses &&");
+  process.env.SOLANA_NFT_MCP_INSTALLED_AS = "mcpb";
+  resetUpdateCheck();
+  const bundled = await checkForUpdate("0.0.1", { fetch: async () => new Response(JSON.stringify({ version: "9.9.9" }), { status: 200 }) });
+  delete process.env.SOLANA_NFT_MCP_INSTALLED_AS;
+  assert.match(bundled.howTo, /\.mcpb/);
+  assert.doesNotMatch(bundled.howTo, /npm|git/, "commands that cannot update a Claude Desktop bundle are not offered");
 
   resetUpdateCheck();
   u = await checkForUpdate("1.8.2", { fetch: stub("0.0.1") });

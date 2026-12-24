@@ -33,6 +33,9 @@ import { baitWarning } from "./spam.js";
 import { resolveName, symbolForCollectionName, symbolsForCollectionName, collectionNameKey, findLookalikes, nameForSymbol, LOOKALIKE_WARNING, type Lookalike } from "./names.js";
 import { findSymbolByName } from "./direct-symbol.js";
 import { combineSignals, HttpError } from "./lib/http.js";
+import { borrowedName, strangeSite } from "./lib/site.js";
+import { knownElsewhere } from "./lib/elsewhere-names.js";
+import { LISTING_VENUES, listingAddress } from "./lib/chain-listings.js";
 import { BadInputError, NotFoundError, WrongKindError, type Wording } from "./lib/errors.js";
 import { clean, inspectUntrusted } from "./lib/untrusted.js";
 import { checkSymbolMatchesCollection, type SymbolCheck } from "./symbol-check.js";
@@ -161,7 +164,9 @@ function wordFit(query: string, texts: readonly string[]): { full: number[]; nea
 /** Everything an entry is known by. */
 const entryText = (e: RegistryEntry): string => [e.name, ...(e.aliases ?? []), ...e.keywords, e.id.replace(/-/g, " "), (e.meSymbol ?? "").replace(/_/g, " ")].join(" ");
 const quoted = (words: readonly string[]): string => words.slice(0, 3).map((w) => `"${w}"`).join(" or ");
-const NEAR_MISS = "A drop that has not minted yet looks like this, and so does a name spelled differently.";
+/** "Shohei Ohtani" is the first thing a card fan types, and no collection has that name. */
+export const INSIDE_A_SET = "A player or a character is an item inside a collection, not a collection: pick the set, then find_listings or get_collection_sales with nameContains finds the cards.";
+const NEAR_MISS = `A drop that has not minted yet looks like this, and so does a name spelled differently. ${INSIDE_A_SET}`;
 
 export interface Probe {
   source: string;
@@ -335,6 +340,26 @@ export function wrongShape(raw: string): WrongShape | null {
       },
     };
   }
+  if (/^[1-9A-HJ-NP-Za-km-z]{2,10}(?:\.{2,}|\u2026)[1-9A-HJ-NP-Za-km-z]{2,10}$/.test(q)) {
+    const shown = clean(q);
+    return {
+      kind: "invalid-address",
+      wording: {
+        headline: `"${shown}" is an address shortened for show: the middle is left out, and many addresses share those ends, so nothing was looked up.`,
+        next: "Copy the whole address (32 to 44 characters) with the copy button beside it, or paste the item's marketplace link.",
+      },
+    };
+  }
+  const several = [...new Set(q.split(/[\s,;]+/).filter((w) => sol.isBase58Address(w) && base58ByteLength(w) === 32))];
+  if (several.length > 1) {
+    return {
+      kind: "invalid-address",
+      wording: {
+        headline: `That holds ${several.length} addresses, and one can be looked up at a time, so nothing was looked up.`,
+        next: `Ask about each by itself: ${several.slice(0, 5).join(", ")}${several.length > 5 ? `, and ${several.length - 5} more` : ""}.`,
+      },
+    };
+  }
   if (sol.isBase58Address(q)) {
     const bytes = base58ByteLength(q);
     if (bytes !== null && bytes !== 32) {
@@ -372,32 +397,41 @@ export function wrongShapeUnlessCollection(raw: string): WrongShape | null {
 // fetched - the page at the other end is somebody else's text.
 
 /** Hosts whose paths carry a collection symbol, a slug, an address or a signature as their last segment. */
-const LINK_HOSTS = ["magiceden.io", "magiceden.us", "opensea.io", "solscan.io", "solana.fm", "explorer.solana.com", "xray.helius.xyz", "tensor.trade", "candy.io"];
+const LINK_HOSTS = ["magiceden.io", "magiceden.us", "opensea.io", "solscan.io", "solana.fm", "explorer.solana.com", "xray.helius.xyz", "tensor.trade", "candy.io", "collectorcrypt.com", "orbmarkets.io"];
+/** Sites whose links are read for an address only: their other words are not marketplace symbols. */
+const ADDRESS_ONLY = ["candy.io", "collectorcrypt.com", "orbmarkets.io"];
 
 export type LinkReading =
   | { ok: true; host: string; part: string; usedAs: "address" | "transaction-signature" | "symbol or slug"; devnetNote?: string }
   | { ok: false; wording: Wording };
 
+/** A site's address typed without https://: one with a path, one of the sites read here, or one that borrows a known name. */
+function bareLink(q: string): boolean {
+  const m = /^((?:[a-z0-9-]{1,63}\.)+[a-z]{2,24})(?::\d{1,5})?(\/\S*)?$/i.exec(q);
+  if (!m) return false;
+  const host = m[1]!.toLowerCase();
+  // "LaserCat397.eth" and "Pixeltoy.sol" are collections, not sites.
+  return m[2] !== undefined || LINK_HOSTS.includes(host) || (borrowedName(host) !== null && nameForSymbol(q) === null && symbolForCollectionName(q) === null);
+}
+
 /** Null when the query is not a link at all. */
 export function readLink(q: string): LinkReading | null {
-  if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(q) && !/^www\./i.test(q)) return null;
+  const bare = !/^[a-z][a-z0-9+.-]*:\/\//i.test(q);
+  if (bare && !/^www\./i.test(q) && !bareLink(q)) return null;
   let u: URL;
   try {
-    u = new URL(/^www\./i.test(q) ? `https://${q}` : q);
+    u = new URL(bare ? `https://${q}` : q);
   } catch {
     return { ok: false, wording: { headline: "That looks like a link but does not parse as one, so nothing was read from it.", next: "Paste the item's or the collection's address, its marketplace symbol, or its name instead." } };
   }
   const host = u.hostname.toLowerCase().replace(/^www\./, "");
   const shownHost = clean(host).slice(0, 80);
-  const known = LINK_HOSTS.join(", ");
+  const parts = u.pathname.split("/").filter(Boolean);
   if (!LINK_HOSTS.includes(host)) {
-    return {
-      ok: false,
-      wording: {
-        headline: `That is a link to ${shownHost}, and this server only reads the identifier out of links to ${known}. Nothing was opened or looked up.`,
-        next: "Paste the address, the marketplace symbol or the collection name shown on that page instead.",
-      },
-    };
+    if (LINK_HOSTS.some((h) => host.endsWith(`.${h}`)) && !u.username) {
+      return { ok: false, wording: { headline: `That is a page of ${shownHost} that is not an item's or a collection's, so there is nothing in the link to identify. Nothing was opened.`, next: "Paste the item's or collection's own link, its address, or its name." } };
+    }
+    return { ok: false, wording: strangeSite(u, parts.find((p) => sol.isBase58Address(p) && base58ByteLength(p) === 32) ?? null) };
   }
   if (u.protocol !== "https:") {
     return { ok: false, wording: { headline: `Only https links are read, and this one starts with ${clean(u.protocol)}//. Nothing was opened or looked up.`, next: `Paste the https version of the ${shownHost} link, or the address or symbol it shows.` } };
@@ -418,7 +452,7 @@ export function readLink(q: string): LinkReading | null {
   const base = { ok: true as const, host: shownHost, part: last, ...(devnetNote ? { devnetNote } : {}) };
   if (isSignatureShape(last)) return { ...base, usedAs: "transaction-signature" };
   if (sol.isBase58Address(last) && base58ByteLength(last) === 32) return { ...base, usedAs: "address" };
-  if (host !== "candy.io" && /^[a-z0-9_\-.]{2,80}$/i.test(last) && !/^\.+$/.test(last)) return { ...base, usedAs: "symbol or slug" };
+  if (!ADDRESS_ONLY.includes(host) && /^[a-z0-9_\-.]{2,80}$/i.test(last) && !/^\.+$/.test(last)) return { ...base, usedAs: "symbol or slug" };
   return {
     ok: false,
     wording: {
@@ -1164,7 +1198,9 @@ async function runIdentify(q: string, signal: AbortSignal, timedOut: () => boole
     osEnabled && osSlug
       ? os.collectionStats(osSlug, { signal }).catch((err: unknown) => ({ err }))
       : Promise.resolve({ err: null });
-  const [meOutcome, osOutcome] = await Promise.all([mePromise, osPromise]);
+  const chainsPromise = osEnabled && osSlug && !entry?.openseaSlug ? os.collectionDetail(osSlug, { signal }).catch((e: unknown) => (e instanceof HttpError && e.status === 404 ? null : ("unread" as const))) : Promise.resolve(null);
+  const [meOutcome, osOutcome, slugChains] = await Promise.all([mePromise, osPromise, chainsPromise]);
+  let otherChain: { slug: string; chains: string[]; name: string | null } | null = null;
 
   if (meSymbol) {
     try {
@@ -1226,8 +1262,15 @@ async function runIdentify(q: string, signal: AbortSignal, timedOut: () => boole
       // or volume is evidence the collection exists; a floor only says
       // something is listed right now, and its absence proves nothing about
       // existence. (One owner plus no listings used to be called a placeholder.)
+      // A slug can be a collection on any chain OpenSea serves. The curated ones are Solana's.
+      const elsewhere = slugChains === "unread" ? null : (slugChains?.elsewhere ?? []);
       const exists = (stats.owners ?? 0) > 0 || (stats.totalSales ?? 0) > 0 || (stats.totalVolume ?? 0) > 0 || (stats.floor ?? 0) > 0;
-      if (exists) {
+      if (exists && elsewhere?.length) {
+        otherChain = { slug: osSlug, chains: elsewhere, name: slugChains !== "unread" ? (slugChains?.name ?? null) : null };
+        checked.push({ source: "opensea", looked_for: `a collection with slug "${osSlug}"`, result: "not_found", detail: `OpenSea has a collection under that slug on ${elsewhere.join(" and ")}, and none on Solana. This server reads Solana only, so its figures were left out.` });
+      } else if (exists && elsewhere === null) {
+        checked.push({ source: "opensea", looked_for: `a collection with slug "${osSlug}"`, result: "error", detail: "OpenSea has a collection under that slug, but which chain it is on could not be read just now, so it is not named as a Solana one." });
+      } else if (exists) {
         identifiers.openseaSlug = osSlug;
         tradesOn.push("OpenSea");
         const listed = stats.floor !== null && (stats.floor ?? 0) > 0;
@@ -1425,7 +1468,12 @@ async function runIdentify(q: string, signal: AbortSignal, timedOut: () => boole
     // the byte-level read applies to it and failed, which is not the same as
     // not applying, and the index's owner is then unconfirmed.
     const coreUnread = typeof indexed.standard === "string" && indexed.standard.startsWith("metaplex-core");
-    const owner = indexedStale
+    // Tensor's and OpenSea's listing accounts sit at an address worked out from
+    // the item, so a listed item's owner is known not to be a person.
+    const listedOn = indexed.owner ? (Object.keys(LISTING_VENUES) as (keyof typeof LISTING_VENUES)[]).find((v) => listingAddress(v, q) === indexed.owner) : undefined;
+    const owner = listedOn
+      ? `It is listed for sale on ${LISTING_VENUES[listedOn].name}: the account that holds it, ${indexed.owner}, is that listing and not a person. get_asset reads the price and the seller.`
+      : indexedStale
       ? `The index last recorded ${indexed.owner ?? "no owner"} as the holder, but that read came from cache after a failed refresh - it is last-known, not current.`
       : indexed.owner
         ? coreUnread
@@ -1474,13 +1522,23 @@ async function runIdentify(q: string, signal: AbortSignal, timedOut: () => boole
     confidence = "low";
     identifiers.candidateSymbols = nameCandidates.join(",");
     next.push("get_collection_stats", "search_collections");
+  } else if (otherChain && tradesOn.length === 0) {
+    const on = otherChain.chains.map((c) => c.charAt(0).toUpperCase() + c.slice(1)).join(" and ");
+    summary = `${otherChain.name ? `"${otherChain.name}"` : `"${shown}"`} is a collection on ${on}, not on Solana, by OpenSea's record of "${otherChain.slug}". This server reads Solana only, so nothing about it is given here.${identifiers.coreCollection ? "" : " A Solana collection of the same name would be another project."}`;
+    confidence = "high";
+    followUpQuestion = "Do you mean a Solana collection with that name? If so, paste its marketplace link or the address of one of its items.";
+    next.push("search_collections");
   } else if (tradesOn.length > 0) {
     kind = "marketplace-collection";
     // Named by what was found, never by what was typed: "Mad Lads #4321" is
     // not a collection.
     const label = entry?.name ?? (nameCandidates.length === 1 ? candidateLabel : null) ?? shown;
     summary = `"${label}"${norm(label) !== nq && identifiers.meSymbol ? ` (${identifiers.meSymbol})` : ""} is a collection listed on ${tradesOn.join(" and ")}. ${identifiers.coreCollection ? "Its account on chain could not be read just now, so its supply is not known here" : "No Core collection account was resolved, so on-chain supply is unavailable"} but market data is.`;
-    confidence = tradesOn.length > 1 ? "high" : "medium";
+    // One word that is a symbol here and a slug there is not one collection until something shows it.
+    const samePlace = tradesOn.length > 1 && !entry?.openseaSlug;
+    if (samePlace) summary += " Both use that name; that they are the same collection was not checked.";
+    if (otherChain) summary += ` OpenSea's collection of that name is another one, on ${otherChain.chains.join(" and ")}.`;
+    confidence = tradesOn.length > 1 && !samePlace ? "high" : "medium";
     next.push("get_collection_stats", "get_recent_sales", "get_floor_prices");
   } else if (entry) {
     kind = "registry-entry";
@@ -1526,7 +1584,15 @@ async function runIdentify(q: string, signal: AbortSignal, timedOut: () => boole
     // an address with no account at all and the Core program's own id were
     // both called "most likely a wallet".
     const nature = coreAbsence === "other-owner" ? await sol.accountNature(q, { signal }) : null;
-    if (coreAbsence === "no-account" && dasAvailable === true) {
+    // A wallet that never held SOL has no account and can still hold items:
+    // Candy pays its collectors' network fees, so many of theirs look like this.
+    const holds = coreAbsence === "no-account" && dasAvailable === true ? await das.getAssetsByOwner(q, 1, { signal }).catch(() => null) : null;
+    if (holds && holds.items.length > 0) {
+      kind = "wallet-or-unknown-account";
+      summary = `${shown} has no account of its own on chain, which is what a wallet that never held SOL looks like, and the asset index lists items under it. get_wallet_holdings lists them.`;
+      confidence = "medium";
+      next.push("get_wallet_holdings");
+    } else if (coreAbsence === "no-account" && dasAvailable === true) {
       kind = "no-account";
       summary =
         `No account exists at ${shown} on Solana mainnet, and the chain's asset index has no record of it, so it is not an item or a collection. ` +
@@ -1565,7 +1631,7 @@ async function runIdentify(q: string, signal: AbortSignal, timedOut: () => boole
     summary = `"${candidateLabel}" (${nameCandidates[0]}) is in Magic Eden's directory, but Magic Eden did not answer just now, so whether it is trading was not checked. Ask again for its market.`;
     next.push("get_collection_stats");
   } else {
-    summary = `Nothing matched "${shown}" in the sources this server can see. That is not proof it does not exist - see notChecked for the gaps, and search_collections for close names.`;
+    summary = `Nothing matched "${shown}" in the sources this server can see. That is not proof it does not exist - see notChecked for the gaps, and search_collections for close names.${looksLikeAddress(q) ? "" : ` ${INSIDE_A_SET}`}`;
     next.push("search_collections");
   }
 
@@ -1578,6 +1644,9 @@ async function runIdentify(q: string, signal: AbortSignal, timedOut: () => boole
   // make it any less a copy, and neither does it make a collection that names
   // an issuer's key from outside the registry that issuer's.
   if (authenticityWarning || (kind === "core-collection" && (chainFound || issuer?.verdict === "not-in-registry"))) confidence = "low";
+
+  const elsewhere = looksLikeAddress(q) ? null : knownElsewhere(q);
+  if (elsewhere) summary = kind === "unknown" ? `${elsewhere} ${summary}` : `${summary} ${elsewhere}`;
 
   // One loose match is still a guess: "2025 World Series ICONs" was answered as
   // the Tokyo Series set with nothing said about the word it lacks.

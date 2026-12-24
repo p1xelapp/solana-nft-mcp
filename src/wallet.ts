@@ -240,6 +240,7 @@ export function summarizeActivity(
   stopReason: "end" | "page-cap" | "page-failed" = truncated ? "page-cap" : "end",
 ): ActivitySummary {
   const byType: Record<string, number> = {};
+  const holds: number[] = [];
   const venues: Record<string, number> = {};
   const buys = { count: 0, totalSol: 0, collections: {} as Record<string, number> };
   const sells = { count: 0, totalSol: 0, collections: {} as Record<string, number> };
@@ -373,6 +374,8 @@ export function summarizeActivity(
           cyclesClosed++;
           const boughtAt = usableBlockTime(lot.e.blockTime);
           const soldAt = usableBlockTime(e.blockTime);
+          // How long it was held needs the two times and no price.
+          if (boughtAt !== null && soldAt !== null && soldAt > boughtAt) holds.push(round((soldAt - boughtAt) / 86_400, 1));
           if (lot.price !== null && price !== null && boughtAt !== null && soldAt !== null && soldAt > boughtAt) {
             const delta = price - lot.price;
             rows.push({
@@ -398,7 +401,7 @@ export function summarizeActivity(
   rows.sort((a, b) => (b.flip.soldAt ?? "").localeCompare(a.flip.soldAt ?? ""));
   const flips: Flip[] = rows.map((r) => r.flip);
 
-  const holds = flips.map((f) => f.heldDays).filter((d): d is number => d !== null).sort((a, b) => a - b);
+  holds.sort((a, b) => a - b);
   // The median of an even-length sample is the mean of its two middle
   // values. Taking the upper one turned holds of 1 and 20 days into a median
   // of 20, and a flipper into "mixed".
@@ -427,15 +430,15 @@ export function summarizeActivity(
     label = "seller";
     why = `${sells.count} sells against ${buys.count} buys in the window - distributing inventory that was minted, transferred in, or bought earlier.`;
   } else if (boughtThenSoldPct !== null && purchases >= 3) {
-    if (boughtThenSoldPct >= 50 && (medianHold ?? 0) < 14) {
+    if (boughtThenSoldPct >= 50 && medianHold !== null && medianHold < 14) {
       label = "flipper";
-      why = `${cyclesClosed} of ${purchases} purchases were resold inside the window, median hold ${medianHold ?? "n/a"} days.`;
+      why = `${cyclesClosed} of ${purchases} purchases were resold inside the window, median hold ${medianHold} days.`;
     } else if (boughtThenSoldPct <= 15) {
       label = "holder";
       why = `Only ${cyclesClosed} of ${purchases} purchases were resold inside the window.`;
     } else {
       label = "mixed";
-      why = `${cyclesClosed} of ${purchases} purchases resold, median hold ${medianHold ?? "n/a"} days.`;
+      why = `${cyclesClosed} of ${purchases} purchases resold, ${medianHold === null ? "and how long they were held could not be worked out" : `median hold ${medianHold} days`}.`;
     }
   } else if (buys.count + sells.count > 0) {
     label = "mixed";

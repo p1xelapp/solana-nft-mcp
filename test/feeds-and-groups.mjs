@@ -150,7 +150,7 @@ await check("a Magic Eden payment at a scale its token does not have is no amoun
   assert.equal(good.volumeSol, fill.price, "control: the captured fill is priced");
   const s = market.summarizeSales([bad], w);
   assert.equal(s.sales, 1);
-  assert.equal(s.volumeSol, 0);
+  assert.equal(s.volumeSol, null);
   assert.equal(s.coverage.malformedPrices, 1);
   const a = wallet.summarizeActivity(bad.buyer, [bad], false);
   assert.equal(a.buys.count, 1);
@@ -199,7 +199,9 @@ await check("a Tensor fill Magic Eden relays is a sale whose figure is a quote, 
   assert.equal(s.sales, clay.length, "every relayed fill is still a sale");
   assert.equal(s.coverage.tensorRelayed, clay.length - own.length);
   assert.equal(s.volumeSol, Math.round(own.reduce((a, e) => a + e.price, 0) * 1e9) / 1e9, "volume is Magic Eden's own fills only");
-  assert.equal(s.venues.find((v) => v.venue === "tensortrade")?.volumeSol, 0);
+  // Nothing about these sales says what was paid: unknown, not zero.
+  assert.equal(s.venues.find((v) => v.venue === "tensortrade")?.volumeSol, null);
+  assert.equal(s.venues.find((v) => v.venue === "tensortrade")?.unpricedSales, clay.length - own.length);
 });
 
 await check("one item's Magic Eden sales take a relayed Tensor figure as a quote, and never-traded says so", async () => {

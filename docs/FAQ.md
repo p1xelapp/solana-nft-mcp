@@ -115,6 +115,21 @@ Yes. `OPENSEA_API_KEY` (from the OpenSea developer portal) overrides the self-is
 completely - put it in the MCP config's `env` block, since clients launch servers with a
 clean environment. `SOLANA_NFT_MCP_NO_AUTO_KEYS=1` turns the self-issue off entirely.
 
+**I am on a company network and nothing connects.**
+
+Node ignores a proxy unless told to use it. Put these in the server's `env` block and restart
+the app. The first two are for a network that only lets traffic out through a proxy, the third
+for one that opens secure traffic with its own certificate; ask your IT team for both values.
+(Tested with Node 22.22.)
+
+```json
+"env": {
+  "NODE_USE_ENV_PROXY": "1",
+  "HTTPS_PROXY": "http://proxy.example.com:8080",
+  "NODE_EXTRA_CA_CERTS": "/path/to/company-ca.pem"
+}
+```
+
 **What about Tensor and Rarible?**
 
 For one Core item, use its mint with `get_recent_sales` and set `chainScan` to

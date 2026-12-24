@@ -512,7 +512,8 @@ export interface SalesSummary {
   sales: number;
   /** The subset carrying a usable price - the only rows any money figure here is built from. */
   pricedSales: number;
-  volumeSol: number;
+  /** Null when there were sales and none carried a price that could be added up: 0 would say they were free. */
+  volumeSol: number | null;
   highest: SaleRef | null;
   lowest: SaleRef | null;
   medianSol: number | null;
@@ -869,7 +870,7 @@ export function summarizeSales(
     },
     sales: sales.length,
     pricedSales: priced.length,
-    volumeSol: round(volume),
+    volumeSol: sales.length > 0 && priced.length === 0 ? null : round(volume),
     highest: byPrice.length ? ref(byPrice[byPrice.length - 1]!) : null,
     lowest: byPrice.length ? ref(byPrice[0]!) : null,
     medianSol: median === null ? null : round(median),
@@ -1194,8 +1195,25 @@ export interface NameMatch {
   hasCNFTs: boolean;
 }
 
-const normalise = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+const normalise = (s: string) => s.normalize("NFKD").replace(/\p{M}+/gu, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 const words = (s: string) => normalise(s).split(" ").filter(Boolean);
+
+interface SearchText { symbol: string; name: string; nSymbol: string; nName: string; has: Set<string> }
+/** What each directory entry is searched by. Cleaning 30,000 names again took most of a second on every search, and held up every other question. */
+const searchTexts = new WeakMap<MeCollectionIndexEntry, SearchText>();
+function searchText(c: MeCollectionIndexEntry): SearchText {
+  let t = searchTexts.get(c);
+  if (t) return t;
+  // Both fields are venue-supplied text that reaches a model, so both are
+  // cleaned before scoring and before being returned.
+  const symbol = clean(c.symbol);
+  const name = clean(c.name ?? "");
+  const nSymbol = normalise(symbol);
+  const nName = normalise(name);
+  t = { symbol, name, nSymbol, nName, has: new Set(words(`${nName} ${nSymbol}`)) };
+  searchTexts.set(c, t);
+  return t;
+}
 
 /**
  * Find the symbol behind a name a person typed.
@@ -1214,13 +1232,8 @@ export function findByName(index: MeCollectionIndexEntry[], query: string): Name
 
   for (const c of Array.isArray(index) ? index : []) {
     if (!c || typeof c.symbol !== "string" || !c.symbol) continue;
-    // Both fields are venue-supplied text that reaches a model, so both are
-    // cleaned before scoring and before being returned.
-    const symbol = clean(c.symbol);
-    const name = clean(c.name ?? "");
+    const { symbol, name, nSymbol, nName, has } = searchText(c);
     if (!symbol) continue;
-    const nSymbol = normalise(symbol);
-    const nName = normalise(name);
 
     let score = 0;
     let why = "";
@@ -1234,9 +1247,7 @@ export function findByName(index: MeCollectionIndexEntry[], query: string): Name
       score = 80;
       why = "name or symbol starts with the query";
     } else {
-      const hay = `${nName} ${nSymbol}`;
-      const hayWords = new Set(words(hay));
-      const hit = qWords.filter((w) => hayWords.has(w)).length;
+      const hit = qWords.filter((w) => has.has(w)).length;
       if (hit === qWords.length && qWords.length > 0) {
         score = 70;
         why = `every query word appears (${hit} of ${qWords.length})`;
@@ -1247,7 +1258,7 @@ export function findByName(index: MeCollectionIndexEntry[], query: string): Name
         // collection with confidence.
         score = Math.round((hit / qWords.length) * 50);
         why = `matched ${hit} of ${qWords.length} query words`;
-      } else if (hay.includes(q)) {
+      } else if (`${nName} ${nSymbol}`.includes(q)) {
         score = 30;
         why = "query appears inside the name";
       }
