@@ -1342,8 +1342,13 @@ export function isBase58Address(s: string): boolean {
  *
  * Use this at every boundary where an address arrives from somebody else.
  */
-const SIGNATURE_SHAPE = /^[1-9A-HJ-NP-Za-km-z]{64,88}$/;
-export const venueSignature = (v: unknown): string | null => (typeof v === "string" && SIGNATURE_SHAPE.test(v) ? v : null);
+/**
+ * An address or a signature from somebody's feed, printed as it came: one run
+ * of plain characters no longer than a signature. Anything with a space, a
+ * link or markup in it is text posing as one, and is dropped.
+ */
+const PLAIN_ID = /^[A-Za-z0-9_:-]{1,88}$/;
+export const plainId = (v: unknown): string | null => (typeof v === "string" && PLAIN_ID.test(v) ? v : null);
 
 export function venueAddress(v: unknown): string | null {
   return typeof v === "string" && isBase58Address(v) ? v : null;
@@ -1706,7 +1711,7 @@ export async function getCoreAccountWithMeta(
       return { decoded: null, group: { ...accountName(name.value), updateAuthority: base58Encode(slice.bytes.subarray(1, 33)) }, slot };
     }
     const decoded = decodeCoreAccount(info.value.data[0]);
-    return { decoded, burned: isBurnedCoreStub(info.value.data[0]), bytes: decoded?.kind === "asset" ? info.value.data[0] : undefined, slot };
+    return { decoded, burned: isBurnedCoreStub(info.value.data[0]), bytes: decoded ? info.value.data[0] : undefined, slot };
   };
   // `fresh` bypasses the stale-on-error cache: a verification must never
   // confirm ownership or supply from a value kept alive by a failed refresh.
@@ -2371,7 +2376,7 @@ export async function getProvenance(
           if (e instanceof CursorUnknownError && before) { cursorGap = true; break; }
           throw e;
         }
-        if (!Array.isArray(batch) || !batch.every((b) => typeof b?.signature === "string" && SIGNATURE_SHAPE.test(b.signature))) throw new Error("Solana RPC returned an unexpected signature list");
+        if (!Array.isArray(batch) || !batch.every((b) => plainId(b?.signature) !== null)) throw new Error("Solana RPC returned an unexpected signature list");
         all.push(...batch);
         if (batch.length < 1000) { complete = true; break; }
         before = batch[batch.length - 1]!.signature;

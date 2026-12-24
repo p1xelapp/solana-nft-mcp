@@ -32,7 +32,7 @@ import { roleOf, knownIssuer, describeIssuerKey, collectionIssuer } from "./issu
 import { RECIPES, RECIPE_GOALS, SOURCE_TERMS } from "./recipes.js";
 import { verifyClaim } from "./verify.js";
 import { chainRowsInRange, chainSaleRow, chainScanSummary, feedSignatures, getProvenanceWithSales, scanCollectionSales } from "./lib/chain-sales.js";
-import { coreFreeze, decodeCoreAccountPlugins, decodeOracleValidation, deriveTrust, oracleAccountsToRead, oracleReadingKey, splMintAuthority, type OracleReading } from "./lib/coreplugins.js";
+import { collectionRoyaltyPct, coreFreeze, decodeCoreAccountPlugins, decodeOracleValidation, deriveTrust, oracleAccountsToRead, oracleReadingKey, splMintAuthority, type OracleReading } from "./lib/coreplugins.js";
 import { clean, cleanFields, inspectUntrusted, neutraliseStructure, profileLinkUrl, safeHttpsUrl, withoutLinks } from "./lib/untrusted.js";
 import { summarizeHoldings, summarizeActivity, summarizeOpenSeaEvents, openSeaSalesAgainstMagicEden, floorCeiling, compareReaderCounts, chainCountIsATotal, type FloorQuoteForValue } from "./wallet.js";
 import * as das from "./sources/das.js";
@@ -42,7 +42,7 @@ import { summarizeSales, bestDeals, dedupeEvents, breakdownByName, parseSerial, 
 import { resolveName, symbolForCollectionName, collectionNameKey, nameForSymbol, numbersNotFound } from "./names.js";
 import { baitWarning, classifyAirdrop, summariseAirdrops } from "./spam.js";
 import { refuseWalletSecrets } from "./lib/private-key.js";
-import { checkSymbolMatchesCollection } from "./symbol-check.js";
+import { checkSymbolMatchesCollection, symbolForCoreCollection } from "./symbol-check.js";
 import { explainMechanics, mechanicsForTrust, mentions } from "./mechanics.js";
 import { PROMPT_TEXTS, PROMPT_LIST } from "./prompts.js";
 import { NotFoundError, EscrowError, WrongKindError, AmbiguousError, BadInputError, TypedError, UpstreamUnavailableError, firstTypedFailure } from "./lib/errors.js";
@@ -727,6 +727,8 @@ const SEARCH_BUDGET_MS = 40_000;
 const STATS_OPENSEA_BUDGET_MS = 30_000;
 /** The same for the listings read from the chain. */
 const STATS_LISTINGS_BUDGET_MS = 15_000;
+/** Finding Magic Eden's symbol for a collection's address, before the question itself is read. */
+const SYMBOL_LOOKUP_BUDGET_MS = 12_000;
 /** Rows a wallet no longer holds are counted in full and shown up to this many, to keep the answer whole. */
 const NO_LONGER_HELD_SHOWN = 25;
 /** Distinct holders of a census whose account kind is read to spot OpenSea listing accounts. */
@@ -890,6 +892,18 @@ function resolveSymbolInput(raw: string): string {
     });
   }
   return raw.toLowerCase();
+}
+
+/** The same, and for a collection's address with no known symbol, the one its own items lead to. */
+async function symbolInput(raw: string): Promise<string> {
+  try {
+    return resolveSymbolInput(raw);
+  } catch (e) {
+    if (!(e instanceof BadInputError) || !sol.isBase58Address(raw)) throw e;
+    const f = await symbolForCoreCollection(raw, {}, AbortSignal.timeout(SYMBOL_LOOKUP_BUDGET_MS)).catch(() => null);
+    if (f?.symbol) return f.symbol.toLowerCase();
+    throw e;
+  }
 }
 
 /**
@@ -1260,7 +1274,7 @@ registerTool(
     if (args.wallet !== undefined && args.claim !== "ownership") throw new BadInputError("Only an ownership claim checks a wallet. For a sale, use the buyer and seller in its evidence.");
     if (args.value !== undefined && (args.claim === "ownership" || args.claim === "never-traded")) throw new BadInputError("This claim does not check a price or count. Leave out value and try again.");
     if (args.value === 0 && args.claim !== "supply") throw new BadInputError("A claimed price must be above zero.");
-    const { explanation, ...receipt } = await verifyClaim(args.claim === "floor" ? { ...args, subject: resolveSymbolInput(symbolSchema.parse(args.subject)) } : args);
+    const { explanation, ...receipt } = await verifyClaim(args.claim === "floor" ? { ...args, subject: await symbolInput(symbolSchema.parse(args.subject)) } : args);
     return ok({ explanation, ...receipt });
   }),
 );
@@ -1882,6 +1896,10 @@ registerTool(
     const sourceErrors: Record<string, string> = {};
     // Set inside the Magic Eden part below, which runs beside OpenSea's.
     let meFloorCheck = null as CheckedFloor | null;
+    /** Why Magic Eden's market is not in this answer, when it is not. */
+    let meGap: string | null = null;
+    /** The chain shows that it holds nothing of this collection for sale, so no price of its own can be missing. */
+    let meEmpty = false;
     /** True only when Magic Eden established an ABSENCE; a failure to read is not one. */
     let meAbsent = false;
     let meFailure: unknown;
@@ -1906,7 +1924,19 @@ registerTool(
     // own fields, which join the answer in a fixed order once both are done.
     const meOut: Record<string, unknown> = {};
     const marketDone = (async () => {
-    if (symbolCheck?.verdict === "different" && r.meSymbol) {
+    let meSymbol = r.meSymbol;
+    if (r.coreCollection && out.onchain && (!meSymbol || symbolCheck?.verdict === "different")) {
+      const { name, currentSize } = out.onchain as { name: string; currentSize: number };
+      const f = await symbolForCoreCollection(r.coreCollection, { name, currentSize }, AbortSignal.timeout(STATS_LISTINGS_BUDGET_MS)).catch(() => null);
+      if (f && f.symbol !== null) {
+        meSymbol = f.symbol;
+        meOut.symbolFound = { meSymbol, note: f.note, checkedAgainstChain: f.check.verdict };
+      } else {
+        meGap = f?.why ?? "Magic Eden was not asked, because its symbol for this collection could not be looked up just now.";
+        meEmpty = f?.inEscrow === 0;
+      }
+    }
+    if (symbolCheck?.verdict === "different" && r.meSymbol && meSymbol === r.meSymbol) {
       const wrong = await me.collectionStats(r.meSymbol).catch(() => null);
       meOut.marketRejected = {
         meSymbol: r.meSymbol,
@@ -1915,16 +1945,16 @@ registerTool(
         theirFigures: wrong,
         next: "Pass that collection address to get_collection_stats to read it properly, or pass the right Magic Eden symbol for this one.",
       };
-    } else if (r.meSymbol) {
+    } else if (meSymbol) {
       try {
-        const st = await me.collectionStats(r.meSymbol);
+        const st = await me.collectionStats(meSymbol);
         // The venue's floor is the cheapest ask in its index, and its index
         // keeps listings whose item has since moved. For a Core collection the
         // cheapest hundred listings are checked against the chain and the
         // floor is the cheapest one that can be bought; the venue's own figure
         // stays beside it under its own name.
         if (st.floorPriceSol !== null) {
-          meFloorCheck = await checkedFloor(r.meSymbol, st.floorPriceSol);
+          meFloorCheck = await checkedFloor(meSymbol, st.floorPriceSol);
           const { floorSol, ...rest } = floorRow(meFloorCheck);
           // The venue's "not checked" note is wrong once the check found stale
           // listings below the floor; the check's own sentence replaces it.
@@ -1936,6 +1966,7 @@ registerTool(
         // Whether the venue said "no such symbol" or simply failed is decided
         // by the error's TYPE, not by reading its sentence back later.
         meAbsent = e instanceof NotFoundError;
+        if (!meAbsent) meGap = `Magic Eden could not be read just now (${plainReason(e).sentence}), so a cheaper listing there may be missing.`;
         meFailure = e;
         sourceErrors.magiceden = e instanceof Error ? e.message : String(e);
       }
@@ -1943,7 +1974,7 @@ registerTool(
       let metaError: unknown;
       if (meOut.market) {
         try {
-          meta = await me.collectionMeta(r.meSymbol);
+          meta = await me.collectionMeta(meSymbol);
         } catch (e) {
           metaError = e;
         }
@@ -2362,6 +2393,17 @@ registerTool(
       }
       (out.opensea as Record<string, unknown>).identity = identity;
     }
+    // Every marketplace this answer did not read, in a sentence each. With one
+    // of them unread, nothing here is called the cheapest.
+    const notRead: string[] = meGap && !meEmpty ? [meGap] : [];
+    if (!book || book === "unread") {
+      const missing = osBlock && typeof osBlock.floor === "number" ? "Tensor's listings were" : "Tensor's and OpenSea's listings were";
+      notRead.push(
+        `${missing} not read${bookTooBig ? " (this collection is too large to read them all from the chain)" : bookFor.address ? " just now" : ", because they are read from the chain for Metaplex Core collections only"}, so a cheaper one may be there.`,
+      );
+    }
+    // The collection's own royalty record: what a buyer adds to a seller's price.
+    const compare = { royaltyPct: collectionRead?.data ? collectionRoyaltyPct(collectionRead.data) : null, notRead };
     const rankable = !identity || identity.verdict === "verified" || identity.verdict === "verified-by-source";
     const extra: string[] = [];
     const osRanked = osQuote && rankable ? osQuote : null;
@@ -2391,7 +2433,7 @@ registerTool(
     }
     if (ccBlock) extra.push("Collector Crypt's own marketplace prices in USDC, so it is in collectorCryptMarket and not in this comparison.");
     if (quotes.length > 0 || osQuote) {
-      out.reconciliation = osQuote && !rankable && identity ? { ...withUnrankedQuote(quotes, osQuote, identity, extra), identity } : reconcileFloors(quotes, extra);
+      out.reconciliation = osQuote && !rankable && identity ? { ...withUnrankedQuote(quotes, osQuote, identity, extra, compare), identity } : reconcileFloors(quotes, extra, compare);
     }
     out.readThis = NOT_ADVICE;
     const colLabel =
@@ -2428,7 +2470,7 @@ registerTool(
       const listTxt = typeof mk.listedCount === "number" ? ` (${mk.listedCount} listed)` : "";
       summaryParts.push(`Magic Eden ${floorTxt}${listTxt}${mk.stale ? " (cached)" : ""}`);
     } else {
-      summaryParts.push("no Magic Eden market data");
+      if (!meGap) summaryParts.push(r.meSymbol ? "Magic Eden has no collection under this symbol" : "no Magic Eden market data");
     }
     if (osSum && typeof osSum.floor === "number" && osSum.floorCurrency) {
       const idTag = osSum.identity?.verdict && osSum.identity.verdict !== "verified" && osSum.identity.verdict !== "verified-by-source" ? ` (${osSum.identity.verdict})` : "";
@@ -2445,7 +2487,9 @@ registerTool(
     const missing = book && book !== "unread" ? unreadSentence(book) : null;
     const copyWarning = copiedNameWarning(r.coreCollection, (out.onchain as { name?: string } | undefined)?.name);
     if (copyWarning) out.authenticityWarning = copyWarning;
-    out.summary = `${copyWarning ? `${copyWarning} ` : ""}${colLabel}: ${summaryParts.join("; ")}. ${missing ? `${missing} ` : ""}Floors are asking prices; use get_recent_sales for paid prices.`;
+    const totals = (out.reconciliation as { floors?: FloorQuote[]; cheapest?: FloorQuote } | undefined) ?? {};
+    const best = totals.cheapest?.buyerPays !== undefined ? ` Counting fees and royalty, ${totals.cheapest.source === "magiceden" ? "Magic Eden" : totals.cheapest.source === "tensor" ? "Tensor" : "OpenSea"} costs a buyer least: ${totals.cheapest.buyerPays} ${totals.cheapest.currency} in all.` : "";
+    out.summary = `${copyWarning ? `${copyWarning} ` : ""}${colLabel}: ${summaryParts.join("; ")}.${best} ${[...(meGap && meEmpty ? [meGap] : []), ...notRead, ...(missing ? [missing] : [])].map((s) => `${s} `).join("")}Floors are asking prices; use get_recent_sales for paid prices.`;
     return ok(out);
   }),
 );
@@ -2469,16 +2513,16 @@ registerTool(
     // custody check runs for the first few only, and the whole call answers
     // inside a budget with whatever it has rather than running past the
     // point a client stops waiting.
-    const resolvedSymbols = symbols.map((raw) => {
+    const resolvedSymbols = await Promise.all(symbols.map(async (raw) => {
       try {
-        return { ok: true as const, symbol: resolveSymbolInput(raw), raw };
+        return { ok: true as const, symbol: await symbolInput(raw), raw };
       } catch (e) {
         if (symbols.length === 1) throw e;
         const msg = e instanceof TypedError && e.wording ? e.wording.headline : e instanceof Error ? e.message : String(e);
         const next = e instanceof TypedError && e.wording ? e.wording.next : undefined;
         return { ok: false as const, raw, message: msg, next };
       }
-    });
+    }));
     const tasks = resolvedSymbols.map((entry, i) => async () => {
       if (!entry.ok) return { symbol: entry.raw, symbolKnown: false, message: entry.message, ...(entry.next ? { next: entry.next } : {}) };
       const s = entry.symbol;
@@ -2994,7 +3038,11 @@ registerTool(
     },
   },
   guard(async ({ collection, limit = 10, openseaSlug, chainScan }) => withChainScan(chainScan, collection, async () => {
-    const r = resolve(collection);
+    let r = resolve(collection);
+    if (!r.meSymbol && r.coreCollection) {
+      const f = await symbolForCoreCollection(r.coreCollection, {}, AbortSignal.timeout(SYMBOL_LOOKUP_BUDGET_MS)).catch(() => null);
+      if (f?.symbol) r = { ...r, meSymbol: f.symbol, symbolNote: f.note };
+    }
     const curatedSlug = "openseaSlug" in r ? r.openseaSlug : undefined;
     let slug = openseaSlug ?? curatedSlug;
     // The same discovery the stats tool does: a Core collection's slug is
@@ -5099,7 +5147,7 @@ registerTool(
     },
   },
   guard(async ({ symbol: rawSymbol, days = 7, maxPages = 6, nameContains }) => {
-    const symbol = resolveSymbolInput(rawSymbol);
+    const symbol = await symbolInput(rawSymbol);
     // Before the feed: an unknown symbol reads an empty feed and reports
     // "0 sales", which is a fact about a collection that does not exist.
     const unknown = await refuseUnknownSymbol(symbol);
@@ -5265,7 +5313,7 @@ registerTool(
     },
   },
   guard(async ({ symbol: rawSymbol, traits, nameContains, limit = 20, lowestSerials = false, openseaSlug }) => {
-    const symbol = resolveSymbolInput(rawSymbol);
+    const symbol = await symbolInput(rawSymbol);
     // Before the book: an unknown symbol returns an empty page, which reads as
     // "nothing is for sale" rather than "no such collection".
     const unknown = await refuseUnknownSymbol(symbol);
@@ -5995,7 +6043,7 @@ registerTool(
     },
   },
   guard(async ({ symbol: rawSymbol, limit = 10 }) => {
-    const symbol = resolveSymbolInput(rawSymbol);
+    const symbol = await symbolInput(rawSymbol);
     // Before the leaderboard: an unknown symbol returns an empty trader list,
     // which reads as "nobody trades this" rather than "no such collection".
     const unknown = await refuseUnknownSymbol(symbol);

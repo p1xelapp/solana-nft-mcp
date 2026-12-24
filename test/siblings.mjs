@@ -8,6 +8,7 @@
  * and the three cases that need a whole tool handler run a child server whose
  * upstreams are stubbed by test/helpers/siblings-preload.mjs.
  */
+import "./helpers/endpoint-probes.mjs";
 import assert from "node:assert";
 import fs from "node:fs";
 import path from "node:path";

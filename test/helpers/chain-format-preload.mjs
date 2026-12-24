@@ -33,6 +33,7 @@
  * Every other upstream is refused. The home folder is redirected, and every
  * JSON-RPC method sent is appended to SOLANA_NFT_MCP_TEST_LOG.
  */
+import "./endpoint-probes.mjs";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";

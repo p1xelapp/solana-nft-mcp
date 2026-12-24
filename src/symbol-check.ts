@@ -21,6 +21,8 @@ import * as me from "./sources/magiceden.js";
 import * as das from "./sources/das.js";
 import { BoundedMap } from "./lib/bounded.js";
 import { clean } from "./lib/untrusted.js";
+import { symbolForCollectionName } from "./names.js";
+import * as sol from "./sources/solana.js";
 import { venueAddress } from "./sources/solana.js";
 
 /** An upstream error's words, made safe to put in a `detail` a client prints. */
@@ -125,4 +127,58 @@ export async function checkSymbolMatchesCollection(symbol: string, coreCollectio
       sampledMint: mint,
     };
   }
+}
+
+export type FoundSymbol =
+  | { symbol: string; note: string; check: SymbolCheck }
+  /** `why` is one sentence for the answer: Magic Eden was not read for this collection, and what is known instead. */
+  | { symbol: null; why: string; inEscrow: number | null };
+
+const found = new BoundedMap<FoundSymbol>(2_000, TTL_MS);
+const SYMBOL = /^[a-z0-9_.-]{1,80}$/i;
+
+/**
+ * Magic Eden's symbol for a Core collection known only by its address, which
+ * is how identify and search_collections hand one over. Without it Magic Eden
+ * was never asked, and a collection with 90 listings there from 0.0092 SOL was
+ * answered with "lowest 0.3499 SOL" from Tensor (Everdraw, 2026-12-23).
+ *
+ * First the collection's own name in the directory, kept only when a listed
+ * item proves it. Then an item Magic Eden's escrow holds for a seller: Magic
+ * Eden's record of that item names the symbol.
+ */
+export async function symbolForCoreCollection(core: string, known: { name?: string | null; currentSize?: number | null } = {}, signal?: AbortSignal): Promise<FoundSymbol> {
+  const kept = found.get(core);
+  if (kept) return kept;
+  let { name, currentSize } = known;
+  if (name === undefined) {
+    const c = await sol.getCoreAccount(core, { signal });
+    if (c?.kind !== "collection") return { symbol: null, why: "The address is not a Metaplex Core collection.", inEscrow: null };
+    ({ name, currentSize } = c);
+  }
+  const keep = (f: FoundSymbol): FoundSymbol => (found.set(core, f), f);
+  const byName = name ? symbolForCollectionName(name) : null;
+  if (byName) {
+    const check = await checkSymbolMatchesCollection(byName.symbol, core);
+    if (check.verdict === "matches") return keep({ symbol: byName.symbol, note: "Magic Eden's symbol was found by the collection's on-chain name, and an item listed under it belongs to this collection.", check });
+  }
+  const unknown = "Magic Eden was not asked, because its symbol for this collection is not known";
+  if (typeof currentSize === "number" && currentSize > sol.HOLDER_SCAN_MAX_ITEMS) return { symbol: null, why: `${unknown} and the collection is too large to look for one of its items there.`, inEscrow: null };
+  let held: string[];
+  try {
+    held = (await sol.coreHolderScan(core, { signal })).items.filter((i) => i.owner === sol.MAGIC_EDEN_ESCROW).map((i) => i.id);
+  } catch {
+    return { symbol: null, why: `${unknown} and the chain could not be read just now to look for it.`, inEscrow: null };
+  }
+  if (held.length === 0) return { symbol: null, why: `${unknown}. Its escrow account holds none of this collection's items, so nothing looks listed there.`, inEscrow: 0 };
+  const count = `its escrow account holds ${held.length} of this collection's items for sale`;
+  for (const mint of held.slice(0, 2)) {
+    const symbol = await me.token(mint).then((t) => t?.collection, () => undefined);
+    if (typeof symbol !== "string" || !SYMBOL.test(symbol)) continue;
+    const check = await checkSymbolMatchesCollection(symbol, core);
+    if (check.verdict === "different")
+      return keep({ symbol: null, why: `Magic Eden files this collection's items under "${symbol}" together with another collection's, so its floor there is not this collection's alone and is left out; ${count}. Pass "${symbol}" to read it.`, inEscrow: held.length });
+    return keep({ symbol, note: `Magic Eden's symbol was read from its record of one of this collection's items, which its escrow account holds for sale.`, check });
+  }
+  return { symbol: null, why: `Magic Eden was not read, though ${count}: which symbol it files them under could not be read just now. A cheaper one may be there.`, inEscrow: held.length };
 }

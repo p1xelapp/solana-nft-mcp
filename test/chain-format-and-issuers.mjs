@@ -12,6 +12,7 @@
  *
  * Run: npm run build && node test/chain-format-and-issuers.mjs
  */
+import "./helpers/endpoint-probes.mjs";
 import assert from "node:assert";
 import fs from "node:fs";
 import os from "node:os";

@@ -788,3 +788,14 @@ export function coreFreeze(b64: string | undefined): { by: string[]; permanent: 
 export function decodeCoreTrust(b64: string): CoreTrust {
   return deriveTrust(decodeCoreAccountPlugins(b64));
 }
+
+/** The royalty a Core collection's own record sets, in percent, or null when it sets none or could not be read: an item can still carry its own. */
+export function collectionRoyaltyPct(b64: string): number | null {
+  try {
+    const p = decodeCoreAccountPlugins(b64).plugins.find((x) => x.type === "Royalties");
+    const pct = (p?.data as { percent?: unknown } | undefined)?.percent;
+    return typeof pct === "number" && pct >= 0 && pct <= 100 ? pct : null;
+  } catch {
+    return null;
+  }
+}

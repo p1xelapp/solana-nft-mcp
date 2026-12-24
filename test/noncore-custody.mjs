@@ -1,6 +1,7 @@
 // Custody of Token Metadata and programmable NFT listings: judged by the token
 // account the listing names. Offline: the chain is a stub. Accepts an optional
 // build root (process.argv[2]) so the checks can run against an earlier build.
+import "./helpers/endpoint-probes.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import path from "node:path";

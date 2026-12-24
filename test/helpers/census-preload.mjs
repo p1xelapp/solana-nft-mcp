@@ -6,6 +6,7 @@
  * JSON-RPC method the server sends is appended to SOLANA_NFT_MCP_TEST_LOG, so a
  * test can prove a request was NOT made.
  */
+import "./endpoint-probes.mjs";
 import fs from "node:fs";
 import os from "node:os";
 import { createHash } from "node:crypto";

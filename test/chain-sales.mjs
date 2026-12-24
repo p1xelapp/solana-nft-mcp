@@ -11,6 +11,7 @@
  * the same captured replies. Each block carries a control, so a test cannot
  * pass by calling everything a sale or nothing a sale.
  */
+import "./helpers/endpoint-probes.mjs";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";

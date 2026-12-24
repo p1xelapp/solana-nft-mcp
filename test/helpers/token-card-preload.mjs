@@ -2,6 +2,7 @@
 // One older Collector Crypt card's history holds a real sale of it, a real
 // offer on another card with the addresses swapped, and a sale whose record
 // lost the card's token accounts. Magic Eden and OpenSea do not answer.
+import "./endpoint-probes.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";

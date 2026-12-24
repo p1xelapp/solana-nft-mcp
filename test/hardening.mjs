@@ -6,6 +6,7 @@
  * network: the two tests that need an upstream stub `globalThis.fetch` and
  * restore it afterwards.
  */
+import "./helpers/endpoint-probes.mjs";
 import assert from "node:assert";
 import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";

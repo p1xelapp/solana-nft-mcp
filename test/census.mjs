@@ -9,6 +9,7 @@
  * throwaway home folder, and real sockets refused. Case numbers follow
  * the report the fixes came from.
  */
+import "./helpers/endpoint-probes.mjs";
 import assert from "node:assert";
 import fs from "node:fs";
 import path from "node:path";

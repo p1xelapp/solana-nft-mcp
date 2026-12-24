@@ -5,6 +5,7 @@
  * Every block asserts the correct behaviour and every one failed before its
  * fix. Nothing here touches the network.
  */
+import "./helpers/endpoint-probes.mjs";
 import assert from "node:assert";
 import fs from "node:fs";
 import path from "node:path";

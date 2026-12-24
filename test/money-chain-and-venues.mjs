@@ -1,5 +1,6 @@
 // Regression tests built from live mainnet and Magic Eden replies captured on 2026-12-09.
 // Accepts an optional target root (process.argv[2]) so baseline vs fixed builds can be compared.
+import "./helpers/endpoint-probes.mjs";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";

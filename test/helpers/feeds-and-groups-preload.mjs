@@ -24,6 +24,7 @@
  * whose item's captured account names 2022 Leadoff ICONs, under the same
  * OpenSea record, which names that collection alone.
  */
+import "./endpoint-probes.mjs";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";

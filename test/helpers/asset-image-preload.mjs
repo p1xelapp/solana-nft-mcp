@@ -8,6 +8,7 @@
  * never reaches the answer. The home folder is redirected so nothing here
  * can touch a real key file.
  */
+import "./endpoint-probes.mjs";
 import os from "node:os";
 import { syncBuiltinESMExports } from "node:module";
 

@@ -3,6 +3,7 @@
 // token that only claims the collection, shaped like the getAsset replies read
 // on 2026-12-09 (the public index sends grouping with no verified field). The
 // live card's own metadata account is the real one, saved from mainnet.
+import "./endpoint-probes.mjs";
 import dns from "node:dns/promises";
 import fs from "node:fs";
 import path from "node:path";

@@ -2,6 +2,7 @@
  * Holder lists and wallet holdings read from the chain in one request, and
  * what happens when a source is busy: no network, every upstream synthetic.
  */
+import "./helpers/endpoint-probes.mjs";
 import assert from "node:assert";
 import fs from "node:fs";
 import path from "node:path";

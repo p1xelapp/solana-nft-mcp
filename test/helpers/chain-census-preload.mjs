@@ -4,6 +4,7 @@
  * refused. Every JSON-RPC method and Magic Eden path is appended to
  * SOLANA_NFT_MCP_TEST_LOG, so a test can prove a request was not made.
  */
+import "./endpoint-probes.mjs";
 import fs from "node:fs";
 import os from "node:os";
 import { syncBuiltinESMExports } from "node:module";

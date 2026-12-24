@@ -9,6 +9,7 @@
  * spawn one over stdio with every upstream stubbed by a preload, a throwaway
  * home folder, and real sockets refused.
  */
+import "./helpers/endpoint-probes.mjs";
 import assert from "node:assert";
 import fs from "node:fs";
 import path from "node:path";

@@ -9,6 +9,7 @@
  *    oracle confirms burn rejected, and explain_mechanics explains buyback supply/holder impact.
  * 4. Optional collectionAttributes supports fast fail without retrying 18s+ hangs.
  */
+import "./helpers/endpoint-probes.mjs";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";

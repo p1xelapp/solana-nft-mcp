@@ -2,6 +2,7 @@
 // move as tokens, not as Metaplex Core assets. Five real fills, then the same
 // fills altered so that each one breaks a single rule. Accepts an optional
 // build root (process.argv[2]) so the checks can run against an earlier build.
+import "./helpers/endpoint-probes.mjs";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
