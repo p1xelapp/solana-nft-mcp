@@ -889,6 +889,29 @@ function describeInstruction(n: Node): string {
   return n.parsedType ? `${program}'s ${n.parsedType}` : program;
 }
 
+/** The wallet OpenSea's purchases send their network cost to (seen on 5 of 13 buys read on 2026-12-23). */
+const OPENSEA_COSTS_WALLET = "SeafeESKVCcuYy1GxMMPomtnhKnsaKfFB1xmD12xSys";
+const USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
+/** A dollar, in USDC's smallest unit. The real ones are about a tenth of a cent. */
+const MOST_NETWORK_COST = 1_000_000n;
+
+/**
+ * The buyer paying OpenSea back for the network cost, in USDC, beside a sale
+ * in another currency: what it was, or null when this is anything else. A
+ * transfer that could be part of the price (to the seller, in the sale's own
+ * money, or above a dollar) is never taken for one.
+ */
+function networkCostPaid(p: Parsed, t: number, sale: { seller: string; buyer: string; venue: string }, paidIn: string | null): string | null {
+  const n = p.nodes[t]!;
+  if (sale.venue !== "OpenSea" || paidIn === USDC_MINT || !TOKEN_PROGRAMS.has(n.programId) || n.parsedType !== "transferChecked" || p.nodes.some((c) => c.parent === t)) return null;
+  const to = p.tokenAccounts.get(addr(n.info?.destination) ?? "");
+  const from = p.tokenAccounts.get(addr(n.info?.source) ?? "");
+  const raw = rec(n.info?.tokenAmount)?.amount;
+  if (addr(n.info?.authority) !== sale.buyer || from?.owner !== sale.buyer || to?.owner !== OPENSEA_COSTS_WALLET || sale.seller === OPENSEA_COSTS_WALLET) return null;
+  if (addr(n.info?.mint) !== USDC_MINT || to.mint !== USDC_MINT || typeof raw !== "string" || !/^\d{1,12}$/.test(raw) || BigInt(raw) > MOST_NETWORK_COST) return null;
+  return `The buyer also sent ${units(BigInt(raw), 6)} USDC to OpenSea for the network cost. It is not part of the price.`;
+}
+
 /**
  * Why the money of a sale cannot be read from this transaction, or null when
  * it can: the first top-level instruction other than the sale's own that
@@ -914,6 +937,8 @@ function unaccountedBeside(
   named: Set<string>,
   sale: { seller: string; buyer: string; venue: string; instruction: string },
   allowedDelists?: Set<number>,
+  paidIn: string | null = null,
+  notes: string[] = [],
 ): string | null {
   const nodes = p.nodes;
   const vn = nodes[v]!;
@@ -950,6 +975,11 @@ function unaccountedBeside(
     if (n.programId === NOOP && !nodes.some((c) => c.parent === t)) continue;
     const hit = [...touchedBy(nodes, t)].find((a) => parties.has(a));
     if (!hit) continue;
+    const cost = networkCostPaid(p, t, sale, paidIn);
+    if (cost) {
+      notes.push(cost);
+      continue;
+    }
     const owner = people.has(hit) ? null : (p.tokenAccounts.get(hit)?.owner ?? null);
     const who = (a: string) => (a === sale.seller ? `the seller ${a}` : a === sale.buyer ? `the buyer ${a}` : `${a}, an account ${ofSale} paid or used`);
     const role = owner ? `${hit}, a token account of ${who(owner)}` : who(hit);
@@ -1407,7 +1437,7 @@ function priceFill(
     return { ...sale, currency, price: null, priceRaw: null, sellerReceived: null, noPriceReason: noPrice, status: "sale", notes, reason: `${aVenue} sale of this item (${def.name}). ${noPrice}` };
   }
   // Every other instruction of the transaction, before any figure is given.
-  const beside = unaccountedBeside(p, v, money.basis, new Set([...namedByVenue, ...sellerSide, buyer, newOwner]), { seller, buyer, venue: venueInfo.venue.name, instruction: def.name }, allowedDelists);
+  const beside = unaccountedBeside(p, v, money.basis, new Set([...namedByVenue, ...sellerSide, buyer, newOwner]), { seller, buyer, venue: venueInfo.venue.name, instruction: def.name }, allowedDelists, money.cur, notes);
   if (beside) return { ...sale, status: "cannot-tell", notes, reason: beside };
   const dec = decimals.dec;
   const { cur, sellerRaw, grossRaw } = money;

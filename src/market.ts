@@ -518,11 +518,12 @@ export interface SalesSummary {
   averageSol: number | null;
   uniqueBuyers: number;
   uniqueSellers: number;
-  topBuyers: { wallet: string; sales: number; spentSol: number; currency: "SOL" }[];
-  topSellers: { wallet: string; sales: number; receivedSol: number; currency: "SOL" }[];
+  /** spentSol and receivedSol are null when none of the wallet's sales had a usable price; unpricedSales counts the ones left out. */
+  topBuyers: { wallet: string; sales: number; spentSol: number | null; unpricedSales?: number; currency: "SOL" }[];
+  topSellers: { wallet: string; sales: number; receivedSol: number | null; unpricedSales?: number; currency: "SOL" }[];
   daily: DailyPoint[];
   /** Fills grouped by the execution venue the feed reported for them, not by the site a person was looking at. */
-  venues: { venue: string; sales: number; volumeSol: number; currency: "SOL" }[];
+  venues: { venue: string; sales: number; volumeSol: number | null; unpricedSales?: number; currency: "SOL" }[];
   /** Present when some sales were paid in USDC or another token: counted in `sales`, outside every SOL figure. */
   otherCurrencies?: OtherCurrencySales[];
   coverage: {
@@ -755,6 +756,8 @@ export function summarizeSales(
     bump(venues, clean(s.e.source ?? "") || "unknown", s.price);
   }
 
+  // Nothing priced is not zero spent: 19 purchases read "spentSol: 0".
+  const unpricedIn = (v: Tally) => (v.priced < v.sales ? { unpricedSales: v.sales - v.priced } : {});
   const rank = (m: Map<string, Tally>) =>
     [...m.entries()].sort((a, b) => b[1].sales - a[1].sales || b[1].sol - a[1].sol).slice(0, 10);
 
@@ -789,6 +792,11 @@ export function summarizeSales(
   if (malformedPrices) {
     notes.push(
       `${malformedPrices} sale-shaped row(s) carried a price that was not a finite number above zero (negative, zero, a string, or infinite). They are counted as sales and excluded from every money figure rather than being summed.`,
+    );
+  }
+  if (priced.length) {
+    notes.push(
+      "Prices, volume and spentSol are the seller's price. The buyer paid Magic Eden's 2% fee and any creator royalty on top (4% to 12% more on the sales checked against the chain), so spentSol is less than what left the wallet.",
     );
   }
   if (unpricedSales) {
@@ -869,8 +877,8 @@ export function summarizeSales(
     averageSol: priced.length ? round(volume / priced.length) : null,
     uniqueBuyers: buyers.size,
     uniqueSellers: sellers.size,
-    topBuyers: rank(buyers).map(([wallet, v]) => ({ wallet, sales: v.sales, spentSol: round(v.sol), currency: "SOL" as const })),
-    topSellers: rank(sellers).map(([wallet, v]) => ({ wallet, sales: v.sales, receivedSol: round(v.sol), currency: "SOL" as const })),
+    topBuyers: rank(buyers).map(([wallet, v]) => ({ wallet, sales: v.sales, spentSol: v.priced ? round(v.sol) : null, ...unpricedIn(v), currency: "SOL" as const })),
+    topSellers: rank(sellers).map(([wallet, v]) => ({ wallet, sales: v.sales, receivedSol: v.priced ? round(v.sol) : null, ...unpricedIn(v), currency: "SOL" as const })),
     // Every UTC day in the window is present, so a day with no sales is an
     // explicit zero and a day the feed never reached is marked, rather than
     // both being an absent row a chart would draw the same way.
@@ -913,7 +921,7 @@ export function summarizeSales(
     })(),
     venues: [...venues.entries()]
       .sort((a, b) => b[1].sales - a[1].sales)
-      .map(([venue, v]) => ({ venue, sales: v.sales, volumeSol: round(v.sol), currency: "SOL" as const })),
+      .map(([venue, v]) => ({ venue, sales: v.sales, volumeSol: v.priced ? round(v.sol) : null, ...unpricedIn(v), currency: "SOL" as const })),
     ...(otherPaid.size ? { otherCurrencies: [...otherPaid.values()] } : {}),
     coverage: {
       oldestSeen: iso(oldestSeen),

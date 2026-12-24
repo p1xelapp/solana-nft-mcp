@@ -65,7 +65,7 @@ export interface CompareOptions {
 /** What Magic Eden and Tensor add to a seller's price, in percent, before any royalty (read off settled sales, 2026-12-23). */
 export const MARKETPLACE_FEE_PCT = 2;
 /** The highest royalty worth allowing for when none was read: real ones are 0 to 15. */
-const ROYALTY_CEILING_PCT = 25;
+const ROYALTY_CEILING_PCT = 15;
 
 const inAll = (q: FloorQuote, royaltyPct: number): number => (q.priceIs === "seller-ask" ? Number((q.value * (1 + (MARKETPLACE_FEE_PCT + royaltyPct) / 100)).toPrecision(9)) : q.value);
 

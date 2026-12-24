@@ -29,6 +29,8 @@ import { NotFoundError, WrongKindError, BadInputError, TypedError } from "./lib/
 import { getProvenanceWithSales, isSignature, readSale, type ChainSale } from "./lib/chain-sales.js";
 import { currencyByMint } from "./lib/reconcile.js";
 import { plainReason } from "./lib/http.js";
+import * as das from "./sources/das.js";
+import { LISTING_VENUES, listingAddress, readListing, VENUE_KEYS } from "./lib/chain-listings.js";
 
 export type Verdict = "confirmed" | "contradicted" | "unverifiable";
 
@@ -470,6 +472,69 @@ async function verifyUntraded(mint: string): Promise<Omit<VerificationResult, "r
   };
 }
 
+/**
+ * Ownership of an item that is not Metaplex Core. A token NFT belongs to
+ * whoever's token account holds its one unit, so the wallet's own accounts are
+ * read. A compressed one has no account anywhere, and only the asset index can
+ * name its owner. Twelve true claims about seven such items were all answered
+ * "the chain could not be read just now, retry shortly" (2026-12-23), and a
+ * retry could never have helped.
+ */
+async function olderOwnership(mint: string, wallet: string, claim: string): Promise<Omit<VerificationResult, "receipt">> {
+  const base = { claim, subject: mint, reproduce: `Call getTokenAccountsByOwner on ${wallet} with the mint filter ${mint}: a token account holding 1 is the item. A compressed NFT has no such account; getAsset on a DAS endpoint names its owner.` };
+  const [index, holds] = await Promise.all([das.getAsset(mint).catch(() => null), sol.walletHoldsMint(wallet, mint)]);
+  const item = index?.asset ?? null;
+  const indexed = item?.owner && !index!.stale ? item.owner : null;
+  const evidence: Evidence[] = [
+    ...(holds !== null && !item?.compressed ? [{ source: `Solana token accounts of ${wallet}`, method: "getTokenAccountsByOwner with this mint, read now.", observed: holds ? "holds it" : "holds none of it" }] : []),
+    ...(indexed ? [{ source: "The chain's asset index", method: `getAsset on ${mint}.`, observed: `owner = ${indexed}` }] : []),
+  ];
+  const say = (verdict: VerificationResult["verdict"], explanation: string, caveats: string[] = []) => ({ ...base, verdict, explanation, evidence, caveats });
+  if (item?.standard === "fungible") return say("unverifiable", `${mint} is a token many wallets can hold, not a single item, so it has no one owner to check.`);
+  if (item?.burnt || item?.zeroSupply) return say("contradicted", `Contradicted: the asset index records this item as burned, so nobody owns it now.`);
+  if (item?.compressed)
+    return say(
+      "unverifiable",
+      indexed
+        ? `This is a compressed NFT, which has no account of its own to read. The chain's asset index names ${indexed === wallet ? "this wallet" : indexed} as its owner, ${indexed === wallet ? "which agrees with the claim" : `not ${wallet}`}. That is the index's record, not a read of the chain itself.`
+        : "This is a compressed NFT, which has no account of its own to read, and the asset index that names its owner could not be read just now.",
+    );
+  if (holds === true)
+    return item
+      ? say("confirmed", `Confirmed: a token account of ${wallet} holds this item right now.`, ["An item that is staked or listed can stay in its owner's wallet while locked, so holding it is not proof that it can be moved. get_asset shows its lock."])
+      : say("unverifiable", `A token account of ${wallet} holds this token right now. Whether it is a single item rather than a token many wallets hold could not be read just now.`);
+  if (holds === false) {
+    if (!item) return say("contradicted", `Contradicted: no token account of ${wallet} holds ${mint} right now.`, ["The asset index could not be read just now, so who does hold it, and whether a marketplace holds it for this wallet, is not known."]);
+    if (indexed && indexed !== wallet) {
+      const listed = await sellerThere(mint, wallet, indexed);
+      if (listed) return say(listed.verdict, listed.explanation);
+      if (sol.isOnEd25519Curve(indexed)) return say("contradicted", `Contradicted: no token account of ${wallet} holds this item right now, and the asset index names ${indexed} as its owner.`);
+      return say("unverifiable", `No token account of ${wallet} holds this item right now. The asset index names ${indexed}, an account only a program can sign for, which can be a marketplace, a staking or a lending program holding it for somebody. Whether that is ${wallet} cannot be told from here.`);
+    }
+    return say("contradicted", `Contradicted: no token account of ${wallet} holds this item right now.`, indexed === wallet ? ["The asset index still names this wallet, so the item left it very recently or the index is behind."] : []);
+  }
+  if (!item && index && index.asset === null) return say("unverifiable", `Neither the chain nor its asset index has an item at ${mint}. Check the address.`);
+  return say(
+    "unverifiable",
+    `The token accounts of ${wallet} could not be read just now${indexed ? `. The asset index names ${indexed === wallet ? "this wallet" : indexed} as the owner` : ""}, so the chain's own answer is missing.`,
+    ["Ask again in a minute."],
+  );
+}
+
+/** When the item sits in a Tensor or OpenSea listing: whether the wallet is the seller that listing names. */
+async function sellerThere(mint: string, wallet: string, holder: string): Promise<{ verdict: "confirmed" | "contradicted"; explanation: string } | null> {
+  for (const venue of VENUE_KEYS) {
+    if (listingAddress(venue, mint) !== holder) continue;
+    const l = await readListing(venue, mint).catch(() => null);
+    if (!l) return null;
+    const name = LISTING_VENUES[venue].name;
+    return l.seller === wallet
+      ? { verdict: "confirmed", explanation: `Confirmed: ${wallet} is the seller of the ${name} listing that holds this item right now. The item is theirs until it sells, and comes back to them if they withdraw it.` }
+      : { verdict: "contradicted", explanation: `Contradicted: the item is held by a ${name} listing whose seller is ${l.seller}, not ${wallet}.` };
+  }
+  return null;
+}
+
 /** Verify a wallet currently holds a specific asset. */
 async function verifyOwnership(mint: string, wallet: string): Promise<Omit<VerificationResult, "receipt">> {
   const base = {
@@ -482,6 +547,7 @@ async function verifyOwnership(mint: string, wallet: string): Promise<Omit<Verif
 
   let acctRead: Awaited<ReturnType<typeof sol.getCoreAccountWithMeta>> | null = null;
   let readError: { sentence: string; code: string | null } | undefined;
+  let notCore = false;
   let endpointPinned = "no endpoint was contacted for this read";
   try {
     // Pinned even though this is a single read: the result records WHICH node
@@ -492,7 +558,10 @@ async function verifyOwnership(mint: string, wallet: string): Promise<Omit<Verif
     endpointPinned = walk.endpointPinned;
   } catch (e) {
     readError = plainReason(e);
+    // The chain answered: this item is of another standard, or keeps no account at all.
+    notCore = e instanceof WrongKindError || e instanceof NotFoundError;
   }
+  if (notCore) return olderOwnership(mint, wallet, base.claim);
   if (acctRead?.burned) {
     return {
       ...base,
@@ -596,6 +665,8 @@ async function verifyOwnership(mint: string, wallet: string): Promise<Omit<Verif
   // the seller is not written anywhere this server can read. Saying
   // CONTRADICTED to the person who listed it is a confident wrong answer; the
   // honest one is that the chain cannot settle it from here.
+  const listed = await sellerThere(mint, wallet, acct.owner);
+  if (listed) return { ...base, ...listed, evidence, caveats };
   const nature = acct.owner === sol.MAGIC_EDEN_ESCROW ? null : await sol.accountNature(acct.owner, { fresh: true });
   const venue =
     acct.owner === sol.MAGIC_EDEN_ESCROW

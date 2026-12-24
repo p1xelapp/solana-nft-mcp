@@ -138,21 +138,43 @@ const SHOWN = 5;
 const WALLET_CHECKED = 100;
 const WALLET_SHOWN = 20;
 
-/** One collection's market on Collector Crypt's own marketplace: how many are listed, and the cheapest that can still be bought. */
-export async function ccMarket(collection: string, signal?: AbortSignal): Promise<{ summary: string; block: Record<string, unknown> }> {
-  const read = await ccListings({ collection }, signal);
+/** Cards by the thousand are in each of these; the packs are a collection of their own. */
+export const CC_CARD_COLLECTIONS: readonly string[] = [CC_COLLECTION_CORE, CC_COLLECTION_LEGACY];
+
+/**
+ * What is for sale on Collector Crypt's own marketplace in these collections:
+ * how many, and the cheapest that can still be bought. Its cards are in two
+ * collections, and the older one alone read "from 12.81 USDC (5258 listed)"
+ * while 7,070 more were listed from 10 USDC (2026-12-23).
+ */
+export async function ccMarket(collections: readonly string[], signal?: AbortSignal): Promise<{ summary: string; block: Record<string, unknown> }> {
+  const reads = await Promise.allSettled(collections.map((collection) => ccListings({ collection }, signal)));
+  const good = reads.flatMap((r, i) => (r.status === "fulfilled" ? [{ collection: collections[i]!, ...r.value }] : []));
+  if (!good.length) throw (reads[0] as PromiseRejectedResult).reason;
+  const missing = collections.filter((c) => !good.some((g) => g.collection === c));
+  const read: CcListings = {
+    listings: good.flatMap((g) => g.listings).sort((a, b) => a.price - b.price),
+    unread: good.reduce((n, g) => n + g.unread, 0),
+    stale: good.some((g) => g.stale),
+    readAt: good.map((g) => g.readAt).sort()[0]!,
+  };
+  const others = CC_LISTED_COLLECTIONS.filter((c) => !collections.includes(c));
   const front = read.listings.slice(0, CHECKED);
   const { of, name } = await standing(front, signal);
   const cheapest = front.filter((l) => of(l) !== "gone");
   const gone = front.length - cheapest.length;
   const checked = front.filter((l) => of(l) !== "unchecked").length;
-  const middle = read.listings.length ? read.listings[read.listings.length >> 1]!.price : null;
+  const n = read.listings.length;
+  const middle = n ? Math.round((read.listings[(n - 1) >> 1]!.price + read.listings[n >> 1]!.price) * 50) / 100 : null;
+  const part = missing.length ? ", not counting one of its collections, which could not be read just now" : collections.length === 1 ? " in this collection" : "";
   return {
     summary: cheapest[0]
-      ? `Collector Crypt's own marketplace from ${cheapest[0].price} USDC${of(cheapest[0]) === "unchecked" ? ", though whether its seller still has it was not checked" : ""} (${read.listings.length} listed, middle price ${middle} USDC${read.stale ? ", cached" : ""})`
-      : `Collector Crypt's own marketplace: ${read.listings.length} listed`,
+      ? `Collector Crypt's own marketplace from ${cheapest[0].price} USDC${of(cheapest[0]) === "unchecked" ? ", though whether its seller still has it was not checked" : ""} (${read.listings.length} listed${part}, middle price ${middle} USDC${read.stale ? ", cached" : ""})`
+      : `Collector Crypt's own marketplace: ${read.listings.length} listed${part}`,
     block: {
       listed: read.listings.length,
+      ...(collections.length > 1 ? { byCollection: good.map((g) => ({ collection: g.collection, listed: g.listings.length, lowestAsk: g.listings[0]?.price ?? null })) } : {}),
+      ...(missing.length ? { collectionsNotRead: missing } : {}),
       currency: "USDC",
       priceIs: "no-marketplace-fee-on-top",
       middlePrice: middle,
@@ -165,7 +187,8 @@ export async function ccMarket(collection: string, signal?: AbortSignal): Promis
         "Listings on Collector Crypt's marketplace program, read from the chain with no key. An item stays with its seller while it is listed. " +
         `Of the ${front.length} cheapest, ${checked} could be checked for that` +
         (gone ? `, and ${gone} of them were left out because the seller no longer has the item` : "") +
-        ". listed and middlePrice are of every listing, checked or not. Whether an item is locked, or the marketplace paused, was not checked. Each card is a different card, so the cheapest is not a price for the others. Collector Crypt's other collections are not counted here." +
+        ". listed and middlePrice are of every listing, checked or not. Whether an item is locked, or the marketplace paused, was not checked. Each card is a different card, so the cheapest is not a price for the others. " +
+        (others.length ? `Not counted here: Collector Crypt's other collection${others.length === 1 ? "" : "s"} ${others.join(" and ")}.` : "") +
         (cheapest.length && cheapest.slice(0, SHOWN).every((l) => name(l) === null) ? " The names could not be read just now." : ""),
     },
   };

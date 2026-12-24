@@ -152,7 +152,7 @@ check("a marketplace scan that never answers does not hold up the rest", async (
 check("get_collection_stats says when the cheapest listing was not checked", async () => {
   const d = (await call("get_collection_stats", { collection: "collector_crypt" }, { CC_TEST_MARKET: "yes", CC_TEST_BATCH: "down" })).data;
   assert.match(d.summary, /from 5 USDC, though whether its seller still has it was not checked/);
-  assert.match(d.collectorCryptMarket.note, /Of the 4 cheapest, 0 could be checked/);
+  assert.match(d.collectorCryptMarket.note, /Of the 7 cheapest, 3 could be checked/);
 });
 
 check("the newer collection's market follows each card's own account", async () => {
@@ -171,10 +171,11 @@ check("a wallet's own list never waits on Collector Crypt's market, and an escro
 
 check("get_collection_stats shows Collector Crypt's own marketplace, without cards their seller no longer holds", async () => {
   const [d, busy] = (await Promise.all(["yes", "busy"].map((m) => call("get_collection_stats", { collection: "collector_crypt" }, { CC_TEST_MARKET: m })))).map((r) => r.data);
-  assert.deepEqual([d.collectorCryptMarket.listed, d.collectorCryptMarket.leftOut, d.collectorCryptMarket.currency], [4, 2, "USDC"]);
-  assert.deepEqual(d.collectorCryptMarket.cheapest.map((l) => [l.price, l.mint, l.sellerChecked]), [[24, LIVE_CARD, undefined], [90, SPOOF_CARD, false]]);
-  assert.match(d.summary, /Collector Crypt's own marketplace from 24 USDC \(4 listed, middle price 24 USDC\)/);
-  assert.match(d.collectorCryptMarket.note, /Of the 4 cheapest, 3 could be checked for that, and 2 of them were left out/);
+  assert.deepEqual([d.collectorCryptMarket.listed, d.collectorCryptMarket.leftOut, d.collectorCryptMarket.currency], [7, 4, "USDC"]);
+  assert.deepEqual(d.collectorCryptMarket.cheapest.map((l) => [l.price, l.mint, l.sellerChecked]), [[24, LIVE_CARD, undefined], [40, CORE_CARDS[0], undefined], [90, SPOOF_CARD, false]]);
+  assert.deepEqual(d.collectorCryptMarket.byCollection.map((c) => c.listed), [3, 4]);
+  assert.match(d.summary, /Collector Crypt's own marketplace from 24 USDC \(7 listed, middle price/);
+  assert.match(d.collectorCryptMarket.note, /Of the 7 cheapest, 6 could be checked for that, and 4 of them were left out/);
   assert.match(busy.collectorCryptMarket.note, /could not be read just now/);
   assert.match(busy.summary, /could not be read just now/);
 });

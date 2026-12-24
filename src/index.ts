@@ -49,7 +49,7 @@ import { NotFoundError, EscrowError, WrongKindError, AmbiguousError, BadInputErr
 import { checkForUpdate, updateNotice } from "./lib/update.js";
 import { ANSWER_BUDGET_BYTES, fitRows, omit } from "./lib/fit.js";
 import { readSafeMetadataUri } from "./lib/metadata-uri.js";
-import { CC_LISTED_COLLECTIONS, ccListings, ccListingSentence, ccMarket, ccWallet, readCcListing } from "./lib/cc-listings.js";
+import { CC_CARD_COLLECTIONS, CC_LISTED_COLLECTIONS, ccListings, ccListingSentence, ccMarket, ccWallet, readCcListing } from "./lib/cc-listings.js";
 import { CC_COLLECTION_LEGACY, collectorCryptCard, isCollectorCryptCollection, withInsuredValueSource } from "./lib/phygital.js";
 import { findSymbolByName } from "./direct-symbol.js";
 import { HttpError, BusyError, AbortedError, OversizedBodyError, plainReason } from "./lib/http.js";
@@ -1914,10 +1914,10 @@ registerTool(
     const bookTooBig = typeof bookFor.currentSize === "number" && bookFor.currentSize > sol.HOLDER_SCAN_MAX_ITEMS;
     const bookAsked = bookFor.address && !bookTooBig ? collectionBook(bookFor.address, AbortSignal.timeout(STATS_LISTINGS_BUDGET_MS)).catch(() => "unread" as const) : null;
     // Collector Crypt's own marketplace, where most of its listings are.
-    const ccCollection = r.coreCollection && CC_LISTED_COLLECTIONS.includes(r.coreCollection) ? r.coreCollection : r.meSymbol === "collector_crypt" ? CC_COLLECTION_LEGACY : null;
+    const ccCollections = r.coreCollection && CC_LISTED_COLLECTIONS.includes(r.coreCollection) ? [r.coreCollection] : r.meSymbol === "collector_crypt" ? CC_CARD_COLLECTIONS : null;
     const ccStop = new AbortController();
     const ccFrom = Date.now();
-    const ccMarketAsked = ccCollection ? ccMarket(ccCollection, AbortSignal.any([ccStop.signal, AbortSignal.timeout(STATS_LISTINGS_BUDGET_MS)])).catch(() => "unread" as const) : null;
+    const ccMarketAsked = ccCollections ? ccMarket(ccCollections, AbortSignal.any([ccStop.signal, AbortSignal.timeout(STATS_LISTINGS_BUDGET_MS)])).catch(() => "unread" as const) : null;
     // Magic Eden and OpenSea are read side by side. Read one after the other,
     // the two added up: 10 s on a quiet evening and past a client's 55 s
     // deadline while other readers shared the endpoints. Each part writes its
