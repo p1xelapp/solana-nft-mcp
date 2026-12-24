@@ -567,7 +567,7 @@ async function rpc<T>(method: string, params: unknown[], trace?: RpcTrace, pin?:
           // Agave 4.5 (November 2026) and may be absent on newer or restricted
           // nodes (-32601 Method not found) while another configured endpoint
           // still serves them via an indexer. Move on instead of stopping here.
-          if (j.error.code === METHOD_NOT_FOUND && SCAN_METHODS.has(method)) {
+          if (j.error.code === METHOD_NOT_FOUND && (SCAN_METHODS.has(method) || method === TOKEN_SCAN)) {
             throw new MethodUnsupportedAtEndpoint(own ? `provider error ${code}` : `${code}: ${upstreamMessage(j.error.message)}`);
           }
           // A history page asked to continue from a signature this node has
@@ -833,6 +833,8 @@ class BusyAtEndpoint extends EndpointError {
 const METHOD_NOT_FOUND = -32601;
 /** Account-scan RPC methods deprecated in Agave 4.5 where one endpoint may refuse -32601 while another still answers. */
 const SCAN_METHODS = new Set(["getProgramAccounts"]);
+/** Deprecated with it, but light enough that a refusal is not worth waiting out. */
+const TOKEN_SCAN = "getTokenAccountsByOwner";
 /** One endpoint does not serve an account-scan method: move on to the next endpoint without cooling this one. */
 class MethodUnsupportedAtEndpoint extends EndpointError {}
 
