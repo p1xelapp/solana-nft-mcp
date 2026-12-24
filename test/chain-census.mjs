@@ -72,9 +72,9 @@ await check("who holds a collection can be asked by its name or its Magic Eden s
   assert.ok(bySymbol.summary.startsWith("Rare Weitsmans: 3 item(s) held by"), bySymbol.summary);
   assert.match(bySymbol.collectionFrom, /an item listed under "rare_weitsmans" on Magic Eden/);
   // Nothing listed to work it out from: the reason is given, and no other collection's holders.
-  const unknown = await call("get_collection_holders", { collection: "gcdk_ranks" });
+  const unknown = await call("get_collection_holders", { collection: "giraffish_moments" });
   assert.strictEqual(unknown.error, true);
-  assert.match(unknown.body.message, /read by the collection's address, and the one for "GCDK Ranks" could not be worked out/);
+  assert.match(unknown.body.message, /read by the collection's address, and the one for "Giraffish Moments" could not be worked out/);
   assert.ok(!unknown.asked.includes("getProgramAccounts"));
   // Control: by address nothing is said about how it was found.
   assert.strictEqual((await call("get_collection_holders", { collection: col("whole") })).body.askedFor, undefined);

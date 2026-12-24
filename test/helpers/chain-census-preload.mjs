@@ -63,7 +63,7 @@ globalThis.fetch = async (url, init = {}) => {
       return json(Array.from({ length: 150 }, (_, i) => i).slice(from, to).filter((i) => i >= 32).map((i) => ({ tokenMint: address(`list-${i}`), seller: alice, price: 1 + i / 100, token: { name: `Mad Lads #${i}`, collection: "mad_lads" } })));
     }
     // The whole first page dropped. For degods the page after it fails too.
-    const gone = /^\/v2\/collections\/(okay_bears|degods|collector_crypt|gcdk_ranks)\/(stats|attributes|listings)$/.exec(p);
+    const gone = /^\/v2\/collections\/(okay_bears|degods|collector_crypt|giraffish_moments)\/(stats|attributes|listings)$/.exec(p);
     if (gone) {
       const [, symbol, what] = gone;
       if (what === "stats") return json({ symbol, floorPrice: 1_320_000_000, listedCount: 400 });
