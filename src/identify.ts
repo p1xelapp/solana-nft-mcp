@@ -31,10 +31,10 @@ import { collectionIssuer, collectionIssuerLive, currentIssuerKeys, describeIssu
 import { WalletSecretError, walletSecretIn } from "./lib/private-key.js";
 import { baitWarning } from "./spam.js";
 import { resolveName, symbolForCollectionName, symbolsForCollectionName, collectionNameKey, findLookalikes, nameForSymbol, LOOKALIKE_WARNING, type Lookalike } from "./names.js";
-import { findSymbolByName } from "./direct-symbol.js";
+import { findSymbolByName, type DirectConflict } from "./direct-symbol.js";
 import { combineSignals, HttpError } from "./lib/http.js";
 import { borrowedName, strangeSite } from "./lib/site.js";
-import { knownElsewhere, marketplaceNamed } from "./lib/elsewhere-names.js";
+import { knownElsewhere, marketplaceNamed, originalElsewhere } from "./lib/elsewhere-names.js";
 import { LISTING_VENUES, listingAddress } from "./lib/chain-listings.js";
 import { BadInputError, NotFoundError, WrongKindError, type Wording } from "./lib/errors.js";
 import { clean, inspectUntrusted } from "./lib/untrusted.js";
@@ -892,7 +892,15 @@ async function runIdentify(q: string, signal: AbortSignal, timedOut: () => boole
   const calledThat = symbolName !== null && squash(symbolName) === squash(q) && symbolsForCollectionName(q).every((s) => collectionNameKey(nameForSymbol(s) ?? "") === collectionNameKey(symbolName));
   const typedSymbol = symbolName !== null && (symbolLink || calledThat || (!ordinaryWord && !(curated && !/[_-]/.test(q) && named.includes(curated))));
   const listedByName = typedSymbol ? [q] : guess && !chainFound ? symbolsForCollectionName(q) : [];
-  const entry = chainFound || listedByName.length > 0 ? undefined : curated;
+  // Magic Eden refuses to list its catalogue past 30,000 collections, and some
+  // busy ones are beyond that. A bundled entry that lacks a word of the question
+  // hid them: "Transdimensional Fox Federation" was answered with Famous Fox
+  // Federation. So the venue is asked for the whole name before such a guess.
+  const askedFirst = guess && !chainFound && !typedSymbol && listedByName.length === 0 && !looksLikeAddress(q) ? await findSymbolByName(q, { signal }) : null;
+  const venueHasIt = askedFirst?.found === true && askedFirst.provisional !== true;
+  /** A collection whose symbol spells this name and whose items are called something else: a rebrand, or somebody else's. */
+  let renamed: DirectConflict | null = askedFirst && !askedFirst.found ? (askedFirst.conflict ?? null) : null;
+  const entry = chainFound || listedByName.length > 0 || venueHasIt ? undefined : curated;
   /** Other collections Magic Eden files under the name of the symbol that was typed. */
   const namesakes = typedSymbol ? symbolsForCollectionName(symbolName).filter((s) => s !== q) : [];
   /** The bundled entry an exact name outranked, named beside the answer when it is really alike. */
@@ -1156,6 +1164,7 @@ async function runIdentify(q: string, signal: AbortSignal, timedOut: () => boole
     candidateIsNamed = exactlyNamed;
     if (!exactlyNamed && !sameName) {
       const direct = await findSymbolByName(q, { signal });
+      if (!direct.found) renamed = direct.conflict ?? null;
       if (direct.found) {
         nameCandidates = [direct.symbol];
         candidateNames = [q];
@@ -1696,7 +1705,7 @@ async function runIdentify(q: string, signal: AbortSignal, timedOut: () => boole
     summary = `"${candidateLabel}" (${nameCandidates[0]}) is in Magic Eden's directory, but Magic Eden did not answer just now, so whether it is trading was not checked. Ask again for its market.`;
     next.push("get_collection_stats");
   } else {
-    summary = `Nothing matched "${shown}" in the sources this server can see. That is not proof it does not exist - see notChecked for the gaps, and search_collections for close names.${looksLikeAddress(q) ? "" : ` ${INSIDE_A_SET}`}`;
+    summary = renamed ? "" : `Nothing matched "${shown}" in the sources this server can see. That is not proof it does not exist - see notChecked for the gaps, and search_collections for close names.${looksLikeAddress(q) ? "" : ` ${INSIDE_A_SET}`}`;
     next.push("search_collections");
   }
 
@@ -1710,16 +1719,24 @@ async function runIdentify(q: string, signal: AbortSignal, timedOut: () => boole
   // an issuer's key from outside the registry that issuer's.
   if (authenticityWarning || (kind === "core-collection" && issuer?.verdict !== "issued" && (chainFound || issuer?.verdict === "not-in-registry"))) confidence = "low";
 
+  // Found, but not certain: said rather than left among the probes, where
+  // "Trippin Ape Tribe" read as a collection that does not exist.
+  if (renamed && identifiers.meSymbol !== renamed.symbol) {
+    summary = `${summary}${summary ? " " : ""}Magic Eden has a collection under the symbol "${renamed.symbol}", which spells this name, but an item listed there is called "${renamed.venueName}". It is either the same project under another name or a different collection: look at it with find_listings, symbol "${renamed.symbol}", before using its figures.`;
+    if (!next.includes("find_listings")) next.unshift("find_listings");
+  }
+
   const elsewhere = looksLikeAddress(q) ? null : knownElsewhere(q);
   const market = marketplaceNamed(q);
   if (market) {
     if (kind === "unknown") summary = `${market} No collection of that name was found.`;
     next.unshift("explain_mechanics");
-  } else if (elsewhere) summary = kind === "unknown" ? `${elsewhere} ${summary}` : `${summary} ${elsewhere}`;
+  } else if (elsewhere && (kind === "unknown" || !originalElsewhere(q))) summary = kind === "unknown" ? `${elsewhere} ${summary}` : `${summary} ${elsewhere}`;
 
   // One loose match is still a guess: "2025 World Series ICONs" was answered as
   // the Tokyo Series set with nothing said about the word it lacks.
   const guessed = entry && guess ? entryText(entry) : !entry && nameCandidates.length === 1 ? (candidateNames[0] ?? null) : null;
+  const unhedged = summary;
   const lacks = guessed !== null && kind !== "unknown" && kind !== "ambiguous" && !looksLikeAddress(q) ? wordsMissingFrom(q, guessed) : [];
   if (lacks.length > 0) {
     confidence = "low";
@@ -1732,6 +1749,13 @@ async function runIdentify(q: string, signal: AbortSignal, timedOut: () => boole
     summary = serial
       ? `"${shown}" reads like one item's name: ${quoted(lacks)} can be its serial number, and no collection of exactly that name turned up in the lists read here.${unread} find_listings with nameContains looks for a listed one, and get_asset reads it by address. The nearest collection: ${summary}`
       : `This may not be the one you mean: its name does not contain ${quoted(lacks)}. ${NEAR_MISS}${unread} The nearest is: ${summary}`;
+  }
+
+  // First, and as another collection: what was found only borrows the name.
+  const original = kind === "unknown" || looksLikeAddress(q) ? null : originalElsewhere(q);
+  if (original) {
+    confidence = "low";
+    summary = `${original} ${/^No exact match/.test(unhedged) ? "" : lacks.length > 0 ? "The nearest name on Solana is a different collection: " : "Solana collections use the name too: "}${unhedged}`;
   }
 
   if (chainNamesake && kind !== "ambiguous" && kind !== "unknown") {

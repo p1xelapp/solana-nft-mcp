@@ -256,7 +256,7 @@ without raising an error.
 | `search_collections` | name lookup across the Magic Eden directory and the OpenSea Solana index, saying which layers were read |
 | `get_collection_stats` | chain supply, floors per marketplace, and a reconciliation that refuses to rank SOL against USDC |
 | `get_collection_holders` | census of a Core collection from the items' own accounts on chain (up to 8,000 items; the chain's asset index past that or with a trait filter), each holder with a role (issuer, marketplace escrow, wallet), capped and saying so |
-| `get_floor_prices` | current floor and listed count for up to 10 collections, Magic Eden only |
+| `get_floor_prices` | current floor and listed count for up to 10 collections, by name or symbol, Magic Eden only |
 | `get_recent_sales` | latest completed fills with buyer, seller, price in the currency paid, mint and signature; with `chainScan`, the sales the feeds miss, read from the chain |
 | `get_asset` | three readers for one item: the marketplace, a byte-level decode, and the chain's asset index, with owner agreement reported |
 | `get_asset_provenance` | bounded ownership history of an item of any kind (Core, older token NFT, pNFT, compressed), dated, marketplaces named, every unread hole marked in place. `historyComplete` says every transaction was read; `mintObserved` says the mint itself was decoded. They are different claims |
@@ -267,8 +267,8 @@ without raising an error.
 | `find_in_group` | one edition number hunted across a whole family of collections, each match against its own floor |
 | `find_listings` | cheapest-first listings, trait filters, a name filter that says what it matched, a lowest-serials mode, each ask against its trait floor on both marketplaces |
 | `get_top_traders` | the largest wallets in a collection by Magic Eden volume |
-| `get_trending` | Magic Eden's trending list, with an explicit note when the marketplace publishes nothing |
-| `explain_mechanics` | escrow, freezing, delegates, royalties, wash trades and migrations, per standard and marketplace, each entry citing its source |
+| `get_trending` | Magic Eden's trending list and OpenSea's order; when neither has one, the busiest of the well-known collections, labelled as that |
+| `explain_mechanics` | escrow, freezing, delegates, royalties, wash trades and migrations, and everyday questions such as refunds, scams, a lost phone or cashing out, each entry citing its source |
 | `get_source_status` | every source pinged live: tier, fallback, what it cannot see, credential state |
 
 Three prompts: `getting_started`, `collection_report`, `wallet_report`. No MCP resources, on

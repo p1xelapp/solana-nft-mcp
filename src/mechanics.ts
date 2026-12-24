@@ -1373,6 +1373,264 @@ export const MECHANICS: MechanicsEntry[] = [
     keywords: ["bridge", "bridging", "bridged", "ethereum", "eth", "move to ethereum", "transfer to ethereum", "other chain", "another chain", "cross-chain", "wormhole", "polygon", "base", "wrapped nft"],
   },
   {
+    id: "q-refund-or-undo",
+    category: "question",
+    title: "Can I get a refund, or undo a transfer, a burn or a purchase?",
+    plain:
+      "Not on the chain: once a transfer, a sale or a burn is confirmed, nobody can turn it back, and that includes the wallet app and the marketplace. Money paid on a company's own site is a matter between you and that company, so ask its support, and soon. If a card was used without your permission, ask the bank that issued it.",
+    pitfall:
+      "If an item went to a wrong address, only whoever holds that address can send it back. If a token that stands for a stored physical card was burned, ask the company that stores the card at once; this server cannot tell what it will do. Anyone who offers to recover it for a fee is likely running a scam.",
+    documented:
+      "Phantom says it cannot reverse a confirmed transaction, or get tokens back from an address its user does not control.",
+    verified: true,
+    source: "https://help.phantom.com/articles/send-tokens-from-phantom-5530158379539",
+    sourceRead: "2026-12-24",
+    keywords: ["refund", "refunds", "undo", "reverse", "money back", "by accident", "accident", "by mistake", "mistake", "wrong address", "chargeback", "cancel purchase", "my son", "my kid", "my child", "burned it by accident"],
+  },
+  {
+    id: "q-cash-out",
+    category: "question",
+    title: "How do I get the money to my bank after a sale?",
+    plain:
+      "A sale pays into your wallet, in the currency the listing used, usually SOL and sometimes a dollar token such as USDC. From there, send it to an exchange that takes that token on the Solana network, sell it for your own currency there, and withdraw to your bank. Keep a little SOL back for the network fee.",
+    pitfall:
+      "Send a small amount first. The wrong network, or a token the exchange does not take, can lose the money for good. On Magic Eden and Tensor a seller gets the price asked; on OpenSea the fee and the royalty come out of the price shown. verify_claim reads what a sale really paid.",
+    documented:
+      "Phantom's guide goes through an exchange with a linked bank account. In the US, New York excepted, its own Cash account can also pay out to a bank once your identity is checked.",
+    verified: true,
+    source: "https://help.phantom.com/articles/cash-out-crypto-from-phantom-using-an-exchange-28469415977491",
+    sourceRead: "2026-12-24",
+    keywords: ["bank", "bank account", "cash out", "cashout", "real money", "withdraw money", "money out", "convert to dollars", "turn into cash", "exchange", "off ramp", "offramp", "get paid"],
+  },
+  {
+    id: "q-taxes",
+    category: "question",
+    title: "Are NFT sales taxed, and can this server work it out?",
+    plain:
+      "In many countries yes, and the rules differ, so ask a tax adviser where you live. This server works out no tax. It can give the raw facts: get_wallet_activity lists a wallet's purchases and sales with date, price, currency and transaction link, and verify_claim checks a single sale on the chain.",
+    pitfall:
+      "Those lists can miss sales, and prices are in the currency paid, not in dollars on that day, so they are a starting point and not a tax record. Paying with SOL can count as selling the SOL as well.",
+    documented:
+      "The US tax agency treats NFTs as digital assets, which are generally property. A taxable gain or loss has to be reported even when no form arrives, in dollars, and swapping one digital asset for another can itself be taxable.",
+    verified: true,
+    source: "https://www.irs.gov/filing/digital-assets",
+    sourceRead: "2026-12-24",
+    keywords: ["tax", "taxes", "taxed", "taxable", "irs", "capital gains", "1099", "1099-da", "tax report", "deduct", "accountant", "cost basis"],
+  },
+  {
+    id: "q-company-closes",
+    category: "question",
+    title: "What happens to my items if the company behind them shuts down?",
+    plain:
+      "The token stays in your wallet, because the chain keeps it and not the company. What can stop is everything the company runs: its app and shop, the picture if it is on the company's own server, and sending out a physical card it stores for you. Pictures kept on Arweave or IPFS do not depend on the company's site.",
+    pitfall:
+      "A token in your wallet does not mean a buyer, or a working picture. Items left inside a company's own account are the ones at risk, so claim them to a wallet you control. An issuer's key can keep its rights over an item too: get_asset_trust lists them.",
+    documented:
+      "When FTX failed in November 2022, NFTs left on its marketplace could not be withdrawn, and some already in people's own wallets lost their pictures, which FTX's servers had supplied (Decrypt, 17 November 2022).",
+    observed:
+      "Candy wrote on 30 May 2026 that its moved items were being connected to storage on Arweave.",
+    verified: true,
+    source: "https://decrypt.co/114856/coachella-tomorrowland-solana-nfts-stuck-ftx",
+    sourceRead: "2026-12-24",
+    keywords: ["shuts down", "shut down", "shutdown", "goes bankrupt", "bankrupt", "bankruptcy", "out of business", "goes away", "disappears", "company closes", "ftx", "servers go down", "still exist"],
+  },
+  {
+    id: "q-candy-moved-to-solana",
+    category: "question",
+    title: "When did Candy move to Solana, and what about items nobody asked to move?",
+    venue: "candy",
+    plain:
+      "Candy announced the move on 22 April 2026. In November its chief executive said that all items of current customers had been minted on Solana. Before that they were on Palm, with a move to The Root Network planned and begun in 2025. Items of customers who have not asked for the move are not on Solana, so no tool that reads the chain can show them.",
+    pitfall:
+      "Candy has said that a move can be asked for up until 31 December 2026, for a fee, on its new site. After that date, read what Candy says now. Sales and supply from before the move are on another chain and are not counted here.",
+    documented:
+      "Candy's post of 29 April 2026 gives the date and says a technical services fee applies. Its post of 16 July 2025 describes the move from Palm to The Root Network. On 17 November 2026 it said 1.3 million of over 5 million items had been reactivated.",
+    verified: true,
+    source: "https://blog.candy.io/candy-collectibles-migration-to-solana-what-fans-need-to-know/",
+    sourceRead: "2026-12-24",
+    keywords: ["palm", "palm network", "root network", "candy move", "candy moved", "moved to solana", "candy migration", "migrate my candy", "old candy account", "deadline", "not migrated", "legacy", "reactivate", "when did candy"],
+  },
+  {
+    id: "q-times-are-utc",
+    category: "question",
+    title: "Which time zone are the dates and times in?",
+    plain:
+      "All times here are UTC: the ones ending in Z, and the ones written out with UTC behind them. Your own time is a fixed number of hours off, and that can move a sale to the day before or after. A day here is counted back from the moment you ask, so \"1 day\" means the last 24 hours and not since midnight.",
+    pitfall:
+      "A marketplace page usually shows your own local time, so the same sale can carry two dates. Compare the transaction link instead of the clock.",
+    documented:
+      "The time of a block on Solana is an estimate: an average of what validators reported in UTC, weighted by their stake.",
+    verified: true,
+    source: "https://solana.com/docs/rpc/http/getblocktime",
+    sourceRead: "2026-12-24",
+    keywords: ["utc", "time zone", "timezone", "local time", "what time", "times", "midnight", "gmt", "clock", "date wrong", "wrong date"],
+  },
+  {
+    id: "q-airdrop-to-holders",
+    category: "question",
+    title: "How do I send something to everyone who holds my collection?",
+    plain:
+      "First get the list: get_collection_holders gives the owners of a collection, with a trait filter if only some of them count. Then send with a tool of your own, since nothing here can sign or send. A Metaplex Core item can be created straight into each holder's wallet; Candy Machine and MPL-Distro, from the same makers, are built for sending to many.",
+    pitfall:
+      "Items up for sale can sit with a marketplace and not with their owner: heldByCollectors leaves those accounts out, and get_asset names the seller. Owners change by the minute, so note when the list was read, and use one read for everything.",
+    documented:
+      "Metaplex puts a basic Core item at about 0.003 SOL, and more with a long name or plugins. The owner can be set when it is created.",
+    verified: true,
+    source: "https://www.metaplex.com/docs/smart-contracts/core/create-asset",
+    sourceRead: "2026-12-24",
+    keywords: ["airdrop", "airdrops", "snapshot", "send to holders", "all my holders", "holder list", "reward holders", "distribute", "allowlist"],
+  },
+  {
+    id: "q-owner-differs",
+    category: "question",
+    title: "Why do two tools name a different owner for the same NFT?",
+    plain:
+      "They read different things. An index (DAS, the getAsset call) is a copy of the chain that can be a little behind. A direct read (getAccountInfo) is the account itself: for a Metaplex Core item it holds the owner, but for an older NFT the mint account names no owner, the token account does, and a compressed NFT has no account at all.",
+    pitfall:
+      "During a sale, a listing or a transfer, the two can differ for a short time and both be right for their moment. A listed item can also belong to a marketplace's account while the site shows the seller. get_asset reads both and says when they disagree.",
+    documented:
+      "Compressed items live in a Merkle tree, and an index such as DAS is needed to read them.",
+    verified: true,
+    source: "https://www.metaplex.com/docs/smart-contracts/bubblegum",
+    sourceRead: "2026-12-24",
+    keywords: ["getasset", "getaccountinfo", "different owner", "wrong owner", "owner mismatch", "index lag", "out of date", "stale owner", "owner differs", "two owners"],
+  },
+  {
+    id: "q-lost-phone",
+    category: "question",
+    title: "What is a wallet, and what if I lose the phone it is on?",
+    plain:
+      "A wallet is a key that can move what an address holds; the items are on the chain and not in the phone. Lose the phone and you can restore the wallet on another device with its recovery phrase, its private key, or the Google or Apple account it was made with. With none of those, the items stay visible and nobody can move them.",
+    pitfall:
+      "Write the phrase on paper and give it to nobody, here included: whoever has it has the wallet. If somebody else has the phone, move the items to a new wallet as soon as the old one is restored.",
+    documented:
+      "Phantom says its support cannot find a lost phrase, key or PIN, and that making a new wallet restores nothing.",
+    verified: true,
+    source: "https://help.phantom.com/articles/what-if-i-lost-my-recovery-phrase-private-key-or-pin-4406393755411",
+    sourceRead: "2026-12-24",
+    keywords: ["lose my phone", "lost my phone", "lost phone", "new phone", "phone", "broken phone", "lost phrase", "forgot password", "forgot my password", "restore wallet", "recover wallet", "what is a wallet", "need a wallet", "backup", "back up", "locked out"],
+  },
+  {
+    id: "q-copyright",
+    category: "question",
+    title: "Do I own the picture, and may I print or sell it?",
+    plain:
+      "You own the token. The copyright in the picture stays with whoever made or licensed it, unless the project's own terms give you more. Some projects let holders use their picture commercially, and licensed cards and comics usually do not. Showing what you own is a different matter from selling prints of it, so read the terms on the project's site.",
+    pitfall:
+      "An NFT's data on the chain seldom says what you may do with the picture, and this server does not read licences. If the item is sold, whatever rights the terms gave you usually go with it.",
+    documented:
+      "The US patent and copyright offices, in a report to Congress of March 2024: owning an NFT and owning a copyright in the work tied to it are separate, as they are for a painting.",
+    verified: true,
+    source: "https://www.copyright.gov/policy/nft-study/Joint-USPTO-USCO-Report-on-NFTs-and-Intellectual-Property.pdf",
+    sourceRead: "2026-12-24",
+    keywords: ["copyright", "own the picture", "own the image", "own the art", "print", "print it", "can i print it", "prints", "t-shirt", "tshirt", "merch", "commercial rights", "commercial use", "licence", "license", "intellectual property", "ip rights", "use the image"],
+  },
+  {
+    id: "q-rarity",
+    category: "question",
+    title: "What does rarity mean, and is a rare one worth more?",
+    plain:
+      "Rarity says how few items of the collection share a trait, or a mix of traits. To count one here, use get_collection_holders with a trait filter; find_listings takes the same filter for what is for sale. This server gives no rank, because sites work it out in different ways and give the same item different ranks.",
+    pitfall:
+      "Rare is not the same as wanted: many scarce traits sell for the floor. Look at what similar ones really sold for. A low serial number is another thing again, and counts for much on numbered cards and for little elsewhere.",
+    documented:
+      "HowRare.is says that rarity does not always mean desirability, and that buying on rank alone will most likely not make money. OpenRarity was made because sites' ranks often differed.",
+    verified: true,
+    source: "https://howrare.is/faq",
+    sourceRead: "2026-12-24",
+    keywords: ["rarity", "rare", "rarest", "rarity rank", "rank", "ranking", "howrare", "moonrank", "how rare", "scarce", "rare trait", "rare traits"],
+  },
+  {
+    id: "q-worth-buying",
+    category: "question",
+    title: "Is it a good buy, and what will it be worth?",
+    plain:
+      "This server does not say what to buy or where a price is going, and nobody can know the second. It can show what a decision rests on: what the item is and who issued it, the lowest price asked today, what similar ones really sold for and when, how many sell in a month, and what the issuer can still do to it.",
+    pitfall:
+      "A floor is what someone asks and not what someone paid. If few items sell, you may not find a buyer at any price near it. Put in only what you can lose.",
+    documented:
+      "HowRare.is, a rarity site, tells its own visitors that buying on rank alone will most likely not make money.",
+    verified: true,
+    source: "https://howrare.is/faq",
+    sourceRead: "2026-12-24",
+    keywords: ["investment", "invest", "good buy", "worth buying", "should i buy", "should i sell", "first nft", "expensive", "why so expensive", "overpriced", "price prediction", "will it go up", "go up", "going up", "moon", "profit", "make money", "undervalued"],
+  },
+  {
+    id: "q-mint-my-own",
+    category: "question",
+    title: "How do I make my own NFT or collection?",
+    plain:
+      "With a tool that can sign, which this server is not. Metaplex Core is the usual choice for a new collection: one account per item, and royalties and other rules as plugins. The picture and its text file go to lasting storage such as Arweave first, then the item is created with a link to that file. Try it on devnet, Solana's test network, where it costs nothing.",
+    pitfall:
+      "Decide before the first item who holds the update key and which permanent plugins it needs, since some can only be set at creation. Anybody can use any name, so publish your collection's address where buyers will look for it.",
+    documented:
+      "Metaplex puts a basic Core item at about 0.003 SOL: the deposit, its own fee and the network's.",
+    verified: true,
+    source: "https://www.metaplex.com/docs/smart-contracts/core/create-asset",
+    sourceRead: "2026-12-24",
+    keywords: ["mint my own", "make my own", "create my own", "create an nft", "make an nft", "mint an nft", "create nft", "launch a collection", "start a collection", "how to mint", "devnet", "candy machine"],
+  },
+  {
+    id: "q-send-to-someone",
+    category: "question",
+    title: "How do I send an NFT to a friend, or to another wallet of mine?",
+    plain:
+      "Open the item in your wallet app, choose Send, paste the other Solana address and compare its first and last characters. The sender pays a small network fee in SOL, and receiving costs nothing. The item keeps its own address and its history. This server cannot send anything.",
+    pitfall:
+      "A sent item cannot be called back. An item that is listed, staked, locked for a loan or frozen will not send: take the listing down or unstake it first, and get_asset_trust says whether a project has locked it. An address copied from your own history can be a lookalike, so copy it from the other wallet.",
+    documented:
+      "Only the owner or a transfer delegate can move a Core item, and a transfer fails while the item is frozen.",
+    verified: true,
+    source: "https://www.metaplex.com/docs/smart-contracts/core/transfer",
+    sourceRead: "2026-12-24",
+    keywords: ["send to a friend", "transfer to a friend", "to a friend", "send my nft", "send nft", "send it", "gift", "give away", "transfer nft", "another wallet", "move to my other wallet", "move to another wallet", "send to someone", "receive"],
+  },
+  {
+    id: "q-make-an-offer",
+    category: "question",
+    title: "How do I make an offer, or see the offers on an item?",
+    plain:
+      "On the marketplace itself: an offer needs your signature, and nothing here can sign. Offers, also called bids, can be for one item, for any item of a collection or, on some sites, for a trait. This server does not read them, so it cannot tell you the best offer; the item's page on Magic Eden, Tensor or OpenSea shows its own.",
+    pitfall:
+      "Accepting an offer sells at once at that price. Look at the currency and the amount before you sign, since a low offer can be made to look like a good one. The best offer is usually below the floor: the gap is the price of selling right now.",
+    documented:
+      "On Tensor a collection bid is paid in up front, in SOL, and comes back when the order is cancelled. One shared balance can also stand behind several bids, which switch off when it runs short.",
+    verified: true,
+    source: "https://docs.tensor.trade/trade/shared-escrow",
+    sourceRead: "2026-12-24",
+    keywords: ["offer", "offers", "make an offer", "best offer", "bid", "bids", "bidding", "place a bid", "collection bid", "highest bid", "top bid", "accept an offer", "counter offer", "lowball"],
+  },
+  {
+    id: "q-phone-token",
+    category: "question",
+    title: "What is the Seeker Genesis Token, and can I sell it?",
+    plain:
+      "It is a token that Solana Mobile gives once per Seeker phone, to show that the wallet belongs to an owner of one. Nobody can buy it from you: it moves only between the accounts of the wallet on that same phone, and marketplaces cannot trade it. A collection with \"Seeker\" in its name is something else.",
+    pitfall:
+      "A site that offers to buy, claim or bridge a Seeker Genesis Token is not from the maker. To check a real one, look at its group and not at its name: a name can be copied.",
+    documented:
+      "Solana Mobile: an NFT made with Token-2022, minted once per device. Its group and metadata address are both GT22s89nU4iWFkNXj1Bw6uYhJJWDRPpShHt4Bk8f99Te.",
+    verified: true,
+    source: "https://docs.solanamobile.com/marketing/engaging-seeker-users",
+    sourceRead: "2026-12-24",
+    keywords: ["seeker", "seeker genesis", "genesis token", "sgt", "solana mobile", "saga phone", "seeker phone", "solana phone", "chapter 2"],
+  },
+  {
+    id: "q-sol-domain",
+    category: "question",
+    title: "Is a .sol name an NFT, and can it be sold like one?",
+    plain:
+      "A .sol name is a record of its own on Solana, not an NFT. Its owner can wrap it: the name is held in an account of the name service, and an NFT stands for it, which can be listed on a marketplace. Unwrapping burns that NFT and gives the name back.",
+    pitfall:
+      "While it is wrapped, the name's content cannot be edited and the name itself cannot be moved. Many collections sell pictures of names, so check that an item is the wrapped name before paying for it. This server does not look up which wallet a name leads to.",
+    documented:
+      "The name service's own pages say that wrapping is mainly for listing on NFT marketplaces, and that whoever unwraps a name recovers what was sent to it meanwhile.",
+    verified: true,
+    source: "https://docs.sns.id/collection/sns-v2/manage-your-domains.md",
+    sourceRead: "2026-12-24",
+    keywords: ["sol domain", ".sol", "domain", "domains", "domain name", "name service", "sns", "bonfida", "wrap a domain", "wrapped domain", "sell my domain"],
+  },
+  {
     id: "q-wallet-drained",
     category: "question",
     title: "I was scammed, or my wallet was emptied. What now?",
@@ -1462,7 +1720,7 @@ export const MECHANICS: MechanicsEntry[] = [
     verified: true,
     source: `${MMM_SRC}/mpl_core_deposit_sell.rs`,
     sourceRead: READ,
-    keywords: ["escrow", "moved", "unknown wallet", "stolen", "missing", "listed", "disappeared", "who owns"],
+    keywords: ["escrow", "moved", "unknown wallet", "missing", "listed", "disappeared", "who owns"],
   },
   {
     id: "q-can-the-project-take-it-back",
@@ -1710,8 +1968,9 @@ const SYNONYM_SOURCE: Record<string, string[]> = {
   scammed: ["hacked", "drained", "stolen"],
   dmed: ["scam", "discord message"],
   dm: ["scam", "discord message"],
-  stolen: ["escrow", "moved", "listed"],
-  gone: ["escrow", "moved", "burn"],
+  stolen: ["stolen", "report", "theft"],
+  gone: ["escrow", "moved", "burn", "disappeared"],
+  lost: ["disappeared", "moved"],
   missing: ["escrow", "das", "indexer"],
   disappeared: ["escrow", "moved", "burn"],
   vault: ["escrow", "collector crypt", "redeem"],
@@ -1723,6 +1982,7 @@ const SYNONYM_SOURCE: Record<string, string[]> = {
   lock: ["frozen", "freeze"],
   unlock: ["frozen", "thaw"],
   soulbound: ["permanent freeze", "non-transferable"],
+  taxed: ["tax", "taxes"],
   staked: ["staking", "is it staked"],
   revoke: ["revoke approval", "cancel approval"],
   fee: ["royalty", "creator fee"],

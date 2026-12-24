@@ -268,6 +268,53 @@ await check("a marketplace's name is told as one, with no collection put in its 
   assert.doesNotMatch(r.data.summary, /not proof it does not exist/);
   assert.equal(r.data.suggestedNextTools[0], "explain_mechanics");
 });
+await check("a collectible of another chain or app is named as one by the explainer too", async () => {
+  const r = await call("explain_mechanics", { topic: "is VeVe on solana?" });
+  assert.match(r.data.summary, /^VeVe sells its collectibles in its own app/);
+  assert.doesNotMatch(r.data.summary, /Nothing here mentions/);
+  // Control: an ordinary question gets no such sentence.
+  assert.doesNotMatch((await call("explain_mechanics", { topic: "what is a floor price" })).data.summary, /reads Solana only/);
+});
+await check("the tools that read Magic Eden by symbol take a plain name", async () => {
+  const floors = await call("get_floor_prices", { symbols: ["Mad Lads", "2023 Tickets", "No Such Zebra Club"] });
+  assert.equal(floors.isError, false, floors.text.slice(0, 300));
+  assert.deepEqual(floors.data.floors.map((f) => [f.symbol, f.symbolKnown]), [["mad_lads", true], ["2023 Tickets", false], ["No Such Zebra Club", false]]);
+  assert.match(floors.data.floors[1].message, /name of 2 different collections/);
+  assert.match(floors.data.floors[2].message, /^No one collection called "No Such Zebra Club" was found/);
+  for (const [tool, args] of [["find_listings", {}], ["get_collection_sales", {}], ["get_top_traders", {}]]) {
+    const r = await call(tool, { symbol: "Mad Lads", ...args });
+    assert.equal(r.isError, false, `${tool}: ${r.text.slice(0, 200)}`);
+    assert.equal(r.data.symbol, "mad_lads", tool);
+    const both = await call(tool, { symbol: "2023 Tickets", ...args });
+    assert.equal(both.data.error, "ambiguous", tool);
+  }
+  // A short name says what it was read as; a name typed whole needs no such line.
+  const smb = await call("get_floor_prices", { symbols: ["SMB Gen2"] });
+  assert.match(smb.data.floors[0].readAs ?? "", /^"SMB Gen2" was read as .*\(solana_monkey_business on Magic Eden\)/);
+  assert.equal(floors.data.floors[0].readAs, undefined);
+});
+await check("text that is no name at all is refused with nothing read", async () => {
+  const before = fetched().length;
+  for (const symbol of ["...", "\u{1F600}\u{1F600}", "../../../wallets"]) {
+    const r = await call("find_listings", { symbol });
+    assert.equal(r.isError, true, symbol);
+    assert.doesNotMatch(r.text, NO_RETRY);
+  }
+  assert.ok(fetched().slice(before).every((u) => !/\.\.|wallets\/\.\./.test(u)), "no path is built from it");
+});
+await check("a claim takes a name where a collection is meant, and says so where an item is", async () => {
+  const floor = await call("verify_claim", { claim: "floor", subject: "Mad Lads", value: 10 });
+  assert.equal(floor.isError, false, floor.text.slice(0, 200));
+  assert.equal(floor.data.subject, "mad_lads");
+  const before = fetched().length;
+  for (const args of [{ claim: "never-traded", subject: "Mad Lads" }, { claim: "ownership", subject: "mad_lads", wallet: F.WALLET ?? F.MISSING }]) {
+    const r = await call("verify_claim", args);
+    assert.equal(r.isError, true);
+    assert.match(r.data.message, /is not an item's address/);
+    assert.doesNotMatch(r.text, /could not be read|outage/);
+  }
+  assert.equal(fetched().length, before, "nothing was read for them");
+});
 await check("control: an address nobody knows is still not found in get_asset_trust", async () => {
   const r = await call("get_asset_trust", { mint: F.MISSING });
   assert.equal(r.data.error, "not-found");

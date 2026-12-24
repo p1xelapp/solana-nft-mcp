@@ -30,7 +30,7 @@ import { foldName } from "./lib/item-name.js";
 import { BOOK_TOO_LARGE, floorOf, LISTING_VENUES, listingFeeNote, listingSentence, listingsBy, listingVenueOf, openToAll, readBook, readListing, unreadSentence, VENUE_KEYS, withBookQuotes, type BookRead, type ChainListing, type ListingVenue } from "./lib/chain-listings.js";
 import { GLOSSARY, PRESENTATION_RULES } from "./glossary.js";
 import { entryText, identify, questionSubject, readLink, INSIDE_A_SET, wordsMissingFrom, wrongShape, wrongShapeUnlessCollection, base58ByteLength, fungibleToken, tokenWording, isLoader, findOnChainByName } from "./identify.js";
-import { knownElsewhere } from "./lib/elsewhere-names.js";
+import { knownElsewhere, notOnSolana, originalElsewhere } from "./lib/elsewhere-names.js";
 import { roleOf, knownIssuer, namedWallet, describeIssuerKey, collectionIssuerLive } from "./issuers.js";
 import { RECIPES, RECIPE_GOALS, SOURCE_TERMS } from "./recipes.js";
 import { verifyClaim } from "./verify.js";
@@ -916,14 +916,6 @@ const symbolSchema = z
   .regex(/^[A-Za-z0-9_\-.]+$/, "must be a Magic Eden collection symbol (letters, digits, _ - .)")
   .refine((s) => !/^\.+$/.test(s), "must be a Magic Eden collection symbol, not only dots");
 
-/** A symbol, or the address of a collection's page on a marketplace. */
-const symbolOrLink = z
-  .string()
-  .trim()
-  .min(1)
-  .max(300)
-  .refine((s) => symbolSchema.safeParse(s).success || readLink(s) !== null, "must be a Magic Eden collection symbol (letters, digits, _ - .) or a link to its page there");
-
 /** A collection however people name it, or its page. Only a link may be longer than `longest`. */
 const collectionOrLink = (longest: number) => z.string().trim().min(1).max(300).refine((s) => s.length <= longest || readLink(s) !== null, `longer than any collection's name or symbol (${longest} characters at most, unless it is a link)`);
 
@@ -1050,6 +1042,45 @@ function resolveSymbolInput(raw: string): string {
     });
   }
   return directorySpelling(raw);
+}
+
+/**
+ * What the person typed, as the symbol the Magic Eden tools read. They refused
+ * a plain name, so "the floors of Mad Lads and Blocksmith Labs" was an error in
+ * the tool made for it. A symbol that exists is always read as itself; a name
+ * counts only when it belongs to one collection.
+ */
+async function symbolOf(typed: string): Promise<{ symbol: string; readAs?: string }> {
+  const raw = fromLink(typed);
+  const key = collectionNameKey(raw);
+  const small = raw.toLowerCase();
+  const isSymbol = symbolSchema.safeParse(raw).success;
+  const known = isSymbol && (nameForSymbol(raw) !== null || nameForSymbol(small) !== null || REGISTRY.some((e) => e.meSymbol === small || e.meSymbol === raw));
+  const bundled = key !== "" && REGISTRY.some((e) => e.id === raw || [e.name, ...(e.aliases ?? [])].some((n) => collectionNameKey(n) === key));
+  if (known || sol.isBase58Address(raw) || (isSymbol && !bundled)) return { symbol: await symbolInput(raw) };
+  const nothing = {
+    headline: `No one collection called "${clean(raw).slice(0, 80)}" was found, so nothing was read. That is not proof there is none.`,
+    next: "search_collections lists the close names. Pass the symbol of the one you mean.",
+  };
+  if (key === "") throw new BadInputError(nothing.headline, nothing);
+  const from = (symbol: string, name: string | null, sure: boolean) => ({
+    symbol,
+    ...(sure && name !== null && collectionNameKey(name) === key ? {} : { readAs: readAsNote(symbol, name, sure) }),
+  });
+  const readAsNote = (symbol: string, name: string | null, sure: boolean): string =>
+    `"${clean(raw).slice(0, 80)}" was read as ${name ?? "the collection"} (${symbol} on Magic Eden).${sure ? "" : " That is a match by name, not a checked one, so say which collection these figures are about."}`;
+  let entry: ReturnType<typeof resolve> | null = null;
+  try {
+    entry = resolve(raw);
+  } catch (e) {
+    if (!(e instanceof BadInputError) || e.wording) throw e;
+  }
+  if (entry?.meSymbol) return from(entry.meSymbol, entry.name ?? nameForSymbol(entry.meSymbol), entry.symbolNote === undefined);
+  if (entry?.coreCollection) return from(await symbolInput(entry.coreCollection), entry.name ?? null, true);
+  const direct = await findSymbolByName(raw, { signal: ambientSignal() });
+  if (direct.found && !direct.provisional) return from(direct.symbol, direct.venueName, false);
+  const conflict = direct.found ? null : direct.conflict;
+  throw new BadInputError(nothing.headline, conflict ? { ...nothing, next: `Magic Eden has a collection under the symbol "${conflict.symbol}", whose items are called "${conflict.venueName}". If that is the one, pass that symbol. If not, search_collections lists the close names.` } : nothing);
 }
 
 /** The same, and for a collection's address with no known symbol, the one its own items lead to. */
@@ -1400,8 +1431,8 @@ registerTool(
         // and drops the flag, so a strict client refused what the server took.
         // A signature is 64 bytes, which base58 writes in 64 to 88 characters:
         // one with leading zero bytes is shorter than the usual 87 or 88.
-        .regex(/^[1-9A-HJ-NP-Za-km-z]{32,44}$|^[1-9A-HJ-NP-Za-km-z]{64,88}$|^[A-Za-z0-9_.-]{1,80}$|^https:\/\/\S{1,290}$/, {
-          error: (i) => (typeof i.input === "string" && wrongShape(i.input) ? addressRefusal(i.input) : "an address for supply, never-traded and ownership, a marketplace symbol for floor, or a transaction signature for sale"),
+        .regex(/^[1-9A-HJ-NP-Za-km-z]{32,44}$|^[1-9A-HJ-NP-Za-km-z]{64,88}$|^[A-Za-z0-9_.-]{1,80}$|^[A-Za-z0-9][A-Za-z0-9 _.,'&:#()!+-]{0,79}$|^https:\/\/\S{1,290}$/, {
+          error: (i) => (typeof i.input === "string" && wrongShape(i.input) ? addressRefusal(i.input) : "an address for supply, never-traded and ownership, a collection's name or marketplace symbol for floor, or a transaction signature for sale"),
           abort: true,
         })
         // An Ethereum address is 42 letters and digits, so it passed the
@@ -1409,7 +1440,7 @@ registerTool(
         // transaction signature passes here and is refused below for every
         // claim but sale.
         .refine((s) => wrongShape(s) === null || wrongShape(s)?.kind === "transaction-signature", { error: (i) => addressRefusal(i.input) })
-        .describe("Collection address (or a registry id or symbol) for supply, asset mint for never-traded/ownership, Magic Eden symbol for floor, transaction signature for sale"),
+        .describe("Collection address, name or symbol for supply, asset mint for never-traded/ownership, Magic Eden symbol or name for floor, transaction signature for sale"),
       value: z
         .number()
         .finite()
@@ -1448,7 +1479,7 @@ registerTool(
     if (args.value === 0 && args.claim !== "supply") throw new BadInputError("A claimed price must be above zero.");
     let subject = args.subject;
     subject = fromLink(subject);
-    if (args.claim === "floor") subject = await symbolInput(symbolSchema.parse(subject));
+    if (args.claim === "floor") subject = (await symbolOf(subject)).symbol;
     else if (args.claim === "supply" && !sol.isBase58Address(subject)) {
       // The floor claim takes a symbol, so people try one here too. Sent to
       // the chain as it was, it came back as an endpoint error to retry.
@@ -1461,6 +1492,14 @@ registerTool(
         });
       }
       subject = known;
+    }
+    else if (args.claim !== "sale" && !(sol.isBase58Address(subject) && base58ByteLength(subject) === 32)) {
+      // Sent on as it was, a name came back as "the chain could not be read".
+      const what = args.claim === "ownership" ? "who owns it" : "whether it was ever sold";
+      throw new BadInputError(`${clean(subject)} is not an item's address`, {
+        headline: `"${clean(subject)}" is not an item's address, and ${what} is a question about one item, so nothing was read.`,
+        next: "Pass the item's address: get_wallet_holdings and find_listings give it. For a whole collection, get_collection_holders shows who owns it and get_collection_sales what was sold.",
+      });
     }
     const { explanation, ...receipt } = await verifyClaim({ ...args, subject });
     return ok({ explanation, ...receipt });
@@ -2038,14 +2077,16 @@ registerTool(
           openseaHits.length ? `${openseaHits.length} in OpenSea's Solana index` : null,
         ].filter(Boolean);
         const late = notReadInTime.length ? ` ${notReadInTime.join(" and ")} could not be read in time.` : "";
-        if (nothing) return `${knownElsewhere(query) ? `${knownElsewhere(query)} ` : ""}No collection matched this search in the places listed below.${late} That is what was searched, not proof that no such collection exists. ${INSIDE_A_SET}`;
+        const aside = knownElsewhere(query);
+        const borrowed = originalElsewhere(query) ? "What was found on Solana only borrows the name or a word of it. " : "";
+        if (nothing) return `${aside ? `${aside} ` : ""}No collection matched this search in the places listed below.${late} That is what was searched, not proof that no such collection exists. ${INSIDE_A_SET}`;
         // The one asked for, found only on chain, is a drop newer than the
         // bundled list. "1 among the collections the chain lists" hid it.
         const exact = (onChain?.matches ?? []).filter((m) => wordsMissingFrom(query, m.name, true).length === 0);
         const newer = exact.length === 1 && !candidates.some((c) => c.name !== exact[0]!.name && wordsMissingFrom(query, c.text).length === 0) ? exact[0]! : null;
         const lead = newer ? `"${clean(newer.name)}" is on chain at ${newer.address}${typeof newer.currentSize === "number" ? `, with ${newer.currentSize} item(s)` : ""}, and is newer than the list bundled here; ${newer.issuer.issuer ? `${newer.issuer.issuer}'s own key signed items into it` : "foundOnChain says whose key it names, which does not show who made it"}. ` : "";
         return (
-          `${lead}${notNamed}Found ${found.join("; ")}.${late} ` +
+          `${lead}${aside ? `${aside} ${borrowed}` : ""}${notNamed}Found ${found.join("; ")}.${late} ` +
           (results.length ? "Registry entries carry the identifiers the other tools take." : "None is in the curated registry, so check the name and address of the one you mean before using its figures; look-alike collections share names.")
         );
       })(),
@@ -2892,11 +2933,11 @@ registerTool(
     title: "Floor prices (Magic Eden only)",
     description:
       "Get current Magic Eden floor prices in SOL for up to 10 symbols (Magic Eden only). " +
-      "Takes Magic Eden symbols (or a registered Core collection address) and checks listing custody against the chain " +
+      "Takes Magic Eden symbols, names (or a registered Core collection address) and checks listing custody against the chain " +
       "for the first 5 symbols. Does not read OpenSea or other currencies; use get_collection_stats for a " +
       "cross-marketplace floor comparison and search_collections to resolve a human name.",
     annotations: READ_ONLY,
-    inputSchema: { symbols: z.array(symbolOrLink).min(1).max(10).describe("Magic Eden collection symbols, or links to the collections' pages there") },
+    inputSchema: { symbols: z.array(collectionOrLink(80)).min(1).max(10).describe("Magic Eden collection symbols or names, or links to the collections' pages there") },
   },
   guard(async ({ symbols }) => {
     // Sequential on purpose: one shared rate gate protects the keyless API.
@@ -2906,7 +2947,7 @@ registerTool(
     // point a client stops waiting.
     const resolvedSymbols = await Promise.all(symbols.map(async (raw) => {
       try {
-        return { ok: true as const, symbol: await symbolInput(fromLink(raw)), raw };
+        return { ok: true as const, ...(await symbolOf(raw)), raw };
       } catch (e) {
         if (symbols.length === 1) throw e;
         const msg = e instanceof TypedError && e.wording ? e.wording.headline : e instanceof Error ? e.message : String(e);
@@ -2915,10 +2956,11 @@ registerTool(
       }
     }));
     const tasks = resolvedSymbols.map((entry, i) => async () => {
+      const readAs = entry.ok && entry.readAs ? { readAs: entry.readAs } : {};
       if (!entry.ok) return { symbol: entry.raw, symbolKnown: false, message: entry.message, ...(entry.next ? { next: entry.next } : {}) };
       const s = entry.symbol;
       // Per row: one unknown symbol must not cost the other nine their answer.
-      if (!(await me.symbolIsKnown(s))) return { symbol: s, symbolKnown: false, message: me.SYMBOL_UNKNOWN_MESSAGE };
+      if (!(await me.symbolIsKnown(s))) return { symbol: s, symbolKnown: false, ...readAs, message: me.SYMBOL_UNKNOWN_MESSAGE };
       const st = await me.collectionStats(s);
       const floor =
         i < FLOOR_CUSTODY_SYMBOLS
@@ -2926,7 +2968,7 @@ registerTool(
             ? floorNotRequested(null, st.floorNote ?? "Magic Eden reports no current floor, so there was nothing to check.")
             : await checkedFloor(s, st.floorPriceSol)
           : floorNotRequested(st.floorPriceSol, `Not checked against the chain: only the first ${FLOOR_CUSTODY_SYMBOLS} symbols of one call are checked. Ask for fewer at once to have this one checked; this is Magic Eden's own figure.`);
-      return { symbol: s, symbolKnown: true, ...floorRow(floor), currency: "SOL", source: "magiceden", listed: st.listedCount, ...(floor.checked ? {} : { floorNote: floor.staleBelowFloor > 0 ? floor.sentence : st.floorNote }), stale: st.stale, readAt: st.cachedAt };
+      return { symbol: s, symbolKnown: true, ...readAs, ...floorRow(floor), currency: "SOL", source: "magiceden", listed: st.listedCount, ...(floor.checked ? {} : { floorNote: floor.staleBelowFloor > 0 ? floor.sentence : st.floorNote }), stale: st.stale, readAt: st.cachedAt };
     });
     const results = await withinBudget(
       FLOOR_BUDGET_MS,
@@ -4177,6 +4219,18 @@ registerTool(
       itemCollection !== null && registryByAddress(itemCollection) !== undefined && (inCollection !== null || (collectionProof ?? indexed?.collectionVerified) === true),
     );
     const warnings = [copyWarning, bait].filter((w) => w !== undefined).map((w) => ` ${w}`).join("");
+    // "Is it still for sale" is asked of this tool, and only a listed Core item
+    // had the answer in the first line. What Magic Eden says is told as its word.
+    const saleNote =
+      gone || listingNote || heldIn || !market || market.stale
+        ? ""
+        : "staleMarketRow" in market
+          ? " Magic Eden may still show an old listing of it, which is left over from a previous owner."
+          : market.listed === false
+            ? " Magic Eden does not show it for sale."
+            : market.listed === true && core?.kind !== "asset"
+              ? ` Magic Eden shows it for sale${market.priceSol !== null ? ` at ${market.priceSol} SOL, before fees and royalty` : ""}.`
+              : "";
     const assetSummary = burnedBySupply
       ? `${itemLabel}: the chain's asset index, read just now, reports zero supply, so no one holds this token now${isCollectorCrypt || indexClaimsCollectorCrypt ? `. ${isCollectorCrypt ? "It is a Collector Crypt token" : "The asset index lists it under Collector Crypt's collection (that listing could not be verified once the token was burned)"}, and on Collector Crypt zero supply is how a redemption looks (burning the token is how a holder asks for the physical card), but other burns are not told apart here; get_asset_provenance or the burn transaction says which` : ""}.`
       : (core?.kind === "asset"
@@ -4185,7 +4239,7 @@ registerTool(
         ? `${itemLabel} was burned on chain (one-byte stub); nobody owns it now. Use get_asset_provenance for its prior history.`
         : indexed?.burnt
           ? `${itemLabel} is marked burned in the chain's asset index; nobody owns it now.`
-          : `${itemLabel}: ${ownerAgreement ?? (indexed?.owner ? `the chain's asset index names ${indexed.owner} as owner.` : "the source records below show what was available.")}`) + (listingNote ? ` ${listingNote}` : "");
+          : `${itemLabel}: ${indexed?.owner ? `the chain's asset index names ${indexed.owner} as owner. ` : ""}${ownerAgreement ?? (indexed?.owner ? "" : "the source records below show what was available.")}`.trimEnd()) + saleNote + (listingNote ? ` ${listingNote}` : "");
     return ok({
       summary: `${assetSummary}${warnings}`,
       mint,
@@ -5656,14 +5710,14 @@ registerTool(
       "get_recent_sales with chainScan: true.",
     annotations: READ_ONLY,
     inputSchema: {
-      symbol: symbolOrLink.describe("Magic Eden collection symbol (search_collections resolves a name to one), or the link to its page"),
+      symbol: collectionOrLink(80).describe("Magic Eden collection symbol or name, or the link to its page"),
       days: z.number().int().finite().min(1).max(90).optional().describe("Window ending now. Default 7."),
       nameContains: z.string().trim().max(80).optional().describe("Keep only sales whose item name contains this text, e.g. 'Ohtani' or 'Batman'; names come from the chain's asset index"),
       maxPages: z.number().int().finite().min(1).max(20).optional().describe("Pages of 500 events to read; busy collections need more to cover long windows. Default 6."),
     },
   },
   guard(async ({ symbol: asked, days = 7, maxPages = 6, nameContains }) => {
-    const symbol = await symbolInput(fromLink(asked));
+    const { symbol, readAs } = await symbolOf(asked);
     // Before the feed: an unknown symbol reads an empty feed and reports
     // "0 sales", which is a fact about a collection that does not exist.
     const unknown = await refuseUnknownSymbol(symbol);
@@ -5726,6 +5780,7 @@ registerTool(
       symbol,
       collectionName: nameForSymbol(symbol),
       symbolKnown: true,
+      ...(readAs ? { readAs } : {}),
       summary: `${filtered ? `${summary.sales} of the ${windowEvents.length} sale(s) Magic Eden's feed showed in the requested ${days}-day window ${summary.sales === 1 ? "has" : "have"} a name that contains "${needle}".` : `Magic Eden's feed showed ${summary.sales} sale(s) in the requested ${days}-day window.${needle ? " The name filter could not run, so they are all the collection's sales." : ""}`}${summary.medianSol !== null ? ` Those with a SOL price come to ${summary.volumeSol} SOL, with a middle price of ${summary.medianSol} SOL.` : ""}${symbol === "collector_crypt" ? " Most Collector Crypt cards sell on its own marketplace, which this tool does not read: get_recent_sales with chainScan true shows those." : ""}${read.failedPage ? ` Page ${read.failedPage} of the feed could not be read, so older sales in the window are missing.` : ""}${read.unknownKinds ? ` ${read.unknownKinds} more row(s) are of a kind this version does not know and are in no count, so sales may be missing.` : ""}${nameFilterIncomplete ? ` The names of ${nameFilterRun.unresolved} more could not be read, so there may be more.` : ""} Check the coverage below before reporting a window total.`,
       readThis: [`These figures are about the collection named above. Several Solana collections share a short name, so name it in your answer rather than repeating the question's words back.`, NOT_ADVICE],
       // The filter is echoed as the server read it, neutralised: the caller's
@@ -5845,7 +5900,7 @@ registerTool(
       "adds OpenSea trait floors when a slug matches. deals are Magic Eden's and otherMarketplaces the rest. Prices are asks; use get_collection_sales for paid prices.",
     annotations: READ_ONLY,
     inputSchema: {
-      symbol: symbolOrLink.describe("Magic Eden collection symbol, or the link to its page"),
+      symbol: collectionOrLink(80).describe("Magic Eden collection symbol or name, or the link to its page"),
       traits: z.array(traitSchema).max(6).optional().describe("Trait filters, combined with AND"),
       nameContains: z.string().trim().max(80).optional().describe("Keep only listings whose name contains this text, e.g. '#1390' or 'Judge'"),
       limit: z.number().int().finite().min(1).max(100).optional().describe("How many listings to return. Default 20."),
@@ -5862,7 +5917,7 @@ registerTool(
   },
   guard(async ({ symbol: asked, traits, nameContains, limit = 20, lowestSerials = false, openseaSlug }) => {
     const rawSymbol = fromLink(asked);
-    const symbol = await symbolInput(rawSymbol);
+    const { symbol, readAs } = await symbolOf(asked);
     // Before the book: an unknown symbol returns an empty page, which reads as
     // "nothing is for sale" rather than "no such collection".
     const unknown = await refuseUnknownSymbol(symbol);
@@ -6026,6 +6081,7 @@ registerTool(
           `${elsewhere.read ? `OpenSea and Tensor were searched too: ${elsewhereSerials.length} with a serial.${elsewhere.undecided ? ` ${elsewhere.undecided} more there could not be checked against this search.` : ""}${elsewhere.caveat ? ` ${elsewhere.caveat}` : ""}` : notSearched(elsewhere.why).replace("a cheaper one", "a lower serial")} Prices are asks; use get_collection_sales for paid prices.`,
         symbol,
         collectionName: nameForSymbol(symbol),
+        ...(readAs ? { readAs } : {}),
         symbolKnown: true,
         mode: "lowest-serials",
         listingValidityChecked: chosen.length > 0 && chosen.every(({ c }) => c.state === "backed"),
@@ -6371,6 +6427,7 @@ registerTool(
         : {}),
       symbol,
       collectionName: nameForSymbol(symbol),
+        ...(readAs ? { readAs } : {}),
       symbolKnown: true,
       filters: {
         traits: (traits ?? []).map((t) => ({ traitType: clean(t.traitType), value: clean(t.value) })),
@@ -6678,20 +6735,56 @@ registerTool(
       "buy/sell pattern, which is evidence to weigh, not a verdict on intent.",
     annotations: READ_ONLY,
     inputSchema: {
-      symbol: symbolOrLink.describe("Magic Eden collection symbol, or the link to its page"),
+      symbol: collectionOrLink(80).describe("Magic Eden collection symbol or name, or the link to its page"),
       limit: z.number().int().finite().min(1).max(50).optional().describe("How many traders to return. Default 10."),
     },
   },
   guard(async ({ symbol: asked, limit = 10 }) => {
-    const symbol = await symbolInput(fromLink(asked));
+    const { symbol, readAs } = await symbolOf(asked);
     // Before the leaderboard: an unknown symbol returns an empty trader list,
     // which reads as "nobody trades this" rather than "no such collection".
     const unknown = await refuseUnknownSymbol(symbol);
     if (unknown) return unknown;
     const board = await me.collectionLeaderboard(symbol, limit);
-    return ok({ summary: `Magic Eden returned ${board.traders.length} ranked address(es) for this collection${board.stale ? " from cache" : ""}. The venue gives no start date for this ranking.`, ...board, symbolKnown: true });
+    return ok({ summary: `Magic Eden returned ${board.traders.length} ranked address(es) for this collection${board.stale ? " from cache" : ""}. The venue gives no start date for this ranking.`, ...(readAs ? { readAs } : {}), ...board, symbolKnown: true });
   }),
 );
+
+/** Wall clock for the stand-in below, inside a client's usual 60 s timeout. */
+const KNOWN_BUSY_BUDGET_MS = 30_000;
+/** One request each, 0.6 s apart. */
+const KNOWN_BUSY_MOST = 32;
+/** Candy's series that trades, among hundreds of its collections that seldom do. */
+const KNOWN_BUSY_CANDY = "gold_series_auction_1_candy_digital";
+
+/**
+ * The busiest of the well-known collections in the bundled list, by the 7-day
+ * volume Magic Eden gives for each. It stands in when no marketplace's own
+ * ranking could be had: Magic Eden's has answered with an empty list for every
+ * time range since 2026-12-22, and OpenSea's needs a key. It is not a ranking
+ * of the market, because a collection outside the list is never looked at, and
+ * the answer says so.
+ */
+async function busiestKnown() {
+  const listed = REGISTRY.filter((e) => e.meSymbol && !e.wellKnown && (!e.group || e.meSymbol === KNOWN_BUSY_CANDY));
+  const busiest = REGISTRY.filter((e) => e.wellKnown).sort((a, b) => (b.weekSol ?? 0) - (a.weekSol ?? 0));
+  const pool = [...listed, ...busiest].slice(0, KNOWN_BUSY_MOST);
+  const signal = AbortSignal.timeout(KNOWN_BUSY_BUDGET_MS);
+  const read = await Promise.all(
+    pool.map(async (e) => ({ entry: e, stats: await me.collectionStats(e.meSymbol as string, { signal }).catch(() => null) })),
+  );
+  const rows = read
+    .flatMap(({ entry, stats }) => (stats && stats.volume7dSol !== null ? [{ symbol: entry.meSymbol as string, name: entry.name, volume7dSol: stats.volume7dSol, floorPriceSol: stats.floorPriceSol, listedCount: stats.listedCount, cachedAt: stats.cachedAt }] : []))
+    .sort((a, b) => b.volume7dSol - a.volume7dSol);
+  const notRead = read.filter((r) => !r.stats || r.stats.volume7dSol === null).map((r) => r.entry.meSymbol as string);
+  return {
+    window: "7d",
+    checked: pool.length,
+    rows: rows.slice(0, 10),
+    ...(notRead.length > 0 ? { notRead } : {}),
+    note: "The well-known collections in this server's own list, by Magic Eden's 7-day volume for each, in SOL. Not a ranking of the market: a collection outside the list is not looked at, and sales on other marketplaces are not in it.",
+  };
+}
 
 registerTool(
   "get_trending",
@@ -6700,8 +6793,8 @@ registerTool(
     title: "What is hot on Magic Eden",
     description:
       "Magic Eden's own trending collections for a time range. Answers 'what is hot', 'top collections today', " +
-      "'what is moving this week'. The marketplace has been observed to answer with an empty list; when that happens the " +
-      "result says so rather than implying the market is quiet. Ranking is the marketplace's, by its own volume.",
+      "'what is moving this week'. OpenSea's own order comes beside it. When neither has a list, the busiest of the well-known collections " +
+      "are read one by one and said to be that, not a ranking of the market.",
     annotations: READ_ONLY,
     inputSchema: {
       timeRange: z.enum(me.POPULAR_TIME_RANGES).optional().describe("Default 1d."),
@@ -6764,12 +6857,17 @@ registerTool(
     // Observed 2026-12-22: 200 and [] for every time range, while collections
     // with hundreds of SOL of weekly volume traded. Empty is the feed's state.
     const meEmpty = collections.length === 0;
+    const osRows = osRanked && !("error" in osRanked) ? osRanked.rows.length : 0;
+    const known = meEmpty && osRows === 0 ? await busiestKnown() : null;
     return ok({
       summary: meEmpty
         ? `Magic Eden's trending list came back empty for ${timeRange}; that is its feed, not a quiet market. ` +
           (openseaOk && osRanked && !("error" in osRanked) && osRanked.rows.length > 0
             ? `Use the OpenSea ranking here instead: ${osRanked.rows.length} Solana collection(s) in its own trending order (rank only, no volume).`
-            : `OpenSea's ranking ${openseaOk && osRanked && !("error" in osRanked) ? "came back empty too" : "was not read either"}, so nothing here says what is trending. get_collection_stats gives a named collection's floor and volume.`)
+            : `OpenSea's ranking ${openseaOk && osRanked && !("error" in osRanked) ? "came back empty too" : "was not read either"}. ` +
+              (known && known.rows.length > 0
+                ? `Of ${known.checked} well-known collections read one by one instead, the busiest on Magic Eden over 7 days: ${known.rows.slice(0, 5).map((r) => `${r.name} ${Number(r.volume7dSol.toFixed(1))} SOL`).join(", ")}. That is not a ranking of the market.`
+                : "So nothing here says what is trending. get_collection_stats gives a named collection's floor and volume."))
         : `Magic Eden returned ${collections.length} trending collection(s) for ${timeRange}${read.stale ? " (cached)" : ""}` +
         (osRanked && !("error" in osRanked) ? `; OpenSea returned ${osRanked.rows.length} ranked Solana collection(s) (rank only, no volume).` : "; OpenSea trending was not read.") +
         " Trending units are Magic Eden's own; use get_collection_stats for SOL floors.",
@@ -6777,6 +6875,7 @@ registerTool(
       collections,
       count: collections.length,
       unitNote: topUnitNote,
+      ...(known ? { knownCollections: known } : {}),
       opensea,
       readThis:
         "Each row is rebuilt from a fixed set of fields: symbol, name, description, floorPrice, volume, volumeChange, listedCount and an https image. Anything else the marketplace sent (social links, unlabelled extras) is dropped rather than relayed, and the price/volume unit is the marketplace's own - see unitNote.",
@@ -6800,7 +6899,7 @@ registerTool(
       "Explain Solana NFT mechanics and glossary terms: escrow, freeze, permanent delegates, royalties, floors, and migrations. " +
       "Covers Metaplex Core plugins, Token Metadata/pNFTs, Token-2022, compressed NFTs, Candy migration and Sealed Items, " +
       "stale listings, duplicate serials, DAS lag, AMM/mmm pools, USDC vs SOL fills, USD conversion limits, chainScan, " +
-      "clawback, wash trades, fees, scams and drained wallets, getting a physical card, and Magic Eden, Tensor, OpenSea, Candy Digital, and Collector Crypt behaviour. Pass topic " +
+      "clawback, wash trades, fees, scams and drained wallets, refunds, cashing out, taxes, a lost phone, offers, rarity, copyright, getting a physical card, and Magic Eden, Tensor, OpenSea, Candy Digital, and Collector Crypt behaviour. Pass topic " +
       "'glossary' for all definitions and presentation rules.",
     annotations: READ_ONLY_LOCAL,
     inputSchema: { topic: z.string().trim().min(2).max(200).describe("A question or a term: 'escrow', 'royalties on Tensor', 'permanent transfer delegate'") },
@@ -6808,6 +6907,7 @@ registerTool(
   guard(async ({ topic }) => {
     const entries = explainMechanics(topic);
     const unknown = unknownWords(topic);
+    const elsewhere = notOnSolana(topic);
     const SHOWN = 3;
     // The vocabulary lives here too. It used to be a `collector://glossary`
     // resource, which meant a person had to attach a file to get the one thing
@@ -6828,11 +6928,11 @@ registerTool(
         // for a pure vocabulary question. Without this line a reader sees the
         // zero first and reports that nothing was found, with the whole
         // glossary sitting underneath it.
-        summary: wantsAll
+        summary: (elsewhere && !wantsAll ? `${elsewhere} ` : "") + (wantsAll
           ? `Returned all ${vocabulary.length} glossary terms and the presentation rules in vocabulary below.`
           : entries.length === 0 && vocabulary.length > 0
             ? `Matched ${vocabulary.length} glossary ${vocabulary.length === 1 ? "term" : "terms"} in vocabulary below (no mechanics entry matched).`
-            : `${unknown.length && !(entries[0] && mentions(`${entries[0].title} ${entries[0].keywords.join(" ")}`, q)) ? `Nothing here mentions ${unknown.map((w) => `"${w}"`).join(" or ")}; what follows matched the other words. ` : entries[0] ? `${entries[0].title}${/[?!.]$/.test(entries[0].title) ? "" : ":"} ${firstSentences(entries[0].plain)} ` : ""}Matched ${entries.length} mechanics ${entries.length === 1 ? "entry" : "entries"}${entries.length > SHOWN ? `, showing the first ${SHOWN}` : ""} and ${vocabulary.length} glossary ${vocabulary.length === 1 ? "term" : "terms"}.`,
+            : `${!elsewhere && unknown.length && !(entries[0] && mentions(`${entries[0].title} ${entries[0].keywords.join(" ")}`, q)) ? `Nothing here mentions ${unknown.map((w) => `"${w}"`).join(" or ")}; what follows matched the other words. ` : entries[0] ? `${entries[0].title}${/[?!.]$/.test(entries[0].title) ? "" : ":"} ${firstSentences(entries[0].plain)} ` : ""}Matched ${entries.length} mechanics ${entries.length === 1 ? "entry" : "entries"}${entries.length > SHOWN ? `, showing the first ${SHOWN}` : ""} and ${vocabulary.length} glossary ${vocabulary.length === 1 ? "term" : "terms"}.`),
         entries: entries.slice(0, SHOWN),
         count: entries.length,
         // count is every match; entries holds the first few, and a reader

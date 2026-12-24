@@ -212,6 +212,11 @@ await check("an empty trending list is the feed's state, not a quiet market", as
   const { body } = await call("get_trending", {});
   assert.strictEqual(body.count, 0);
   assert.match(body.summary, /came back empty for 1d; that is its feed, not a quiet market/);
+  // With no marketplace's ranking to give, the known collections are read one by one, and told as that.
+  assert.match(body.summary, /the busiest on Magic Eden over 7 days: Okay Bears 876\.8 SOL, Mad Lads 383\.4 SOL\. That is not a ranking of the market/);
+  assert.deepStrictEqual(body.knownCollections.rows.map((r) => r.symbol), ["okay_bears", "mad_lads"]);
+  assert.ok(body.knownCollections.checked > 20);
+  assert.strictEqual(body.knownCollections.notRead.length, body.knownCollections.checked - 2, "each one that did not answer is named");
 });
 await client.close();
 

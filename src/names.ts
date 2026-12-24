@@ -22,7 +22,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import * as me from "./sources/magiceden.js";
 import { findByName, type NameMatch } from "./market.js";
-import { searchRegistry } from "./registry.js";
+import { REGISTRY, searchRegistry } from "./registry.js";
 import { clean } from "./lib/untrusted.js";
 import { collectionNameKey, isCollectionSymbol } from "./lib/shapes.js";
 import { runDetached } from "./lib/context.js";
@@ -113,6 +113,8 @@ export function nameForSymbol(symbol: string): string | null {
     const snap = loadSnapshot();
     symbolNames = new Map();
     for (const c of snap?.collections ?? []) if (c?.s && c?.n) symbolNames.set(c.s, c.n);
+    // Those past the venue's limit that the registry holds.
+    for (const e of REGISTRY) if (e.meSymbol && !symbolNames.has(e.meSymbol)) symbolNames.set(e.meSymbol, e.name);
   }
   const raw = symbolNames.get(symbol);
   return raw ? clean(raw) : null;

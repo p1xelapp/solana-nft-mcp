@@ -21,7 +21,7 @@ collection name or address.
 | "what's the floor on Claynosaurz" | Collection stats: Magic Eden floor plus OpenSea's with a key; for Core collections of up to 37,000 items, OpenSea's and Tensor's cheapest from the chain with no key; currencies kept separate | ANSWERS NOW |
 | "is this collection dead or just quiet" | Floor and listed count next to recent sales and how many events were scanned to find them | ANSWERS NOW |
 | "how much volume did this do in the last 7 days" | Collection sales over a window: count, volume, highest sale | ANSWERS NOW |
-| "what's hot on Magic Eden right now" | Trending list with the numbers behind the ranking | ANSWERS NOW |
+| "what's hot on Magic Eden right now" | Magic Eden's trending list, or OpenSea's order when that is empty; with neither, the busiest of about two dozen well-known collections, said to be that | ANSWERS NOW |
 | "is the floor real or is it one guy" | Floor plus listed count plus last ten sales; a thin book gets called thin | ANSWERS NOW |
 | "what are people actually paying, not asking" | Recent sales only counts completed buys, never listings | ANSWERS NOW |
 | "did the floor move this week" | The daily sales series shows what cleared each day; there is no stored history of asks, so movement is read from sales rather than from past floors | PARTIAL (sales, not historical floors) |
@@ -247,4 +247,25 @@ or marketplace listing alone cannot identify who holds the card.
 
 ---
 
-**Total: 144 questions.**
+## 13. Everyday questions
+
+| Question | How it is answered | Status |
+|---|---|---|
+| "how do I get the money to my bank" | The steps from a sale to a bank account, with what to check before sending | ANSWERS NOW |
+| "can I get a refund" | What can and cannot be undone on the chain, and who to ask about a purchase | ANSWERS NOW |
+| "do I pay tax on this" | No tax is worked out; it says where to get the raw facts and that rules differ by country | PARTIAL (facts for a tax adviser, no tax figure) |
+| "what happens if Candy shuts down" | What stays on the chain and what stops with the company | ANSWERS NOW |
+| "when did Candy move to Solana" | Candy's own dates, and what became of items nobody asked to move | ANSWERS NOW |
+| "I lost my phone, are my cards gone" | What restores a wallet and what cannot | ANSWERS NOW |
+| "how do I send this to a friend" | The steps, what blocks a transfer, and that it cannot be called back | ANSWERS NOW |
+| "can I print this on a shirt" | Owning the token and owning the picture are two things; the project's terms decide | ANSWERS NOW |
+| "is a rare one worth more" | What rarity counts, why sites rank differently, and where to see real sales | ANSWERS NOW |
+| "how do I make my own NFT" | Where to start and what it costs; nothing here can create one | ANSWERS NOW |
+| "how do I send something to all my holders" | The holder list comes from here, the sending from a tool of your own | PARTIAL (the list, not the sending) |
+| "what's the best offer on mine" | Offers are not read; it says where each marketplace shows them | NOT YET (bids are not read) |
+| "how do I borrow against it" | How such loans work in general; no loan is read | PARTIAL (general, no loan terms) |
+| "what happened to Exchange Art" | Marketplaces that closed, when, and what that means for items bought there | ANSWERS NOW |
+
+---
+
+**Total: 158 questions.**

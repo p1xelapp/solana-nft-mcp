@@ -55,6 +55,10 @@ export interface RegistryEntry {
    * duplicate address is dropped; its name is kept here so either one resolves.
    */
   aliases?: string[];
+  /** From the list of well-known collections that is read by a script, not written by hand. */
+  wellKnown?: true;
+  /** For one of those, the SOL traded on Magic Eden in the week before the list was read. */
+  weekSol?: number;
   notes?: string;
 }
 
@@ -454,6 +458,60 @@ function loadCandyCollections(): RegistryEntry[] {
 
 REGISTRY.push(...loadCandyCollections());
 
+// ------------------------------------------ well-known collections, read once
+// Magic Eden refuses to list its catalogue past 30,000 collections, and some of
+// the busy ones are beyond that, so no search of the bundled directory finds
+// them. data/known-collections.json holds those and a few more: the symbol, the
+// names people use, and the collection's own address, read from an item listed
+// under the symbol whose record is a verified member of it. scripts/known-collections.mjs
+// reads them again.
+interface KnownRow {
+  s: string;
+  n: string;
+  m?: string;
+  core?: boolean;
+  a?: string[];
+  o?: string;
+  w?: number;
+}
+
+function loadKnownCollections(): RegistryEntry[] {
+  let rows: KnownRow[] = [];
+  try {
+    const file = createRequire(import.meta.url)("../data/known-collections.json") as { collections?: KnownRow[] };
+    rows = Array.isArray(file.collections) ? file.collections : [];
+  } catch {
+    return [];
+  }
+  const symbols = new Set(REGISTRY.map((e) => e.meSymbol).filter(Boolean));
+  const addresses = new Set(REGISTRY.flatMap((e) => [e.coreCollection, e.collectionMint, ...(e.alsoAt ?? [])]).filter(Boolean));
+  const ids = new Set(REGISTRY.map((e) => e.id));
+  const out: RegistryEntry[] = [];
+  for (const r of rows) {
+    if (typeof r?.s !== "string" || typeof r.n !== "string" || !r.n.trim() || symbols.has(r.s) || (r.m && addresses.has(r.m))) continue;
+    if (r.m !== undefined && !/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(r.m)) continue;
+    const id = r.s.replace(/_/g, "-");
+    if (ids.has(id)) continue;
+    ids.add(id);
+    const aliases = (r.a ?? []).filter((a) => typeof a === "string" && a.trim() !== "");
+    out.push({
+      id,
+      name: r.n.trim(),
+      platform: "Solana",
+      meSymbol: r.s,
+      ...(r.m ? (r.core ? { coreCollection: r.m } : { collectionMint: r.m }) : {}),
+      ...(r.o ? { openseaSlug: r.o } : {}),
+      ...(aliases.length > 0 ? { aliases } : {}),
+      keywords: [...new Set([r.n, ...aliases].map((x) => x.toLowerCase().trim()))],
+      wellKnown: true,
+      weekSol: typeof r.w === "number" ? r.w : 0,
+    });
+  }
+  return out;
+}
+
+REGISTRY.push(...loadKnownCollections());
+
 /** True when the registry records that OpenSea files several collections under this slug. */
 export function isOpenSeaGroupSlug(slug: string): boolean {
   return REGISTRY.some((e) => e.openseaGroup === true && e.openseaSlug === slug);
@@ -493,7 +551,6 @@ export function copiedNameWarning(address: string | null | undefined, name: stri
   );
 }
 
-/** Simple scored search over names/keywords/ids. */
 /**
  * Whether a text has a word. A short one has to begin a word there: "exchange
  * art" matched every "Starting 9" set on the "art" in "Starting".
@@ -507,6 +564,7 @@ export function hasWordLike(text: string, word: string): boolean {
 /** "DeGods" is also "De Gods", so the second half of a joined name begins a word. */
 const parted = (s: string) => (/[a-z][A-Z]/.test(s) ? `${s} ${s.replace(/([a-z])([A-Z])/g, "$1 $2")}` : s);
 
+/** Simple scored search over names/keywords/ids. */
 export function searchRegistry(query: string): RegistryEntry[] {
   // "Gen 2" and "Gen2" are one token, and a one-character token that is a
   // number is kept: dropping it ranked SMB Gen3 first for "SMB Gen 2".

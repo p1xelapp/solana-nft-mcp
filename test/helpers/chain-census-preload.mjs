@@ -57,7 +57,8 @@ globalThis.fetch = async (url, init = {}) => {
     const p = new URL(target).pathname;
     note(`ME ${p}`);
     if (p.endsWith("/popular_collections")) return json([]);
-    if (p === "/v2/collections/mad_lads/stats") return json({ symbol: "mad_lads", floorPrice: 1_320_000_000, listedCount: 118 });
+    if (p === "/v2/collections/mad_lads/stats") return json({ symbol: "mad_lads", floorPrice: 1_320_000_000, listedCount: 118, volume7d: 383_436_480_000 });
+    if (p === "/v2/collections/okay_bears/stats") return json({ symbol: "okay_bears", floorPrice: 5_150_000_000, listedCount: 486, volume7d: 876_769_569_248 });
     if (p === "/v2/collections/mad_lads/attributes") return json({ results: { availableAttributes: [] } });
     if (p === "/v2/collections/mad_lads/listings" || p === "/v2/collections/rare_weitsmans/listings") {
       // 32 rows counted into the first page and then dropped, as measured.

@@ -8,12 +8,32 @@ const COINS = /^(?:bonk|wif|dogwifhat|jup|jupiter|usdc|usdt|pyusd|sol|solana|tru
 const ELSEWHERE: readonly [RegExp, string][] = [
   [/\bbored ?ape|\bbayc\b|\bmutant ape|\bmayc\b/i, "Bored Ape and Mutant Ape Yacht Club are Ethereum collections"],
   [/\bcrypto ?punks?\b/i, "CryptoPunks is an Ethereum collection"],
-  [/^azuki$/i, "Azuki is an Ethereum collection"],
   [/\btop ?shot\b/i, "NBA Top Shot is on the Flow chain"],
   [/\bnfl all ?day\b/i, "NFL All Day is on the Flow chain"],
   [/\bveve\b/i, "VeVe sells its collectibles in its own app, and none of its collections was found on Solana"],
   [/\b(?:topps|upper deck|bowman chrome|fleer|donruss)\b/i, "That names a maker of printed cards. A graded printed card can stand behind an item of Collector Crypt: find_listings with symbol collector_crypt and the card's name in nameContains looks for one"],
 ];
+
+/**
+ * Well-known collections of other chains, by their whole name and nothing more:
+ * Solana has collections that borrow each of these, and "Pudgy Penguins" was
+ * answered with the nearest spelling, Pesky Penguins, as if that were meant.
+ * Chains read on 2026-12-24.
+ */
+const ORIGINALS: readonly [string, string, readonly string[]][] = [
+  ["an Ethereum collection", "Ethereum", ["Pudgy Penguins", "Lil Pudgys", "Moonbirds", "Doodles", "Azuki", "Azuki Elementals", "Beanz", "CloneX", "Clone X", "Meebits", "Cool Cats", "World of Women", "Milady", "Milady Maker", "CyberKongz", "Otherdeed", "Otherside", "VeeFriends", "Invisible Friends", "DeadFellaz", "Hashmasks", "Nakamigos", "Autoglyphs", "Fidenza", "Chromie Squiggle", "Mocaverse", "Good Vibes Club", "Sappy Seals", "Opepen", "The Captainz", "Captainz", "Kanpai Pandas"]],
+  ["a Bitcoin collection", "Bitcoin", ["NodeMonkes", "Ordinal Maxi Biz", "OMB", "Quantum Cats", "Taproot Wizards", "Bitcoin Puppets", "Runestone"]],
+  ["a collection on the Ronin chain", "Ronin", ["Axie", "Axie Infinity"]],
+  ["a card game on Immutable's own chain", "Immutable", ["Gods Unchained"]],
+];
+const plain = (s: string): string => s.toLowerCase().replace(/^the /, "").replace(/[^a-z0-9]/g, "").replace(/s$/, "");
+const ORIGINAL_BY_NAME = new Map(ORIGINALS.flatMap(([what, chain, names]) => names.map((n) => [plain(n), { name: n, what, chain }] as const)));
+
+/** The well-known collection of another chain that this is the whole name of; null otherwise. */
+export function originalElsewhere(query: string): string | null {
+  const hit = ORIGINAL_BY_NAME.get(plain(query.trim().replace(/\s+(?:nfts?|collection|floor(?: price)?|price)$/i, "")));
+  return hit ? `The well-known ${hit.name} is ${hit.what}, and this server reads Solana only.` : null;
+}
 
 /** Marketplaces asked for as if they were collections. Matched whole, because collections borrow these names ("Hyperspace Apes"). */
 const MARKETPLACES: readonly [RegExp, string, string][] = [
@@ -43,6 +63,18 @@ export function knownElsewhere(query: string): string | null {
   if (COINS.test(q)) return `"${q}" is also the name of a coin. This server reads collectibles and gives no coin prices.`;
   const market = marketplaceNamed(q);
   if (market) return market;
-  const hit = ELSEWHERE.find(([re]) => re.test(q));
-  return hit ? `${hit[1]}. This server reads Solana only.` : null;
+  if (PRINTED_GAMES.test(q)) return `Printed cards of that game stand behind items of Collector Crypt on Solana: find_listings with symbol collector_crypt and the card's or the game's name in nameContains looks for them.`;
+  if (/^sorare(?: cards?| nfts?| football| nba| mlb)?$/i.test(q)) return SORARE;
+  return notOnSolana(q);
+}
+
+/** Printed card games whose graded cards were found for sale on Collector Crypt on 2026-12-24. */
+const PRINTED_GAMES = /^(?:pok[eé]mon|one ?piece|yu-?gi-?oh!?)(?: (?:tcg|cards?|card game|slabs?|graded(?: cards?)?|nfts?))*$/i;
+const SORARE =
+  "Sorare announced in October 2025 that it was moving its cards to Solana. They trade on Sorare's own marketplace, which is not read here, and the Sorare collections Magic Eden files had nothing for sale on 24 December 2026.";
+
+/** A name that belongs to another chain, or to paper; null otherwise. */
+export function notOnSolana(query: string): string | null {
+  const hit = ELSEWHERE.find(([re]) => re.test(query.trim()));
+  return hit ? `${hit[1]}. This server reads Solana only.` : originalElsewhere(query);
 }

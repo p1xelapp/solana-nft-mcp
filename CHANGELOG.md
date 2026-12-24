@@ -32,7 +32,30 @@ Items and addresses
   opened. A site that only looks like one of them is refused. Where another
   marketplace files a collection under a name of its own, the answer says to
   let `identify` check it first.
-- `explain_mechanics` has twelve more answers: which marketplaces are read and
+- `explain_mechanics` answers everyday questions too: refunds and wrong
+  addresses, getting money to a bank, taxes, a lost phone, sending to a friend,
+  copyright, rarity, offers, whether something is worth buying, making an NFT,
+  sending to all holders, time zones, two tools naming two owners, what happens
+  when a company closes, and when Candy moved to Solana. A name from another
+  chain or app, such as VeVe or Bored Ape, is said to be one.
+- `get_asset` says in its first line whether Magic Eden shows the item for sale.
+- `get_trending` reads 32 well-known collections one by one when neither
+  marketplace gives a ranking, and says that it is not one.
+- 70 well-known collections that Magic Eden's own directory leaves out, because
+  it stops at 30,000, are found by name and by the short names people use:
+  Transdimensional Fox Federation ("tFF"), Stoned Ape Crew, Boryoku Dragonz,
+  Blocksmith Labs, Thugbirdz and Trippin Ape Tribe among them. A name that only
+  resembles a bundled one no longer hides one the marketplace knows, and a
+  collection that trades under a new name is offered with both.
+- `get_floor_prices`, `find_listings`, `get_collection_sales`,
+  `get_top_traders` and floor claims take a collection's plain name, not only
+  its symbol. A name two collections share is refused with both listed.
+- A well-known collection of another chain, such as Pudgy Penguins or
+  Moonbirds, is said to be one before the Solana collections that borrow its
+  name. Pokemon, One Piece and Yu-Gi-Oh cards lead to Collector Crypt.
+- An ownership or never-traded claim about a collection's name says that it is a
+  question about one item. It used to report that the chain could not be read.
+- `explain_mechanics` also covers which marketplaces are read and
   where else an item can be sold, marketplaces that have closed (Exchange Art,
   Hyperspace, Formfunction), listing on Tensor, staking, loans, hiding spam,
   what a burn pays back, cancelling an approval, a picture that does not load,
