@@ -25,9 +25,9 @@ import * as os from "./sources/opensea.js";
 import * as sol from "./sources/solana.js";
 import { REGISTRY, copiedNameWarning, searchRegistry, registryByAddress, isOpenSeaGroupSlug } from "./registry.js";
 import { reconcileFloors, withUnrankedQuote, pricesNotCurrent, buyerCostSentence, mePayment, type FloorQuote } from "./lib/reconcile.js";
-import { elsewhereQuotes, elsewhereSentence, NOT_CORE, notSearched, searchElsewhere, type Elsewhere, type ElsewhereRow } from "./lib/elsewhere.js";
+import { elsewhereQuotes, elsewhereSentence, notSearched, searchElsewhere, type Elsewhere, type ElsewhereRow } from "./lib/elsewhere.js";
 import { foldName } from "./lib/item-name.js";
-import { collectionBook, floorOf, LISTING_VENUES, listingFeeNote, listingSentence, listingsBy, listingVenueOf, openToAll, readListing, unreadSentence, VENUE_KEYS, withBookQuotes, type ChainListing, type ListingVenue } from "./lib/chain-listings.js";
+import { BOOK_TOO_LARGE, floorOf, LISTING_VENUES, listingFeeNote, listingSentence, listingsBy, listingVenueOf, openToAll, readBook, readListing, unreadSentence, VENUE_KEYS, withBookQuotes, type BookRead, type ChainListing, type ListingVenue } from "./lib/chain-listings.js";
 import { GLOSSARY, PRESENTATION_RULES } from "./glossary.js";
 import { entryText, identify, questionSubject, readLink, INSIDE_A_SET, wordsMissingFrom, wrongShape, wrongShapeUnlessCollection, base58ByteLength, fungibleToken, tokenWording, isLoader, findOnChainByName } from "./identify.js";
 import { knownElsewhere } from "./lib/elsewhere-names.js";
@@ -806,6 +806,8 @@ const SEARCH_BUDGET_MS = 40_000;
 const STATS_OPENSEA_BUDGET_MS = 30_000;
 /** The same for the listings read from the chain. */
 const STATS_LISTINGS_BUDGET_MS = 15_000;
+/** An older collection's holders come a thousand at a time: 7 to 9 s for ten thousand items, and up to 20 s when the free index is busy. */
+const STATS_OLDER_LISTINGS_BUDGET_MS = 25_000;
 /** Finding Magic Eden's symbol for a collection's address, before the question itself is read. */
 const SYMBOL_LOOKUP_BUDGET_MS = 12_000;
 /** Rows a wallet no longer holds are counted in full and shown up to this many, to keep the answer whole. */
@@ -915,7 +917,7 @@ function programHolderNote(owner: string | null, mint: string, listing: ChainLis
     return `${account} While the item is there, the person who listed it cannot hand it over directly: it has to be ${listing.expired ? "withdrawn or listed again first, because the listing has ended" : `bought on ${venue.name} or withdrawn first`}. ${at}Listing has the listing itself.`;
   }
   if (owner === INCINERATOR) return "The holder named here is Solana's incinerator address. What is sent there cannot be moved again by anyone, so this item is gone for good and nobody can sell it.";
-  const venue = owner === sol.MAGIC_EDEN_ESCROW ? "Magic Eden's escrow account" : sol.isOpenSeaListingAccount(owner) ? "an OpenSea listing account" : null;
+  const venue = owner === sol.MAGIC_EDEN_ESCROW || owner === sol.MAGIC_EDEN_COMPRESSED_ESCROW ? "Magic Eden's escrow account" : sol.isOpenSeaListingAccount(owner) ? "an OpenSea listing account" : null;
   if (venue) return `The holder named here is ${venue}, not a collector's wallet. While the item is there, the person who listed it cannot hand it over directly: it has to be bought on that marketplace or withdrawn first.`;
   return "The holder named here is an address that only a program can sign for. If that is a marketplace, or a staking or lending vault, the person offering the item cannot hand it over directly until it is bought there or withdrawn. If it is a shared (multisig) wallet, its owners can. Which one it is was not checked.";
 }
@@ -1987,7 +1989,7 @@ registerTool(
       "Get collection supply, Magic Eden and OpenSea floors, volume, 7-day trend, royalty, and top holders. " +
       "Accepts a registry id, Magic Eden symbol, or Core collection address. Decodes on-chain Core supply (minted and " +
       "current size) even when no marketplace indexes the collection. Adds OpenSea floor, volume, 7-day trend, royalty, " +
-      "and OpenSea top holders when available, checking collection identity before comparing floors. Reads Tensor's and OpenSea's listings from the chain with no key, for Core collections of up to 37,000 items, and Collector Crypt's own marketplace. For a full on-chain " +
+      "and OpenSea top holders when available, checking collection identity before comparing floors. Reads Tensor's and OpenSea's listings from the chain with no key, for Core collections of up to 37,000 items and older ones of up to 20,000, and Collector Crypt's own marketplace. For a full on-chain " +
       "holder census including unlisted items, use get_collection_holders.",
     annotations: READ_ONLY,
     inputSchema: {
@@ -2029,6 +2031,8 @@ registerTool(
         : Promise.resolve(null),
     ]);
     let symbolCheck = checkedSymbol;
+    /** Why Magic Eden is not read for an older collection that is one all the same. */
+    let olderGap: string | null = null;
     const collectionRead = collectionFound === "not-core" ? null : collectionFound;
     if (address && !r.meSymbol && collectionRead?.account?.kind === "asset") {
       const parent = collectionRead.account.collection;
@@ -2040,7 +2044,8 @@ registerTool(
     if (address && collectionFound === "not-core") {
       if (!r.meSymbol) {
         const f = await symbolForCoreCollection(address, {}, AbortSignal.timeout(SYMBOL_LOOKUP_BUDGET_MS)).catch(() => null);
-        if (!f?.symbol) {
+        if (f?.symbol === null && f.hasItems) olderGap = f.why;
+        else if (!f?.symbol) {
           const nature = f?.symbol === null ? await sol.accountNature(address).catch(() => null) : null;
           if (nature?.looksLikeAWallet) {
             throw new WrongKindError(`${address} is a wallet, not a collection`, { headline: `${address} is a wallet, not a collection, so it has no floor or sales of its own.`, next: "get_wallet_holdings lists what it holds." });
@@ -2050,8 +2055,10 @@ registerTool(
             next: "identify says what the address is. If it is an older collection, pass its Magic Eden symbol, or its name, here.",
           });
         }
-        r = { ...r, meSymbol: f.symbol, symbolNote: f.note };
-        symbolCheck = f.check;
+        if (f?.symbol) {
+          r = { ...r, meSymbol: f.symbol, symbolNote: f.note };
+          symbolCheck = f.check;
+        }
       }
     }
     if (r.symbolNote && r.meSymbol) {
@@ -2099,7 +2106,7 @@ registerTool(
     // Set inside the Magic Eden part below, which runs beside OpenSea's.
     let meFloorCheck = null as CheckedFloor | null;
     /** Why Magic Eden's market is not in this answer, when it is not. */
-    let meGap: string | null = null;
+    let meGap: string | null = olderGap;
     /** The chain shows that it holds nothing of this collection for sale, so no price of its own can be missing. */
     let meEmpty = false;
     /** True only when Magic Eden established an ABSENCE; a failure to read is not one. */
@@ -2112,9 +2119,22 @@ registerTool(
     //
     // Tensor's and OpenSea's own listings, from the chain: no key, and Tensor
     // has no other source here. Read beside everything else.
-    const bookFor = (out.onchain as { address?: string; currentSize?: number } | undefined) ?? {};
-    const bookTooBig = typeof bookFor.currentSize === "number" && bookFor.currentSize > sol.HOLDER_SCAN_MAX_ITEMS;
-    const bookAsked = bookFor.address && !bookTooBig ? collectionBook(bookFor.address, bookFor.currentSize ?? null, AbortSignal.timeout(STATS_LISTINGS_BUDGET_MS)).catch(() => "unread" as const) : null;
+    // An older collection's address is on its registry entry, was typed, or is
+    // the one an item listed under its symbol belongs to.
+    let bookFoundBy: string | undefined;
+    const askedBy = ambientSignal();
+    const bookTimer = AbortSignal.timeout(out.onchain ? STATS_LISTINGS_BUDGET_MS : STATS_OLDER_LISTINGS_BUDGET_MS);
+    const bookStop = askedBy ? AbortSignal.any([askedBy, bookTimer]) : bookTimer;
+    const bookAsked = runWithSignal(bookStop, async (): Promise<BookRead> => {
+      if (r.meSymbol === "collector_crypt") return { read: false, why: BOOK_TOO_LARGE };
+      const known = r.coreCollection ?? r.collectionMint;
+      if (known) return readBook([known, ...(r.alsoAt ?? []).filter((a) => a !== known)], bookStop);
+      if (!r.meSymbol) return { read: false, why: "no address of this collection is known" };
+      const f = await addressForSymbol(r.meSymbol);
+      if (f.address === null) return { read: false, why: "no address of this collection could be found from an item listed on Magic Eden" };
+      bookFoundBy = f.detail;
+      return readBook([f.address], bookStop);
+    }).catch((): BookRead => ({ read: false, why: "the chain did not answer in time" }));
     // Collector Crypt's own marketplace, where most of its listings are.
     const ccCollections = r.coreCollection && CC_LISTED_COLLECTIONS.includes(r.coreCollection) ? [r.coreCollection] : CC_LISTED_COLLECTIONS.includes(collection.trim()) ? [collection.trim()] : r.meSymbol === "collector_crypt" ? CC_CARD_COLLECTIONS : null;
     const ccStop = new AbortController();
@@ -2411,9 +2431,17 @@ registerTool(
         "Ask again in a minute: the OpenSea reads that finished are kept, so the next answer is faster.";
     }
     Object.assign(out, meOut, osOut);
-    const book = await bookAsked;
-    if (book && book !== "unread") {
+    const bookRead = await bookAsked;
+    const book = bookRead.read ? bookRead.book : null;
+    const older = book?.byIndex;
+    if (book) {
+      if (older) {
+        out.itemsInIndex = book.itemsRead + book.notReturned;
+        out.onchainNote = `This is an older kind of collection, which keeps no count of its items on chain. The asset index lists ${book.itemsRead + book.notReturned} of them that are not burned.`;
+      }
       out.chainListings = {
+        ...(older ? { collection: older.collections.length === 1 ? older.collections[0] : older.collections } : {}),
+        ...(bookFoundBy ? { addressFoundBy: bookFoundBy } : {}),
         ...Object.fromEntries(
           VENUE_KEYS.map((v) => {
             const { cheapest, ...counts } = book.venues[v];
@@ -2422,7 +2450,7 @@ registerTool(
               {
                 ...counts,
                 cheapest: cheapest.map((l) => ({ price: l.price, currency: l.currency, ...(l.price === null ? { amountRaw: l.amountRaw } : {}), mint: l.mint, seller: l.seller, expiresAt: l.expiresAt })),
-                ...(cheapest.length ? { feeNote: listingFeeNote(v, "metaplex-core", null) } : {}),
+                ...(cheapest.length ? { feeNote: listingFeeNote(v, older ? older.standard : "metaplex-core", older?.royaltyPct ?? null) } : {}),
               },
             ];
           }),
@@ -2431,14 +2459,10 @@ registerTool(
         ...(book.unread ? { unread: book.unread } : {}),
         readAt: book.readAt,
         stale: book.stale,
-        note: (unreadSentence(book) ? `${unreadSentence(book)} The counts are of what was read. ` : "") + "Fixed-price listings held by each marketplace's own program, read from the chain with no key. listed counts what anybody can buy now; restricted ones are reserved or need another signature; ended ones cannot be bought. Tensor's pools and bids are not included, and whether an item is frozen was not checked.",
+        note: (unreadSentence(book) ? `${unreadSentence(book)} The counts are of what was read. ` : "") + "Fixed-price listings held by each marketplace's own program, read from the chain with no key. listed counts what anybody can buy now; restricted ones are reserved or need another signature; ended ones cannot be bought. Tensor's pools and bids are not included" + (older ? ". Who holds each item is the asset index's word, up to five minutes old, so a listing made since then may be missing." : ", and whether an item is frozen was not checked."),
       };
-    } else if (bookFor.address) {
-      out.chainListings = {
-        note: bookTooBig
-          ? `Tensor's and OpenSea's listings were not read from the chain: this collection has more than ${sol.HOLDER_SCAN_MAX_ITEMS} items. get_asset shows one item's listing.`
-          : "Tensor's and OpenSea's listings could not be read from the chain just now, so a cheaper one there may be missing.",
-      };
+    } else if (!bookRead.read) {
+      out.chainListings = { note: `Tensor's and OpenSea's listings were not read: ${bookRead.why}.${bookRead.why === BOOK_TOO_LARGE ? " get_asset shows one item's listing." : / in time$/.test(bookRead.why) ? " What was read is kept for a few minutes, so asking again is quicker." : ""}` };
     }
     // It only adds to the answer, which is ready now: two seconds more. The newer
     // collection has little else to read, so its scan gets six from its own start.
@@ -2449,7 +2473,7 @@ registerTool(
     const osBlockAny = out.opensea;
     const osOk = osBlockAny !== null && typeof osBlockAny === "object" && !("error" in osBlockAny);
     if (Object.keys(sourceErrors).length) out.sourceErrors = sourceErrors;
-    if (!out.onchain && !out.market && !osOk) {
+    if (!out.onchain && !out.market && !osOk && !book) {
       // A rate limit keeps its type, so the answer says "wait a minute"
       // rather than "try a narrower request".
       if (
@@ -2599,21 +2623,27 @@ registerTool(
     // Every marketplace this answer did not read, in a sentence each. With one
     // of them unread, nothing here is called the cheapest.
     const notRead: string[] = meGap && !meEmpty ? [meGap] : [];
+    const extra: string[] = [];
     if ((mkt as { floorNotGiven?: unknown } | undefined)?.floorNotGiven === true) notRead.push("Magic Eden sent no floor, so a cheaper one may be there.");
-    if (meFloorCheck?.cheaperUnchecked !== undefined) notRead.push(`Magic Eden reports a floor of ${meFloorCheck.cheaperUnchecked} SOL that was not among the listings it returned, so a cheaper one may be there.`);
-    if (!book || book === "unread") {
+    const unseen = meFloorCheck?.cheaperUnchecked;
+    if (unseen !== undefined) {
+      const lower = book && !book.stale ? VENUE_KEYS.find((v) => (floorOf(book.venues[v])?.price ?? Infinity) <= unseen) : undefined;
+      const said = `Magic Eden reports a floor of ${unseen} SOL that was not among the listings it returned`;
+      if (lower) extra.push(`${said}; ${LISTING_VENUES[lower].name}'s cheapest is no higher.`);
+      else notRead.push(`${said}, so a cheaper one may be there.`);
+    }
+    if (!bookRead.read) {
       const missing = osBlock && typeof osBlock.floor === "number" ? "Tensor's listings were" : "Tensor's and OpenSea's listings were";
       notRead.push(
-        `${missing} not read${bookTooBig ? " (this collection is too large to read them all from the chain)" : bookFor.address ? " just now" : ", because they are read from the chain for Metaplex Core collections only"}, so a cheaper one may be there.`,
+        `${missing} not read (${bookRead.why}), so a cheaper one may be there.`,
       );
     }
-    const bookGap = book && book !== "unread" ? unreadSentence(book) : null;
+    const bookGap = book ? unreadSentence(book) : null;
     // The collection's own royalty record: what a buyer adds to a seller's price.
-    const compare = { royaltyPct: collectionRead?.data ? collectionRoyaltyPct(collectionRead.data) : null, notRead: bookGap ? [...notRead, bookGap] : notRead };
+    const compare = { royaltyPct: bookRead.read ? bookRead.royaltyPct : collectionRead?.data ? collectionRoyaltyPct(collectionRead.data) : null, ...(bookRead.read && bookRead.royaltyWhy ? { royaltyWhy: bookRead.royaltyWhy } : {}), notRead: bookGap ? [...notRead, bookGap] : notRead };
     const rankable = !identity || identity.verdict === "verified" || identity.verdict === "verified-by-source";
-    const extra: string[] = [];
     const osRanked = osQuote && rankable ? osQuote : null;
-    if (book && book !== "unread") {
+    if (book) {
       const added = withBookQuotes(quotes, osRanked, book);
       quotes.splice(0, quotes.length, ...added.quotes);
       if (added.caveat) extra.push(added.caveat);
@@ -2628,7 +2658,7 @@ registerTool(
         "On-chain supply counts every asset that exists; a marketplace's listed count only covers what is currently for sale on that marketplace. They answer different questions and will not match.",
       );
     }
-    if (book && book !== "unread") {
+    if (book) {
       for (const v of VENUE_KEYS) {
         const used = floorOf(book.venues[v]);
         const others = book.venues[v].cheapest.filter((l) => used && l.currency !== used.currency).map((l) => (l.price === null ? "another token" : l.currency));
@@ -2652,7 +2682,7 @@ registerTool(
     if (oc && typeof oc.currentSize === "number" && typeof oc.numMinted === "number") {
       summaryParts.push(`on-chain supply ${oc.currentSize} current / ${oc.numMinted} minted`);
     } else {
-      summaryParts.push("no on-chain supply record");
+      summaryParts.push(older && book ? `${book.itemsRead + book.notReturned} items by the asset index` : "no on-chain supply record");
     }
     if (mk) {
       // The floor the chain check settled on, or the venue's own figure named as
@@ -2683,7 +2713,7 @@ registerTool(
       const idTag = osSum.identity?.verdict && osSum.identity.verdict !== "verified" && osSum.identity.verdict !== "verified-by-source" ? ` (${osSum.identity.verdict})` : "";
       summaryParts.push(`OpenSea ${osSum.floor} ${osSum.floorCurrency} floor${idTag}`);
     }
-    if (book && book !== "unread") {
+    if (book) {
       for (const v of VENUE_KEYS) {
         const { listed, cheapest } = book.venues[v];
         const from = cheapest.flatMap((l) => (l.price !== null ? [`${l.price} ${l.currency}`] : []));
@@ -3719,7 +3749,7 @@ registerTool(
       // "not compared" beside it. The index is an index and can lag, so the
       // disagreement is named and nothing is overruled.
       const idxOwner = indexed.owner;
-      const venueHolds = sol.knownVenueAccount(idxOwner);
+      const venueHolds = idxOwner === sol.MAGIC_EDEN_ESCROW || idxOwner === sol.MAGIC_EDEN_COMPRESSED_ESCROW ? `Magic Eden's own escrow account (${idxOwner})` : sol.knownVenueAccount(idxOwner);
       if (meOwner === idxOwner) {
         marketAgreement = "Magic Eden's record names the same owner as the chain's asset index, read in this same call. The index is the chain's record as last written down, not the item's own account.";
       } else if (venueHolds) {
@@ -5615,7 +5645,7 @@ registerTool(
 );
 
 /** How long a listings search waits for OpenSea and Tensor. */
-const ELSEWHERE_BUDGET_MS = 12_000;
+const ELSEWHERE_BUDGET_MS = 16_000;
 
 const elsewhereRow = (r: ElsewhereRow) => ({ marketplace: LISTING_VENUES[r.venue].name, name: r.name, tokenMint: r.mint, price: r.price, currency: r.currency, priceIs: r.priceIs, seller: r.seller, expiresAt: r.expiresAt });
 
@@ -5680,17 +5710,19 @@ registerTool(
     // The same search on OpenSea and Tensor. It starts at once when the
     // collection's address is known, and otherwise once a listed item names it.
     const elsewhereStop = AbortSignal.timeout(ELSEWHERE_BUDGET_MS);
-    const elsewhereIn = (core: string) =>
-      searchElsewhere(core, { ...(nameContains ? { fits: (l: me.MeListing) => nameOrSerial(l, clean(nameContains)) } : {}), traits, signal: elsewhereStop });
-    const knownCore = sol.isBase58Address(rawSymbol) ? rawSymbol : REGISTRY.find((e) => e.meSymbol === symbol && e.coreCollection)?.coreCollection;
-    const early = knownCore ? elsewhereIn(knownCore) : null;
+    const elsewhereIn = (...at: string[]) =>
+      searchElsewhere(at, { ...(nameContains ? { fits: (l: me.MeListing) => nameOrSerial(l, clean(nameContains)) } : {}), traits, signal: elsewhereStop });
+    const entry = REGISTRY.find((e) => e.meSymbol === symbol && (e.coreCollection || e.collectionMint));
+    const known = symbol === "collector_crypt" ? undefined : sol.isBase58Address(rawSymbol) ? rawSymbol : (entry?.coreCollection ?? entry?.collectionMint);
+    const early = known ? elsewhereIn(known, ...(entry?.alsoAt ?? []).filter((a) => a !== known)) : null;
     const elsewhereFrom = async (listed: me.MeListing[]): Promise<Elsewhere> => {
       if (early) return early;
+      if (symbol === "collector_crypt") return { read: false, why: BOOK_TOO_LARGE };
       const mint = listed.map((l) => sol.venueAddress(l.tokenMint)).find((m) => m !== null);
       if (!mint) return { read: false, why: "nothing listed names the collection's address, so pass that address to search them too" };
       const item = await das.getAsset(mint, { signal: elsewhereStop }).then((r) => r.asset, () => null);
       if (!item) return { read: false, why: "the collection's address could not be read just now" };
-      return item.standard === "metaplex-core" && item.collection ? elsewhereIn(item.collection) : { read: false, why: NOT_CORE };
+      return item.collection && item.collectionVerified !== false ? elsewhereIn(item.collection) : { read: false, why: "the asset index does not say which collection its items belong to" };
     };
     // Most of Collector Crypt's cards are for sale on its own marketplace.
     const ownMarket = symbol === "collector_crypt" && !lowestSerials ? ccSearch({ ...(nameContains ? { fits: (l: me.MeListing) => nameOrSerial(l, clean(nameContains)), itself: (l: me.MeListing) => isSerialMatch(l) || nameMatchDetail(l, clean(nameContains)).nameTrait?.matched !== false } : {}), traits, limit: Math.min(limit, 20), signal: elsewhereStop }).catch(() => null) : null;
@@ -6128,7 +6160,7 @@ registerTool(
     const compared = reconcileFloors(
       listingQuotes,
       [],
-      { royaltyPct: elsewhere.read ? elsewhere.royaltyPct : null, notRead: [...meGaps, ...elsewhereGaps] },
+      { royaltyPct: elsewhere.read ? elsewhere.royaltyPct : null, ...(elsewhere.read && elsewhere.royaltyWhy ? { royaltyWhy: elsewhere.royaltyWhy } : {}), notRead: [...meGaps, ...elsewhereGaps] },
     );
     const best = elsewhere.read ? buyerCostSentence(compared, inOtherTokens ? " of the listings priced in SOL" : "") : "";
     // Why no cheapest is named, where the prices beside each other invite one.

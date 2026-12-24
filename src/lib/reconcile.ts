@@ -80,6 +80,8 @@ export function pricesNotCurrent(quotes: readonly FloorQuote[]): string[] {
 export interface CompareOptions {
   /** The creator royalty in percent, from the collection's own record; null or absent when it was not read. */
   royaltyPct?: number | null;
+  /** Why there is no single royalty to add, as the end of "the royalty, which ...". */
+  royaltyWhy?: string;
   /** One sentence for each marketplace that was not read. With any, no floor is called the cheapest. */
   notRead?: string[];
 }
@@ -334,7 +336,7 @@ export function reconcileFloors(allQuotes: FloorQuote[], extraCaveats: string[] 
       verdict:
         lead +
         (flips
-          ? `Which one costs a buyer less depends on the royalty, which was not read here: ${sorted.map(say).join("; ")}.`
+          ? `Which one costs a buyer less depends on the royalty, which ${opts.royaltyWhy ?? "was not read here"}: ${sorted.map(say).join("; ")}.`
           : `${gaps ? "Of the marketplaces read, the" : "The"} lowest total for a buyer is ${tied.map(say).join(", and the same on ")}.` +
             (sorted.length > tied.length ? ` The rest: ${sorted.slice(tied.length).map(say).join("; ")}.` : "") +
             (cheapest.unchecked ? ` No listing behind ${venueName(cheapest.source)}'s figure was checked, so it may not be for sale at that price.` : "")) +

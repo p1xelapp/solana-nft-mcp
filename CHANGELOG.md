@@ -12,6 +12,15 @@ Items and addresses
   each and the cheapest, for collections of up to 37,000 items, and compares
   them with Magic Eden's floor. OpenSea's price is what the buyer pays in
   total; Tensor's is what the seller receives, and each answer says so.
+- The same for older collections of up to 20,000 items, Mad Lads, Claynosaurz
+  and Okay Bears among them, in `get_collection_stats` and `find_listings`.
+  The asset index says who holds each item, and each listing is read from its
+  own account. The answer now also says how many items such a collection has.
+- An older collection's address works in `get_collection_stats` even when
+  Magic Eden files it under a name the server cannot match.
+- A compressed NFT listed on Magic Eden is recognised as listed. It sits in a
+  holding account of Magic Eden's that this server did not know, so its listing
+  was called unconfirmed.
 - Listings on Collector Crypt's own marketplace are read from the chain, with no
   key. `get_asset` shows a card's price there, `get_wallet_holdings` what a
   wallet has for sale, and `get_collection_stats` how many cards are listed, the

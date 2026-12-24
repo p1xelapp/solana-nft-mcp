@@ -10,11 +10,9 @@
  */
 import * as sol from "../sources/solana.js";
 import * as das from "../sources/das.js";
-import { WrongKindError } from "./errors.js";
 import type { MeListing } from "../sources/magiceden.js";
 import { traitFilterVerdict, type TraitFilter } from "../market.js";
-import { collectionBook, LISTING_VENUES, unreadSentence, VENUE_KEYS, type ChainListing, type ListingVenue } from "./chain-listings.js";
-import { collectionRoyaltyPct } from "./coreplugins.js";
+import { LISTING_VENUES, readBook, unreadSentence, VENUE_KEYS, type ChainListing, type ListingVenue, type RoyaltyRead } from "./chain-listings.js";
 import type { FloorQuote } from "./reconcile.js";
 
 export interface ElsewhereRow {
@@ -29,7 +27,7 @@ export interface ElsewhereRow {
 }
 
 export type Elsewhere =
-  | {
+  | ({
       read: true;
       collection: string;
       rows: ElsewhereRow[];
@@ -37,11 +35,10 @@ export type Elsewhere =
       open: number;
       /** Listings whose name or traits could not be read, so whether they match is not known. */
       undecided: number;
-      royaltyPct: number | null;
       caveat: string | null;
       stale: boolean;
       readAt: string;
-    }
+    } & RoyaltyRead)
   | { read: false; why: string };
 
 /** A listing shaped like one of Magic Eden's, so one set of filters judges both. */
@@ -56,17 +53,16 @@ const asListing = (l: ChainListing, name: string | null, traits: das.DasTrait[] 
  * `fits` judges a listing's name or serial, and is not asked about one with no
  * name. Never throws: a read that failed says why, for the answer to repeat.
  */
-export async function searchElsewhere(collection: string, opts: { fits?: (l: MeListing) => boolean; traits?: readonly TraitFilter[]; signal: AbortSignal }): Promise<Elsewhere> {
+export async function searchElsewhere(collections: readonly string[], opts: { fits?: (l: MeListing) => boolean; traits?: readonly TraitFilter[]; signal: AbortSignal }): Promise<Elsewhere> {
   try {
-    const account = await sol.getCoreAccountWithMeta(collection, { signal: opts.signal });
-    if (account.account?.kind !== "collection") return { read: false, why: NOT_CORE };
-    if (account.account.currentSize > sol.HOLDER_SCAN_MAX_ITEMS) return { read: false, why: "this collection is too large to read them all from the chain" };
-    const book = await collectionBook(collection, account.account.currentSize, opts.signal);
+    const found = await readBook(collections, opts.signal);
+    if (!found.read) return found;
+    const { book } = found;
     const filtered = opts.fits !== undefined || (opts.traits?.length ?? 0) > 0;
     const mints = book.open.map((l) => l.mint);
     const named = mints.length ? await das.getAssetNames(mints, { signal: opts.signal, traits: true }).then((r) => r.names, () => null) : null;
     // The index did not name them all: a Core item's own account does.
-    const nameless = mints.filter((m) => !named?.get(m)?.name);
+    const nameless = book.byIndex ? [] : mints.filter((m) => !named?.get(m)?.name);
     const own = nameless.length ? await sol.coreItemNames(nameless, opts.signal).catch(() => new Map<string, string>()) : new Map<string, string>();
     let undecided = 0;
     const rows = book.open.flatMap((l): ElsewhereRow[] => {
@@ -87,22 +83,20 @@ export async function searchElsewhere(collection: string, opts: { fits?: (l: MeL
     rows.sort((a, b) => rank(a) - rank(b) || a.currency.localeCompare(b.currency) || (a.price ?? 0) - (b.price ?? 0));
     return {
       read: true,
-      collection,
+      collection: collections[0]!,
       rows,
       open: book.open.length,
       undecided,
-      royaltyPct: account.data ? collectionRoyaltyPct(account.data) : null,
+      royaltyPct: found.royaltyPct,
+      ...(found.royaltyWhy ? { royaltyWhy: found.royaltyWhy } : {}),
       caveat: unreadSentence(book),
       stale: book.stale,
       readAt: book.readAt,
     };
-  } catch (e) {
-    if (e instanceof WrongKindError) return { read: false, why: NOT_CORE };
+  } catch {
     return { read: false, why: "the chain did not answer in time" };
   }
 }
-
-export const NOT_CORE = "they are read from the chain for Metaplex Core collections only";
 
 /** What was not searched, in the sentence the first line of an answer carries. */
 export const notSearched = (why: string): string => `Tensor's and OpenSea's listings were not searched (${why}), so a cheaper one may be there.`;

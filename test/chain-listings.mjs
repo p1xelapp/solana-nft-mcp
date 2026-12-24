@@ -271,9 +271,9 @@ check("get_collection_stats prices a collection on Tensor and OpenSea with no ke
 
 check("a collection too large, not read, or with unreadable listings says so", async () => {
   const big = await call("get_collection_stats", { collection: COLLECTION }, { LISTING_TEST_SIZE: "37001" });
-  assert.match(big.chainListings.note, /not read from the chain: this collection has more than 37000 items/);
+  assert.match(big.chainListings.note, /not read: this collection is too large to read them all from the chain/);
   const down = await call("get_collection_stats", { collection: COLLECTION }, { LISTING_TEST_LISTING: "busy", LISTING_TEST_ONLY: "CoREENxT6tW1HoK8ypY1SxRMZTcVPm7R94rH4PZNhX7d" });
-  assert.match(down.chainListings.note, /could not be read from the chain just now, so a cheaper one there may be missing/);
+  assert.match(down.chainListings.note, /were not read: the chain did not answer in time/);
   const junk = await call("get_collection_stats", { collection: COLLECTION }, { LISTING_TEST_LISTING: "junk", LISTING_TEST_ONLY: OPENSEA });
   assert.deepEqual([junk.chainListings.opensea.listed, junk.chainListings.unread, junk.chainListings.tensor.listed], [0, 5, 3]);
   assert.match(junk.reconciliation.verdict, /5 account\(s\) that hold items of this collection could not be read just now, so a cheaper/);

@@ -50,6 +50,14 @@ export const OPENSEA_SOLANA_PROGRAM = "7Aru291A64wrTkUDaRv6HqxVBre6ivXWL94cUoCtQ
 
 /** Magic Eden's escrow: the owner of every item listed through its order book. */
 export const MAGIC_EDEN_ESCROW = "1BWutmTvYPwDtmw9abTkS4Ssr8no61spGAvW1X6NDix";
+/**
+ * The same for compressed NFTs, which Magic Eden lists through another of its
+ * programs: that program's address for the seeds "m3" and "signer", as the one
+ * above is its M2 program's for "m2" and "signer". Each listing there moves the
+ * item into it (read from the transactions, 2026-12-24). Not knowing it, this
+ * server called the cheapest 23 Tensorians on Magic Eden unconfirmed.
+ */
+export const MAGIC_EDEN_COMPRESSED_ESCROW = "2aSJBUGpWWUZty3dafov1Z8Edw3YPA6Z1e2X3aqXu27i";
 
 /**
  * Tensor's AMM pool program. Read on chain on 2026-11-14 as the program of a
@@ -96,6 +104,7 @@ const MARKETPLACE_PROGRAMS: Record<string, string> = {
  */
 export const KNOWN_VENUE_ACCOUNTS: Record<string, string> = {
   [MAGIC_EDEN_ESCROW]: "Magic Eden's escrow account: it holds every asset listed for sale on Magic Eden, so it appears as the owner of a listed item",
+  [MAGIC_EDEN_COMPRESSED_ESCROW]: "Magic Eden's escrow account for compressed NFTs: it holds every compressed NFT listed for sale on Magic Eden, so it appears as the owner of a listed one",
 };
 
 /** What an account owned by OpenSea's Solana program is, in the words every tool uses. */
@@ -1319,6 +1328,16 @@ const edPow = (base: bigint, exp: bigint): bigint => {
   }
   return r;
 };
+const ED25519_LOW = (1n << 255n) - 1n;
+/** The same number modulo p, short enough to multiply again but not always below p. */
+const edFold = (a: bigint): bigint => {
+  const once = (a & ED25519_LOW) + 19n * (a >> 255n);
+  return (once & ED25519_LOW) + 19n * (once >> 255n);
+};
+const edSquare = (a: bigint, times: number): bigint => {
+  for (let i = 0; i < times; i++) a = edFold(a * a);
+  return a;
+};
 const ED25519_D = edMod(-121665n * edPow(121666n, ED25519_P - 2n));
 
 export function base58Decode32(address: string): Uint8Array | null {
@@ -1354,16 +1373,29 @@ export function base58Decode32(address: string): Uint8Array | null {
  */
 export function isOnEd25519Curve(address: string): boolean {
   const b = base58Decode32(address);
-  if (!b) return false;
-  let y = 0n;
-  for (let i = 0; i < 32; i++) y |= BigInt(b[i]! & (i === 31 ? 0x7f : 0xff)) << BigInt(8 * i);
+  return b !== null && isCurvePoint(b);
+}
+
+function isCurvePoint(b: Uint8Array): boolean {
+  const y = BigInt(`0x${Buffer.from(b).reverse().toString("hex")}`) & ED25519_LOW;
   if (y >= ED25519_P) return false;
-  const y2 = (y * y) % ED25519_P;
-  const u = edMod(y2 - 1n);
-  const v = edMod(ED25519_D * y2 + 1n);
-  const x2 = edMod(u * edPow(v, ED25519_P - 2n));
-  if (x2 === 0n) return (b[31]! & 0x80) === 0;
-  return edPow(x2, (ED25519_P - 1n) >> 1n) === 1n;
+  const y2 = edFold(y * y);
+  // x squared is u / v, which is a square exactly when u * v is one.
+  const z = edMod((y2 - 1n) * edFold(ED25519_D * y2 + 1n));
+  if (z === 0n) return (b[31]! & 0x80) === 0;
+  // Euler's test, z to the power (p - 1) / 2 = 16 * (2^250 - 1) + 6, by the
+  // usual chain of squarings: a collection's thousands of holders are each
+  // asked this, and one took 1.2 ms the long way against 0.2 ms.
+  const z9 = edFold(z * edSquare(z, 3));
+  const e5 = edFold(z9 * edSquare(edFold(z9 * edSquare(z, 1)), 1));
+  const e10 = edFold(e5 * edSquare(e5, 5));
+  const e20 = edFold(e10 * edSquare(e10, 10));
+  const e40 = edFold(e20 * edSquare(e20, 20));
+  const e50 = edFold(e10 * edSquare(e40, 10));
+  const e100 = edFold(e50 * edSquare(e50, 50));
+  const e200 = edFold(e100 * edSquare(e100, 100));
+  const e250 = edFold(e50 * edSquare(e200, 50));
+  return edMod(edSquare(e250, 4) * edFold(edSquare(z, 1) * edSquare(z, 2))) === 1n;
 }
 
 /** Cheap shape check for tool inputs - full validity is proven by the RPC call. */
@@ -1565,15 +1597,26 @@ export function findProgramAddress(seeds: Uint8Array[], programId: string): stri
   const program = base58Decode32(programId);
   if (!program) return null;
   for (let bump = 255; bump >= 0; bump--) {
-    const h = createHash("sha256");
-    for (const s of seeds) h.update(s);
-    h.update(Uint8Array.of(bump));
-    h.update(program);
-    h.update("ProgramDerivedAddress");
-    const candidate = base58Encode(h.digest());
-    if (!isOnEd25519Curve(candidate)) return candidate;
+    const candidate = derived(seeds, program, bump);
+    if (!isCurvePoint(candidate)) return base58Encode(candidate);
   }
   return null;
+}
+
+const derived = (seeds: readonly Uint8Array[], program: Uint8Array, bump: number): Buffer => {
+  const h = createHash("sha256");
+  for (const s of seeds) h.update(s);
+  return h.update(Uint8Array.of(bump)).update(program).update("ProgramDerivedAddress").digest();
+};
+
+/**
+ * Whether an address can be the one derived from these seeds, for sorting out
+ * thousands of them: hashes only, a seventh of the work of deriving it. The
+ * right address is among the first 24 tried in all but one of 16 million.
+ */
+export function mayBeDerivedFrom(address: Uint8Array, seeds: readonly Uint8Array[], program: Uint8Array): boolean {
+  for (let bump = 255; bump > 231; bump--) if (derived(seeds, program, bump).equals(address)) return true;
+  return false;
 }
 
 /**

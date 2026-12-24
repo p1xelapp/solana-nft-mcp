@@ -12,12 +12,15 @@
  * A Metaplex Core asset names its owner in its own account bytes, so a listing
  * can be checked for the price of one batched read per hundred rows: the item
  * is either still with the seller (or in the venue's escrow), or it is not.
+ * A compressed NFT has no account at all; the asset index is the only record
+ * of who holds it, so it is judged by that.
  * A Token Metadata or programmable NFT is judged by the token account a
  * Magic Eden order or pool listing names, and is called stale only when that
  * account is closed or empty and the seller holds no unit of the item at all.
  * Anything else that is not Core is never guessed at, and a read that failed
  * is reported as unread, never as either verdict.
  */
+import * as das from "../sources/das.js";
 import * as sol from "../sources/solana.js";
 import * as me from "../sources/magiceden.js";
 import { clean } from "./untrusted.js";
@@ -117,6 +120,10 @@ export async function custodyOfListings(
     sellerHolds.set(key, await sol.walletHoldsMint(r.seller, m, { signal: (confirmTimer ??= AbortSignal.timeout(STALE_CONFIRM_MS)) }));
   }
 
+  // An item with no account is compressed, or gone: the asset index knows which.
+  const accountless = mints.filter((m): m is string => m !== null && owners.get(m)?.kind === "no-account");
+  const indexed = accountless.length > 0 ? await das.getAssetNames(accountless, { maxAgeMs: 60_000 }).then((r) => (r.stale ? null : r.names), () => null) : null;
+
   return rows.map((r, i): Custody => {
     const m = mints[i];
     if (!m) return { state: "not-checked", why: "the listing carries no usable item address, so it was not checked against the chain" };
@@ -161,6 +168,14 @@ export async function custodyOfListings(
       }
       if (t.owner === sol.MAGIC_EDEN_ESCROW) return { state: "backed", heldBy: "magic-eden-escrow", chainOwner: t.owner, why: "the item sits in a token account of Magic Eden's escrow, where a live Magic Eden listing keeps it" };
       return { state: "not-checked", nonCore: true, why: `the item is in a token account owned by ${short(t.owner)}, which may be a per-listing escrow, so whether this listing can be bought was not checked` };
+    }
+    const record = o.kind === "no-account" ? indexed?.get(m) : undefined;
+    if (record?.standard === "compressed") {
+      if (record.burnt) return { state: "not-backed", reason: "burned", chainOwner: null, why: "the asset index, the only record of a compressed NFT, has it as burned, so this listing cannot be bought" };
+      if (record.owner === sol.MAGIC_EDEN_COMPRESSED_ESCROW) return { state: "backed", heldBy: "magic-eden-escrow", chainOwner: record.owner, why: "the asset index, the only record of who holds a compressed NFT, names Magic Eden's escrow for them, where a live Magic Eden listing keeps it" };
+      if (record.owner && record.owner !== r.seller && sol.isOnEd25519Curve(record.owner))
+        return { state: "not-backed", reason: "moved", chainOwner: record.owner, why: `the asset index, the only record of who holds a compressed NFT, names another wallet (${short(record.owner)}), so the seller cannot deliver it` };
+      return { state: "not-checked", nonCore: true, why: `the asset index names ${record.owner === null ? "no holder" : record.owner === r.seller ? "the seller, and not Magic Eden's escrow, where a live listing of a compressed NFT is kept" : `${short(record.owner)}, a program's account`}, so whether this listing can be bought was not established` };
     }
     if (o.kind === "no-account") return { state: "not-checked", why: "there is no account at this address (a compressed item has none, and neither does a closed one), so custody was not checked" };
     if (o.kind === "core-other") return { state: "not-checked", why: "the address is a Metaplex Core account that is not an item, so there is no owner to check" };

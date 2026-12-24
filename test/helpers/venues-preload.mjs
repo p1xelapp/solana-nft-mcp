@@ -6,6 +6,8 @@
  * files another collection's items under the same symbol). VENUES_SCAN=down and
  * VENUES_INDEX=down fail the account scan and the asset index. VENUES_TITLE=1
  * adds a cheap card of somebody else from a "Paul Skenes Deck".
+ * VENUES_KIND makes it an older collection, whose items only the asset index
+ * lists: pnft (royalty enforced), legacy (buyer's choice), huge (no end to it).
  */
 import "./endpoint-probes.mjs";
 import dns from "node:dns/promises";
@@ -24,6 +26,7 @@ const TENSOR = "TCMPhJdwDryooaGtiocG1u3xcYbRpiJzb283XfCZsDp";
 const OPENSEA = "7Aru291A64wrTkUDaRv6HqxVBre6ivXWL94cUoCtQF9V";
 
 /** Every item: its name, where it is for sale, and the price there. */
+const KIND = process.env.VENUES_KIND ?? "core";
 export const ITEMS = [
   { name: "José Ramírez Gold (3/25)", at: "me", price: 2.3 },
   { name: "Shohei Ohtani Gold (4/25)", at: "me", price: 15.5 },
@@ -66,8 +69,13 @@ const listing = (item, venue) => {
 };
 const holderOf = (i) => (i.at === "me" ? ESCROW : i.at === null ? SELLER : pda(i.at, i.mint));
 const accounts = new Map([[COLLECTION, [CORE, royaltyPlugin()]]]);
-for (const i of ITEMS) {
-  accounts.set(i.mint, [CORE, assetBytes(holderOf(i), COLLECTION, i.name)]);
+// Two items that must not count, each cheaper on Tensor than anything real: one
+// is burned, one only claims to belong to the collection.
+const DECOYS = [{ name: "Burned", at: "tensor", price: 0.1, burnt: true }, { name: "Impostor", at: "tensor", price: 0.2, verified: false }].map((i, n) => ({ ...i, mint: address(`venues decoy ${n}`) }));
+if (KIND !== "core") accounts.set(COLLECTION, ["TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA", Buffer.alloc(82)]);
+for (const i of KIND === "core" ? ITEMS : [...ITEMS, ...DECOYS]) {
+  if (KIND === "core") accounts.set(i.mint, [CORE, assetBytes(holderOf(i), COLLECTION, i.name)]);
+  else accounts.set(i.mint, ["TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA", Buffer.alloc(82)]);
   if (i.at === "opensea" || i.at === "tensor") accounts.set(holderOf(i), [i.at === "tensor" ? TENSOR : OPENSEA, listing(i, i.at)]);
 }
 const TOKEN = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
@@ -78,7 +86,16 @@ const asset = (id) => {
   if (id === TOKEN_NFT) return record(id, "Older NFT", TOKEN_HOLDER, OTHER, { interface: "V1_NFT", token_info: { supply: 1, decimals: 0 } });
   if (id === COMPRESSED) return record(id, "Small NFT", TOKEN_HOLDER, OTHER, { interface: "V1_NFT", compression: { compressed: true } });
   const i = ITEMS.find((x) => x.mint === id);
-  return i ? record(id, i.name, holderOf(i), process.env.VENUES_ME === "shared" && i.at === "me" ? OTHER : COLLECTION) : null;
+  return i ? record(id, i.name, holderOf(i), process.env.VENUES_ME === "shared" && i.at === "me" ? OTHER : COLLECTION, OLDER) : null;
+};
+const OLDER = KIND === "core" ? {} : { interface: KIND === "legacy" ? "V1_NFT" : "ProgrammableNFT", royalty: { basis_points: 1000 }, token_info: { supply: 1, decimals: 0 } };
+/** One page of the collection as the asset index gives it. */
+const page = ({ groupValue, page: n = 1, limit }) => {
+  if (groupValue !== COLLECTION) return [];
+  if (KIND === "huge") return Array.from({ length: limit }, (_, k) => record(ITEMS[k % ITEMS.length].mint, "One of millions", SELLER, COLLECTION, OLDER));
+  if (KIND === "core" || n > 1) return [];
+  const row = (i) => { const r = record(i.mint, i.name, holderOf(i), COLLECTION, { ...OLDER, burnt: i.burnt === true }); r.grouping[0].verified = i.verified !== false; return r; };
+  return [...ITEMS, ...DECOYS].map(row);
 };
 const row = (i) => ({ pdaAddress: address(`row ${i.mint}`), tokenMint: i.mint, seller: SELLER, price: i.price, tokenSize: 1, listingSource: "M3", token: { mintAddress: i.mint, name: i.name, collection: SYMBOL, attributes: [{ trait_type: "Player", value: i.player ?? i.name.split(" Gold")[0] }] }, priceInfo: { solPrice: { rawAmount: String(Math.round(i.price * 1e9)), address: "So11111111111111111111111111111111111111112", decimals: 9 } } });
 
@@ -101,6 +118,7 @@ globalThis.fetch = async (input, init) => {
     if (process.env.VENUES_INDEX === "down" && /^getAsset/.test(method)) return json({ jsonrpc: "2.0", id, error: { code: -32603, message: "internal error" } });
     if (method === "getAsset") { const a = asset(params.id); return a ? answer(a) : json({ jsonrpc: "2.0", id, error: { code: -32000, message: "RecordNotFound Error: Asset Not Found" } }); }
     if (method === "getAssetBatch") return answer(params.ids.map(asset));
+    if (method === "getAssetsByGroup") { process.stderr.write(`GROUP PAGE ${params.page}\n`); return answer({ total: 0, limit: params.limit, page: params.page, items: page(params) }); }
     if (method === "getSignaturesForAddress") return answer([]);
     if (method === "getTransaction") return answer(null);
     return answer({ total: 0, limit: 1000, page: 1, items: [] });

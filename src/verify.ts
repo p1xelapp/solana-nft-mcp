@@ -511,6 +511,12 @@ async function olderOwnership(mint: string, wallet: string, claim: string): Prom
   const say = (verdict: VerificationResult["verdict"], explanation: string, caveats: string[] = []) => ({ ...base, verdict, explanation, evidence, caveats });
   if (item?.standard === "fungible") return say("unverifiable", `${mint} is a token many wallets can hold, not a single item, so it has no one owner to check.`);
   if (item?.burnt || item?.zeroSupply) return say("contradicted", `Contradicted: the asset index records this item as burned, so nobody owns it now.`);
+  if (item?.compressed && indexed === sol.MAGIC_EDEN_COMPRESSED_ESCROW)
+    return say(
+      "unverifiable",
+      `This is a compressed NFT listed for sale: the chain's asset index names Magic Eden's escrow account for them as its holder, where a listing keeps the item. That account does not name the seller, so whether ${wallet} is the one who listed it, and so still owns it, cannot be told from the chain.`,
+      ["get_asset shows whom Magic Eden's own record names as the seller."],
+    );
   if (item?.compressed)
     return say(
       "unverifiable",

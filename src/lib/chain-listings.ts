@@ -14,9 +14,17 @@
  * royalty on top. In an OpenSea sale followed from listing to purchase, the
  * buyer paid the listed amount and the fees came out of the seller's share.
  *
+ * An older collection's items have no account that names their collection, so
+ * who holds them comes from the asset index; each listing is still read from
+ * its own account. "Cheapest Claynosaurz" was answered with 7 SOL on Magic Eden
+ * while Tensor had one at 6.63 (2026-12-24).
+ *
  * Not covered: items offered by Tensor's pools, and its older pool program.
  */
+import * as das from "../sources/das.js";
 import * as sol from "../sources/solana.js";
+import { collectionRoyaltyPct } from "./coreplugins.js";
+import { WrongKindError } from "./errors.js";
 import type { FloorQuote } from "./reconcile.js";
 
 export type ListingVenue = "tensor" | "opensea";
@@ -65,6 +73,13 @@ export function listingAddress(venue: ListingVenue, mint: string): string | null
 /** Which marketplace's listing account for this item the address is, if either. */
 export function listingVenueOf(address: string | null, mint: string): ListingVenue | null {
   return address === null ? null : (VENUE_KEYS.find((v) => listingAddress(v, mint) === address) ?? null);
+}
+
+/** The same question for one of thousands, answered without working the address out. */
+function mayBeListing(address: string, mint: string): boolean {
+  const at = sol.base58Decode32(address);
+  const key = sol.base58Decode32(mint);
+  return at !== null && key !== null && VENUE_KEYS.some((v) => sol.mayBeDerivedFrom(at, [Buffer.from("list_state"), key], sol.base58Decode32(LISTING_VENUES[v].program)!));
 }
 
 /** One listing account's bytes as a listing, or null when they are not one this server can read. */
@@ -169,6 +184,8 @@ export interface CollectionBook {
   notReturned: number;
   stale: boolean;
   readAt: string;
+  /** Set when the items came from the asset index, with the royalty its records agree on. */
+  byIndex?: { collections: string[]; royaltyPct: number | null; standard: string | null };
 }
 
 /**
@@ -182,10 +199,81 @@ export interface CollectionBook {
 export async function collectionBook(collection: string, size: number | null, signal?: AbortSignal): Promise<CollectionBook> {
   const scan = await sol.coreHolderScan(collection, { signal });
   if (size && scan.items.length === 0) throw new Error("the account scan returned none of the collection's items");
+  return { ...(await bookOf(scan.items, signal)), notReturned: sol.scanShortBy(scan.items.length, size), stale: scan.stale, readAt: scan.cachedAt };
+}
+
+/** The same for a collection of an older kind, whose items the asset index lists. A few collections sit at more than one address. */
+export async function olderCollectionBook(collections: readonly string[], signal?: AbortSignal): Promise<CollectionBook | "too-large"> {
+  const parts: das.GroupHolders[] = [];
+  for (const c of collections) {
+    const held = await das.holdersByGroup(c, signal);
+    if ("tooLarge" in held) return "too-large";
+    parts.push(held);
+  }
+  const items = parts.flatMap((p) => p.items);
+  if (items.length === 0) throw new NothingUnderIt("the asset index lists none of the collection's items");
+  const royalties = [...new Set(parts.map((p) => p.royaltyPct))];
+  const standards = [...new Set(parts.map((p) => p.standard))];
+  return {
+    ...(await bookOf(items, signal)),
+    notReturned: parts.reduce((n, p) => n + p.ownerless, 0),
+    stale: parts.some((p) => p.stale),
+    readAt: parts.map((p) => p.cachedAt).sort()[0]!,
+    byIndex: { collections: [...collections], royaltyPct: royalties.length === 1 ? royalties[0]! : null, standard: standards.length === 1 ? standards[0]! : null },
+  };
+}
+
+/** What a comparison of prices needs to know about the royalty a buyer adds. */
+export interface RoyaltyRead {
+  royaltyPct: number | null;
+  /** Why there is no single figure, as the end of "it depends on the royalty, which ...". */
+  royaltyWhy?: string;
+}
+export type BookRead = ({ read: true; book: CollectionBook } & RoyaltyRead) | { read: false; why: string };
+
+export const BOOK_TOO_LARGE = "this collection is too large to read them all from the chain";
+
+/**
+ * The listings of the collection at an address, whichever kind it is. More
+ * addresses are given for a project that keeps its items under several.
+ * Never throws: a read that failed says why, for the answer to repeat.
+ */
+export async function readBook(addresses: readonly string[], signal?: AbortSignal): Promise<BookRead> {
+  let core = true;
+  try {
+    const account = await sol.getCoreAccountWithMeta(addresses[0]!, { signal }).catch((e: unknown) => {
+      if (e instanceof WrongKindError) return null;
+      throw e;
+    });
+    if (account?.account?.kind === "asset") return { read: false, why: "that address is one item, not a collection" };
+    core = account?.account?.kind === "collection";
+    if (account?.account?.kind === "collection") {
+      const size = account.account.currentSize;
+      if (size > sol.HOLDER_SCAN_MAX_ITEMS) return { read: false, why: BOOK_TOO_LARGE };
+      return { read: true, book: await collectionBook(addresses[0]!, size, signal), royaltyPct: account.data ? collectionRoyaltyPct(account.data) : null };
+    }
+    const book = await olderCollectionBook(addresses, signal);
+    return book === "too-large" ? { read: false, why: BOOK_TOO_LARGE } : { read: true, book, ...olderRoyalty(book) };
+  } catch (e) {
+    if (e instanceof NothingUnderIt) return { read: false, why: "the asset index lists no items under that address" };
+    return { read: false, why: core ? "the chain did not answer in time" : "the asset index, which says who holds each item, did not answer in time" };
+  }
+}
+
+class NothingUnderIt extends Error {}
+
+/** Programmable NFTs carry an enforced royalty; the plain kind leaves it to the buyer. */
+function olderRoyalty(book: CollectionBook): RoyaltyRead {
+  const { standard, royaltyPct } = book.byIndex!;
+  if (standard === "token-metadata") return { royaltyPct: royaltyPct === 0 ? 0 : null, royaltyWhy: "is the buyer's choice for this older kind of NFT" };
+  return royaltyPct === null ? { royaltyPct: null, royaltyWhy: "is not the same for all of its items" } : { royaltyPct };
+}
+
+async function bookOf(items: readonly { id: string; owner: string }[], signal?: AbortSignal): Promise<Pick<CollectionBook, "venues" | "open" | "itemsRead" | "unread">> {
   const held = new Map<string, string[]>();
-  for (const { id, owner } of scan.items) {
-    const items = held.get(owner);
-    if (items) items.push(id);
+  for (const { id, owner } of items) {
+    const theirs = held.get(owner);
+    if (theirs) theirs.push(id);
     else held.set(owner, [id]);
   }
   const accounts: string[] = [];
@@ -197,6 +285,21 @@ export async function collectionBook(collection: string, size: number | null, si
       signal?.throwIfAborted();
     }
     if (!sol.isOnEd25519Curve(owner)) accounts.push(owner);
+  }
+  // Staking programs hold each item in an account of its own: 2,386 of the
+  // Tensorians, which is 24 requests to learn they are not listings. Whether
+  // an address is its item's listing address is worked out here instead.
+  if (accounts.length > 200) {
+    const possible: string[] = [];
+    for (const account of accounts) {
+      if (++worked % 25 === 0) {
+        await new Promise((r) => setImmediate(r));
+        signal?.throwIfAborted();
+      }
+      const ids = held.get(account)!;
+      if (ids.length > 20 || ids.some((id) => mayBeListing(account, id))) possible.push(account);
+    }
+    accounts.splice(0, accounts.length, ...possible);
   }
   const empty = (): VenueBook => ({ listed: 0, cheapest: [], restricted: 0, ended: 0 });
   const venues: Record<ListingVenue, VenueBook> = { tensor: empty(), opensea: empty() };
@@ -231,7 +334,7 @@ export async function collectionBook(collection: string, size: number | null, si
   }
   const rank = (l: ChainListing): number => (l.currency === "SOL" ? 0 : l.price !== null ? 1 : 2);
   for (const b of Object.values(venues)) b.cheapest.sort((a, z) => rank(a) - rank(z) || a.currency.localeCompare(z.currency));
-  return { venues, open, itemsRead: scan.items.length, unread, notReturned: sol.scanShortBy(scan.items.length, size), stale: scan.stale, readAt: scan.cachedAt };
+  return { venues, open, itemsRead: new Set(items.map((i) => i.id)).size, unread };
 }
 
 /** The listing that stands for a marketplace's floor: the cheapest in SOL, or in the first priced currency when nothing is in SOL. */

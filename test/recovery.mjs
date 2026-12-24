@@ -79,7 +79,8 @@ const cases = {
     const sol = await load("sources/solana");
     // A history is asked only of the node that keeps one, by both its names.
     await assert.rejects(sol.walletAge(WALLET));
-    assert.ok(net.asked.some((a) => a.startsWith(BETA)) && net.asked.some((a) => a.startsWith(NEW_NAME)), JSON.stringify(net.asked));
+    const hosts = new Set(net.asked.map((a) => a.split(/[ /]/)[0]));
+    assert.ok(hosts.has(BETA) && hosts.has(NEW_NAME), JSON.stringify(net.asked));
     assert.equal(looksOffline(), false, JSON.stringify(net.asked));
     await assert.rejects((await load("sources/das")).getAsset(ITEM));
     assert.equal(looksOffline(), false, `after the index: ${JSON.stringify(net.asked)}`);

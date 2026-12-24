@@ -1087,6 +1087,90 @@ export interface NamedAsset {
   traits?: DasTrait[];
 }
 
+/** Most items of one collection whose holders are read to find its listings. */
+export const HOLDERS_MAX_ITEMS = 20_000;
+/** Kept longer than other pages: a listing's own account is read each time, so an old page only misses the newest listings. */
+const HOLDERS_TTL_MS = 5 * 60_000;
+
+export interface GroupHolders {
+  items: { id: string; owner: string }[];
+  /** Items the index lists without naming who holds them. */
+  ownerless: number;
+  /** The creator royalty in percent, when every item read records the same one. */
+  royaltyPct: number | null;
+  /** What kind of NFT the items are, when every one read is the same kind. */
+  standard: DasAsset["standard"] | null;
+  stale: boolean;
+  cachedAt: string;
+}
+
+/**
+ * Who holds each item of a collection, and nothing else about it: ten pages
+ * for Mad Lads, about 4 s side by side (2026-12-24). Reading the same pages
+ * as full records, one after the other, took 27 s.
+ */
+export async function holdersByGroup(collection: string, signal?: AbortSignal): Promise<GroupHolders | { tooLarge: true; items: GroupHolders["items"] }> {
+  refuseIfWithdrawn(await capability({ signal }));
+  const limit = 1000;
+  type Page = { rows: number; items: { id: string; owner: string }[]; ownerless: number; royalties: (number | null)[]; standards: DasAsset["standard"][] };
+  const read = (page: number) =>
+    cached<Page>(
+      `das:holders:${collection}:${page}`,
+      HOLDERS_TTL_MS,
+      async (producer) => {
+        const { result } = await call<{ items?: unknown }>(
+          "getAssetsByGroup",
+          { groupKey: "collection", groupValue: collection, page, limit, displayOptions: { showFungible: false } },
+          combineSignals(READ_DEADLINE_MS, producer),
+        );
+        const rows = objectRows<RawAsset>(SOURCE, "getAssetsByGroup items", result?.items);
+        if (rows.length > limit) throw new Error(`${SOURCE} returned ${rows.length} items for a page of ${limit}, so the page was refused`);
+        const members = rows.filter((r) => typeof r.id === "string" && isBase58Address(r.id) && r.burnt !== true && (Array.isArray(r.grouping) ? r.grouping : []).some((g) => g?.group_key === "collection" && g.group_value === collection && g.verified !== false));
+        if (rows.length > 0 && members.length === 0) throw new Error(`${SOURCE} returned ${rows.length} row(s) for getAssetsByGroup and none is an item of the collection asked for`);
+        const items = members.flatMap((r) => (typeof r.ownership?.owner === "string" && isBase58Address(r.ownership.owner) ? [{ id: r.id!, owner: r.ownership.owner }] : []));
+        const bps = (r: RawAsset) => (typeof r.royalty?.basis_points === "number" && r.royalty.basis_points >= 0 && r.royalty.basis_points <= 10_000 ? r.royalty.basis_points : null);
+        const kind = (r: RawAsset) => standardOf(typeof r.interface === "string" ? r.interface : "", r.compression?.compressed === true, r.token_info, Boolean(r.content?.metadata?.name));
+        return { rows: rows.length, items, ownerless: members.length - items.length, royalties: [...new Set(members.map(bps))], standards: [...new Set(members.map(kind))] };
+      },
+      { signal },
+    );
+  // The free index drops a page now and then; the pages that came are kept.
+  const page = (n: number) =>
+    read(n).catch((e: unknown) => {
+      if (signal?.aborted || budgetLeftMs() <= 0 || e instanceof DasUnsupported) throw e;
+      return read(n);
+    });
+  // One look past the end beside the first page, so a collection of millions costs two requests.
+  const [first, past] = await Promise.allSettled([page(1), page(HOLDERS_MAX_ITEMS / limit + 1)]);
+  if (first.status === "rejected") throw first.reason;
+  const got = [first.value];
+  if (first.value.data.rows === limit) {
+    if (past.status === "rejected") throw past.reason;
+    if (past.value.data.rows > 0) return { tooLarge: true, items: first.value.data.items };
+    let next = 2;
+    let ended = false;
+    await Promise.all(
+      Array.from({ length: 3 }, async () => {
+        while (!ended && next <= HOLDERS_MAX_ITEMS / limit) {
+          const p = await page(next++);
+          got.push(p);
+          if (p.data.rows < limit) ended = true;
+        }
+      }),
+    );
+  }
+  const royalties = [...new Set(got.flatMap((p) => p.data.royalties))];
+  const standards = [...new Set(got.flatMap((p) => p.data.standards))];
+  return {
+    items: got.flatMap((p) => p.data.items),
+    ownerless: got.reduce((n, p) => n + p.data.ownerless, 0),
+    royaltyPct: royalties.length === 1 && royalties[0] !== null ? royalties[0]! / 100 : null,
+    standard: standards.length === 1 ? standards[0]! : null,
+    stale: got.some((p) => p.stale),
+    cachedAt: got.map((p) => p.cachedAt).sort()[0]!,
+  };
+}
+
 /**
  * Names and standards for many mints in one call.
  *

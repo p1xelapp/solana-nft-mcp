@@ -84,8 +84,12 @@ check("with the royalty unknown, nothing is called cheapest when it could change
 });
 
 check("a marketplace that was not read is named, and then nothing is called the cheapest", async () => {
-  const [down] = await ask([["get_collection_stats", { collection: SYMBOL }]], { VENUES_ME: "ok" });
-  // By symbol alone there is no chain address, so the two others were not read.
+  // By symbol alone, the address comes from an item listed under it on Magic Eden.
+  const [all] = await ask([["get_collection_stats", { collection: SYMBOL }]]);
+  assert.match(all.summary, /Tensor on chain from 2\.4 SOL.*OpenSea on chain from 2\.5 SOL/);
+  assert.match(all.chainListings.addressFoundBy, /belongs to it/);
+  // Without the index that names the address, the two others were not read.
+  const [down] = await ask([["get_collection_stats", { collection: SYMBOL }]], { VENUES_INDEX: "down" });
   assert.match(down.summary, /Tensor's and OpenSea's listings were not read.*so a cheaper one may be there/);
   assert.match(down.reconciliation.verdict, /Only magiceden returned a floor.*were not read/);
   for (const [mode, why] of [["unknown-item", /Magic Eden was not read, though its escrow account holds 4 of this collection's items/], ["down", /Magic Eden was not read, though its escrow account holds 4/], ["shared", /files this collection's items under "venues_test" together with another collection's/]]) {
