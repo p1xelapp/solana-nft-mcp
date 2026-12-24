@@ -310,10 +310,10 @@ async function untradedFromMarketplace(
  */
 async function untradedFromOlderHistory(mint: string, base: { claim: string; subject: string }): Promise<Omit<VerificationResult, "receipt"> | null> {
   const reproduce = `Call getSignaturesForAddress on ${mint} (getSignaturesForAsset for a compressed NFT), fetch each transaction, and compare the item's token balances before and after. get_asset_provenance shows the same rows.`;
-  const say = (verdict: Verdict, explanation: string, evidence: Evidence[] = [], caveats: string[] = []) => ({ ...base, reproduce, verdict, explanation, evidence, caveats });
+  const say = (verdict: Verdict, explanation: string, evidence: Evidence[] = [], caveats: string[] = verdict === "unverifiable" && evidence.length > 0 ? ["get_asset_provenance shows every move that was read, and get_recent_sales on its collection the sales the marketplaces recorded."] : []) => ({ ...base, reproduce, verdict, explanation, evidence, caveats });
   let h: Awaited<ReturnType<typeof olderHistory>>;
   try {
-    h = await olderHistory(mint, 25, 25_000);
+    h = await olderHistory(mint, 25, 35_000);
   } catch (e) {
     if (e instanceof WrongKindError) return say("unverifiable", `${mint} is a token many wallets can hold, not a single item, so whether it was ever sold is not a question it can answer.`);
     return null;

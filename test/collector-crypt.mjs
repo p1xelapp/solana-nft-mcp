@@ -321,7 +321,7 @@ check("an item's collection is settled from its own record, and an unsettled one
   const copy = await chainIndexOf(LIVE_CARD, { CC_TEST_PROOF: "unverified" });
   assert.equal(copy.chainIndex.collection, "CCryptWBYktukHDQ2vHGtVcmtjXxYzvw8XNVY64YN2Yf", "the claim was not reported");
   assert.equal(copy.chainIndex.collectionVerified, false);
-  assert.match(copy.chainIndex.collectionNote, /NOT verified.*does not make it a copy/);
+  assert.match(copy.chainIndex.collectionNote, /NOT verified.*treat the item as a copy unless the project's official page lists this exact address/);
   assert.equal(copy.card, undefined, "an unverified item got the issuer's card block");
   const filed = await chainIndexOf(LIVE_CARD, { CC_TEST_PROOF: "unverified", CC_TEST_FILED: "1" });
   assert.equal(filed.market?.collection, "collector_crypt", "the stub's marketplace did not file it");

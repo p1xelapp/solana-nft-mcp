@@ -208,6 +208,8 @@ const OWN_ENDPOINT = "your SOLANA_RPC_URL";
  * endpoint only turned that partial, honest answer into a failed call.
  */
 const HISTORY_METHODS = new Set(["getSignaturesForAddress"]);
+/** The one free endpoint that keeps history took 11 to 17 s for a full page on 2026-12-24, and every history failed at 12. */
+const HISTORY_ATTEMPT_MS = 20_000;
 
 /** The longest rate-limit pause worth waiting out inside one read. The public node asks for about 10 s. */
 const SHORT_PAUSE_MS = 12_000;
@@ -629,7 +631,7 @@ async function rpc<T>(method: string, params: unknown[], trace?: RpcTrace, pin?:
         lastErr = new RateLimitedEndpoint(`asked for a pause; ${Math.ceil(queuedPause / 1000)} s of it is left`);
         break;
       }
-      const ms = attemptMs(ep.url, 12_000);
+      const ms = attemptMs(ep.url, HISTORY_METHODS.has(method) ? HISTORY_ATTEMPT_MS : 12_000);
       if (ms <= 0) throw outOfTime("the Solana endpoint");
       const limit = combineSignals(ms, signal);
       try {
@@ -4148,9 +4150,32 @@ export async function newestSignatures(address: string, limit: number, opts: { t
 
 /** One page of a thousand of an address's transactions, newest first, the failed ones marked. */
 export async function signaturePage(address: string, before?: string, signal?: AbortSignal): Promise<{ signature: string; failed: boolean }[]> {
-  const rows = await rpc<unknown>("getSignaturesForAddress", [address, before ? { limit: 1000, before } : { limit: 1000 }], undefined, undefined, signal);
-  if (!Array.isArray(rows) || !rows.every((r: { signature?: unknown } | null) => plainId(r?.signature) !== null)) throw new Error("Solana RPC returned an unexpected signature list");
-  return rows.map((r: { signature: string; err?: unknown }) => ({ signature: r.signature, failed: Boolean(r.err) }));
+  // Kept a while, because a slow list is most of an answer's time. One that is
+  // read too late for its question is there for the next one.
+  const { data, stale } = await cached(
+    `sigpage:${address}:${before ?? ""}`,
+    before ? 600_000 : 120_000,
+    async (producer) => {
+      const rows = await rpc<unknown>("getSignaturesForAddress", [address, before ? { limit: 1000, before } : { limit: 1000 }], undefined, undefined, producer);
+      if (!Array.isArray(rows) || !rows.every((r: { signature?: unknown } | null) => plainId(r?.signature) !== null)) throw new Error("Solana RPC returned an unexpected signature list");
+      return rows.map((r: { signature: string; err?: unknown }) => ({ signature: r.signature, failed: Boolean(r.err) }));
+    },
+    { signal },
+  );
+  // An old copy of the newest page would pass for all there is.
+  if (stale && !before) throw new Error("the list of its newest transactions could not be read just now");
+  return data;
+}
+
+/** An item's newest transactions from an endpoint with a short memory, about two days of them. For when no other lists any. */
+export async function recentSignatures(address: string, signal?: AbortSignal): Promise<{ signature: string; at: number }[]> {
+  for (const ep of endpoints().filter((x) => x.keepsHistory === false)) {
+    const rows = await askEndpoint(ep, "getSignaturesForAddress", [address, { limit: 1000 }], { signal, maxBytes: 2_000_000 }).catch(() => null);
+    if (!Array.isArray(rows)) continue;
+    const good = (rows as ({ signature?: unknown; err?: unknown; blockTime?: unknown } | null)[]).filter((r) => plainId(r?.signature) !== null && !r!.err && typeof r!.blockTime === "number");
+    if (good.length > 0) return good.map((r) => ({ signature: r!.signature as string, at: r!.blockTime as number }));
+  }
+  return [];
 }
 
 /** The marketplace whose program this is, or null. */

@@ -348,6 +348,30 @@ check("a list that was cut off, and a holder in doubt, are said as that", async 
   assert.doesNotMatch(JSON.stringify([doubt.historyNote, olderHistorySummary(doubt)]), /its list does not show|unread_gap row marks/);
 });
 
+check("with no endpoint listing its transactions, the recorded sales and the newest rows still answer", async () => {
+  w.world.lists = "down";
+  try {
+    const h = await olderHistory(w.PIECES, 25);
+    assert.deepEqual(moves(h).map((e) => e.signature), [TX.piecesSale, TX.piecesStake]);
+    const [sale] = moves(h);
+    assert.equal(sale.seller, ALICE);
+    assert.deepEqual(sale.magicEdenRecord, { price: 5, currency: "SOL" });
+    // What sits between the pieces is a hole, and never a move told as fact.
+    assert.ok(moves(h).every((e) => e.between === undefined), JSON.stringify(h.events));
+    assert.match(gaps(h)[0].label, /list of this item's transactions could not be read/);
+    assert.ok(gaps(h).some((e) => new RegExp(`went from ${BOB} to ${CAROL} somewhere among them`).test(e.label)), JSON.stringify(gaps(h)));
+    assert.equal(h.historyComplete, false);
+    assert.equal(h.currentOwner, VAULT);
+    assert.equal(h.previousWallet.certain, false);
+    assert.match(olderHistorySummary(h), /the list of its transactions could not be read just now, so this rests on 2 that are known without it/);
+    assert.equal((await verifyClaim({ claim: "never-traded", subject: w.OLD_UNLISTED })).verdict, "unverifiable");
+    // With nothing known without the list, the failure is said.
+    await assert.rejects(olderHistory(w.OLD_UNLISTED, 25));
+  } finally {
+    w.world.lists = "up";
+  }
+});
+
 check("get_asset_provenance answers for all of them", async () => {
   const [story, small, coin] = await ask([{ mint: w.STORY }, { mint: w.SMALL }, { mint: w.COIN }]);
   assert.ok(!story.isError, JSON.stringify(story.structuredContent).slice(0, 300));

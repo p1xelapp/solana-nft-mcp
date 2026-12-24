@@ -63,6 +63,13 @@ TX.sale = add(STORY, { from: ESCROW, to: BOB, programs: [M2], pays: [ALICE, 4.9]
 sold(STORY, TX.sale, ALICE, BOB, 5);
 TX.offer = add(STORY, { programs: [M2] });
 TX.stake = add(STORY, { from: CAROL, to: VAULT });
+/** Asked for only while its list cannot be read: a list once read is kept for a while. */
+export const PIECES = address("an older nft whose list is out");
+add(PIECES, { to: ALICE });
+add(PIECES, { from: ALICE, to: ESCROW, programs: [M2] });
+TX.piecesSale = add(PIECES, { from: ESCROW, to: BOB, programs: [M2], pays: [ALICE, 4.9] });
+sold(PIECES, TX.piecesSale, ALICE, BOB, 5);
+TX.piecesStake = add(PIECES, { from: CAROL, to: VAULT });
 // 2. Its last move is a plain transfer too: only the index knows the holder.
 export const QUIET = address("an older nft moved quietly");
 add(QUIET, { to: ALICE });
@@ -172,6 +179,8 @@ add(SENT_ON, { from: ALICE, to: BOB, programs: [M2], pays: [ALICE, 5] });
 /** Minted, and never moved. */
 export const UNMOVED = address("an older nft that never moved");
 add(UNMOVED, { to: ALICE });
+/** No list of it anywhere, and no recorded sale. */
+export const OLD_UNLISTED = address("an older nft nobody lists");
 /** Asked for while the index hangs. */
 export const UNNAMED = address("an older nft the index never answers for");
 add(UNNAMED, { to: ALICE });
@@ -197,17 +206,17 @@ const holders = new Map([[STORY, VAULT], [QUIET, DAVE], [BUSY, listingAddress("t
 /** Whose token account holds an item, where that is not whom the index names. */
 const truth = new Map([[JUST_SOLD, BOB], ...["tensor", "opensea"].flatMap((v) => FRESH[v].map((m) => [m, listingAddress(v, m)])), ...FRESH.escrow.map((m) => [m, ESCROW]), ...FRESH.elsewhere.map((m) => [m, CAROL])]);
 for (const m of Object.values(FRESH).flat()) holders.set(m, ALICE);
-for (const [m, who] of [[SWEPT_FROM_PEOPLE, BOB], [DOLLARS_AND_RENT, BOB], [POOLED, ALICE], [IN_POOL, VAULT], [SENT_ON, ALICE], [UNNAMED, BOB], [UNMOVED, ALICE]]) holders.set(m, who);
+for (const [m, who] of [[SWEPT_FROM_PEOPLE, BOB], [DOLLARS_AND_RENT, BOB], [POOLED, ALICE], [IN_POOL, VAULT], [SENT_ON, ALICE], [UNNAMED, BOB], [UNMOVED, ALICE], [OLD_UNLISTED, ALICE], [PIECES, VAULT]]) holders.set(m, who);
 truth.set(SENT_ON, CAROL);
 const accounts = new Map([...[STORY, QUIET, BUSY, OLD, HOLE, JUST_SOLD, SHORT, DOLLARS, ELSEWHERE, ELSEWHERE_HELD, LOAN, SWEPT, TWO].map((m) => [m, [TOKEN, mintBytes(1)]]), [BURNED, [TOKEN, mintBytes(0)]], [COIN, [TOKEN, mintBytes(5_000_000, 6)]], [ALICE, ["11111111111111111111111111111111", Buffer.alloc(0)]]]);
-for (const m of [...Object.values(FRESH).flat(), SWEPT_FROM_PEOPLE, DOLLARS_AND_RENT, POOLED, IN_POOL, SENT_ON, UNNAMED, UNMOVED]) accounts.set(m, [TOKEN, mintBytes(1)]);
+for (const m of [...Object.values(FRESH).flat(), SWEPT_FROM_PEOPLE, DOLLARS_AND_RENT, POOLED, IN_POOL, SENT_ON, UNNAMED, UNMOVED, OLD_UNLISTED, PIECES]) accounts.set(m, [TOKEN, mintBytes(1)]);
 for (const [v, program] of [["tensor", TENSOR], ["opensea", OPENSEA]]) for (const m of FRESH[v]) accounts.set(listingAddress(v, m), [program, listingBytes(v, m, ALICE)]);
 const compressed = new Set([SMALL, SMALL_BURNED, SMALL_JUST_SOLD, SMALL_SHORT, CHEAP]);
 const record = (id) => holders.has(id) ? { interface: "V1_NFT", id, content: { json_uri: "", metadata: { name: "Older #1", symbol: "", attributes: [] }, links: {} }, grouping: [], ownership: { frozen: false, delegated: false, owner: holders.get(id), ownership_model: "single" }, compression: { compressed: compressed.has(id) }, burnt: id === BURNED || id === SMALL_BURNED, creators: [], authorities: [], ...(compressed.has(id) ? {} : { token_info: { supply: id === BURNED ? 0 : 1, decimals: 0 } }) } : null;
 
 /** Every transaction the endpoint was asked for. */
 export const asked = [];
-export const world = { index: process.env.OLDER_INDEX ?? "up", accounts: "up", unreadable: null };
+export const world = { index: process.env.OLDER_INDEX ?? "up", accounts: "up", unreadable: null, lists: "up" };
 dns.lookup = async () => [{ address: "93.184.216.34", family: 4 }];
 const json = (b, status = 200) => new Response(JSON.stringify(b), { status, headers: { "content-type": "application/json" } });
 globalThis.fetch = async (input, init) => {
@@ -224,6 +233,11 @@ globalThis.fetch = async (input, init) => {
     if (world.index === "hangs" && method === "getAsset") return new Promise((_, no) => init.signal?.addEventListener("abort", () => no(new DOMException("aborted", "AbortError")), { once: true }));
     if (method === "getAsset") { const a = record(params.id); return a ? answer(a) : json({ jsonrpc: "2.0", id, error: { code: -32000, message: "RecordNotFound Error: Asset Not Found" } }); }
     if (method === "getSignaturesForAsset") { const rows = lists.get(params.id) ?? []; return answer({ total: rows.length, limit: params.limit, page: params.page, items: rows.slice((params.page - 1) * params.limit, params.page * params.limit).map(([s, k]) => [s, k]) }); }
+    // The endpoint that keeps history lists nothing; the one with a short memory still has the newest row.
+    if (method === "getSignaturesForAddress" && world.lists === "down") {
+      if (url.hostname !== "solana-rpc.publicnode.com") return json({ jsonrpc: "2.0", id, error: { code: -32603, message: "internal error" } });
+      return answer((lists.get(params[0]) ?? []).slice(0, 1).map(([s, , time]) => ({ signature: s, slot: 1, err: null, blockTime: time, memo: null })));
+    }
     if (method === "getSignaturesForAddress") {
       const rows = compressed.has(params[0]) ? [] : (lists.get(params[0]) ?? []);
       const at = params[1]?.before ? rows.findIndex(([s]) => s === params[1].before) + 1 : 0;

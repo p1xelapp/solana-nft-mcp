@@ -207,8 +207,23 @@ const venueAccount = (owner: string | null | undefined, mint: string): string | 
 
 const PAGES = 5;
 
-/** The list gets half of the time an answer has. When that runs out, what was listed so far is used and the rest is said to be missing. */
-async function signaturesOf(mint: string, compressed: boolean, limit: AbortSignal): Promise<{ all: string[]; complete: boolean; burns?: Set<string>; mints?: Set<string> }> {
+interface Listed { all: string[]; complete: boolean; burns?: Set<string>; mints?: Set<string> }
+
+/**
+ * Transactions known without the item's own list: the sales Magic Eden
+ * recorded, and what an endpoint with a short memory still has. On 2026-12-24
+ * the one free endpoint that keeps history took too long for every list, and
+ * "who owned this before me" got no answer at all.
+ */
+async function knownOf(mint: string, sales: Map<string, { time: string | null }> | null): Promise<string[]> {
+  const at = new Map((await sol.recentSignatures(mint, AbortSignal.timeout(6_000)).catch(() => [])).map((r) => [r.signature, r.at]));
+  for (const [signature, s] of sales ?? []) if (s.time) at.set(signature, Date.parse(s.time) / 1000);
+  // The endpoint's own order holds for two in one second, because the sort keeps it.
+  return [...at].sort((x, y) => y[1] - x[1]).map(([signature]) => signature);
+}
+
+/** The list gets about half of the time an answer has. When that runs out, what was listed so far is used and the rest is said to be missing. */
+async function signaturesOf(mint: string, compressed: boolean, limit: AbortSignal): Promise<Listed> {
   if (compressed) return das.signaturesForAsset(mint, PAGES, limit);
   const all: string[] = [];
   let before: string | undefined;
@@ -261,7 +276,7 @@ async function holderNowOf(mint: string, compressed: boolean, index: string | nu
 const INDEX_WAIT_MS = 5_000;
 
 /** Null when the address is not an item of an older kind either, so the caller's own refusal stands. */
-export async function olderHistory(mint: string, depth: number, budgetMs = 30_000) {
+export async function olderHistory(mint: string, depth: number, budgetMs = 42_000) {
   const ends = Date.now() + budgetMs;
   // An index that hangs took the whole budget with it, and nothing of a readable
   // history was read. The chain is enough to begin with: only a compressed NFT,
@@ -288,7 +303,13 @@ export async function olderHistory(mint: string, depth: number, budgetMs = 30_00
   }
   // Magic Eden's prices for the sales it recorded, beside the chain's own trail.
   const recorded = me.tokenSales(mint, { maxPages: 3, signal: AbortSignal.timeout(Math.floor(budgetMs / 3)) }).then((r) => new Map(r.sales.map((s) => [s.signature, s])), () => null);
-  const { all, complete, burns, mints } = await signaturesOf(mint, compressed, AbortSignal.timeout(Math.floor(budgetMs / 2)));
+  let pieces = false;
+  const { all, complete, burns, mints }: Listed = await signaturesOf(mint, compressed, AbortSignal.timeout(Math.floor(budgetMs * 0.55))).catch(async (e: unknown) => {
+    const some = compressed || ambientSignal()?.aborted ? [] : await knownOf(mint, await recorded);
+    if (some.length === 0) throw e;
+    pieces = true;
+    return { all: some, complete: false };
+  });
 
   const reads = new Map<number, Read | null>();
   let left = Math.max(1, depth);
@@ -388,19 +409,33 @@ export async function olderHistory(mint: string, depth: number, budgetMs = 30_00
   let hidden = 0;
   let unlisted = 0;
   const program = (owner: string | null | undefined): boolean => typeof owner === "string" && !sol.isOnEd25519Curve(owner);
+  /** With only pieces of the list, others can sit between any two of them. */
+  let loose = false;
   /** Closes the run of transactions that were stepped over, knowing who held the item after it. */
   const closeRun = (next: string | null | undefined): void => {
-    if (hidden === 0) return;
+    if (hidden === 0 && !loose) return;
     const known = typeof holder === "string" && typeof next === "string";
+    if (loose) {
+      loose = false;
+      hidden = 0;
+      if (known && holder === next) return;
+      gap(null, "unreadable", null, `Its transactions here could not be listed just now. ${known ? `The item went from ${holder} to ${next} somewhere among them.` : "Any change of hands among them is missing from this list."}`);
+      behind = null;
+      return;
+    }
     gap(null, outOfTime ? "budget" : "depth", hidden, `${hidden} transaction(s) here were not read. ${!known ? "Any change of hands among them is missing from this list." : holder === next ? "The holder was the same before and after them." : `The item went from ${holder} to ${next} somewhere among them.`}`);
     if (!known || holder !== next) behind = null;
     hidden = 0;
   };
   let previous = complete ? last + 1 : -1;
-  if (!complete) gap(null, "depth", null, `The earliest part of this item's history was not listed: it has at least ${all.length} transactions.`);
+  if (pieces) gap(null, "unreadable", null, "The list of this item's transactions could not be read just now. What follows is read from the ones known without it: the sales Magic Eden recorded, and the newest from an endpoint that keeps about two days.");
+  else if (!complete) gap(null, "depth", null, `The earliest part of this item's history was not listed: it has at least ${all.length} transactions.`);
   for (const i of order) {
     const r = reads.get(i) ?? null;
-    if (previous >= 0) hidden += previous - i - 1;
+    if (previous >= 0) {
+      hidden += previous - i - 1;
+      loose = pieces;
+    }
     previous = i;
     if (!r) {
       closeRun(undefined);
@@ -412,7 +447,7 @@ export async function olderHistory(mint: string, depth: number, budgetMs = 30_00
     }
     if (r.moved === null) { stayed++; continue; }
     const giver = compressed ? (hidden === 0 ? holder : undefined) : r.before;
-    if (hidden > 0 && (r.moved || r.before !== holder || typeof holder !== "string")) closeRun(compressed ? undefined : r.before);
+    if ((hidden > 0 || loose) && (r.moved || r.before !== holder || typeof holder !== "string")) closeRun(compressed ? undefined : r.before);
     else if (!compressed && hidden === 0 && typeof holder === "string" && typeof r.before === "string" && r.before !== holder) {
       // A plain token transfer names two accounts and not the item, so the item's own list never shows it.
       unlisted++;
@@ -504,8 +539,9 @@ export async function olderHistory(mint: string, depth: number, budgetMs = 30_00
   }
 
   hidden += order.length > 0 ? Math.min(...order) : 0;
+  loose = pieces;
   const beforeEnd = holder;
-  const { now, indexBehind, doubt } = gone ? { now: null, indexBehind: null, doubt: null } : await holderNowOf(mint, compressed, item && !record!.stale ? item.owner : null, typeof holder === "string" ? holder : null, hidden === 0);
+  const { now, indexBehind, doubt } = gone ? { now: null, indexBehind: null, doubt: null } : await holderNowOf(mint, compressed, item && !record!.stale ? item.owner : null, typeof holder === "string" ? holder : null, hidden === 0 && !pieces);
   closeRun(now);
   if (now && typeof beforeEnd === "string" && beforeEnd !== now && events[events.length - 1]?.event !== "unread_gap") {
     unlisted++;
@@ -559,6 +595,7 @@ export async function olderHistory(mint: string, depth: number, budgetMs = 30_00
     unreadableTransactions: unreadable,
     totalSignatures: all.length,
     ...(complete ? {} : { totalIsAtLeast: true }),
+    ...(pieces ? { listUnread: true } : {}),
     ...(doubt ? { holderUnsettled: true } : {}),
     historyComplete,
     mintObserved,
@@ -580,7 +617,7 @@ export function olderHistorySummary(h: NonNullable<Awaited<ReturnType<typeof old
   const mint = moves.find((e) => e.event === "minted");
   const read = h.totalSignatures - h.skippedTransactions - h.unreadableTransactions;
   return [
-    `${h.name ? `"${h.name}"` : h.mint}: ${moves.length} move(s) read, ${sales.length} of them sales${maybe.length ? `, and ${maybe.length} more that may have been a sale` : ""}. ${h.historyComplete ? "This is its complete history." : `Not complete: ${read < h.totalSignatures ? `${read} of its ${h.totalIsAtLeast ? "at least " : ""}${h.totalSignatures} transactions were read` : h.holderUnsettled ? "every transaction in its list was read, and only who holds it now is not settled" : h.mintObserved ? "it changed hands at least once in a transaction its list does not show" : "the list of its transactions starts after it was minted"}.`}`,
+    `${h.name ? `"${h.name}"` : h.mint}: ${moves.length} move(s) read, ${sales.length} of them sales${maybe.length ? `, and ${maybe.length} more that may have been a sale` : ""}. ${h.historyComplete ? "This is its complete history." : h.listUnread ? `Not complete: the list of its transactions could not be read just now, so this rests on ${read} that are known without it. Ask again in a few minutes for the rest.` : `Not complete: ${read < h.totalSignatures ? `${read} of its ${h.totalIsAtLeast ? "at least " : ""}${h.totalSignatures} transactions were read` : h.holderUnsettled ? "every transaction in its list was read, and only who holds it now is not settled" : h.mintObserved ? "it changed hands at least once in a transaction its list does not show" : "the list of its transactions starts after it was minted"}.`}`,
     h.currentOwnerNote,
     h.previousWallet ? `${h.previousWallet.certain ? "Before that it was held by" : "The last other wallet seen holding it is"} ${h.previousWallet.wallet}, until ${h.previousWallet.until ? h.previousWallet.until.slice(0, 10) : "an unknown date"}${h.previousWallet.certain ? "" : "; another may have held it in between"}.` : null,
     lastMaybe && (!lastSale || moves.indexOf(lastMaybe) > moves.indexOf(lastSale)) ? `Its newest that may have been one, ${day(lastMaybe.time)}: ${lastMaybe.label}.` : null,
