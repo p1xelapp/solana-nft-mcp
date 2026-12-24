@@ -59,7 +59,7 @@ const ROUTES: readonly Route[] = [
         // Went somewhere unasked, or somebody else can move it.
         "\\b(?:went|goes|going|go|sent|moved) (?:out|to (?:some|an?|another)(?: \\w+){0,2} (?:address|wallet|account))\\b(?: \\w+){0,8} (?:never|second|every time|as soon|not me|dont know)\\b",
         "\\b(?:unknown|strange|weird|random)\\b(?: \\w+){0,3} (?:approval|permission|delegate|account can|wallet can|wallet shows)\\b|\\b(?:delegate|approval)\\b(?: \\w+){0,6} (?:i never|i didnt|never set)\\b",
-        "\\b(?:sold|listed|moved)\\b(?: \\w+){0,8} (?:i didnt|i never|i did not|not by me)\\b",
+        "\\b(?:sold|moved)\\b(?: \\w+){0,8} (?:i didnt|i never|i did not|not by me)\\b",
         // Approved something.
         "\\b(?:signed|approved|accepted|authorized|confirmed)\\b(?: \\w+){0,5} (?:weird|strange|something|wrong|suspicious|bad|fake|transaction|popup|pop up|request|contract|without reading|by mistake)\\b",
         "\\b(?:clicked|opened|connected|linked)\\b(?: \\w+){0,9} (?:link|site|website|page|wallet|popup|dapp)\\b",
@@ -157,8 +157,8 @@ const ROUTES: readonly Route[] = [
     unless: /\bstak\w*\b/,
   },
   {
-    show: ["q-stale-listing-after-move"],
-    when: /\bstill (?:\w+ )?(?:listed|for sale|on sale)\b|\bstill (?:says|shows?|showing|appears?)(?: \w+){0,4} (?:listed|for sale|on sale|listing)\b/,
+    show: ["q-stale-listing-after-move", "q-wallet-drained"],
+    when: /\blisted\b(?: \w+){0,4} i (?:never|didnt|did not) list|\bstill (?:\w+ )?(?:listed|for sale|on sale)\b|\bstill (?:says|shows?|showing|appears?)(?: \w+){0,4} (?:listed|for sale|on sale|listing)\b/,
   },
   {
     show: ["q-owner-differs"],
@@ -345,7 +345,7 @@ const SIGNS: Readonly<Record<"other" | "done" | "lost" | "asked" | "secret" | "n
   asked:
     /\b(?:voucher|connection|connect|react|says (?:move|send|connect|pay)|asks?|asked|asking|wants?|wanted|needs? me|told me|tells me|telling me|says? (?:i|my|to|that|you)|said (?:i|my|to|that|you)|offer(?:s|ed|ing)? (?:me|to)|promis\w*|have to|must|first|deposit|fee|urgent\w*|expires?|within|hours|immediately|right now|before)\b/,
   secret: /\b(?:phrase|words?|keys?|password|code|codes|backup|remote|screen|login|2fa|passcode|json|file)\b/,
-  night: /\b(?:asleep|sleeping|woke up|overnight|at \d+ ?am|didnt do|did not do|didnt touch|wasnt me|not me|i never (?:sent|sold|moved|approved|signed|listed))\b/,
+  night: /\b(?:asleep|sleeping|woke up|overnight|at \d+ ?am|didnt do|did not do|didnt touch|wasnt me|not me|i never (?:sent|sold|moved|approved|signed))\b/,
 };
 const OWN = /\b(?:wallet|phantom|solflare|backpack|account|sol|money|funds|balance|nfts?|cards?|things|stuff|coins?|tokens?|collection)\b/;
 

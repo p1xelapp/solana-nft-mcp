@@ -89,6 +89,13 @@ await check("a name filter runs on names read from the chain", async () => {
   assert.strictEqual(body.matched, 1);
   assert.strictEqual(body.ownershipVerifiedOnchain, true);
 });
+await check("holders counted from part of a collection say in the summary that it is a part", async () => {
+  const { body } = await call("get_collection_holders", { collection: col("many"), max: 200 });
+  assert.strictEqual(body.ownershipVerifiedOnchain, false);
+  assert.match(body.summary, /These counts cover the \d+ items read.*not the whole collection; max reads up to 5000/);
+  const whole = await call("get_collection_holders", { collection: col("whole") });
+  assert.doesNotMatch(whole.body.summary, /not the whole collection/);
+});
 await check("a trait filter still reads the index and does not claim chain ownership", async () => {
   const { body, asked } = await call("get_collection_holders", { collection: col("traits"), trait: "Item Type", value: "Pack" });
   assert.strictEqual(body.matched, 1);

@@ -107,6 +107,11 @@ globalThis.fetch = async (url, init = {}) => {
   if (body.method === "getAsset") return reply({ id: body.params?.id, interface: "MplCoreCollection" });
   if (body.method === "getAssetsByOwner") return json({ jsonrpc: "2.0", id: body.id, error: { code: -32000, message: "Database Error: statement timeout" } });
   if (body.method === "getAssetsByGroup" && body.params.groupValue === col("giant")) return json({ jsonrpc: "2.0", id: body.id, error: { code: -32000, message: "Database Error: statement timeout" } });
+  // More items than any page holds, one holder to every ten.
+  if (body.method === "getAssetsByGroup" && body.params.groupValue === col("many")) {
+    const { page = 1, limit = 1000 } = body.params;
+    return reply({ total: limit, limit, page, items: Array.from({ length: limit }, (_, i) => ({ id: address(`many-${page}-${i}`), interface: "MplCoreAsset", grouping: [{ group_key: "collection", group_value: col("many"), verified: true }], ownership: { owner: address(`holder-${i % 10}`) }, content: { metadata: { name: `Many #${i}` } } })) });
+  }
   if (body.method === "getAssetsByGroup") {
     const collection = body.params.groupValue;
     return reply({ items: [{ id: address(`idx-${collection}`), interface: "MplCoreAsset", grouping: [{ group_key: "collection", group_value: collection, verified: true }], ownership: { owner: bob }, content: { metadata: { ...(collection === col("noname") ? {} : { name: "Index row" }), attributes: [{ trait_type: "Item Type", value: "Pack" }] } } }] });

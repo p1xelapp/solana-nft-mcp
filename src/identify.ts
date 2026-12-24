@@ -488,14 +488,20 @@ function namedInPath(segments: readonly string[]): { id: string } | { chain: str
   return /^solana$/i.test(first) ? { id: second } : { chain: first };
 }
 
-/** A link to one of the sites read here, or any other with its https, inside a text. */
-const LINK_IN_TEXT = new RegExp(`(?:https?://|(?:www\\.)?(?:${LINK_HOSTS.map((h) => h.replaceAll(".", "\\.")).join("|")})/)[^\\s<>"']+`, "gi");
-/** The one link in a sentence, without what stood around it ("<https://...>", "is this it? https://...)."). The text itself when there is none, or more than one. */
+/**
+ * The one link in a sentence, without what stood around it ("<https://...>",
+ * "is this it? https://...)."): one to a site read here, or any with its https.
+ * The text itself when there is none, or more than one.
+ */
 function theLinkIn(text: string): string {
-  const bare = text.trim().replace(/^[<("'[]+/, "").replace(/[>)"'\].,;!?]+$/, "");
+  const alone = (t: string) => t.replace(/^[<("'[]+/, "").replace(/[>)"'\].,;!?]+$/, "");
+  const bare = alone(text.trim());
   if (!/\s/.test(bare)) return bare === "" ? text : bare;
-  const links = [...new Set((bare.match(LINK_IN_TEXT) ?? []).map((l) => l.replace(/[)\].,;!?]+$/, "")))];
-  return links.length === 1 ? links[0]! : text;
+  const links = bare
+    .split(/\s+/)
+    .map((word) => alone(word.slice(Math.max(0, word.search(/https?:\/\//i)))))
+    .filter((word) => /^https?:\/\//i.test(word) || (word.includes("/") && LINK_HOSTS.includes(word.split("/")[0]!.toLowerCase().replace(/^www\./, ""))));
+  return new Set(links).size === 1 ? links[0]! : text;
 }
 
 /** Null when the query is not a link at all. */
