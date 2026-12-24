@@ -46,7 +46,8 @@ export function ccListingAddress(mint: string, seller: string): string | null {
 }
 
 export function decodeCcListing(account: string, bytes: Buffer): CcListing | null {
-  if (bytes.length !== LISTING_SIZE || !bytes.subarray(0, 8).equals(LISTING)) return null;
+  // Longer is read too: a program that grows an account adds to its end.
+  if (bytes.length < LISTING_SIZE || !bytes.subarray(0, 8).equals(LISTING)) return null;
   const key = (o: number) => sol.base58Encode(bytes.subarray(o, o + 32));
   const listed = new Date(Number(bytes.readBigInt64LE(114)) * 1000);
   const changed = new Date(Number(bytes.readBigInt64LE(122)) * 1000);
@@ -103,8 +104,12 @@ export interface CcListings {
 /** Every listing in one collection, or by one seller, in one request. */
 export async function ccListings(by: { collection: string } | { seller: string }, signal?: AbortSignal): Promise<CcListings> {
   const filter = "seller" in by ? { offset: 8, bytes: by.seller } : { offset: 72, bytes: by.collection };
-  const read = await sol.programAccounts(CC_MARKETPLACE, [{ offset: 0, bytes: sol.base58Encode(LISTING) }, filter], LISTING_SIZE, { signal, maxBytes: sol.CENSUS_BODY_BYTES });
-  const listings = read.accounts.flatMap((a) => decodeCcListing(a.address, a.bytes) ?? []);
+  const read = await sol.programAccounts(CC_MARKETPLACE, [{ offset: 0, bytes: sol.base58Encode(LISTING) }, filter], { signal, maxBytes: sol.CENSUS_BODY_BYTES });
+  // Longer accounts than this version knows are believed when the first of them
+  // sit at the address their own item and seller lead to.
+  const rows = read.accounts.map((a) => ({ long: a.bytes.length > LISTING_SIZE, l: decodeCcListing(a.address, a.bytes) }));
+  const grownRight = rows.filter((r) => r.long).slice(0, 3).every((r) => r.l !== null && ccListingAddress(r.l.mint, r.l.seller) === r.l.account);
+  const listings = rows.flatMap((r) => (r.l && (!r.long || grownRight) ? [r.l] : []));
   return { listings: listings.sort((a, b) => a.price - b.price), unread: read.accounts.length - listings.length, stale: read.stale, readAt: read.cachedAt };
 }
 
@@ -171,8 +176,10 @@ export async function ccMarket(collections: readonly string[], signal?: AbortSig
   const part = missing.length ? ", not counting one of its collections, which could not be read just now" : collections.length === 1 ? " in this collection" : "";
   return {
     summary: cheapest[0]
-      ? `Collector Crypt's own marketplace from ${cheapest[0].price} USDC${of(cheapest[0]) === "unchecked" ? ", though whether its seller still has it was not checked" : ""} (${read.listings.length} listed${part}, middle price ${middle} USDC${read.stale ? ", cached" : ""})`
-      : `Collector Crypt's own marketplace: ${read.listings.length} listed${part}`,
+      ? `Collector Crypt's own marketplace from ${cheapest[0].price} USDC${of(cheapest[0]) === "unchecked" ? ", though whether its seller still has it was not checked" : ""} (${read.listings.length} listed${part}${read.unread ? `, and ${read.unread} more that could not be read` : ""}, middle price ${middle} USDC${read.stale ? ", cached" : ""})`
+      : n || !read.unread
+        ? `Collector Crypt's own marketplace: ${n} listed${part}`
+        : "Collector Crypt's own marketplace has listings this version cannot read, so what is for sale there is unknown",
     block: {
       listed: read.listings.length,
       ...(collections.length > 1 ? { byCollection: good.map((g) => ({ collection: g.collection, listed: g.listings.length, lowestAsk: g.listings[0]?.price ?? null })) } : {}),
@@ -273,7 +280,7 @@ export async function ccWallet(read: CcListings): Promise<{ summary: string; blo
   const count = { live: states.filter((s) => s === "held").length, liveUnchecked: states.filter((s) => s === "unchecked").length, itemGone: states.filter((s) => s === "gone").length };
   const shown = rows.map((l, i) => ({ l, state: states[i]! })).filter((r) => r.state !== "gone");
   return {
-    summary: `; ${count.live} listed for sale on Collector Crypt's own marketplace${count.liveUnchecked ? `, and ${count.liveUnchecked} listing(s) there whose item was not checked` : ""}${read.stale ? ` (as of ${read.readAt})` : ""}`,
+    summary: `; ${rows.length ? `${count.live} listed` : "an unknown number"} for sale on Collector Crypt's own marketplace${read.unread ? ` (${read.unread} listing(s) there could not be read)` : ""}${count.liveUnchecked ? `, and ${count.liveUnchecked} listing(s) there whose item was not checked` : ""}${read.stale ? ` (as of ${read.readAt})` : ""}`,
     block: {
       ...count,
       ...(read.unread ? { unread: read.unread } : {}),

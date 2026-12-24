@@ -12,6 +12,8 @@
  * "unknown" exactly when you need it most.
  */
 
+import { formatChanges } from "./lib/format-check.js";
+import { looksOffline, OFFLINE_WORDING } from "./lib/http.js";
 import { SOURCES, WIRED_SOURCES, type SourceEntry } from "./sources/catalog.js";
 import * as me from "./sources/magiceden.js";
 import * as os from "./sources/opensea.js";
@@ -313,6 +315,13 @@ export async function sourceStatus(deps: { rpcHealth?: typeof rpcHealth } = {}):
     const desc = mePaused.map((p) => `${p.route} until ${p.until}`).join(", ");
     meRow.note = `${meRow.note} Magic Eden asked readers to pause on specific route(s) (${desc}); those routes are not asked again until then, and other routes still are.`;
   }
+  // A source can answer and still have changed: said here, because every tool
+  // that met it could only say that its own part was not read.
+  const changed = formatChanges();
+  for (const c of changed) {
+    const row = rows.find((r) => r.name === c.source || r.name.startsWith(c.source));
+    if (row) row.note = `${row.note} Its ${c.what} came in a form this version does not read, first noticed ${c.noticedAt}.`;
+  }
   clearTimeout(deadline);
   controller.abort();
 
@@ -359,11 +368,13 @@ function summarize(rows: SourceStatusRow[]): string {
   const down = checked.filter((r) => !r.ok);
   const parts = [`${answering.length} of ${checked.length} sources answering`];
   if (down.length > 0) parts.push(`${down.map((r) => r.name).join(", ")} not answering`);
+  for (const c of formatChanges()) parts.push(`${c.source} answers, but its ${c.what} came in a form this version does not read, so updating this server may help`);
   if (!os.openSeaEnabled()) parts.push(`OpenSea off (${os.openSeaState().source === "none" ? "no key" : "key unusable"})`);
   const planned = rows.filter((r) => r.ok === null && r.catalog.keyRequired && !r.catalog.wired).length;
   const links = rows.filter((r) => r.catalog.kind === "explorer-links").length;
   if (planned > 0 || links > 0) parts.push(`${planned} planned source(s) and ${links} reference link(s) not checked`);
-  return `${parts.join("; ")}.`;
+  const offline = checked.length > 0 && answering.length === 0 && looksOffline() ? ` ${OFFLINE_WORDING.headline} ${OFFLINE_WORDING.next}` : "";
+  return `${parts.join("; ")}.${offline}`;
 }
 
 /** Wired source ids, so a caller can say what "all sources" currently means. */

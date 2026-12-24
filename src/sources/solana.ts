@@ -23,8 +23,8 @@
 
 import { createHash } from "node:crypto";
 import { CC_PROGRAMS } from "../lib/phygital.js";
-import { AbortedError, cached, originGate, readBoundedJson, OversizedBodyError, sleep, assertOnline, combineSignals, requireSecureEndpoint, retryAfterMs, pauseOrigin, originPauseLeftMs, plainReason, sourceName } from "../lib/http.js";
-import { ambientSignal, noteSourceUse, runWithSignal, withAmbient } from "../lib/context.js";
+import { AbortedError, attemptMs, cached, noConnection, noteReach, originGate, outOfTime, turnAt, readBoundedJson, OversizedBodyError, sleep, assertOnline, combineSignals, requireSecureEndpoint, retryAfterMs, pauseOrigin, originPauseLeftMs, plainReason, sourceName } from "../lib/http.js";
+import { ambientSignal, noteSourceUse, runDetached, runWithSignal, withAmbient } from "../lib/context.js";
 import { clean, inspectUntrusted } from "../lib/untrusted.js";
 import { PUBLIC_RPC_ENDPOINTS } from "./catalog.js";
 import { ChainUnavailableError, NotFoundError, TypedError, WrongKindError } from "../lib/errors.js";
@@ -412,6 +412,9 @@ export interface RpcTrace {
 // are worth moving on for.
 const PROVIDER_ERROR_CODES = new Set([-32429, -32029, -32052, -32005, 401, 402, 403, 429]);
 
+/** JSON-RPC's codes for a malformed request and for bad parameters. */
+const QUESTION_CODES = new Set([-32600, -32602]);
+
 const ATTEMPTS_PER_ENDPOINT = 2;
 
 // An endpoint that just exhausted its attempts is skipped for a minute.
@@ -516,6 +519,9 @@ export async function pinnedWalk<T>(run: (pin: EndpointPin) => Promise<T>): Prom
  * straight out: rotating would only collect the same answer three more times
  * and cost the user ten seconds.
  */
+/** The shortest pause left among the public endpoints, 0 when one may be asked now. */
+export const publicEndpointPauseMs = (): number => Math.min(...endpoints().map((ep) => originPauseLeftMs(ep.url)));
+
 async function rpc<T>(method: string, params: unknown[], trace?: RpcTrace, pin?: EndpointPin, signal?: AbortSignal, waited = false): Promise<T> {
   // The request this read serves may be cancelled without anyone passing the
   // signal down; the ambient one is joined so the gate wait and the retry
@@ -597,7 +603,7 @@ async function rpc<T>(method: string, params: unknown[], trace?: RpcTrace, pin?:
       // here too. Without it an offline suite still sent chain reads and the
       // error that came back read as an outage rather than a refusal.
       assertOnline(ep.url);
-      await gateFor(ep.url)(signal);
+      await turnAt(gateFor(ep.url), "the Solana endpoint", signal);
       if (signal?.aborted) throw new AbortedError("the Solana read was abandoned: the caller's deadline passed");
       // Another caller may have received a pause while this one was queued.
       const queuedPause = originPauseLeftMs(ep.url);
@@ -605,6 +611,9 @@ async function rpc<T>(method: string, params: unknown[], trace?: RpcTrace, pin?:
         lastErr = new RateLimitedEndpoint(`asked for a pause; ${Math.ceil(queuedPause / 1000)} s of it is left`);
         break;
       }
+      const ms = attemptMs(ep.url, 12_000);
+      if (ms <= 0) throw outOfTime("the Solana endpoint");
+      const limit = combineSignals(ms, signal);
       try {
         const res = await fetch(ep.url, {
           method: "POST",
@@ -614,8 +623,9 @@ async function rpc<T>(method: string, params: unknown[], trace?: RpcTrace, pin?:
           // and the body, so an endpoint that answers one can move a chain read
           // to a host of its choosing and have the reply read as chain state.
           redirect: "manual",
-          signal: combineSignals(12_000, signal),
+          signal: limit,
         });
+        noteReach(ep.url, "headers");
         if (res.status >= 300 && res.status < 400) {
           await res.body?.cancel().catch(() => undefined);
           throw new EndpointError(`HTTP ${res.status} redirect refused`);
@@ -646,9 +656,13 @@ async function rpc<T>(method: string, params: unknown[], trace?: RpcTrace, pin?:
           // gigabytes must not be buffered in full before anything checks it.
           j = await readBoundedJson<{ result?: T; error?: { code: number; message: string } }>(res, ep.id, trace?.maxBytes);
         } catch (e) {
-          if (e instanceof OversizedBodyError) throw e;
+          // An account scan is as large everywhere. Any other answer this size
+          // is this endpoint's fault, and the next one is asked.
+          if (e instanceof OversizedBodyError) throw SCAN_METHODS.has(method) || trace?.maxBytes ? e : new EndpointError("sent more than this server reads");
+          if (limit.aborted) throw e;
           throw new EndpointError("returned a non-JSON body");
         }
+        noteReach(ep.url, "answered");
         // A JSON-RPC response is an object. An endpoint that answers the
         // literal `null`, or a bare string or number, is not answering the
         // protocol at all - and reading `.error` off it threw a TypeError from
@@ -706,6 +720,9 @@ async function rpc<T>(method: string, params: unknown[], trace?: RpcTrace, pin?:
           if (j.error.code === CURSOR_UNKNOWN && HISTORY_METHODS.has(method) && hasCursor(params)) {
             throw new CursorUnknownAtEndpoint(own ? `provider error ${code}` : `${code}: ${upstreamMessage(j.error.message)}`);
           }
+          // Only a question that is itself wrong gets the same answer everywhere.
+          // Any other code is this node's trouble, and the next one is asked.
+          if (!QUESTION_CODES.has(j.error.code)) throw own ? new EndpointError(`provider error ${code}`) : new BusyAtEndpoint(msg, j.error.code);
           throw new ChainError(msg);
         }
         // A malformed envelope with neither result nor error must not read as
@@ -786,6 +803,12 @@ async function rpc<T>(method: string, params: unknown[], trace?: RpcTrace, pin?:
           unnamedRefusal = e.message;
           break;
         }
+        // No reply in time: the next endpoint is asked at once, not this one again.
+        if (limit.aborted && !signal?.aborted) {
+          noteReach(ep.url, "no-reply");
+          break;
+        }
+        if (noConnection(e)) noteReach(ep.url, "no-connection");
         // A TLS refusal (for example tlsv1 alert access denied) will not clear
         // 1.5 s later on the same host: rotate to the next endpoint at once
         // and put this one on cooldown.
@@ -855,7 +878,9 @@ async function rpc<T>(method: string, params: unknown[], trace?: RpcTrace, pin?:
     // The pinned endpoint is gone. The caller restarts the whole walk against
     // the next one rather than continuing against a second node.
     throw new PinnedEndpointError(
-      `the Solana endpoint this read was pinned to stopped answering part-way (${problems.join("; ")})`,
+      pin.ep
+        ? `the Solana endpoint this read was pinned to stopped answering part-way (${problems.join("; ")})`
+        : `no Solana endpoint that could serve this read answered (${problems.join("; ")})`,
     );
   }
   // Typed, so a history walk keeps the pages it already has and marks the
@@ -3355,9 +3380,17 @@ export const DISCOVERY_MAX_ACCOUNTS = 1_000;
 const DISCOVERY_SLICE_LENGTH = 320;
 /** Hours, because a new collection appears a few times a month, and this is the public RPC's heaviest read. */
 const DISCOVERY_TTL_MS = 6 * 60 * 60_000;
-/** A failed list is not asked for again for this long, so an outage costs one request per half hour, not one per question. */
-const DISCOVERY_RETRY_AFTER_MS = 30 * 60_000;
-const discoveryFailures = new Map<string, { at: number; note: string; refused: boolean }>();
+/**
+ * A failed list is asked for again after a minute, then five, then every half
+ * hour: one bad moment used to hide every new drop for the full half hour,
+ * and an outage still costs two requests an hour and not one per question.
+ */
+const DISCOVERY_RETRY_AFTER_MS = [60_000, 5 * 60_000, 30 * 60_000];
+const discoveryFailures = new Map<string, { at: number; note: string; refused: boolean; times: number }>();
+const discoveryWaitMs = (f: { times: number; refused: boolean }): number => DISCOVERY_RETRY_AFTER_MS[f.refused ? 2 : Math.min(f.times, 3) - 1]!;
+const discoveryFailed = (authority: string, note: string, refused: boolean): void => {
+  discoveryFailures.set(authority, { at: Date.now(), note, refused, times: (discoveryFailures.get(authority)?.times ?? 0) + 1 });
+};
 
 /** The getProgramAccounts parameters for one authority's collections. Exported so a test can hold a saved reply to the exact query. */
 export function discoveryParams(authority: string): unknown[] {
@@ -3467,7 +3500,7 @@ export function decodeCollectionsByAuthority(
  * One getProgramAccounts call, answered by the public RPC in about a quarter
  * of a second with 263 KB for Candy Digital's 401 collections (2026-11-14).
  * It is still the heaviest read this server makes on a free endpoint, so it is
- * shared and kept for six hours, a failure is kept for half an hour, and it is
+ * shared and kept for six hours, a failure is kept for up to half an hour, and it is
  * never made per question. A caller that cannot wait gets "not read" and keeps
  * its own answer from the bundled registry.
  *
@@ -3486,8 +3519,8 @@ export async function collectionsByAuthority(authority: string, opts: { signal?:
     good ? { ...good.value, staleBecause: why, note: `${good.value.note} This is the list read at ${good.value.readAt}; ${why}.` } : null;
   if (!opts.fresh && good && Date.now() - good.at < DISCOVERY_TTL_MS) return good.value;
   const recent = discoveryFailures.get(authority);
-  if (!opts.fresh && recent && Date.now() - recent.at < DISCOVERY_RETRY_AFTER_MS) {
-    const why = `the last attempt to refresh it, ${Math.round((Date.now() - recent.at) / 60_000)} minute(s) ago, ${recent.refused ? "was refused" : "failed"} (${recent.note}), and it is not asked for again within half an hour`;
+  if (!opts.fresh && recent && Date.now() - recent.at < discoveryWaitMs(recent)) {
+    const why = `the last attempt to refresh it, ${Math.round((Date.now() - recent.at) / 60_000)} minute(s) ago, ${recent.refused ? "was refused" : "failed"} (${recent.note}), and it is asked for again ${Math.ceil(discoveryWaitMs(recent) / 60_000)} minute(s) after a failure`;
     return kept(why) ?? failed(`the chain's list was not read: ${why}`, recent.refused ? "refused" : "failed");
   }
   // One read for everyone asking at once. It runs detached from whichever
@@ -3495,14 +3528,14 @@ export async function collectionsByAuthority(authority: string, opts: { signal?:
   // throw away a list the next caller is waiting for.
   let run = discoveryInflight.get(authority);
   if (!run) {
-    run = runWithSignal(undefined, async (): Promise<CollectionDiscovery> => {
+    run = runDetached(async (): Promise<CollectionDiscovery> => {
       try {
         const trace: RpcTrace = {};
         const result = await rpc<unknown>("getProgramAccounts", discoveryParams(authority), trace, undefined, AbortSignal.timeout(30_000));
         const decoded = decodeCollectionsByAuthority(authority, result, opts.expected);
         if (decoded.state !== "ok") {
           // A refused, partial or unusable answer is never kept as a list.
-          discoveryFailures.set(authority, { at: Date.now(), note: decoded.note, refused: decoded.state === "refused" });
+          discoveryFailed(authority, decoded.note, decoded.state === "refused");
           // The counts travel with the failure, so the weekly check can tell a slice too short from an outage.
           return kept(decoded.note) ?? { ...failed(decoded.note, decoded.state), unreadable: decoded.unreadable, accountsReturned: decoded.accountsReturned };
         }
@@ -3512,7 +3545,7 @@ export async function collectionsByAuthority(authority: string, opts: { signal?:
         return value;
       } catch (e) {
         const note = upstreamMessage(e instanceof Error ? e.message : String(e)).slice(0, 200);
-        discoveryFailures.set(authority, { at: Date.now(), note, refused: false });
+        discoveryFailed(authority, note, false);
         return kept(`the refresh just now failed (${note})`) ?? failed(`the chain's list could not be read just now (${note})`);
       } finally {
         discoveryInflight.delete(authority);
@@ -3874,16 +3907,18 @@ export interface ProgramAccounts {
 /**
  * Every account of one program that matches the filters, whole, in one
  * request. A row that is not the program's own refuses the whole answer, for
- * the reason decodeCoreCensus gives.
+ * the reason decodeCoreCensus gives. The size is not asked for: programs make
+ * their accounts longer, and a listing one byte longer would then be left out
+ * without a word instead of reaching the reader that can say it is unread.
  */
-export async function programAccounts(program: string, filters: { offset: number; bytes: string }[], size: number, opts: { signal?: AbortSignal; maxBytes?: number } = {}): Promise<ProgramAccounts> {
+export async function programAccounts(program: string, filters: { offset: number; bytes: string }[], opts: { signal?: AbortSignal; maxBytes?: number } = {}): Promise<ProgramAccounts> {
   const hit = await cached(
-    `accounts:${program}:${size}:${filters.map((f) => `${f.offset}=${f.bytes}`).join(",")}`,
+    `accounts:${program}:${filters.map((f) => `${f.offset}=${f.bytes}`).join(",")}`,
     60_000,
     async (producer) => {
       const rows = await rpc<unknown>(
         "getProgramAccounts",
-        [program, { encoding: "base64", commitment: "confirmed", filters: [{ dataSize: size }, ...filters.map((memcmp) => ({ memcmp }))] }],
+        [program, { encoding: "base64", commitment: "confirmed", filters: filters.map((memcmp) => ({ memcmp })) }],
         opts.maxBytes ? { maxBytes: opts.maxBytes } : undefined,
         undefined,
         combineSignals(CENSUS_TIMEOUT_MS, producer),
@@ -3892,7 +3927,7 @@ export async function programAccounts(program: string, filters: { offset: number
       return rows.map((row: unknown) => {
         const r = row as { pubkey?: unknown; account?: unknown } | null;
         const slice = sliceOf(r?.account);
-        if (typeof r?.pubkey !== "string" || !isBase58Address(r.pubkey) || !slice || slice.owner !== program || slice.bytes.length !== size) throw new Error("the account scan returned a row that was not asked for");
+        if (typeof r?.pubkey !== "string" || !isBase58Address(r.pubkey) || !slice || slice.owner !== program) throw new Error("the account scan returned a row that was not asked for");
         return { address: r.pubkey, bytes: slice.bytes };
       });
     },
@@ -3904,6 +3939,12 @@ export async function programAccounts(program: string, filters: { offset: number
 /** About 275 bytes of reply per item: the largest take about 10 MB, and CENSUS_BODY_BYTES leaves room above that. */
 export const HOLDER_SCAN_MAX_ITEMS = 37_000;
 export const CENSUS_BODY_BYTES = 12 * 1024 * 1024;
+
+/** How many items a scan is short of the collection's own count. A few minted or burned between the two reads are not a short scan. */
+export const scanShortBy = (read: number, size: number | null): number => {
+  const short = (size ?? 0) - read;
+  return short > Math.ceil((size ?? 0) * 0.01) ? short : 0;
+};
 
 export interface HolderScan {
   items: { id: string; owner: string }[];

@@ -25,6 +25,7 @@ import { findByName, type NameMatch } from "./market.js";
 import { searchRegistry } from "./registry.js";
 import { clean } from "./lib/untrusted.js";
 import { collectionNameKey, isCollectionSymbol } from "./lib/shapes.js";
+import { runDetached } from "./lib/context.js";
 
 export { collectionNameKey };
 
@@ -108,8 +109,7 @@ function warmLive(): boolean {
   // The offline suite must stay offline; a background walk started by a
   // pure-logic search would be the one network call nobody asked for.
   if (process.env.SOLANA_NFT_MCP_OFFLINE === "1") return false;
-  liveWarming = me
-    .collectionsIndex(LIVE_PAGES)
+  liveWarming = runDetached(() => me.collectionsIndex(LIVE_PAGES))
     .then((r) => {
       liveReady = r;
       liveReadyAt = Date.now();

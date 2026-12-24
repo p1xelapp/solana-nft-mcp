@@ -10,6 +10,7 @@ import { cached, fetchJson, HttpError, OversizedBodyError, rateLimiter, StopErro
 import { clean, safeHttpsUrl } from "../lib/untrusted.js";
 import { USER_AGENT } from "../lib/version.js";
 import { appendAll, assertPageSize, finitePositive, isCollectionSymbol, objectRows } from "../lib/shapes.js";
+import { assertUsable, noteFormat, numbersFromText } from "../lib/format-check.js";
 import { NotFoundError, EscrowError, UpstreamUnavailableError } from "../lib/errors.js";
 import { isoFromBlockTime, usableBlockTime } from "../lib/time.js";
 import { mePayment, tensorRelayQuote, TENSOR_RELAY_NOTE, TENSOR_RELAY_SOURCE } from "../lib/reconcile.js";
@@ -73,7 +74,9 @@ async function me<T>(
 ): Promise<T> {
   const kind = routeKind(path);
   const remaining = (pausedUntil.get(kind) ?? 0) - Date.now();
-  if (remaining > 0) {
+  // More than the longest pause there is: the computer's clock was set back.
+  if (remaining > PAUSE_MAX_MS) pausedUntil.delete(kind);
+  else if (remaining > 0) {
     throw new HttpError(`Magic Eden asked readers to pause; about ${Math.ceil(remaining / 1000)} s of that pause is left`, 429, "rate limited", remaining);
   }
   try {
@@ -82,13 +85,13 @@ async function me<T>(
       const left = (pausedUntil.get(kind) ?? 0) - Date.now();
       if (left > 0) throw new StopError("Magic Eden asked readers to pause", left);
     };
-    return await fetchJson<T>("Magic Eden", `${BASE}${path}`, { headers: HEADERS }, {
+    return numbersFromText(await fetchJson<T>("Magic Eden", `${BASE}${path}`, { headers: HEADERS }, {
       gate: pausedGate,
       signal,
       background: opts.background,
       ...(opts.retries !== undefined ? { retries: opts.retries } : {}),
       ...(opts.timeoutMs !== undefined ? { timeoutMs: opts.timeoutMs } : {}),
-    });
+    })) as T;
   } catch (e) {
     if (e instanceof HttpError && e.status === 429) {
       const wait = Math.min(Math.max(e.retryAfterMs ?? opts.pauseDefaultMs ?? PAUSE_DEFAULT_MS, 1_000), PAUSE_MAX_MS);
@@ -105,6 +108,21 @@ async function me<T>(
  */
 function page<T>(what: string, batch: unknown): T[] {
   return objectRows<T>("Magic Eden", what, batch);
+}
+
+/** An event whose type this version knows. */
+const knownEvent = (a: { type?: unknown }): boolean => typeof a.type === "string" && KNOWN_EVENTS.has(a.type);
+
+/** Refuses a page of events when none has a type this version knows, or none carries a time at all. */
+function assertEvents(what: string, rows: readonly { type?: unknown; blockTime?: unknown }[]): void {
+  assertUsable("Magic Eden", what, rows.length, Math.min(rows.filter(knownEvent).length, rows.filter((a) => a.blockTime !== undefined).length));
+}
+
+/** Whether Magic Eden shows the item for sale, or null when its record does not say in a way this version reads. */
+export function shownListed(t: { listStatus?: unknown }): boolean | null {
+  const said = t.listStatus === "listed" ? true : t.listStatus === "unlisted" ? false : null;
+  noteFormat("Magic Eden", "listed-or-not mark on items", said !== null);
+  return said;
 }
 
 const LAMPORTS = 1_000_000_000;
@@ -257,6 +275,9 @@ export async function collectionStats(symbol: string, opts: { fresh?: boolean; s
   }
   const volume7dSol = sol(data.volume7d);
   const listedCount = count(data.listedCount);
+  // Listings and no floor at all: the field is gone, not the asks.
+  const floorNotGiven = (listedCount ?? 0) > 0 && data.floorPrice === undefined;
+  if ((listedCount ?? 0) > 0) noteFormat("Magic Eden", "floor prices", !floorNotGiven);
   return {
     // The marketplace writes this back; `collectionAttributes` already cleans
     // the same field, and a symbol that arrives as something else is text.
@@ -265,6 +286,7 @@ export async function collectionStats(symbol: string, opts: { fresh?: boolean; s
     // venue kept, not an ask anyone can fill now.
     floorPriceSol: listedCount === 0 ? null : sol(data.floorPrice),
     listingValidityChecked: false,
+    ...(floorNotGiven ? { floorNotGiven: true as const, floorNote: `Magic Eden counts ${listedCount} listed and sent no floor with it, so the floor is unknown, not absent. find_listings reads the listings themselves.` } : {}),
     ...(listedCount === 0 && sol(data.floorPrice) !== null
       ? { floorNote: "Magic Eden reports no listings, so there is no current ask to quote; the floor it still carries is an old one." }
       : sol(data.floorPrice) !== null
@@ -408,6 +430,7 @@ export async function recentSales(symbol: string, limit: number) {
         await me<unknown>(`/collections/${encodeURIComponent(symbol)}/activities?offset=${pageNo * 100}&limit=100&type=buyNow`),
       );
       assertPageSize("Magic Eden", "collection activities", batch, 100);
+      assertEvents("sales feed", batch);
       pagesRead++;
       if (batch.length === 0) { venueReportedEnd = true; break; }
       scanned += batch.length;
@@ -674,6 +697,7 @@ export async function tokenSales(mint: string, opts: { signal?: AbortSignal; max
   for (let p = 0; p < (opts.maxPages ?? 5); p++) {
     const rows = page<MeActivity>("token activities", await me<unknown>(`/tokens/${encodeURIComponent(mint)}/activities?offset=${p * 100}&limit=100`, opts.signal));
     assertPageSize("Magic Eden", "token activities", rows, 100);
+    assertEvents("item history", rows);
     pagesRead++;
     // Only an empty page reports the end of the feed; Magic Eden has served
     // short pages mid-feed and more rows on the next offset.
@@ -758,7 +782,7 @@ export async function walletTokens(wallet: string, limit: number) {
       // A link is venue text like any other. Only https survives: a
       // javascript: or private-network URL in a gallery is an injection.
       image: safeHttpsUrl(t.image),
-      listed: t.listStatus === "listed",
+      listed: shownListed(t),
     })),
     stale,
     cachedAt,
@@ -805,6 +829,7 @@ export async function walletActivities(wallet: string, pages: number) {
       try {
         const batch = page<MeWalletActivity>("wallet activities", await me<unknown>(`/wallets/${wallet}/activities?offset=${offset}&limit=100`));
         assertPageSize("Magic Eden", "wallet activities", batch, 100);
+        assertEvents("wallet history", batch);
         return batch;
       } catch (e) {
         if (offset === 0) throw e;
@@ -830,7 +855,7 @@ export async function walletActivities(wallet: string, pages: number) {
     const stopReason: "end" | "page-cap" | "page-failed" = exhausted ? "end" : failed ? "page-failed" : "page-cap";
     return { events: all, exhausted, stopReason };
   });
-  return { events: data.events, truncated: !data.exhausted, stopReason: data.stopReason, stale, cachedAt };
+  return { events: data.events, unknownTypes: data.events.filter((a) => !knownEvent(a)).length, truncated: !data.exhausted, stopReason: data.stopReason, stale, cachedAt };
 }
 
 export interface MeWalletToken {
@@ -947,6 +972,8 @@ export const ACTIVITY_TYPES = [
   // checked against the requested types after they arrive (see below).
 ] as const;
 export type ActivityType = (typeof ACTIVITY_TYPES)[number];
+/** Every type seen on the feeds. "transfer" is served and is not a filter. */
+const KNOWN_EVENTS: ReadonlySet<string> = new Set([...ACTIVITY_TYPES, "transfer"]);
 
 /**
  * One row of the collection activity feed.
@@ -1032,13 +1059,18 @@ export async function collectionActivities(
     const hit = await cached(
       `me:cact:${symbol}:${types.join(",")}:${offset}:${ACTIVITY_PAGE}`,
       60_000,
-      () =>
-        me<unknown>(
-          `/collections/${encodeURIComponent(symbol)}/activities?offset=${offset}&limit=${ACTIVITY_PAGE}${filter}`,
-        ),
+      // Checked before it is kept, so a bad answer is not kept with it.
+      async () => {
+        const rows = page<MeCollectionActivity>(
+          "collection activities",
+          await me<unknown>(`/collections/${encodeURIComponent(symbol)}/activities?offset=${offset}&limit=${ACTIVITY_PAGE}${filter}`),
+        );
+        assertPageSize("Magic Eden", "collection activities", rows, ACTIVITY_PAGE);
+        assertEvents("sales feed", rows);
+        return rows;
+      },
     );
-    const batch = page<MeCollectionActivity>("collection activities", hit.data);
-    assertPageSize("Magic Eden", "collection activities", batch, ACTIVITY_PAGE);
+    const batch = hit.data;
     stale = stale || hit.stale;
     // Pages are cached separately, so a walk mixes a page fetched now with one
     // fetched 55 seconds ago. The answer is only as fresh as its stalest page;
@@ -1275,27 +1307,30 @@ export async function collectionAttributes(
   const { data, stale, cachedAt } = await cached(
     `me:cattr:${symbol}`,
     300_000,
-    (producer) =>
-      me<{ results?: { symbol?: string; availableAttributes?: unknown } }>(
+    async (producer) => {
+      const body = await me<{ results?: { symbol?: string; availableAttributes?: unknown } }>(
         `/collections/${encodeURIComponent(symbol)}/attributes`,
         producer,
         {
           ...(opts.retries !== undefined ? { retries: opts.retries } : {}),
           ...(opts.timeoutMs !== undefined ? { timeoutMs: opts.timeoutMs } : {}),
         },
-      ),
+      );
+      // This endpoint wraps its array; a missing wrapper is an outage, not "no traits".
+      // Checked before it is kept: a bad answer used to be served for five more minutes.
+      if (!body || typeof body !== "object" || !body.results) {
+        throw new UpstreamUnavailableError(`Magic Eden returned an unexpected shape for ${symbol} attributes (outage or API change)`, {
+          headline: "Magic Eden sent back an unexpected response for collection traits, so this server stopped rather than guess.",
+          next: "Try again in a minute, or call get_source_status to check source health.",
+        });
+      }
+      return { symbol: body.results.symbol, rows: page<MeAvailableAttribute>("collection attributes", body.results.availableAttributes ?? []) };
+    },
     { signal: opts.signal },
   );
-  // This endpoint wraps its array; a missing wrapper is an outage, not "no traits".
-  if (!data || typeof data !== "object" || !data.results) {
-    throw new UpstreamUnavailableError(`Magic Eden returned an unexpected shape for ${symbol} attributes (outage or API change)`, {
-      headline: "Magic Eden sent back an unexpected response for collection traits, so this server stopped rather than guess.",
-      next: "Try again in a minute, or call get_source_status to check source health.",
-    });
-  }
-  const rows = page<MeAvailableAttribute>("collection attributes", data.results.availableAttributes ?? []);
+  const rows = data.rows;
   return {
-    symbol: clean(data.results.symbol ?? symbol),
+    symbol: clean(data.symbol ?? symbol),
     attributes: rows
       .filter((r) => r.attribute && typeof r.attribute.trait_type === "string")
       .map((r) => ({
@@ -1329,10 +1364,11 @@ export interface LeaderboardRead {
 /** Biggest traders of a collection as Magic Eden counts them: its own fills only. */
 export async function collectionLeaderboard(symbol: string, limit: number): Promise<LeaderboardRead> {
   const n = Math.max(1, Math.min(100, Math.floor(limit)));
-  const { data, stale, cachedAt } = await cached(`me:clead:${symbol}:${n}`, 300_000, () =>
-    me<unknown>(`/collections/${encodeURIComponent(symbol)}/leaderboard?limit=${n}`),
-  );
-  const rows = page<MeLeaderboardRow>("collection leaderboard", data);
+  const { data: rows, stale, cachedAt } = await cached(`me:clead:${symbol}:${n}`, 300_000, async () => {
+    const got = page<MeLeaderboardRow>("collection leaderboard", await me<unknown>(`/collections/${encodeURIComponent(symbol)}/leaderboard?limit=${n}`));
+    assertUsable("Magic Eden", "list of top traders", got.length, got.filter((r) => venueAddress(r.wallet) !== null).length);
+    return got;
+  });
   return {
     symbol,
     traders: rows
@@ -1385,10 +1421,9 @@ export async function popularCollections(timeRange: PopularTimeRange): Promise<P
   if (!(POPULAR_TIME_RANGES as readonly string[]).includes(timeRange)) {
     throw new Error(`Magic Eden accepts only ${POPULAR_TIME_RANGES.join(", ")} for a popularity window.`);
   }
-  const { data, stale, cachedAt } = await cached(`me:pop:${timeRange}`, 300_000, () =>
-    me<unknown>(`/marketplace/popular_collections?timeRange=${timeRange}&limit=50`),
+  const { data: rows, stale, cachedAt } = await cached(`me:pop:${timeRange}`, 300_000, async () =>
+    page<Record<string, unknown>>("popular collections", await me<unknown>(`/marketplace/popular_collections?timeRange=${timeRange}&limit=50`)),
   );
-  const rows = page<Record<string, unknown>>("popular collections", data);
   return {
     timeRange,
     collections: rows,
@@ -1584,6 +1619,9 @@ export async function collectionsIndex(maxPages: number): Promise<CollectionsInd
       }
       partial = true;
     }
+    // Kept for a day, so an empty or renamed list must not be: names newer
+    // than the bundled ones would read as "no such collection" all that time.
+    if (collections.length === 0) throw new UpstreamUnavailableError("Magic Eden's list of collections came back with none this version can read");
     return { collections, partial, atVenuePagingLimit, pagesRead, rowsRejected, ...(rowsOversized > 0 ? { rowsOversized } : {}) };
   });
   return { ...data, stale, cachedAt };

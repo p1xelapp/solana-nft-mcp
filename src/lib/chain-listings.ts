@@ -69,7 +69,9 @@ export function listingVenueOf(address: string | null, mint: string): ListingVen
 
 /** One listing account's bytes as a listing, or null when they are not one this server can read. */
 export function decodeListing(venue: ListingVenue, account: string, bytes: Buffer, now: number = Date.now()): ChainListing | null {
-  if (bytes.length !== LIST_STATE_SIZE || !bytes.subarray(0, 8).equals(LIST_STATE) || bytes[8] !== LISTING_VENUES[venue].version) return null;
+  // Longer is read too: a program that grows an account adds to its end, and
+  // the version byte says when what is already there changes.
+  if (bytes.length < LIST_STATE_SIZE || !bytes.subarray(0, 8).equals(LIST_STATE) || bytes[8] !== LISTING_VENUES[venue].version) return null;
   let o = 10;
   const key = () => sol.base58Encode(bytes.subarray(o, (o += 32)));
   // An optional value is one byte, 0 or 1, and then the value only when it is 1.
@@ -135,11 +137,11 @@ export interface WalletListings {
 
 /** Everything this wallet has listed on one marketplace, expired listings included, in one request. */
 export async function listingsBy(venue: ListingVenue, seller: string, signal?: AbortSignal): Promise<WalletListings> {
-  const read = await sol.programAccounts(LISTING_VENUES[venue].program, [{ offset: 0, bytes: sol.base58Encode(LIST_STATE) }, { offset: 10, bytes: seller }], LIST_STATE_SIZE, { signal });
+  const read = await sol.programAccounts(LISTING_VENUES[venue].program, [{ offset: 0, bytes: sol.base58Encode(LIST_STATE) }, { offset: 10, bytes: seller }], { signal });
   const listings = read.accounts.map((a) => {
     const l = decodeListing(venue, a.address, a.bytes);
     // One row left out would make the count wrong, so it refuses the answer.
-    if (!l || l.seller !== seller) throw new Error(`${LISTING_VENUES[venue].possessive} program returned a listing this server cannot read`);
+    if (!l || l.seller !== seller || (a.bytes.length > LIST_STATE_SIZE && listingAddress(venue, l.mint) !== a.address)) throw new Error(`${LISTING_VENUES[venue].possessive} program returned a listing this server cannot read`);
     return l;
   });
   return { listings, stale: read.stale, cachedAt: read.cachedAt };
@@ -163,6 +165,8 @@ export interface CollectionBook {
   itemsRead: number;
   /** Accounts that hold an item and could not be read, so a cheaper listing may be missing. */
   unread: number;
+  /** Items the collection's own count has and the scan did not return. */
+  notReturned: number;
   stale: boolean;
   readAt: string;
 }
@@ -171,10 +175,13 @@ export interface CollectionBook {
  * Everything a Core collection has listed on either marketplace. One scan names
  * every item's holder. No key can sign for a listing account's address, so only
  * holders like that are read, and one is a listing when its program is the
- * marketplace's and the item it names is one it holds.
+ * marketplace's and the item it names is one it holds. `size` is the count on
+ * the collection's own account: a node that has fallen behind can answer with
+ * an empty or short list, and "0 listed" came back beside "supply 12".
  */
-export async function collectionBook(collection: string, signal?: AbortSignal): Promise<CollectionBook> {
+export async function collectionBook(collection: string, size: number | null, signal?: AbortSignal): Promise<CollectionBook> {
   const scan = await sol.coreHolderScan(collection, { signal });
+  if (size && scan.items.length === 0) throw new Error("the account scan returned none of the collection's items");
   const held = new Map<string, string[]>();
   for (const { id, owner } of scan.items) {
     const items = held.get(owner);
@@ -224,7 +231,7 @@ export async function collectionBook(collection: string, signal?: AbortSignal): 
   }
   const rank = (l: ChainListing): number => (l.currency === "SOL" ? 0 : l.price !== null ? 1 : 2);
   for (const b of Object.values(venues)) b.cheapest.sort((a, z) => rank(a) - rank(z) || a.currency.localeCompare(z.currency));
-  return { venues, open, itemsRead: scan.items.length, unread, stale: scan.stale, readAt: scan.cachedAt };
+  return { venues, open, itemsRead: scan.items.length, unread, notReturned: sol.scanShortBy(scan.items.length, size), stale: scan.stale, readAt: scan.cachedAt };
 }
 
 /** The listing that stands for a marketplace's floor: the cheapest in SOL, or in the first priced currency when nothing is in SOL. */
@@ -232,7 +239,12 @@ export const floorOf = (b: VenueBook): (ChainListing & { price: number }) | null
 
 /** Said wherever a count or a floor from the book is, when part of it is missing. */
 export const unreadSentence = (book: CollectionBook): string | null =>
-  book.unread ? `${book.unread} account(s) that hold items of this collection could not be read just now, so a cheaper Tensor or OpenSea listing may be missing.` : null;
+  book.unread || book.notReturned
+    ? `${[
+        ...(book.unread ? [`${book.unread} account(s) that hold items of this collection could not be read just now`] : []),
+        ...(book.notReturned ? [`the endpoint left out ${book.notReturned} of the collection's items`] : []),
+      ].join(", and ")}, so a cheaper Tensor or OpenSea listing may be missing.`.replace(/^the/, "The")
+    : null;
 
 /**
  * The marketplaces' quotes with the book's added. When the chain shows a cheaper

@@ -58,7 +58,7 @@ const requests = [];
 let script = () => null;
 /** When set, the public endpoints behind the person's own one answer through this instead of being denied. */
 let publicScript = null;
-const PUBLIC_HOSTS = new Set(["api.mainnet-beta.solana.com", "solana-rpc.publicnode.com", "solana.leorpc.com"]);
+const PUBLIC_HOSTS = new Set(["api.mainnet-beta.solana.com", "solana-rpc.publicnode.com"]);
 const envelope = (id, body) => new Response(JSON.stringify({ ...body, id }), { status: 200, headers: { "content-type": "application/json" } });
 globalThis.fetch = async (url, init = {}) => {
   const host = new URL(String(url)).hostname;
@@ -260,7 +260,7 @@ await check("a refusal is retried at most once, and never above the ceiling", as
     publicScript = (body) => (body.method === "getTransaction" ? bare : null);
     const unnamed = await sol.getParsedTransaction(V1_SALE).then(() => null, (e) => e);
     assert.strictEqual(unnamed?.kind, "unsupported");
-    assert.strictEqual(requests.filter((r) => r.method === "getTransaction").length, 4, "each endpoint once, none twice");
+    assert.strictEqual(requests.filter((r) => r.method === "getTransaction").length, 3, "each endpoint once, none twice");
   } finally {
     publicScript = null;
   }
@@ -287,7 +287,7 @@ await check("a node refusing a format the request already allowed is passed over
     assert.strictEqual(all.kind, "chain-unavailable", all.message);
     assert.match(all.wording.headline, /older software, not a gap in the chain/);
     assert.ok(!/Update solana-nft-mcp/.test(all.wording.next));
-    assert.strictEqual(requests.filter((r) => r.method === "getTransaction").length, 4, "each endpoint once, none twice");
+    assert.strictEqual(requests.filter((r) => r.method === "getTransaction").length, 3, "each endpoint once, none twice");
   } finally {
     publicScript = null;
   }

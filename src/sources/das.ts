@@ -18,7 +18,7 @@
 
 import { createHash } from "node:crypto";
 
-import { AbortedError, assertOnline, cached, combineSignals, originGate, readBoundedJson, OversizedBodyError, requireSecureEndpoint, retryAfterMs, pauseOrigin, originPauseLeftMs, sourceName } from "../lib/http.js";
+import { AbortedError, assertOnline, attemptMs, cached, noConnection, noteReach, outOfTime, turnAt, combineSignals, originGate, readBoundedJson, OversizedBodyError, requireSecureEndpoint, retryAfterMs, pauseOrigin, originPauseLeftMs, sourceName } from "../lib/http.js";
 import { noteSourceUse, withAmbient } from "../lib/context.js";
 import { clean, safeHttpsUrl } from "../lib/untrusted.js";
 import { USER_AGENT } from "../lib/version.js";
@@ -113,7 +113,7 @@ async function call<T>(method: string, params: Record<string, unknown>, signal?:
     }
     // The signal goes INTO the gate. Checking it only after the turn arrived
     // meant a caller who had already left still waited out the whole queue.
-    await gateFor(ep.url)(signal);
+    await turnAt(gateFor(ep.url), "the asset index", signal);
     if (signal?.aborted) throw new AbortedError(`${SOURCE} was not reached before the caller's deadline passed`);
     const queuedPause = originPauseLeftMs(ep.url);
     if (queuedPause > 0) {
@@ -121,6 +121,9 @@ async function call<T>(method: string, params: Record<string, unknown>, signal?:
       continue;
     }
     let j: { result?: T; error?: RpcError } | null = null;
+    const ms = attemptMs(ep.url, 20_000);
+    if (ms <= 0) throw outOfTime("the asset index");
+    const limit = combineSignals(ms, signal);
     try {
       const r = await fetch(ep.url, {
         method: "POST",
@@ -129,8 +132,9 @@ async function call<T>(method: string, params: Record<string, unknown>, signal?:
         // Never follow a 3xx: a 307 keeps the method and the body, so an
         // endpoint answering one could point an index read at another host.
         redirect: "manual",
-        signal: combineSignals(20_000, signal),
+        signal: limit,
       });
+      noteReach(ep.url, "headers");
       if (r.status >= 300 && r.status < 400) {
         await r.body?.cancel().catch(() => undefined);
         last = `${ep.id} answered HTTP ${r.status}, a redirect this server refuses to follow`;
@@ -147,9 +151,12 @@ async function call<T>(method: string, params: Record<string, unknown>, signal?:
       // Bounded read: a hostile or broken endpoint answering a one-line
       // JSON-RPC request with gigabytes must not be buffered in full.
       j = await readBoundedJson<{ result?: T; error?: RpcError }>(r, ep.id);
+      noteReach(ep.url, "answered");
     } catch (e) {
       if (e instanceof OversizedBodyError) throw e;
       noteSourceUse(sourceName(ep.url), { failed: 1 });
+      if (limit.aborted && !signal?.aborted) noteReach(ep.url, "no-reply");
+      else if (noConnection(e)) noteReach(ep.url, "no-connection");
       if (e instanceof TypeError && (e.cause as { code?: unknown } | undefined)?.code !== undefined) tryOtherName(ep);
       // `JSON.parse` puts a slice of the offending body into its own message,
       // so this text is partly written by the endpoint. It travels into the
@@ -348,6 +355,8 @@ export interface DasAsset {
   /** On-chain or index metadata JSON URI (HTTPS only). */
   metadataUri?: string;
   attributes: DasTrait[];
+  /** The index's record came without a trait list, which is not the same as an item with no traits. */
+  attributesMissing?: true;
   /**
    * Traits the index served that are NOT in `attributes`: past the row cap.
    * A filter that finds no match while this is above zero has not proven a
@@ -595,6 +604,7 @@ function normalise(a: RawAsset, endpoint: string, readAt: string): DasAsset {
     ...(description ? { description } : {}),
     ...(metadataUri ? { metadataUri } : {}),
     attributes: traits.rows,
+    ...(a.content?.metadata?.attributes === undefined ? { attributesMissing: true as const } : {}),
     attributesOmitted: traits.omitted,
     collection: addr(collection?.group_value),
     // An absent `verified` is "the index did not say", not "verified". Reading

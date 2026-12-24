@@ -1479,7 +1479,7 @@ async function runIdentify(q: string, signal: AbortSignal, timedOut: () => boole
     // Named by what was found, never by what was typed: "Mad Lads #4321" is
     // not a collection.
     const label = entry?.name ?? (nameCandidates.length === 1 ? candidateLabel : null) ?? shown;
-    summary = `"${label}"${norm(label) !== nq && identifiers.meSymbol ? ` (${identifiers.meSymbol})` : ""} is a collection listed on ${tradesOn.join(" and ")}. No Core collection account was resolved, so on-chain supply is unavailable but market data is.`;
+    summary = `"${label}"${norm(label) !== nq && identifiers.meSymbol ? ` (${identifiers.meSymbol})` : ""} is a collection listed on ${tradesOn.join(" and ")}. ${identifiers.coreCollection ? "Its account on chain could not be read just now, so its supply is not known here" : "No Core collection account was resolved, so on-chain supply is unavailable"} but market data is.`;
     confidence = tradesOn.length > 1 ? "high" : "medium";
     next.push("get_collection_stats", "get_recent_sales", "get_floor_prices");
   } else if (entry) {

@@ -9,7 +9,7 @@
  */
 
 import { inspectUntrusted } from "./untrusted.js";
-import { noteQueued, noteSourceUse, runWithSignal, withAmbient } from "./context.js";
+import { type Budget, budgetLeftMs, noteOldCopy, noteQueued, noteSourceUse, runShared, shareBudget, withAmbient } from "./context.js";
 import { redactSecrets } from "./secrets.js";
 import { BadInputError, UpstreamUnavailableError } from "./errors.js";
 
@@ -41,6 +41,8 @@ interface Inflight {
   promise: Promise<unknown>;
   producer: AbortController;
   waiters: number;
+  /** The latest time limit among those waiting. */
+  budget: Budget;
 }
 // Identical keys requested while a fetch is in flight share that one fetch,
 // so ten parallel calls for the same wallet cost the upstream one request.
@@ -111,8 +113,19 @@ function commit(key: string, data: unknown, at = Date.now()) {
 }
 
 /**
+ * How long a copy may stand in for a source that does not answer: an hour, or
+ * 24 times its normal life when that is longer. Without a limit an app left
+ * open for a week quoted a listing eight days old as "listed at 1.5 SOL".
+ */
+const oldestCopyMs = (ttlMs: number): number => Math.max(3_600_000, ttlMs * 24);
+/** Names, symbols and finished transactions: an older copy says the same thing, so its age is not worth a sentence. */
+const UNCHANGING = /^(?:me:(?:symbol-known|meta|cindex)|os:(?:solana-index|detail)|tx):/;
+const COPY_OF: Record<string, string> = { me: "Magic Eden", os: "OpenSea", das: "The asset index" };
+
+/**
  * Get-or-fetch with TTL. On fetcher failure returns the stale entry (flagged)
- * instead of throwing, unless nothing was ever cached for this key.
+ * instead of throwing, unless nothing was ever cached for this key or the
+ * entry is too old to stand in.
  *
  * Two separate lifetimes, and conflating them was a real bug. The PRODUCER -
  * the one fetch every waiter shares - runs on a controller of its own and is
@@ -143,6 +156,11 @@ export async function cached<T>(
   if (!opts.fresh && hit && age !== null && age >= 0 && age < ttlMs) {
     return { data: hit.data as T, stale: false, cachedAt: new Date(hit.cachedAt).toISOString() };
   }
+  const oldCopy = (): CacheHit<T> | null => {
+    if (!hit || opts.fresh || age === null || Math.abs(age) > oldestCopyMs(ttlMs)) return null;
+    if (!UNCHANGING.test(key)) noteOldCopy(COPY_OF[originOf(key, opts.origin)] ?? "The Solana endpoint", hit.cachedAt);
+    return { data: hit.data as T, stale: true, cachedAt: new Date(hit.cachedAt).toISOString() };
+  };
   // This caller's deadline: whatever was passed explicitly, plus the request
   // it is running inside. A tool handler's cancellation has to end the wait
   // here even when the source never threaded a signal through.
@@ -173,7 +191,8 @@ export async function cached<T>(
       // backlog, so an existing cached value is still served below.
       const forOrigin = inflightPerOrigin.get(origin) ?? 0;
       if (forOrigin >= MAX_INFLIGHT_PER_ORIGIN || inflight.size >= MAX_INFLIGHT_TOTAL) {
-        if (hit && !opts.fresh) return { data: hit.data as T, stale: true, cachedAt: new Date(hit.cachedAt).toISOString() };
+        const copy = oldCopy();
+        if (copy) return copy;
         throw new BusyError(forOrigin >= MAX_INFLIGHT_PER_ORIGIN ? `this server's queue for ${origin}` : "this server's upstream queue");
       }
       // The producer's own controller. Nothing in it is tied to whoever asked
@@ -189,7 +208,8 @@ export async function cached<T>(
       // slot 200 in the cache. The identity check on cleanup was never enough.
       // `entry` is assigned just below and read here only after the fetch
       // settles, so the closure sees this call's own entry.
-      const promise = runWithSignal(producer.signal, () => fetcher(producer.signal)).then((data) => {
+      const budget = shareBudget();
+      const promise = runShared(producer.signal, budget, () => fetcher(producer.signal)).then((data) => {
         // One observation, one timestamp. The first waiter used to stamp its
         // own return time, so the same data carried two cachedAt values ten
   // milliseconds apart.
@@ -198,7 +218,7 @@ export async function cached<T>(
         if (!producer.signal.aborted && inflight.get(key) === entry) commit(key, data, at);
         return data;
       });
-      entry = { promise, producer, waiters: 0 };
+      entry = { promise, producer, waiters: 0, budget };
       inflight.set(key, entry);
       inflightPerOrigin.set(origin, forOrigin + 1);
       const mine = entry;
@@ -210,6 +230,7 @@ export async function cached<T>(
       }).catch(() => undefined);
     }
     entry.waiters++;
+    entry.budget.until = Math.max(entry.budget.until, shareBudget().until);
     const data = await raceSignal(entry.promise as Promise<T>, waiterSignal, "the caller's deadline passed while waiting for a shared read of this data");
     return { data, stale: false, cachedAt: new Date(entry.observedAt ?? Date.now()).toISOString() };
   } catch (err) {
@@ -219,9 +240,8 @@ export async function cached<T>(
       leave();
       throw err;
     }
-    if (hit && !opts.fresh) {
-      return { data: hit.data as T, stale: true, cachedAt: new Date(hit.cachedAt).toISOString() };
-    }
+    const copy = oldCopy();
+    if (copy) return copy;
     throw err;
   }
 }
@@ -456,9 +476,72 @@ export function pauseOrigin(url: string, askedMs: number): number {
 export function originPauseLeftMs(url: string): number {
   const origin = urlOrigin(url);
   const left = (originPauses.get(origin) ?? 0) - Date.now();
-  if (left <= 0) originPauses.delete(origin);
-  return Math.max(0, left);
+  // More than the longest pause there is: the computer's clock was set back.
+  if (left > 0 && left <= ORIGIN_PAUSE_MAX_MS) return left;
+  originPauses.delete(origin);
+  return 0;
 }
+
+/** Requests to an origin that ran out of time in a row, and until when that counts. */
+const silent = new Map<string, { times: number; until: number }>();
+const SILENT_MS = 60_000;
+const SILENT_ATTEMPT_MS = 4_000;
+/** Hosts that could not be reached at all, and when any host last answered. */
+const unreached = new Map<string, number>();
+let lastAnswerAt = 0;
+
+/**
+ * How long one attempt may take: what was asked for, or 4 s for a source whose
+ * last two requests got no reply, so one hanging source is waited for once and
+ * not in every read of a question (2 minutes 38 s for one answer, measured).
+ */
+export function attemptMs(url: string, ms: number): number {
+  const s = silent.get(urlOrigin(url));
+  const own = s && s.times >= 2 && s.until > Date.now() ? Math.min(ms, SILENT_ATTEMPT_MS) : ms;
+  // Whole milliseconds: AbortSignal.timeout refuses a fraction.
+  return Math.ceil(Math.min(own, Math.max(0, budgetLeftMs())));
+}
+
+/** A turn at a source's rate gate, waited for no longer than the question has left. */
+export async function turnAt(gate: (signal?: AbortSignal) => Promise<void>, who: string, signal?: AbortSignal): Promise<void> {
+  const left = budgetLeftMs();
+  if (left === Number.POSITIVE_INFINITY) return gate(signal);
+  if (left <= 0) throw outOfTime(who);
+  try {
+    await gate(combineSignals(Math.ceil(left), signal));
+  } catch (e) {
+    if (!signal?.aborted && budgetLeftMs() <= 0) throw outOfTime(who);
+    throw e;
+  }
+}
+
+/** What came of one request: a reply that began, one that arrived whole, none in time, or no connection. */
+export function noteReach(url: string, what: "headers" | "answered" | "no-reply" | "no-connection"): void {
+  const origin = urlOrigin(url);
+  if (what === "headers" || what === "answered") {
+    lastAnswerAt = Date.now();
+    unreached.delete(origin);
+    // A reply that begins and never ends is a source that does not answer.
+    if (what === "answered") silent.delete(origin);
+  } else if (what === "no-reply") {
+    const s = silent.get(origin);
+    silent.set(origin, { times: (s && s.until > Date.now() ? s.times : 0) + 1, until: Date.now() + SILENT_MS });
+  } else unreached.set(origin, Date.now());
+}
+
+/** Fetch's own error for a request that never reached the host. */
+export const noConnection = (e: unknown): boolean => e instanceof TypeError && (e.message === "fetch failed" || (e.cause as { code?: unknown } | undefined)?.code !== undefined);
+
+/** True when at least two hosts could not be reached and none has answered since: this computer's connection, not a source. */
+export function looksOffline(): boolean {
+  const since = Math.max(lastAnswerAt, Date.now() - SILENT_MS);
+  return [...unreached.values()].filter((at) => at >= since).length >= 2;
+}
+
+export const OFFLINE_WORDING = {
+  headline: "This computer could not reach any of the sources this server reads.",
+  next: "Check the internet connection first, then any VPN, firewall or proxy. Nothing was wrong with the question. Behind a proxy, this server needs NODE_USE_ENV_PROXY=1 and HTTPS_PROXY in its settings.",
+};
 
 /**
  * A source as a person would name it, for the line that says where a slow
@@ -620,8 +703,13 @@ export async function fetchRetry(
   signal = withAmbient(signal);
   if (signal?.aborted) throw new AbortedError("the caller's deadline had already passed before this request was sent");
   let lastErr: unknown;
+  const asked = timeoutMs;
   for (let i = 0; i <= retries; i++) {
     const attemptStarted = Date.now();
+    timeoutMs = attemptMs(url, asked);
+    if (timeoutMs <= 0) throw outOfTime(sourceName(url));
+    let sent = false;
+    let attemptDeadline: AbortSignal | undefined;
     try {
       // The source's rate gate runs before EVERY attempt, so a retry can never
       // land closer to the previous request than the advertised pace.
@@ -632,7 +720,7 @@ export async function fetchRetry(
       // took ~103 ms to reject, because the clock was only consulted after the
       // queue tail had already been waited out. A deadline checked after the
       // waiting is not a deadline.
-      const attemptDeadline = combineSignals(timeoutMs, signal);
+      attemptDeadline = combineSignals(timeoutMs, signal);
       if (gate) await gate(attemptDeadline, { background });
       // Which deadline passed changes what the caller should do, so the two
       // are reported differently: the caller giving up is not the same event as
@@ -650,7 +738,9 @@ export async function fetchRetry(
       // including an OpenSea key, to whatever host a 302 named. A redirect
       // from an API host is a change at the venue or something in between,
       // and either way it is an upstream failure with a name, not a hop.
+      sent = true;
       const res = await fetch(url, { ...opts, redirect: "manual", signal: combineSignals(remaining, signal) });
+      noteReach(url, res.status === 200 ? "headers" : "answered");
       // A gated request was counted when it got its turn.
       if (!gate && !background) noteSourceUse(sourceName(url), { requests: 1 });
       if (res.status === 429 && !background) noteSourceUse(sourceName(url), { rateLimited: 1 });
@@ -674,10 +764,10 @@ export async function fetchRetry(
         const wait = retryAfterMs(res.headers.get("retry-after"));
         const limitRaw = res.headers.get("x-ratelimit-limit");
         const quotaBlocked = limitRaw !== null && limitRaw.trim() !== "" && Number.isFinite(Number(limitRaw)) && Number(limitRaw) <= 0;
-        // A server asking for more than 30s, or advertising a zero/negative
+        // A server asking for more than a few seconds, or advertising a zero/negative
         // rate limit for this endpoint, is refusing requests rather than asking
         // for a quick retry: stop immediately so callers do not stall.
-        if (wait > 30_000 || quotaBlocked) {
+        if (wait > LONGEST_WAIT_MS || quotaBlocked) {
           const detail = quotaBlocked
             ? `HTTP 429 (rate limited, and this endpoint advertised a request limit of ${limitRaw.trim()}, so it was not retried${wait > 0 ? `, retry-after ${Math.round(wait / 1000)}s` : ""})`
             : `HTTP 429 (rate limited; server asked for a ${Math.round(wait / 1000)}s pause)`;
@@ -707,13 +797,23 @@ export async function fetchRetry(
       // answered nothing. (429 and 5xx were counted where they arrived.)
       if (!(e instanceof RetryableError) && !background) noteSourceUse(sourceName(url), { failed: 1 });
       lastErr = e;
+      // No reply in time. Asked again at once it would only be waited for
+      // again: three tries of 15 s, in each read of a question.
+      // A turn in this server's own queue that did not come is not that.
+      if (sent && (attemptDeadline?.aborted || (e instanceof Error && e.name === "TimeoutError"))) {
+        noteReach(url, "no-reply");
+        throw new NoReplyError(sourceName(url));
+      }
+      if (noConnection(e)) noteReach(url, "no-connection");
       if (i < retries) {
         const slow = e instanceof RetryableError && e.slow;
         const hinted = e instanceof RetryableError ? e.retryAfterMs : 0;
         // The backoff is part of the caller's budget too: sleeping four
         // seconds after the deadline has passed spends time nobody is waiting
         // for, and then sends the retry anyway.
-        await sleep(Math.max(hinted, backoffMs * (i + 1) * (slow ? 3 : 1)), signal);
+        const pause = Math.max(hinted, backoffMs * (i + 1) * (slow ? 3 : 1));
+        if (pause >= budgetLeftMs()) break;
+        await sleep(pause, signal);
       }
     }
   }
@@ -724,7 +824,38 @@ export async function fetchRetry(
     const status = lastErr.slow ? 429 : Number(/HTTP (\d{3})/.exec(lastErr.message)?.[1] ?? 502);
     throw new HttpError(lastErr.message, status, lastErr.slow ? "rate limited" : "upstream error", lastErr.retryAfterMs || undefined);
   }
+  if (noConnection(lastErr)) {
+    const who = sourceName(url);
+    throw new UpstreamUnavailableError(`${who} could not be reached from this computer${causeCode(lastErr)}`, {
+      headline: `${who} could not be reached from this computer.`,
+      next: "Try again in a minute. If it keeps happening while other sites open, a VPN, firewall or proxy may be blocking it.",
+    });
+  }
   throw lastErr instanceof Error ? lastErr : new Error(String(lastErr));
+}
+
+/** A source that took a request and did not answer it in time. Named as the runtime names a timeout. */
+export class NoReplyError extends Error {
+  constructor(readonly who: string) {
+    super(`${who} did not answer in time`);
+    this.name = "TimeoutError";
+  }
+}
+
+/** The longest pause a source can ask for that is waited out inside a question. A longer one is kept and reported. */
+const LONGEST_WAIT_MS = 8_000;
+
+const causeCode = (e: unknown): string => {
+  const code = ((e as { cause?: unknown }).cause as { code?: unknown } | undefined)?.code;
+  return typeof code === "string" && /^[A-Z0-9_]{3,40}$/.test(code) ? ` (${code})` : "";
+};
+
+/** Nothing more is asked once a question has taken as long as most apps wait for an answer. */
+export function outOfTime(who: string): UpstreamUnavailableError {
+  return new UpstreamUnavailableError(`${who} was not asked, because this question had already taken as long as most apps wait for an answer`, {
+    headline: `This question had already taken as long as most apps wait for an answer, so ${who} was not asked.`,
+    next: "Ask again in a minute: what was read is kept, so the next try starts further along.",
+  });
 }
 
 /** Sleep that ends early when the caller gives up, and throws so the retry loop stops rather than continuing. */
@@ -906,9 +1037,15 @@ export async function fetchJson<T>(
     );
   }
   try {
-    return await readBoundedJson<T>(res, source);
+    const body = await readBoundedJson<T>(res, source);
+    noteReach(url, "answered");
+    return body;
   } catch (e) {
     // A timeout or a cancel mid-body is a timeout, not a format change.
+    if (e instanceof Error && e.name === "TimeoutError") {
+      noteReach(url, "no-reply");
+      throw new NoReplyError(source);
+    }
     if (e instanceof OversizedBodyError || e instanceof AbortedError || (e instanceof Error && (e.name === "AbortError" || e.name === "TimeoutError"))) throw e;
     throw new UpstreamUnavailableError(`${source} returned non-JSON (upstream outage or shape change)`, {
       headline: `${source} sent back data this server could not read (a non-JSON reply), so the answer stopped there rather than guess.`,
@@ -946,7 +1083,7 @@ const RPC_CODE_SENTENCE: Record<string, string> = {
  * endpoint said. The sentence stands; the list is plumbing.
  */
 const OWN_FAILURE_WITH_LIST =
-  /^(no Solana endpoint asked would serve this transaction in a format the request allowed|no endpoint asked knew the signature the previous page of this history ended on, so the history past it was not listed|the Solana endpoint this read was pinned to stopped answering part-way) \(/;
+  /^(no Solana endpoint asked would serve this transaction in a format the request allowed|no endpoint asked knew the signature the previous page of this history ended on, so the history past it was not listed|the Solana endpoint this read was pinned to stopped answering part-way|no Solana endpoint that could serve this read answered) \(/;
 
 /**
  * The reason behind a failure as a sentence, with any code kept apart.
@@ -962,6 +1099,7 @@ const OWN_FAILURE_WITH_LIST =
  */
 export function plainReason(err: unknown): { sentence: string; code: string | null } {
   const msg = err instanceof Error ? err.message : String(err);
+  if (err instanceof NoReplyError) return { sentence: msg, code: "timeout" };
   if (err instanceof AbortedError || (err instanceof Error && (err.name === "TimeoutError" || err.name === "AbortError")) || /^(?:The|This) operation was aborted/.test(msg)) {
     return { sentence: "the read ran past its time budget and was stopped", code: "timeout" };
   }
@@ -995,6 +1133,7 @@ export function plainReason(err: unknown): { sentence: string; code: string | nu
   // The runtime's own words for a reply this server could not use: "Cannot
   // read properties of null (reading 'items')" and "Unexpected token '<'"
   // reached people as the reason. What they mean is said instead.
+  if (noConnection(err)) return { sentence: `the source could not be reached from this computer${causeCode(err)}`, code: "no-connection" };
   if (err instanceof TypeError || err instanceof SyntaxError) {
     return { sentence: "a source sent back data in a shape this server could not read (an empty, cut-off or non-JSON reply)", code: err instanceof SyntaxError ? "unreadable-reply" : "unexpected-shape" };
   }

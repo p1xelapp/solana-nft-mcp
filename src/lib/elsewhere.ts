@@ -61,7 +61,7 @@ export async function searchElsewhere(collection: string, opts: { fits?: (l: MeL
     const account = await sol.getCoreAccountWithMeta(collection, { signal: opts.signal });
     if (account.account?.kind !== "collection") return { read: false, why: NOT_CORE };
     if (account.account.currentSize > sol.HOLDER_SCAN_MAX_ITEMS) return { read: false, why: "this collection is too large to read them all from the chain" };
-    const book = await collectionBook(collection, opts.signal);
+    const book = await collectionBook(collection, account.account.currentSize, opts.signal);
     const filtered = opts.fits !== undefined || (opts.traits?.length ?? 0) > 0;
     const mints = book.open.map((l) => l.mint);
     const named = mints.length ? await das.getAssetNames(mints, { signal: opts.signal, traits: true }).then((r) => r.names, () => null) : null;

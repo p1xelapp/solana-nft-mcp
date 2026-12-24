@@ -54,7 +54,7 @@ import { readSafeMetadataUri } from "./lib/metadata-uri.js";
 import { CC_CARD_COLLECTIONS, CC_LISTED_COLLECTIONS, ccListings, ccSearch, ccListingSentence, ccMarket, ccWallet, readCcListing } from "./lib/cc-listings.js";
 import { CC_COLLECTION_LEGACY, collectorCryptCard, isCollectorCryptCollection, withInsuredValueSource } from "./lib/phygital.js";
 import { findSymbolByName } from "./direct-symbol.js";
-import { HttpError, BusyError, AbortedError, OversizedBodyError, plainReason } from "./lib/http.js";
+import { HttpError, BusyError, AbortedError, looksOffline, noConnection, NoReplyError, OFFLINE_WORDING, OversizedBodyError, plainReason } from "./lib/http.js";
 import { runWithSignal, ambientSignal, runMeasured, queuedMs, type SourceUse } from "./lib/context.js";
 import { checkedFloor, checkTraitFloorsAgainstRows, custodyOfListings, floorNotRequested, withinBudget, usableAsk, type CheckedFloor, type Custody } from "./lib/custody.js";
 import { containsSecret, redactSecrets, redactDeep, registerSecret, registerUrlCredentials, MIN_NAMED_SECRET_LENGTH } from "./lib/secrets.js";
@@ -388,6 +388,7 @@ function explain(err: unknown, tool = ""): { headline: string; next: string; kin
   // Which venue this was is OUR label, taken from the source name this server
   // passes to fetchJson, never from anything an upstream wrote.
   const venue = (): string | null => {
+    if (err instanceof HttpError && /^This server has used its hourly OpenSea/.test(msg)) return "OpenSea";
     if (err instanceof HttpError || err instanceof BusyError) {
       const src = /^(Magic Eden|OpenSea)/.exec(msg)?.[1];
       if (src) return src;
@@ -399,12 +400,16 @@ function explain(err: unknown, tool = ""): { headline: string; next: string; kin
         : null;
   };
 
+  // Nothing at all could be reached: this computer's connection, whichever
+  // source the failing read was for.
+  if (looksOffline() && !(err instanceof HttpError) && (noConnection(err) || (err instanceof TypedError && ["chain-unavailable", "upstream-unavailable", "unsupported"].includes(err.kind)))) return { kind: "upstream-unavailable", ...OFFLINE_WORDING };
   // --- typed kinds first. A failure says what it MEANS by its class, so no
   // upstream-authored sentence can promote itself to "this does not exist".
   if (err instanceof BusyError)
     return { kind: "busy", headline: "This server already has more requests queued for that source than it will politely send.", next: "Wait a few seconds and ask again, or ask for fewer things at once." };
   // A per-attempt timeout or an abort reaches here as the runtime's own
   // DOMException, named by the runtime rather than by any upstream text.
+  if (err instanceof NoReplyError) return { kind: "timeout", headline: `${err.message} (their service, not your setup).`, next: timeoutNext(tool) };
   if (err instanceof AbortedError || (err instanceof Error && (err.name === "TimeoutError" || err.name === "AbortError")))
     return { kind: "timeout", headline: "That request ran past its time budget and was abandoned rather than left running.", next: timeoutNext(tool) };
   if (err instanceof HttpError) {
@@ -418,7 +423,11 @@ function explain(err: unknown, tool = ""): { headline: string; next: string; kin
       return { kind: "upstream-rate-limit", headline: `${who} is pausing requests for a moment (their limit, not a problem on your side).`, next: `Wait ${when} and ask again. Smaller requests (fewer pages, fewer collections priced) also help.`, ...(wait !== null ? { retryAfterMs: err.retryAfterMs } : {}) };
     }
     if (err.status >= 500) return { kind: "upstream-unavailable", headline: `${who} did not answer just now (their service, not your setup).`, next: "Try again shortly. If it keeps happening, the other sources still work - ask for what they can answer." };
-    if (err.status === 404) return { kind: "not-found", headline: "That identifier does not match anything the sources can see.", next: "Double-check the address or symbol, or run identify on it to see what it is." };
+    // A page that is not there says nothing about the thing asked for: told as
+    // "does not match anything", a moved page made a real collection vanish.
+    if (err.status === 404) return { kind: "upstream-refused", headline: `${who} has no page for that just now. It may have moved the page, so this does not mean that what you asked about does not exist.`, next: "Try again shortly, or run identify on it, which also asks the other sources." };
+    // 401, 403, 410 and redirects are about this server's access, not the question.
+    if (err.status !== 400 && err.status !== 422) return { kind: "upstream-refused", headline: `${who} would not answer this server just now (HTTP ${err.status}).`, next: "Nothing was wrong with what you asked. Try again shortly; the other sources still work." };
     return { kind: "upstream-refused", headline: `${who} refused that request (HTTP ${err.status}).`, next: "Check the identifier, or try again shortly - a refusal from a marketplace is theirs, not a fault in your setup." };
   }
   if (err instanceof TypedError) {
@@ -476,7 +485,7 @@ function explain(err: unknown, tool = ""): { headline: string; next: string; kin
         if (/Every endpoint refused the TLS connection/.test(msg)) {
           return { kind: "upstream-unavailable", headline: "Every Solana endpoint refused the secure (TLS) connection from this machine.", next: "That points at this machine's network (a proxy, firewall or blocked address), not at what you asked. Try another network, or set SOLANA_RPC_URL to an RPC this machine can reach." };
         }
-        return { kind: "upstream-unavailable", headline: "The public Solana endpoint did not answer just now (their service, not your setup).", next: "Try again in a minute. For heavy use, set SOLANA_RPC_URL to an RPC of your own; ownership history needs one that keeps transaction history." };
+        return { kind: "upstream-unavailable", headline: "The public Solana endpoint did not answer just now (their service, not your setup).", next: `Try again in ${chainPauseText()}. For heavy use, set SOLANA_RPC_URL to an RPC of your own; ownership history needs one that keeps transaction history.` };
       case "upstream-unavailable":
         return { kind: "upstream-unavailable", headline: "A data source did not answer cleanly just now (their service, not your setup).", next: "Try again in a minute, or call get_source_status to see which sources are answering." };
     }
@@ -600,26 +609,59 @@ function progressLine(uses: Map<string, SourceUse>, elapsedMs: number): string {
     : `Still reading after ${secs(elapsedMs)}, waiting for the first answers.`;
 }
 
+/** How long until the chain endpoint with the shortest pause may be asked, when every one asked for a pause. */
+function chainPauseText(): string {
+  const left = sol.publicEndpointPauseMs();
+  return left > 90_000 ? `about ${Math.ceil(left / 60_000)} minutes, which is the pause it asked for` : "a minute";
+}
+
+/** The time one question may spend asking sources. Many apps stop waiting for an answer after 60 s. */
+const ANSWER_BUDGET_MS = 50_000;
+/** An older copy is worth a sentence from this age on. */
+const OLD_COPY_MS = 2 * 60_000;
+
+const ago = (ms: number): string => {
+  const min = Math.round(ms / 60_000);
+  return min < 90 ? `${min} minutes` : `${Math.round(min / 60)} hours`;
+};
+
+/**
+ * Says in the first sentences of an answer that part of it is an older copy,
+ * and how old. Every tool had the fact in its data; seven of them left it out
+ * of the sentence a person is read.
+ */
+function withOldCopies(result: ToolResult, copies: Map<string, number>): ToolResult {
+  const summary = result.structuredContent?.summary;
+  if (result.isError || typeof summary !== "string") return result;
+  const old = [...copies].map(([who, at]) => ({ who, age: Date.now() - at })).filter((c) => c.age >= OLD_COPY_MS);
+  if (!old.length) return result;
+  return withFields(result, { summary: `${old.map((c) => `${c.who} did not answer just now, so what comes from it here was read ${ago(c.age)} ago.`).join(" ")} ${summary}` });
+}
+
 /** The result with its timing block added to both copies. */
 function withTiming(result: ToolResult, timing: NonNullable<ReturnType<typeof timingOf>>): ToolResult {
+  const r = withFields(result, { timing });
+  return result.isError && r !== result ? { ...r, content: [{ type: "text", text: `${result.content[0]?.text ?? ""}\n${timing.note}` }, ...result.content.slice(1)] } : r;
+}
+
+/** The result with these fields set in its data, and in the text copy when that is the same data. */
+function withFields(result: ToolResult, fields: Record<string, unknown>): ToolResult {
   if (!result.structuredContent) return result;
-  const structuredContent = { ...result.structuredContent, timing };
+  const structuredContent = { ...result.structuredContent, ...fields };
   const first = result.content[0];
   let text = first?.text ?? "";
-  if (result.isError) {
-    text = `${text}\n${timing.note}`;
-  } else {
+  if (!result.isError) {
     // The text copy is the same JSON for older clients; it gets the same block.
     // Text that is not a JSON object is left as it is.
     try {
       const parsed: unknown = JSON.parse(text);
       if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) {
-        const data = { ...(parsed as Record<string, unknown>), timing };
+        const data = { ...(parsed as Record<string, unknown>), ...fields };
         const compact = JSON.stringify(data);
         text = Buffer.byteLength(compact) > 12_000 ? compact : JSON.stringify(data, null, 2);
       }
     } catch {
-      /* not JSON: only the structured copy carries the block */
+      /* not JSON: only the structured copy carries them */
     }
   }
   return { ...result, content: [{ type: "text", text }, ...result.content.slice(1)], structuredContent };
@@ -655,13 +697,14 @@ const guard =
       const timing = timingOf(uses, Math.round(performance.now() - started));
       return timing ? withTiming(r, timing) : r;
     };
+    const oldCopies = new Map<string, number>();
     return runMeasured(extra?.signal, uses, async () => {
       try {
         refuseWalletSecrets(args[0]);
         const result = await fn(...args);
         const errKind = result.structuredContent?.error;
         logCall(tool, args[0], Math.round(performance.now() - started), result.isError ? { ok: false, kind: typeof errKind === "string" ? errKind : "error" } : { ok: true });
-        return scrubbed(timed(result));
+        return scrubbed(timed(withOldCopies(result, oldCopies)));
       } catch (err) {
         const e0 = explain(err, tool);
         logCall(tool, args[0], Math.round(performance.now() - started), { ok: false, kind: e0.kind });
@@ -687,7 +730,7 @@ const guard =
       } finally {
         if (ticker) clearInterval(ticker);
       }
-    });
+    }, { budgetMs: ANSWER_BUDGET_MS, oldCopies });
   };
 
 // A refinement enforces the address at runtime but does NOT survive into the
@@ -939,7 +982,7 @@ function marketView(t: Record<string, unknown>) {
         .filter((a): a is { trait_type?: unknown; value?: unknown } => a !== null && typeof a === "object" && !Array.isArray(a))
         .map((a, i) => ({ trait: cl(a.trait_type, `trait ${i}`), value: cl(typeof a.value === "number" ? String(a.value) : a.value, `trait ${i} value`) }))
     : [];
-  const listed = t.listStatus === "listed";
+  const listed = me.shownListed(t);
   const hasSpl = Boolean(t.priceInfo && typeof t.priceInfo === "object" && (t.priceInfo as { splPrice?: unknown }).splPrice);
   const pay = listed && hasSpl ? mePayment(t) : null;
   const priceSol = !listed
@@ -972,6 +1015,7 @@ function marketView(t: Record<string, unknown>) {
     image: url(t.image),
     owner: typeof t.owner === "string" && sol.isBase58Address(t.owner) ? t.owner : null,
     listed,
+    ...(listed === null ? { listedNote: "Magic Eden's record of this item does not say, in a way this version reads, whether it is for sale there. That is unknown, not a no." } : {}),
     priceSol,
     ...nonSolListing,
     attributes: attrs,
@@ -1914,7 +1958,7 @@ registerTool(
     // has no other source here. Read beside everything else.
     const bookFor = (out.onchain as { address?: string; currentSize?: number } | undefined) ?? {};
     const bookTooBig = typeof bookFor.currentSize === "number" && bookFor.currentSize > sol.HOLDER_SCAN_MAX_ITEMS;
-    const bookAsked = bookFor.address && !bookTooBig ? collectionBook(bookFor.address, AbortSignal.timeout(STATS_LISTINGS_BUDGET_MS)).catch(() => "unread" as const) : null;
+    const bookAsked = bookFor.address && !bookTooBig ? collectionBook(bookFor.address, bookFor.currentSize ?? null, AbortSignal.timeout(STATS_LISTINGS_BUDGET_MS)).catch(() => "unread" as const) : null;
     // Collector Crypt's own marketplace, where most of its listings are.
     const ccCollections = r.coreCollection && CC_LISTED_COLLECTIONS.includes(r.coreCollection) ? [r.coreCollection] : r.meSymbol === "collector_crypt" ? CC_CARD_COLLECTIONS : null;
     const ccStop = new AbortController();
@@ -2468,7 +2512,9 @@ registerTool(
             }`
           : typeof venueFloor === "number"
             ? `reports a ${venueFloor} SOL floor, but none of the listings checked still has its item on chain (see market.floorCheck)`
-            : "has no current floor to quote";
+            : (mk as { floorNotGiven?: unknown }).floorNotGiven === true
+              ? "sent no floor with its figures, so its floor is unknown"
+              : "has no current floor to quote";
       const listTxt = typeof mk.listedCount === "number" ? ` (${mk.listedCount} listed)` : "";
       summaryParts.push(`Magic Eden ${floorTxt}${listTxt}${mk.stale ? " (cached)" : ""}`);
     } else {
@@ -2534,7 +2580,7 @@ registerTool(
       const floor =
         i < FLOOR_CUSTODY_SYMBOLS
           ? st.floorPriceSol === null
-            ? floorNotRequested(null, "Magic Eden reports no current floor, so there was nothing to check.")
+            ? floorNotRequested(null, st.floorNote ?? "Magic Eden reports no current floor, so there was nothing to check.")
             : await checkedFloor(s, st.floorPriceSol)
           : floorNotRequested(st.floorPriceSol, `Not checked against the chain: only the first ${FLOOR_CUSTODY_SYMBOLS} symbols of one call are checked. Ask for fewer at once to have this one checked; this is Magic Eden's own figure.`);
       return { symbol: s, symbolKnown: true, ...floorRow(floor), currency: "SOL", source: "magiceden", listed: st.listedCount, ...(floor.checked ? {} : { floorNote: floor.staleBelowFloor > 0 ? floor.sentence : st.floorNote }), stale: st.stale, readAt: st.cachedAt };
@@ -3450,7 +3496,9 @@ registerTool(
       } else if (heldIn === "magic-eden-escrow") {
         marketAgreement = market.listed
           ? `Magic Eden's record names the seller ${meOwner ?? "(none given)"} while the chain names Magic Eden's escrow, which is how a live Magic Eden listing looks.`
-          : "The chain names Magic Eden's escrow while Magic Eden's record does not show the item listed, so the two do not agree about the listing.";
+          : market.listed === null
+            ? "The chain names Magic Eden's escrow, which is where a listing keeps an item. Whether Magic Eden shows it listed could not be read."
+            : "The chain names Magic Eden's escrow while Magic Eden's record does not show the item listed, so the two do not agree about the listing.";
       } else if (meOwner === chainOwner) {
         marketAgreement = "Magic Eden's record names the same owner as the chain.";
       } else {
@@ -3738,7 +3786,7 @@ registerTool(
     const assetSummary = burnedBySupply
       ? `${itemLabel}: the chain's asset index, read just now, reports zero supply, so no one holds this token now${isCollectorCrypt || indexClaimsCollectorCrypt ? `. ${isCollectorCrypt ? "It is a Collector Crypt token" : "The asset index lists it under Collector Crypt's collection (that listing could not be verified once the token was burned)"}, and on Collector Crypt zero supply is how a redemption looks (burning the token is how a holder asks for the physical card), but other burns are not told apart here; get_asset_provenance or the burn transaction says which` : ""}.`
       : (core?.kind === "asset"
-      ? `${itemLabel}: ${coreRead?.stale ? "cached " : ""}on-chain owner is ${core.owner}${heldIn === "magic-eden-escrow" ? " (Magic Eden escrow)" : heldIn === "opensea-listing-account" ? " (OpenSea listing account)" : ""}${market?.listed ? `, shown listed on Magic Eden${market.priceSol !== null ? ` at ${market.priceSol} SOL` : ""}` : ""}. ${ownerAgreement ?? "Use get_asset_trust for custody rules or get_asset_provenance for transfer history."}`
+      ? `${itemLabel}: ${coreRead?.stale ? "cached " : ""}on-chain owner is ${core.owner}${heldIn === "magic-eden-escrow" ? " (Magic Eden escrow)" : heldIn === "opensea-listing-account" ? " (OpenSea listing account)" : ""}${market?.listed ? `, shown listed on Magic Eden${market.priceSol !== null ? ` at ${market.priceSol} SOL` : ""}` : market?.listed === null ? ", and whether it is for sale on Magic Eden could not be read" : ""}. ${ownerAgreement ?? "Use get_asset_trust for custody rules or get_asset_provenance for transfer history."}`
       : coreRead?.burned
         ? `${itemLabel} was burned on chain (one-byte stub); nobody owns it now. Use get_asset_provenance for its prior history.`
         : indexed?.burnt
@@ -3786,7 +3834,7 @@ registerTool(
             interface: indexed.interface,
             name: indexed.name,
             image: indexed.image,
-            attributes: indexed.attributes,
+            attributes: indexed.attributesMissing ? null : indexed.attributes,
             attributesOmitted: indexed.attributesOmitted,
             owner: indexed.owner,
             ...(holderNote ? { holderNote } : {}),
@@ -4311,7 +4359,9 @@ registerTool(
           // beside it. One further behind came from a node that has fallen back,
           // and its owners are not current.
           const behind = authorityRead.contextSlot !== null && read.contextSlot + CENSUS_SLOT_SLACK < authorityRead.contextSlot;
-          if (read.stale || read.items.length === 0) censusNote = "The items' own accounts could not be read just now, so the owners come from the asset index.";
+          const short = sol.scanShortBy(read.items.length, coreSize);
+          if (short && read.items.length > 0) censusNote = `The endpoint's list of the items' own accounts left out ${short} of ${coreSize}, so the owners come from the asset index.`;
+          else if (read.stale || read.items.length === 0) censusNote = "The items' own accounts could not be read just now, so the owners come from the asset index.";
           else if (behind) censusNote = "The endpoint that listed the items' own accounts is behind the chain, so the owners come from the asset index.";
           else census = read;
         } catch (e) {
@@ -4612,7 +4662,7 @@ registerTool(
       /** Items in OpenSea listing accounts: listed for sale on OpenSea, not held by a collector. */
       heldInOpenSeaListings: openSeaListingHeld,
       /** Known-owner rows that are neither the update authority nor a known escrow. "Collector" is the ordinary reading, not a proven identity. Rows with no owner reported are NOT in this number; see assetsWithNoOwnerReported. */
-      heldByCollectors: otherOwnersHeld,
+      heldByCollectors: ownerKnown > 0 && unknownRoleHeld === ownerKnown ? null : otherOwnersHeld,
       /**
        * Known-owner rows whose role could not be settled: the collection account
        * was unreadable, the holder account's owning program could not be read
@@ -4942,13 +4992,14 @@ registerTool(
     return ok({
       wallet,
       ...walletRole(wallet),
-      summary: `Magic Eden returned ${feed.events.length} activity record(s) in the pages read${feed.stale ? " from cache" : ""}. OpenSea is reported separately.`,
+      summary: `Magic Eden returned ${feed.events.length} activity record(s) in the pages read${feed.stale ? " from cache" : ""}.${feed.unknownTypes ? ` ${feed.unknownTypes} of them are of a kind this version does not know and are in no count, so buys or sales may be missing.` : ""} OpenSea is reported separately.`,
       magiceden: {
         ...summary,
         currency: "SOL",
         source: "magiceden",
         stale: feed.stale,
         eventsRead: feed.events.length,
+        ...(feed.unknownTypes ? { eventsOfUnknownKind: feed.unknownTypes } : {}),
         duplicateEventsDropped: deduped.duplicates,
         conflictingDuplicates: deduped.conflictingDuplicates,
         // Repeats that disagreed only about a name, a venue label or a block

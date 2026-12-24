@@ -11,7 +11,7 @@
  * not the wallet's whole life - because the wrong label is the expensive bug.
  */
 
-import type { MeWalletActivity, MeWalletToken } from "./sources/magiceden.js";
+import { type MeWalletActivity, type MeWalletToken, shownListed } from "./sources/magiceden.js";
 import type { OsAccountEvent } from "./sources/opensea.js";
 import { accountEventFingerprint } from "./sources/opensea.js";
 import { clean } from "./lib/untrusted.js";
@@ -54,7 +54,8 @@ export interface CollectionHolding {
   name: string | null;
   count: number;
   shareOfWalletPct: number;
-  listed: number;
+  /** Null when Magic Eden's records do not say in a way this version reads. */
+  listed: number | null;
   compressed: number;
   /** Creator royalty the metadata asks for, when every item agrees. */
   royaltyBps: number | null;
@@ -64,7 +65,8 @@ export interface CollectionHolding {
 export interface HoldingsSummary {
   totalItems: number;
   collections: number;
-  listed: number;
+  /** Null when Magic Eden's records do not say, for any of them, in a way this version reads. */
+  listed: number | null;
   compressed: number;
   byCollection: CollectionHolding[];
   concentration: {
@@ -75,6 +77,11 @@ export interface HoldingsSummary {
   };
   unnamed: number;
 }
+
+const listedIn = (items: MeWalletToken[]): number | null => {
+  const said = items.map(shownListed);
+  return said.length > 0 && said.every((s) => s === null) ? null : said.filter((s) => s === true).length;
+};
 
 export function summarizeHoldings(tokens: MeWalletToken[]): HoldingsSummary {
   const groups = new Map<string, MeWalletToken[]>();
@@ -99,7 +106,7 @@ export function summarizeHoldings(tokens: MeWalletToken[]): HoldingsSummary {
         })(),
         count: items.length,
         shareOfWalletPct: total ? round((items.length / total) * 100, 1) : 0,
-        listed: items.filter((i) => i.listStatus === "listed").length,
+        listed: listedIn(items),
         compressed: items.filter((i) => i.isCompressed).length,
         royaltyBps: bps.size === 1 ? [...bps][0]! : null,
         sampleMints: items
@@ -113,7 +120,7 @@ export function summarizeHoldings(tokens: MeWalletToken[]): HoldingsSummary {
   return {
     totalItems: total,
     collections: groups.size,
-    listed: tokens.filter((t) => t.listStatus === "listed").length,
+    listed: listedIn(tokens),
     compressed: tokens.filter((t) => t.isCompressed).length,
     byCollection,
     concentration: {
