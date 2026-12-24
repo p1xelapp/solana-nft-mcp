@@ -25,6 +25,8 @@ import * as os from "./sources/opensea.js";
 import * as sol from "./sources/solana.js";
 import { REGISTRY, copiedNameWarning, searchRegistry, registryByAddress, isOpenSeaGroupSlug } from "./registry.js";
 import { reconcileFloors, withUnrankedQuote, mePayment, type FloorQuote } from "./lib/reconcile.js";
+import { elsewhereQuotes, elsewhereSentence, NOT_CORE, notSearched, searchElsewhere, type Elsewhere, type ElsewhereRow } from "./lib/elsewhere.js";
+import { foldName } from "./lib/item-name.js";
 import { collectionBook, floorOf, LISTING_VENUES, listingFeeNote, listingSentence, listingsBy, listingVenueOf, openToAll, readListing, unreadSentence, VENUE_KEYS, withBookQuotes, type ChainListing, type ListingVenue } from "./lib/chain-listings.js";
 import { GLOSSARY, PRESENTATION_RULES } from "./glossary.js";
 import { identify, wrongShape, wrongShapeUnlessCollection, base58ByteLength, fungibleToken, tokenWording, isLoader, findOnChainByName } from "./identify.js";
@@ -49,7 +51,7 @@ import { NotFoundError, EscrowError, WrongKindError, AmbiguousError, BadInputErr
 import { checkForUpdate, updateNotice } from "./lib/update.js";
 import { ANSWER_BUDGET_BYTES, fitRows, omit } from "./lib/fit.js";
 import { readSafeMetadataUri } from "./lib/metadata-uri.js";
-import { CC_CARD_COLLECTIONS, CC_LISTED_COLLECTIONS, ccListings, ccListingSentence, ccMarket, ccWallet, readCcListing } from "./lib/cc-listings.js";
+import { CC_CARD_COLLECTIONS, CC_LISTED_COLLECTIONS, ccListings, ccSearch, ccListingSentence, ccMarket, ccWallet, readCcListing } from "./lib/cc-listings.js";
 import { CC_COLLECTION_LEGACY, collectorCryptCard, isCollectorCryptCollection, withInsuredValueSource } from "./lib/phygital.js";
 import { findSymbolByName } from "./direct-symbol.js";
 import { HttpError, BusyError, AbortedError, OversizedBodyError, plainReason } from "./lib/http.js";
@@ -4263,7 +4265,7 @@ registerTool(
     },
   },
   guard(async ({ collection, trait, value, namePrefix, max = 2000 }) => {
-    const lower = (v: string) => v.toLocaleLowerCase();
+    const lower = foldName;
     const wantTrait = trait ? lower(trait) : null;
     const wantValue = value ? lower(value) : null;
     const wantName = namePrefix ? lower(namePrefix) : null;
@@ -5285,16 +5287,40 @@ registerTool(
   }),
 );
 
+/** How long a listings search waits for OpenSea and Tensor. */
+const ELSEWHERE_BUDGET_MS = 12_000;
+const LISTING_NAMES: Record<string, string> = { magiceden: "Magic Eden", tensor: "Tensor", "opensea-onchain": "OpenSea", opensea: "OpenSea" };
+
+const elsewhereRow = (r: ElsewhereRow) => ({ marketplace: LISTING_VENUES[r.venue].name, name: r.name, tokenMint: r.mint, price: r.price, currency: r.currency, priceIs: r.priceIs, seller: r.seller, expiresAt: r.expiresAt });
+
+function elsewhereBlock(e: Elsewhere, listings: Record<string, unknown>[], matched: number): Record<string, unknown> {
+  if (!e.read) return { searched: false, note: notSearched(e.why) };
+  return {
+    searched: true,
+    collection: e.collection,
+    openListings: e.open,
+    matched,
+    ...(e.undecided ? { undecided: e.undecided } : {}),
+    listings,
+    ...(matched > listings.length ? { notShown: matched - listings.length } : {}),
+    note:
+      "Listings on OpenSea and Tensor, read from the chain with no key, each still holding its item. OpenSea's price is everything a buyer pays; Tensor's 2% fee and any royalty come on top of its price, as Magic Eden's do." +
+      (e.caveat ? ` ${e.caveat}` : ""),
+    stale: e.stale,
+    readAt: e.readAt,
+  };
+}
+
 registerTool(
   "find_listings",
   {
     outputSchema: resultSchema({ symbolKnown: z.boolean(), listingValidityChecked: z.boolean() }, ["symbolKnown"], ["listingValidityChecked"]),
     title: "Find listings and deals",
     description:
-      "Find cheapest Magic Eden listings by trait, card name, serial, or lowest-serials hunt, checked against the chain. " +
+      "Find the cheapest listings by trait, card name, serial, or lowest-serials hunt, on Magic Eden, OpenSea and Tensor, checked against the chain. " +
       "Supports AND trait filters, name or serial search (e.g. '#1390', 'Judge'), and lowestSerials mode (scans up to " +
       "1,000 asks by printed serial against floor). Excludes stale listings whose seller no longer holds the item and " +
-      "adds OpenSea trait floors when a slug matches. Prices are Magic Eden asks; use get_collection_sales for paid prices.",
+      "adds OpenSea trait floors when a slug matches. deals are Magic Eden's and otherMarketplaces the rest. Prices are asks; use get_collection_sales for paid prices.",
     annotations: READ_ONLY,
     inputSchema: {
       symbol: symbolSchema.describe("Magic Eden collection symbol"),
@@ -5325,6 +5351,23 @@ registerTool(
     const serialAsked = ((m) => (m ? Number(m[1]) : null))(/^#?\s*(\d{1,7})$/.exec((nameContains ?? "").trim()));
     const isSerialMatch = (l: me.MeListing) => serialAsked !== null && parseSerial(l.token?.name ?? null)?.serial === serialAsked;
     const nameOrSerial = (l: me.MeListing, needle: string) => matchesName(l, needle) || isSerialMatch(l);
+    // The same search on OpenSea and Tensor. It starts at once when the
+    // collection's address is known, and otherwise once a listed item names it.
+    const elsewhereStop = AbortSignal.timeout(ELSEWHERE_BUDGET_MS);
+    const elsewhereIn = (core: string) =>
+      searchElsewhere(core, { ...(nameContains ? { fits: (l: me.MeListing) => nameOrSerial(l, clean(nameContains)) } : {}), traits, signal: elsewhereStop });
+    const knownCore = sol.isBase58Address(rawSymbol) ? rawSymbol : REGISTRY.find((e) => e.meSymbol === symbol && e.coreCollection)?.coreCollection;
+    const early = knownCore ? elsewhereIn(knownCore) : null;
+    const elsewhereFrom = async (listed: me.MeListing[]): Promise<Elsewhere> => {
+      if (early) return early;
+      const mint = listed.map((l) => sol.venueAddress(l.tokenMint)).find((m) => m !== null);
+      if (!mint) return { read: false, why: "nothing listed names the collection's address, so pass that address to search them too" };
+      const item = await das.getAsset(mint, { signal: elsewhereStop }).then((r) => r.asset, () => null);
+      if (!item) return { read: false, why: "the collection's address could not be read just now" };
+      return item.standard === "metaplex-core" && item.collection ? elsewhereIn(item.collection) : { read: false, why: NOT_CORE };
+    };
+    // Most of Collector Crypt's cards are for sale on its own marketplace.
+    const ownMarket = symbol === "collector_crypt" && !lowestSerials ? ccSearch({ ...(nameContains ? { fits: (l: me.MeListing) => nameOrSerial(l, clean(nameContains)), itself: (l: me.MeListing) => isSerialMatch(l) || nameMatchDetail(l, clean(nameContains)).nameTrait?.matched !== false } : {}), traits, limit: Math.min(limit, 20), signal: elsewhereStop }).catch(() => null) : null;
     // Where the match was: a serial match is never "the surrounding title".
     const matchFor = (l: me.MeListing, needle: string) => ({ ...nameMatchDetail(l, needle), ...(serialAsked !== null ? { serialMatch: isSerialMatch(l) } : {}) });
     if (lowestSerials) {
@@ -5362,6 +5405,7 @@ registerTool(
           break;
         }
       }
+      const elsewhereAsked = elsewhereFrom(seen);
       const floorRes = await me.collectionStats(symbol).then((v) => ({ ok: true as const, v }), (e: unknown) => ({ ok: false as const, e }));
       const floorStale = floorRes.ok ? floorRes.v.stale : true;
       // The multiple is taken against the cheapest ask that can be bought.
@@ -5429,8 +5473,21 @@ registerTool(
               : null,
         };
       });
+      const elsewhere = await elsewhereAsked;
+      const elsewhereSerials = (elsewhere.read ? elsewhere.rows : [])
+        .flatMap((r) => {
+          const s = parseSerial(r.name);
+          return s ? [{ serial: s.serial, editionSize: s.of, ...elsewhereRow(r) }] : [];
+        })
+        .sort((a, b) => a.serial - b.serial || (a.price ?? Infinity) - (b.price ?? Infinity));
+      const lowest = [
+        ...(rows[0] ? [{ serial: rows[0].serial, at: `Magic Eden${rows[0].priceSol === null ? "" : ` for ${rows[0].priceSol} SOL`}` }] : []),
+        ...(elsewhereSerials[0] ? [{ serial: elsewhereSerials[0].serial, at: `${elsewhereSerials[0].marketplace}${elsewhereSerials[0].price === null ? "" : ` for ${elsewhereSerials[0].price} ${elsewhereSerials[0].currency}`}` }] : []),
+      ].sort((a, b) => a.serial - b.serial);
       return ok({
-        summary: `Lowest-serial scan for ${nameForSymbol(symbol) ?? symbol}: ${rows.length} listing(s) returned from ${seen.length} read${staleSerials.length ? ` (${staleSerials.length} stale excluded)` : ""}. ${firstRowsMissing ? `${FIRST_ROWS_NOTE} ` : ""}Prices are Magic Eden asks; use get_collection_sales for paid prices.`,
+        summary:
+          `Lowest-serial scan for ${nameForSymbol(symbol) ?? symbol}: ${lowest[0] ? `the lowest listed is ${lowest.map((l) => `#${l.serial} on ${l.at}`).join(", then ")}. ` : ""}${rows.length} Magic Eden listing(s) returned from ${seen.length} read${staleSerials.length ? ` (${staleSerials.length} stale excluded)` : ""}. ${firstRowsMissing ? `${FIRST_ROWS_NOTE} ` : ""}` +
+          `${elsewhere.read ? `OpenSea and Tensor were searched too: ${elsewhereSerials.length} with a serial.${elsewhere.undecided ? ` ${elsewhere.undecided} more there could not be checked against this search.` : ""}${elsewhere.caveat ? ` ${elsewhere.caveat}` : ""}` : notSearched(elsewhere.why).replace("a cheaper one", "a lower serial")} Prices are asks; use get_collection_sales for paid prices.`,
         symbol,
         collectionName: nameForSymbol(symbol),
         symbolKnown: true,
@@ -5456,6 +5513,7 @@ registerTool(
             : {}),
         },
         lowestSerials: rows,
+        otherMarketplaces: elsewhereBlock(elsewhere, elsewhereSerials.slice(0, limit), elsewhereSerials.length),
         coverage: {
           listingsRead: seen.length,
           nameMatches: nameMatched.length,
@@ -5569,6 +5627,7 @@ registerTool(
     }
 
     const listings = first!;
+    const elsewhereAsked = elsewhereFrom(listings.listings);
     const attrsRes = await attrsPromise;
     const attrs = attrsRes.ok ? attrsRes.value : null;
     const searchTruncated = stopReason !== "end";
@@ -5696,13 +5755,36 @@ registerTool(
     const tallyOf = (s: Custody["state"]) => checkedRows.filter(({ c }) => c.state === s).length;
     const byReason: Record<string, number> = {};
     for (const { c } of staleRows) if (c.state === "not-backed") byReason[c.reason] = (byReason[c.reason] ?? 0) + 1;
-    const cheapestAsk = fitted.rows.find((d) => typeof d.priceSol === "number")?.priceSol ?? null;
+    // The first row can match on the title around the item: "cheapest
+    // Charizard" led with a Ho-Oh card from a deck named after Charizard.
+    const itself = (d: { tokenMint: string | null }): boolean => {
+      const m = matchDetail?.get(d.tokenMint ?? "");
+      return !m || serialAsked !== null || m.nameTrait === null || m.nameTrait.matched;
+    };
+    const priced = fitted.rows.filter((d) => typeof d.priceSol === "number");
+    const own = priced.find(itself);
+    const cheapestAsk = (own ?? priced[0])?.priceSol ?? null;
+    const titleOnly = own === undefined && priced.length > 0;
+    const elsewhere = await elsewhereAsked;
+    const meName = typeof cheapestAsk === "number" ? (own ?? priced[0])! : null;
+    const compared = reconcileFloors(
+      [
+        ...(meName && !titleOnly ? [{ source: "magiceden", value: meName.priceSol as number, currency: "SOL", priceIs: "seller-ask" as const, stale: listings.stale, ...(custodyByMint.get(meName.tokenMint ?? "")?.state === "backed" ? { listingCustody: "backed" as const } : {}) }] : []),
+        ...elsewhereQuotes(elsewhere),
+      ],
+      [],
+      { royaltyPct: elsewhere.read ? elsewhere.royaltyPct : null },
+    );
+    const best = elsewhere.read && compared.cheapest ? compared.cheapest : null;
+    const ccFound = ownMarket ? await ownMarket : null;
     const listingsSummary =
       `${nameForSymbol(symbol) ?? symbol}: ${fitted.rows.length} Magic Eden listing(s) shown` +
-      (cheapestAsk !== null ? `, cheapest at ${cheapestAsk} SOL` : "") +
+      (cheapestAsk !== null ? (titleOnly ? `, cheapest at ${cheapestAsk} SOL, though each one matches only in the title around it, not in the item's own name` : `, cheapest at ${cheapestAsk} SOL`) : "") +
       (staleRows.length ? ` (${staleRows.length} stale excluded after chain check)` : "") +
       (listings.firstRowsMissing ? `. ${FIRST_ROWS_NOTE.replace(/\.$/, "")}` : "") +
-      ". Prices are asks, not paid sales; use get_collection_sales for paid prices.";
+      `. ${ownMarket ? (ccFound?.summary ?? "Collector Crypt's own marketplace, where most of its cards are listed, could not be read just now, so a cheaper one may be there.") : elsewhereSentence(elsewhere)}` +
+      (best ? ` Counting fees and royalty, ${LISTING_NAMES[best.source] ?? best.source} costs a buyer least: ${best.buyerPays ?? best.value} SOL${best.buyerPays === undefined ? " before them" : " in all"}.` : "") +
+      " Prices are asks, not paid sales; use get_collection_sales for paid prices.";
     return ok({
       summary: listingsSummary,
       ...(openSeaTraitFloors ? { openSeaTraitFloors } : {}),
@@ -5747,6 +5829,8 @@ registerTool(
         return { ...d, chainCheck: c ? { state: c.state, why: c.why } : { state: "not-checked", why: "no usable item address on the listing" }, ...(matchDetail ? { nameMatch: matchDetail.get(d.tokenMint ?? "") ?? null } : {}) };
       }),
       ...(fitted.note ? { answerSize: fitted.note } : {}),
+      ...(ccFound ? { collectorCryptMarket: ccFound.block } : {}),
+      otherMarketplaces: { ...elsewhereBlock(elsewhere, (elsewhere.read ? elsewhere.rows : []).slice(0, Math.min(limit, 20)).map(elsewhereRow), elsewhere.read ? elsewhere.rows.length : 0), ...(elsewhere.read && compared.floors.length > 1 ? { compared: compared.verdict } : {}) },
       // After the spread on purpose: bestDeals carries its own readThis list
       // and the not-advice line has to survive alongside it.
       readThis: [...(Array.isArray(deals.readThis) ? deals.readThis : [deals.readThis]), NOT_ADVICE],
@@ -5979,7 +6063,7 @@ registerTool(
     const remaining = Math.max(0, chosen.length - nextStartAt);
     return ok({
       group: group ? clean(group) : null,
-      summary: `The listing pages read for this group contained ${matches.length} match(es). See the collection rows for failed or incomplete reads.`,
+      summary: `The Magic Eden listing pages read for this group contained ${matches.length} match(es). OpenSea and Tensor were not searched: find_listings does that for one collection. See the collection rows for failed or incomplete reads.`,
       hunting: lowestOnly ? "the lowest serial listed in each collection" : `serial ${serials.join(" or ")}`,
       collectionsInGroup: chosen.length,
       scannedThisCall: processed,
@@ -6008,7 +6092,7 @@ registerTool(
           : remaining > 0
           ? `This call read ${slice.length} of ${chosen.length} collections. Call again with startAt ${nextStartAt} for the next batch; a "no match" only covers what has been read so far.`
           : `This was the last batch. See scanned and noMarketSymbol for the coverage of each collection.`,
-        "Prices are Magic Eden asks. Listings whose items moved are excluded. Each match reports its custody check. A floor is shown only when the cheapest remaining item was held by its seller or Magic Eden escrow at the time of the read.",
+        "Only Magic Eden was searched. find_listings on one of these collections also searches OpenSea and Tensor. Prices are Magic Eden asks. Listings whose items moved are excluded. Each match reports its custody check. A floor is shown only when the cheapest remaining item was held by its seller or Magic Eden escrow at the time of the read.",
         "Symbols carrying a symbolNote were matched by name and are NOT checked against the chain here, because that would double the reads for a scan this size. " +
           "get_collection_stats on any single row does check it, and says so.",
         ...(noSymbol.length

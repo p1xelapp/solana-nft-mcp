@@ -16,6 +16,7 @@
 
 import type { MeCollectionActivity, MeListing, TraitFloor, MeCollectionIndexEntry } from "./sources/magiceden.js";
 import { clean } from "./lib/untrusted.js";
+import { nameHas } from "./lib/item-name.js";
 import { mePayment, tensorRelayQuote, TENSOR_RELAY_NOTE } from "./lib/reconcile.js";
 import { plainId, venueAddress } from "./sources/solana.js";
 
@@ -977,7 +978,6 @@ export function applyNameFilter(
 } {
   if (!needle) return { status: "not-requested", events: null, resolved: 0, unresolved: 0 };
   if (names === null) return { status: "unavailable", events: null, resolved: 0, unresolved: 0 };
-  const lower = needle.toLowerCase();
   let resolved = 0;
   let unresolved = 0;
   const rows = (Array.isArray(windowEvents) ? windowEvents : []).filter((e) => {
@@ -987,7 +987,7 @@ export function applyNameFilter(
       return false;
     }
     resolved++;
-    return nm.toLowerCase().includes(lower);
+    return nameHas(nm, needle);
   });
   return { status: "applied", events: rows, resolved, unresolved };
 }
@@ -1311,8 +1311,8 @@ export interface NameMatchDetail {
 const NAME_TRAIT_SCAN_MAX = 256;
 
 export function nameMatchDetail(listing: MeListing, needle: string): NameMatchDetail {
-  const want = String(needle ?? "").toLowerCase();
-  const inItemName = (listing?.token?.name ?? "").toLowerCase().includes(want);
+  const want = String(needle ?? "");
+  const inItemName = nameHas(String(listing?.token?.name ?? ""), want);
   let nameTrait: NameMatchDetail["nameTrait"] = null;
   for (const t of (listing?.token?.attributes ?? []).slice(0, NAME_TRAIT_SCAN_MAX)) {
     if (!t || typeof t.trait_type !== "string") continue;
@@ -1322,7 +1322,7 @@ export function nameMatchDetail(listing: MeListing, needle: string): NameMatchDe
     const raw: unknown = t.value;
     const value = typeof raw === "string" || typeof raw === "number" ? clean(String(raw)) : "";
     if (!value) continue;
-    nameTrait = { traitType: clean(t.trait_type), value, matched: value.toLowerCase().includes(want) };
+    nameTrait = { traitType: clean(t.trait_type), value, matched: nameHas(value, want) };
     break;
   }
   return { inItemName, nameTrait };
@@ -1448,7 +1448,7 @@ export interface SerialMatch {
   serial: number;
   of: number | null;
   /** How the serial was written: the format decides how certain the read is. */
-  format: "trailing-hash" | "hash-fraction" | "of-form" | "bare-fraction" | "hash";
+  format: "trailing-hash" | "after-issue" | "hash-fraction" | "of-form" | "bare-fraction" | "hash";
   start: number;
   end: number;
 }
@@ -1496,6 +1496,12 @@ export function matchSerial(name: string | null | undefined): SerialMatch | null
   // "#12/250" anywhere: the hash makes the fraction a serial, not a date.
   const hashFrac = s.match(/#\s*(\d{1,6})\s*\/\s*(\d{1,7})/);
   if (hashFrac) return found(Number(hashFrac[1]), Number(hashFrac[2]), "hash-fraction", hashFrac);
+
+  // "Absolute Batman (2024-) #1 29" is how the chain names copy 29 of issue 1.
+  // Magic Eden's own name for it says "#1 (29/810)". The issue number alone
+  // made every copy "#1", and copies on OpenSea led a lowest-serial hunt.
+  const afterIssue = s.match(/(?<=#\s*\d{1,7})\s+(\d{1,7})\s*$/);
+  if (afterIssue) return found(Number(afterIssue[1]), null, "after-issue", afterIssue);
 
   // 2. "N of M" spelled out - unambiguous wherever it appears.
   const ofForm = s.match(/\b(\d{1,6})\s+of\s+(\d{1,7})\b/i);

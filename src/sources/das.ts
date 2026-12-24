@@ -1029,6 +1029,14 @@ export async function getAssetsByGroup(
   };
 }
 
+export interface NamedAsset {
+  name: string | null;
+  standard: DasAsset["standard"];
+  owner: string | null;
+  burnt: boolean;
+  traits?: DasTrait[];
+}
+
 /**
  * Names and standards for many mints in one call.
  *
@@ -1041,11 +1049,11 @@ export async function getAssetsByGroup(
 export async function getAssetNames(
   ids: string[],
   /** maxAgeMs: names keep for ten minutes; a caller that reads the owner asks for less. */
-  opts: { signal?: AbortSignal; maxAgeMs?: number } = {},
-): Promise<{ names: Map<string, { name: string | null; standard: DasAsset["standard"]; owner: string | null; burnt: boolean }>; stale: boolean; unresolved: number; omitted: number }> {
+  opts: { signal?: AbortSignal; maxAgeMs?: number; /** Each item's traits too. */ traits?: boolean } = {},
+): Promise<{ names: Map<string, NamedAsset>; stale: boolean; unresolved: number; omitted: number }> {
   // One deadline for every chunk together: see READ_DEADLINE_MS.
   const deadline = combineSignals(READ_DEADLINE_MS, opts.signal);
-  const names = new Map<string, { name: string | null; standard: DasAsset["standard"]; owner: string | null; burnt: boolean }>();
+  const names = new Map<string, NamedAsset>();
   const maxAge = opts.maxAgeMs ?? 10 * 60_000;
   const all = [...new Set(ids.filter(isBase58Address))];
   const unique = all.slice(0, MAX_BATCH_IDS);
@@ -1091,7 +1099,7 @@ export async function getAssetNames(
       const id = chunk[idx];
       if (!id || !raw || typeof raw !== "object" || raw.id !== id) return;
       const iface = typeof raw.interface === "string" ? raw.interface : "unknown";
-      names.set(id, { name: str(raw.content?.metadata?.name), standard: standardOf(iface, raw.compression?.compressed === true, raw.token_info, Boolean(raw.content?.json_uri || raw.content?.metadata?.name)), owner: typeof raw.ownership?.owner === "string" ? raw.ownership.owner : null, burnt: raw.burnt === true });
+      names.set(id, { name: str(raw.content?.metadata?.name), standard: standardOf(iface, raw.compression?.compressed === true, raw.token_info, Boolean(raw.content?.json_uri || raw.content?.metadata?.name)), owner: typeof raw.ownership?.owner === "string" ? raw.ownership.owner : null, burnt: raw.burnt === true, ...(opts.traits ? { traits: normaliseAttributes(raw.content?.metadata?.attributes) } : {}) });
     });
   }
   return { names, stale, unresolved: unique.length - names.size + omitted, omitted };

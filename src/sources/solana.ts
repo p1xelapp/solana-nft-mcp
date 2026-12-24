@@ -1805,6 +1805,24 @@ export function accountsRaw(addresses: string[], size: number, signal?: AbortSig
   return multipleAccounts<{ owner: string; bytes: Buffer } | null | "unread">(addresses, size, (_, v) => (v === null ? null : (sliceOf(v) ?? "unread")), () => "unread", { commitment: "confirmed", signal });
 }
 
+/** Long enough for an item's owner, collection and any ordinary name. */
+const ITEM_NAME_BYTES = 200;
+
+/** The names in these Core items' own accounts. One that could not be read, or is no Core item, is left out. */
+export async function coreItemNames(mints: string[], signal?: AbortSignal): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  for (const [mint, a] of await accountsRaw(mints, ITEM_NAME_BYTES, signal)) {
+    if (a === null || a === "unread" || a.owner !== CORE_PROGRAM || a.bytes[0] !== 1) continue;
+    try {
+      const name = accountName(readString(a.bytes, a.bytes[33] === 0 ? 34 : 66).value).name;
+      if (name) out.set(mint, name);
+    } catch {
+      continue;
+    }
+  }
+  return out;
+}
+
 function sliceOf(value: unknown): { owner: string; bytes: Buffer } | null {
   if (value === null || typeof value !== "object") return null;
   const v = value as { owner?: unknown; data?: unknown };

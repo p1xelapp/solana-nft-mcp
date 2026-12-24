@@ -116,6 +116,63 @@ check("the seller of an item inside a Tensor or OpenSea listing is confirmed as 
   assert.match(`${t.verdict} ${t.explanation}`, /^confirmed .*seller of the Tensor listing/);
 });
 
+check("the cheapest one is found wherever it is for sale", async () => {
+  const find = (args) => ["find_listings", { symbol: SYMBOL, ...args }];
+  const [skenes, byAddress, ohtani, all, none] = await ask([find({ nameContains: "Paul Skenes" }), ["find_listings", { symbol: COLLECTION, nameContains: "Paul Skenes" }], find({ nameContains: "Ohtani" }), find({}), find({ nameContains: "Mickey Mantle" })]);
+  for (const d of [skenes, byAddress]) {
+    assert.match(d.summary, /1 Magic Eden listing\(s\) shown, cheapest at 201 SOL\. OpenSea has 1 from 2\.5 SOL everything included; Tensor has none\. Counting fees and royalty, OpenSea costs a buyer least: 2\.5 SOL in all/);
+    assert.deepEqual(d.otherMarketplaces.listings.map((l) => [l.marketplace, l.name, l.price, l.tokenMint]), [["OpenSea", "Paul Skenes Gold (1/25)", 2.5, item("Skenes Gold (1/25)")]]);
+  }
+  assert.match(ohtani.summary, /OpenSea costs a buyer least: 3\.5 SOL in all/);
+  assert.match(all.summary, /OpenSea has 2 from 2\.5 SOL everything included; Tensor has 1 from 2\.4 SOL/);
+  assert.match(none.summary, /0 Magic Eden listing\(s\) shown.*OpenSea has none; Tensor has none/);
+  assert.equal(none.otherMarketplaces.openListings, 3);
+});
+
+check("the lowest serial is found wherever it is for sale", async () => {
+  const [d, judge] = await ask([["find_listings", { symbol: SYMBOL, lowestSerials: true }], ["find_listings", { symbol: SYMBOL, lowestSerials: true, nameContains: "Ramirez" }]]);
+  assert.match(d.summary, /the lowest listed is #1 on (OpenSea for 2\.5|Magic Eden for 2\.35) SOL, then #1 on/);
+  assert.match(judge.summary, /the lowest listed is #3 on Magic Eden for 2\.3 SOL, then #7 on Tensor for 2\.4 SOL/);
+  assert.deepEqual(judge.otherMarketplaces.listings.map((l) => [l.serial, l.editionSize, l.marketplace]), [[7, 25, "Tensor"]]);
+});
+
+check("a marketplace that could not be searched is said, and nothing is then called cheapest", async () => {
+  const [d, low] = await ask([["find_listings", { symbol: SYMBOL, nameContains: "Skenes" }], ["find_listings", { symbol: SYMBOL, lowestSerials: true }]], { VENUES_SCAN: "down" });
+  assert.match(d.summary, /cheapest at 201 SOL\. Tensor's and OpenSea's listings were not searched \(the chain did not answer in time\), so a cheaper one may be there/);
+  assert.doesNotMatch(d.summary, /costs a buyer least/);
+  assert.equal(d.otherMarketplaces.searched, false);
+  assert.match(low.summary, /were not searched .*so a lower serial may be there/);
+});
+
+check("names are read from the items themselves when the asset index is down", async () => {
+  const [d] = await ask([["find_listings", { symbol: COLLECTION, nameContains: "Skenes" }]], { VENUES_INDEX: "down" });
+  assert.match(d.summary, /OpenSea has 1 from 2\.5 SOL/);
+});
+
+check("a name typed without its accents finds the same items", async () => {
+  const holders = (namePrefix) => ["get_collection_holders", { collection: COLLECTION, namePrefix }];
+  const find = (nameContains) => ["find_listings", { symbol: SYMBOL, nameContains }];
+  const [plain, accents, h1, h2] = await ask([find("jose ramirez"), find("José Ramírez"), holders("Julio Rodriguez"), holders("Julio Rodríguez")]);
+  for (const d of [plain, accents]) assert.deepEqual([d.deals.length, d.otherMarketplaces.matched], [1, 1]);
+  assert.deepEqual([h1.matched, h2.matched], [1, 1]);
+  const { applyNameFilter } = await load("market");
+  const names = new Map([["m", { name: "José Ramírez (3/25)" }]]);
+  assert.equal(applyNameFilter([{ tokenMint: "m" }], names, "jose ramirez").events.length, 1);
+});
+
+check("a number in a search is a whole number", async () => {
+  const { nameHas } = await load("lib/item-name");
+  for (const [name, text, want] of [["Pete Crow-Armstrong (1/10)", "1/1", false], ["Judge (1/1)", "1/1", true], ["Ohtani (21/25)", "1/25", false], ["Ohtani (1/25)", "(1/25)", true], ["Batman #1390", "#1390", true], ["Batman #13", "#1", false], ["Batman (2023) #1 (4/750)", "Batman (2023) #1", true], ["Shohei Ohtani", "tani", true], ["O\u2019Neil Cruz", "o'neil", true]])
+    assert.equal(nameHas(name, text), want, `${text} in ${name}`);
+  const [d] = await ask([["find_listings", { symbol: SYMBOL, nameContains: "1/25" }]]);
+  assert.deepEqual([d.deals.length, d.otherMarketplaces.listings.map((l) => l.name)], [0, ["Paul Skenes Gold (1/25)"]]);
+});
+
+check("a card from a deck named after somebody is not the cheapest of them", async () => {
+  const [d] = await ask([["find_listings", { symbol: SYMBOL, nameContains: "Skenes" }]], { VENUES_TITLE: "1" });
+  assert.match(d.summary, /2 Magic Eden listing\(s\) shown, cheapest at 201 SOL\./);
+});
+
 check("a wallet whose purchases had no usable price reads null, not zero spent", async () => {
   const { summarizeSales } = await load("market");
   const now = Math.floor(Date.now() / 1000);

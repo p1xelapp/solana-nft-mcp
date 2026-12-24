@@ -158,6 +158,8 @@ export interface VenueBook {
 
 export interface CollectionBook {
   venues: Record<ListingVenue, VenueBook>;
+  /** Every listing anybody can buy now, in no order. */
+  open: ChainListing[];
   itemsRead: number;
   /** Accounts that hold an item and could not be read, so a cheaper listing may be missing. */
   unread: number;
@@ -191,6 +193,7 @@ export async function collectionBook(collection: string, signal?: AbortSignal): 
   }
   const empty = (): VenueBook => ({ listed: 0, cheapest: [], restricted: 0, ended: 0 });
   const venues: Record<ListingVenue, VenueBook> = { tensor: empty(), opensea: empty() };
+  const open: ChainListing[] = [];
   let unread = 0;
   for (const [account, a] of await sol.accountsRaw(accounts, LIST_STATE_SIZE, signal)) {
     // Closed since the scan: sold or withdrawn.
@@ -213,6 +216,7 @@ export async function collectionBook(collection: string, signal?: AbortSignal): 
         book.zeroPriced = (book.zeroPriced ?? 0) + 1;
         continue;
       }
+      open.push(l);
       const i = book.cheapest.findIndex((c) => c.currency === l.currency);
       if (i < 0) book.cheapest.push(l);
       else if (BigInt(l.amountRaw) < BigInt(book.cheapest[i]!.amountRaw)) book.cheapest[i] = l;
@@ -220,7 +224,7 @@ export async function collectionBook(collection: string, signal?: AbortSignal): 
   }
   const rank = (l: ChainListing): number => (l.currency === "SOL" ? 0 : l.price !== null ? 1 : 2);
   for (const b of Object.values(venues)) b.cheapest.sort((a, z) => rank(a) - rank(z) || a.currency.localeCompare(z.currency));
-  return { venues, itemsRead: scan.items.length, unread, stale: scan.stale, readAt: scan.cachedAt };
+  return { venues, open, itemsRead: scan.items.length, unread, stale: scan.stale, readAt: scan.cachedAt };
 }
 
 /** The listing that stands for a marketplace's floor: the cheapest in SOL, or in the first priced currency when nothing is in SOL. */

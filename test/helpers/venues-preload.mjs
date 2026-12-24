@@ -3,7 +3,9 @@
  * Candy's are: Magic Eden's escrow, OpenSea's listing accounts and Tensor's.
  * VENUES_ROYALTY sets the collection's royalty in basis points ("none" leaves
  * the record out). VENUES_ME: ok, down, unknown-item, or shared (Magic Eden
- * files another collection's items under the same symbol).
+ * files another collection's items under the same symbol). VENUES_SCAN=down and
+ * VENUES_INDEX=down fail the account scan and the asset index. VENUES_TITLE=1
+ * adds a cheap card of somebody else from a "Paul Skenes Deck".
  */
 import "./endpoint-probes.mjs";
 import dns from "node:dns/promises";
@@ -31,6 +33,7 @@ export const ITEMS = [
   { name: "José Ramírez Gold (7/25)", at: "tensor", price: 2.4 },
   { name: "Julio Rodríguez Gold (2/25)", at: null },
   { name: "Pete Crow-Armstrong Gold (1/10)", at: "me", price: 2.35 },
+  ...(process.env.VENUES_TITLE ? [{ name: "Tarik Skubal, Paul Skenes Deck (9/25)", at: "me", price: 2.31, player: "Tarik Skubal" }] : []),
 ].map((i, n) => ({ ...i, mint: address(`venues item ${n}`) }));
 
 const { listingAddress: pda, LISTING_VENUES } = await import(new URL("../../dist/lib/chain-listings.js", import.meta.url).href);
@@ -77,7 +80,7 @@ const asset = (id) => {
   const i = ITEMS.find((x) => x.mint === id);
   return i ? record(id, i.name, holderOf(i), process.env.VENUES_ME === "shared" && i.at === "me" ? OTHER : COLLECTION) : null;
 };
-const row = (i) => ({ pdaAddress: address(`row ${i.mint}`), tokenMint: i.mint, seller: SELLER, price: i.price, tokenSize: 1, listingSource: "M3", token: { mintAddress: i.mint, name: i.name, collection: SYMBOL, attributes: [] }, priceInfo: { solPrice: { rawAmount: String(Math.round(i.price * 1e9)), address: "So11111111111111111111111111111111111111112", decimals: 9 } } });
+const row = (i) => ({ pdaAddress: address(`row ${i.mint}`), tokenMint: i.mint, seller: SELLER, price: i.price, tokenSize: 1, listingSource: "M3", token: { mintAddress: i.mint, name: i.name, collection: SYMBOL, attributes: [{ trait_type: "Player", value: i.player ?? i.name.split(" Gold")[0] }] }, priceInfo: { solPrice: { rawAmount: String(Math.round(i.price * 1e9)), address: "So11111111111111111111111111111111111111112", decimals: 9 } } });
 
 dns.lookup = async () => [{ address: "93.184.216.34", family: 4 }];
 const json = (b, status = 200) => new Response(JSON.stringify(b), { status, headers: { "content-type": "application/json" } });
@@ -90,10 +93,12 @@ globalThis.fetch = async (input, init) => {
     if (method === "getAccountInfo") return answer({ context, value: wire(accounts.get(params[0]), params[1]?.dataSlice) });
     if (method === "getMultipleAccounts") return answer({ context, value: params[0].map((a) => wire(accounts.get(a), params[1]?.dataSlice)) });
     if (method === "getProgramAccounts") {
+      if (process.env.VENUES_SCAN === "down") return json({ jsonrpc: "2.0", id, error: { code: -32000, message: "server error" } });
       const rows = params[0] === CORE ? ITEMS.map((i) => ({ pubkey: i.mint, account: wire(accounts.get(i.mint), params[1].dataSlice) })) : [];
       return answer(params[1].withContext ? { context, value: rows } : rows);
     }
     if (method === "getTokenAccountsByOwner") return answer({ context, value: params[0] === TOKEN_HOLDER && params[1].mint === TOKEN_NFT ? [{ pubkey: address("token account"), account: { data: [Buffer.from([1, 0, 0, 0, 0, 0, 0, 0]).toString("base64"), "base64"], owner: TOKEN } }] : [] });
+    if (process.env.VENUES_INDEX === "down" && /^getAsset/.test(method)) return json({ jsonrpc: "2.0", id, error: { code: -32603, message: "internal error" } });
     if (method === "getAsset") { const a = asset(params.id); return a ? answer(a) : json({ jsonrpc: "2.0", id, error: { code: -32000, message: "RecordNotFound Error: Asset Not Found" } }); }
     if (method === "getAssetBatch") return answer(params.ids.map(asset));
     if (method === "getSignaturesForAddress") return answer([]);

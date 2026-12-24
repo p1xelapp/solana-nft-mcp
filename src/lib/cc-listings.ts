@@ -16,6 +16,8 @@
  */
 import * as sol from "../sources/solana.js";
 import { getAssetNames } from "../sources/das.js";
+import type { MeListing } from "../sources/magiceden.js";
+import { traitFilterVerdict, type TraitFilter } from "../market.js";
 import { CC_COLLECTION_CORE, CC_COLLECTION_LEGACY, CC_COLLECTION_PACKS, CC_MARKETPLACE } from "./phygital.js";
 
 /** The collections whose items are listed there. */
@@ -190,6 +192,73 @@ export async function ccMarket(collections: readonly string[], signal?: AbortSig
         ". listed and middlePrice are of every listing, checked or not. Whether an item is locked, or the marketplace paused, was not checked. Each card is a different card, so the cheapest is not a price for the others. " +
         (others.length ? `Not counted here: Collector Crypt's other collection${others.length === 1 ? "" : "s"} ${others.join(" and ")}.` : "") +
         (cheapest.length && cheapest.slice(0, SHOWN).every((l) => name(l) === null) ? " The names could not be read just now." : ""),
+    },
+  };
+}
+
+/** Named in this many at a time, cheapest first. */
+const NAMED_AT_ONCE = 1_000;
+const NAMED_AT_MOST = 5_000;
+
+/**
+ * Collector Crypt's own marketplace, searched by name, serial or trait. A
+ * listing carries no name, so the asset index names them cheapest first until
+ * enough match; the answer says how far that went.
+ */
+export async function ccSearch(opts: { fits?: (l: MeListing) => boolean; /** Whether the item itself matches, not only the title around it. */ itself?: (l: MeListing) => boolean; traits?: readonly TraitFilter[]; limit: number; signal: AbortSignal }): Promise<{ summary: string; block: Record<string, unknown> }> {
+  if (!opts.fits && !opts.traits?.length) return ccMarket(CC_CARD_COLLECTIONS, opts.signal);
+  const reads = await Promise.allSettled(CC_CARD_COLLECTIONS.map((collection) => ccListings({ collection }, opts.signal)));
+  const good = reads.flatMap((r) => (r.status === "fulfilled" ? [r.value] : []));
+  if (!good.length) throw (reads[0] as PromiseRejectedResult).reason;
+  const all = good.flatMap((g) => g.listings).sort((a, b) => a.price - b.price);
+  const matched: { l: CcListing; name: string; itself: boolean }[] = [];
+  let looked = 0;
+  let unnamed = 0;
+  while (looked < Math.min(all.length, NAMED_AT_MOST) && matched.filter((m) => m.itself).length < opts.limit) {
+    const chunk = all.slice(looked, looked + NAMED_AT_ONCE);
+    const names = await getAssetNames(chunk.map((l) => l.mint), { signal: opts.signal, traits: true }).then((r) => r.names, () => null);
+    if (!names) break;
+    looked += chunk.length;
+    for (const l of chunk) {
+      const item = names.get(l.mint);
+      if (!item?.name) {
+        unnamed++;
+        continue;
+      }
+      const row: MeListing = { tokenMint: l.mint, seller: l.seller, token: { name: item.name, attributes: (item.traits ?? []).map((t) => ({ trait_type: t.trait, value: t.value })) } };
+      if (traitFilterVerdict(row, opts.traits) === "match" && (!opts.fits || opts.fits(row))) matched.push({ l, name: item.name, itself: opts.itself?.(row) ?? true });
+    }
+  }
+  if (looked === 0 && all.length) throw new Error("no names could be read");
+  // A card that matches by itself comes before one from a deck named after it.
+  matched.sort((a, b) => Number(b.itself) - Number(a.itself));
+  const front = matched.slice(0, CHECKED);
+  const { of } = await standing(front.map((m) => m.l), opts.signal);
+  const live = front.filter((m) => of(m.l) !== "gone");
+  const missing = good.length < CC_CARD_COLLECTIONS.length;
+  const whole = looked >= all.length && !unnamed && !missing;
+  const reach = whole ? `all ${all.length} listings there` : `the ${looked} cheapest of ${all.length} listings there`;
+  const best = live[0];
+  return {
+    summary:
+      (best ? `Collector Crypt's own marketplace has a match from ${best.l.price} USDC${best.itself ? "" : ", though it matches only in the title around the card"}${of(best.l) === "unchecked" ? ", though whether its seller still has it was not checked" : ""}, looking through ${reach}` : `No match on Collector Crypt's own marketplace, looking through ${reach}`) +
+      (missing ? "; one of its two card collections could not be read just now" : "") +
+      ".",
+    block: {
+      listed: all.length,
+      lookedThrough: looked,
+      ...(unnamed ? { unnamed } : {}),
+      matched: matched.length - (front.length - live.length),
+      ...(front.length > live.length ? { leftOut: front.length - live.length } : {}),
+      currency: "USDC",
+      priceIs: "no-marketplace-fee-on-top",
+      listings: live.slice(0, opts.limit).map(({ l, name, itself }) => ({ price: l.price, mint: l.mint, name, ...(itself ? {} : { matchedTitleOnly: true }), seller: l.seller, listedAt: l.listedAt, ...(of(l) === "unchecked" ? { sellerChecked: false } : {}) })),
+      note:
+        "Listings on Collector Crypt's marketplace program, read from the chain with no key and named by the asset index, cheapest first. One marked matchedTitleOnly matched in the set or deck title around the card, and comes last. " +
+        (whole ? "" : "Dearer listings were not looked through, so a match can be missing. ") +
+        "Whether an item is locked, or the marketplace paused, was not checked.",
+      stale: good.some((g) => g.stale),
+      readAt: good.map((g) => g.readAt).sort()[0]!,
     },
   };
 }
