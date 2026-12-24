@@ -11,7 +11,7 @@ name) to the service that can answer it, and to nobody else:
 
 | Service | Host | When | What it receives |
 |---|---|---|---|
-| Solana RPC and asset index | `api.mainnet-beta.solana.com`, `solana-rpc.publicnode.com`, `solana.leorpc.com`, or the endpoint you set in `SOLANA_RPC_URL` / `DAS_RPC_URL` | Any question answered from the chain | The addresses being read |
+| Solana RPC and asset index | `api.mainnet-beta.solana.com` (or `api.mainnet.solana.com`, the same service's newer name), `solana-rpc.publicnode.com`, or the endpoint you set in `SOLANA_RPC_URL` / `DAS_RPC_URL` | Any question answered from the chain | The addresses being read |
 | Magic Eden | `api-mainnet.magiceden.dev` | Listings, floors, sales, wallet activity | Collection symbols, mint and wallet addresses |
 | OpenSea | `api.opensea.io` | Stats, listings and sales that OpenSea carries | Collection slugs, mint and wallet addresses, and an API key |
 | Public metadata gateways | `arweave.net`, `ar-io.net`, `gateway.irys.xyz`, `uploader.irys.xyz`, `permaweb.candy.io`, `ipfs.io`, `shdw-drive.genesysgo.net`, and subdomains of `arweave.net`, `ar-io.net` and `permaweb.candy.io` | Only in `get_asset`, when the index omits an item's image or traits, or for a Collector Crypt card, whose current insured value is in that file. Its on-chain URI has to use an allowlisted HTTPS gateway (private/reserved IPs and other hosts are refused) | The item's on-chain metadata path |

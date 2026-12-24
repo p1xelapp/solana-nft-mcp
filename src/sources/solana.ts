@@ -178,7 +178,12 @@ interface RpcEndpoint {
   url: string;
   /** False for an endpoint known to answer history requests with an empty list. */
   keepsHistory?: boolean;
+  /** A second address of the same node, asked only while the first cannot be reached. */
+  aliasOf?: string;
 }
+
+/** The id a person's own endpoint goes by in every answer. It never carries the URL. */
+const OWN_ENDPOINT = "your SOLANA_RPC_URL";
 
 /**
  * Methods whose answer is a HISTORY LIST. An endpoint that keeps no history
@@ -237,7 +242,116 @@ function endpoints(): RpcEndpoint[] {
     registerUrlCredentials(custom);
     requireSecureEndpoint("SOLANA_RPC_URL", custom);
   }
-  return custom ? [{ id: "your SOLANA_RPC_URL", url: custom }, ...PUBLIC_RPC_ENDPOINTS] : [...PUBLIC_RPC_ENDPOINTS];
+  return custom ? [{ id: OWN_ENDPOINT, url: custom }, ...PUBLIC_RPC_ENDPOINTS] : [...PUBLIC_RPC_ENDPOINTS];
+}
+
+/**
+ * What this run has learned about each endpoint, so one that cannot serve
+ * something is not asked first for it again. Kept in memory only, and
+ * forgotten after an hour or sooner, because endpoints change.
+ */
+const LEARNED_MS = 3_600_000;
+/** `endpoint method` that answered "no such method", and until when that is believed. */
+const lacksMethod = new Map<string, number>();
+/** Endpoints whose name could not be reached, and until when their second address is asked instead. */
+const unreachable = new Map<string, number>();
+/** Whether an endpoint keeps full history, or holds accounts of every program read here. */
+const endpointFacts = new Map<string, { value: Promise<boolean | null>; until: number }>();
+const believed = (m: Map<string, number>, key: string): boolean => (m.get(key) ?? 0) > Date.now();
+
+/** One small question about an endpoint itself, outside the retries and fallbacks of rpc(). Undefined when it did not answer. */
+async function askEndpoint(ep: RpcEndpoint, method: string, params: unknown[]): Promise<unknown> {
+  try {
+    assertOnline(ep.url);
+    if (originPauseLeftMs(ep.url) > 0) return undefined;
+    await gateFor(ep.url)();
+    const res = await fetch(ep.url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: ++rpcId, method, params }),
+      redirect: "manual",
+      signal: AbortSignal.timeout(5_000),
+    });
+    if (!res.ok) {
+      const pause = res.status === 429 ? retryAfterMs(res.headers.get("retry-after")) : 0;
+      if (pause > 0) pauseOrigin(ep.url, pause);
+      await res.body?.cancel().catch(() => undefined);
+      return undefined;
+    }
+    const j = await readBoundedJson<{ result?: unknown } | null>(res, ep.id, 100_000);
+    return j && typeof j === "object" ? j.result : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The answer, or null as soon as the caller gives up. The question itself goes on for whoever asks next. */
+async function orGivenUp<T>(p: Promise<T>, signal: AbortSignal | undefined): Promise<T | null> {
+  if (!signal) return p;
+  if (signal.aborted) return null;
+  let stop!: () => void;
+  const left = new Promise<null>((r) => { stop = () => r(null); });
+  signal.addEventListener("abort", stop, { once: true });
+  try {
+    return await Promise.race([p, left]);
+  } finally {
+    signal.removeEventListener("abort", stop);
+  }
+}
+
+/** Ask once, share the answer, and ask again after a minute when it did not come. */
+function endpointFact(ep: RpcEndpoint, what: string, ask: () => Promise<boolean | null>): Promise<boolean | null> {
+  const key = `${ep.url} ${what}`;
+  const known = endpointFacts.get(key);
+  if (known && known.until > Date.now()) return known.value;
+  const entry = { value: ask(), until: Date.now() + LEARNED_MS };
+  endpointFacts.set(key, entry);
+  void entry.value.then((v) => {
+    if (v === null) entry.until = Date.now() + COOLDOWN_MS;
+  });
+  return entry.value;
+}
+
+/** A slot from May 2021. The program behind every Solana NFT standard here is younger. */
+const BEFORE_NFTS = 80_000_000;
+
+/**
+ * Whether an endpoint holds transactions back to the first NFTs. Many free
+ * plans keep hours or days, and answer an older question with a short list
+ * and no error, which reads as "2 events, complete history" for an item with
+ * six and as "one day old" for a wallet of two years.
+ */
+const keepsFullHistory = (ep: RpcEndpoint): Promise<boolean | null> =>
+  endpointFact(ep, "history", async () => {
+    const first = await askEndpoint(ep, "getFirstAvailableBlock", []);
+    return typeof first === "number" && Number.isSafeInteger(first) && first >= 0 ? first <= BEFORE_NFTS : null;
+  });
+
+/** One account that has long existed and will not close, for each program whose accounts are read here. */
+const LASTING_ACCOUNTS = [
+  "8BvHMsQZ2vihNBWFw3NcLYdpJzKsuz3kSrJUUwC5Lx4K", // Metaplex Core
+  "5x38Kp4hvdomTCnCrAny4UtMUt5rQBdB6px2K1Ui45Wq", // Token Metadata
+  "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", // SPL Token
+  "4zdNGgAtFsW1cQgHqkiWyRsxaAgxrSRRynnuunxzjxue", // Tensor
+];
+
+/**
+ * Whether an endpoint holds the accounts of every program read here. One with
+ * a partial index answers null, without an error, for an account that exists,
+ * so its null is worth nothing until this says otherwise.
+ */
+const holdsAllAccounts = (ep: RpcEndpoint): Promise<boolean | null> =>
+  endpointFact(ep, "accounts", async () => {
+    const r = (await askEndpoint(ep, "getMultipleAccounts", [LASTING_ACCOUNTS, { encoding: "base64", dataSlice: { offset: 0, length: 0 } }])) as { value?: unknown } | undefined;
+    const value = r && typeof r === "object" ? r.value : undefined;
+    if (!Array.isArray(value) || value.length !== LASTING_ACCOUNTS.length) return null;
+    return value.every((a) => a !== null);
+  });
+
+/** True when an account read came back with an account missing. */
+function saysMissing(method: string, result: unknown): boolean {
+  const value = result && typeof result === "object" ? (result as { value?: unknown }).value : undefined;
+  return method === "getAccountInfo" ? value === null : method === "getMultipleAccounts" && Array.isArray(value) && value.includes(null);
 }
 
 /** True when a fetch failure is a deterministic TLS/certificate handshake refusal rather than transient load. */
@@ -396,9 +510,11 @@ export async function pinnedWalk<T>(run: (pin: EndpointPin) => Promise<T>): Prom
  * Anything that says "this endpoint is not answering" - transport failure,
  * 429, 5xx, any other non-200, a non-JSON body, a provider error code, or an
  * envelope carrying neither `result` nor `error` - retries here and then moves
- * to the next endpoint. A real chain error (bad parameter, unsupported method)
- * is thrown straight out: rotating would only collect the same answer three
- * more times and cost the user ten seconds.
+ * to the next endpoint. So does "no such method": which methods a node serves
+ * is that node's choice, and Agave 5.0 drops most account and history reads
+ * from the node itself. A real chain error (a bad parameter) is thrown
+ * straight out: rotating would only collect the same answer three more times
+ * and cost the user ten seconds.
  */
 async function rpc<T>(method: string, params: unknown[], trace?: RpcTrace, pin?: EndpointPin, signal?: AbortSignal, waited = false): Promise<T> {
   // The request this read serves may be cancelled without anyone passing the
@@ -407,7 +523,7 @@ async function rpc<T>(method: string, params: unknown[], trace?: RpcTrace, pin?:
   signal = withAmbient(signal);
   const all = endpoints();
   const now = Date.now();
-  const isCooling = (ep: RpcEndpoint) => (cooldown.get(ep.id) ?? 0) >= now;
+  const isCooling = (ep: RpcEndpoint) => (cooldown.get(ep.id) ?? 0) >= now || believed(lacksMethod, `${ep.url} ${method}`);
   // Cooling endpoints are demoted, never removed. Skipping them entirely lets
   // one fresh endpoint fail and produce "every endpoint was tried" while two
   // recovered ones were never asked - a self-inflicted outage.
@@ -419,6 +535,15 @@ async function rpc<T>(method: string, params: unknown[], trace?: RpcTrace, pin?:
       throw new NoHistoryPinError(`${pin.ep.id} keeps no transaction history, so this walk restarts on an endpoint that does`);
     }
     list = list.filter((ep) => ep.keepsHistory !== false);
+    // The person's own endpoint is asked how far back it goes before its list
+    // is read as a history. Short, or no answer: the public node is read.
+    const own = list.find((ep) => ep.id === OWN_ENDPOINT);
+    if (own && (await orGivenUp(keepsFullHistory(own), signal)) !== true) {
+      if (pin?.ep === own || pin?.ep?.id === OWN_ENDPOINT) {
+        throw new NoHistoryPinError(`${own.id} keeps only recent transactions, so this walk restarts on an endpoint that keeps them all`);
+      }
+      list = list.filter((ep) => ep !== own);
+    }
   }
   if (pin) {
     // Pinned: one endpoint for the whole walk. Rotating mid-walk is what
@@ -447,6 +572,8 @@ async function rpc<T>(method: string, params: unknown[], trace?: RpcTrace, pin?:
   /** Endpoints that were pausing when this read reached them, even if the pause has ended since. */
   const pausedHere = new Set<string>();
   for (const ep of list) {
+    // The same node under its other name: only worth asking while the first name fails.
+    if (ep.aliasOf && ep !== pin?.ep && !believed(unreachable, ep.aliasOf)) continue;
     const wasCooling = isCooling(ep);
     const pausedFor = originPauseLeftMs(ep.url);
     if (pausedFor > 0) {
@@ -563,11 +690,12 @@ async function rpc<T>(method: string, params: unknown[], trace?: RpcTrace, pin?:
             if (version === null) throw new VersionUnnamedAtEndpoint(msg);
             throw new TransactionVersionError(msg, version);
           }
-          // Account-scan methods such as getProgramAccounts were deprecated in
-          // Agave 4.5 (November 2026) and may be absent on newer or restricted
-          // nodes (-32601 Method not found) while another configured endpoint
-          // still serves them via an indexer. Move on instead of stopping here.
-          if (j.error.code === METHOD_NOT_FOUND && (SCAN_METHODS.has(method) || method === TOKEN_SCAN)) {
+          // A node that does not serve this method, or does not index this
+          // program, says nothing about the chain. Agave 4.5 deprecated the
+          // account scans and 5.0 drops 31 reads, while another endpoint still
+          // serves them through an indexer. Move on instead of stopping here.
+          if (j.error.code === METHOD_NOT_FOUND || (j.error.code === PROGRAM_NOT_INDEXED && INDEXED_METHODS.has(method))) {
+            if (j.error.code === METHOD_NOT_FOUND) lacksMethod.set(`${ep.url} ${method}`, Date.now() + LEARNED_MS);
             throw new MethodUnsupportedAtEndpoint(own ? `provider error ${code}` : `${code}: ${upstreamMessage(j.error.message)}`);
           }
           // A history page asked to continue from a signature this node has
@@ -597,12 +725,15 @@ async function rpc<T>(method: string, params: unknown[], trace?: RpcTrace, pin?:
           }
         }
         cooldown.delete(ep.id);
+        if (saysMissing(method, j.result) && (await orGivenUp(holdsAllAccounts(ep), signal)) === false) {
+          throw new PartialIndexAtEndpoint("does not hold the accounts of every program, and had no such account");
+        }
         // publicnode kept about two days of transactions on 2026-12-22 and
         // answers null for anything older, exactly as for a signature that
         // never existed. With mainnet-beta pausing, a confirmed sale read as
         // "no transaction". Such a null is held back while an endpoint that
         // does keep history is still worth asking.
-        if (method === "getTransaction" && !pin && ep.keepsHistory === false && j.result === null) {
+        if (method === "getTransaction" && !pin && j.result === null && (ep.keepsHistory === false || (ep.id === OWN_ENDPOINT && (await orGivenUp(keepsFullHistory(ep), signal)) !== true))) {
           prunedNull = true;
           problems.push(`${label(ep)} keeps only recent transactions and did not have this one`);
           break;
@@ -630,7 +761,7 @@ async function rpc<T>(method: string, params: unknown[], trace?: RpcTrace, pin?:
         // time went to a source that was not answering. A cursor or format
         // refusal is an answer, and a 429 was counted where it arrived.
         if (e instanceof BusyAtEndpoint && e.code === -32429) noteSourceUse(sourceName(ep.url), { rateLimited: 1 });
-        else if (!(e instanceof CursorUnknownAtEndpoint) && !(e instanceof RateLimitedEndpoint) && !(e instanceof VersionBehindAtEndpoint) && !(e instanceof VersionUnnamedAtEndpoint) && !(e instanceof MethodUnsupportedAtEndpoint) && !(e instanceof EndpointError && /^HTTP 429\b/.test(e.message))) noteSourceUse(sourceName(ep.url), { failed: 1 });
+        else if (!(e instanceof CursorUnknownAtEndpoint) && !(e instanceof RateLimitedEndpoint) && !(e instanceof VersionBehindAtEndpoint) && !(e instanceof VersionUnnamedAtEndpoint) && !(e instanceof MethodUnsupportedAtEndpoint) && !(e instanceof PartialIndexAtEndpoint) && !(e instanceof EndpointError && /^HTTP 429\b/.test(e.message))) noteSourceUse(sourceName(ep.url), { failed: 1 });
         if (e instanceof CursorUnknownAtEndpoint) cursorUnknown = true;
         if (e instanceof RateLimitedEndpoint) {
           pausedHere.add(ep.url);
@@ -640,6 +771,7 @@ async function rpc<T>(method: string, params: unknown[], trace?: RpcTrace, pin?:
         // straight out instead, one overloaded moment on 19 Nov 2026 made a
         // real sale "unverifiable" that the same request confirmed 167 ms later.
         if (e instanceof BusyAtEndpoint) break;
+        if (e instanceof PartialIndexAtEndpoint) break;
         if (e instanceof MethodUnsupportedAtEndpoint) {
           methodUnsupported++;
           break;
@@ -664,6 +796,10 @@ async function rpc<T>(method: string, params: unknown[], trace?: RpcTrace, pin?:
       }
     }
     if (prunedNull && lastErr === undefined) continue;
+    // No connection, or a host that says it moved: the node's other name is
+    // asked next, and first for the next minute. A slow or busy node is not
+    // asked again by another name; it is the same node with the same limits.
+    if (nameFailed(lastErr)) unreachable.set(ep.id, Date.now() + COOLDOWN_MS);
     if (lastErr instanceof BusyAtEndpoint) {
       busyEndpoints++;
       busyMessage = lastErr.message;
@@ -673,13 +809,13 @@ async function rpc<T>(method: string, params: unknown[], trace?: RpcTrace, pin?:
     // A busy moment is not a broken endpoint either: putting all three public
     // endpoints on a minute's cooldown after one overloaded read demoted the
     // only one that keeps history.
-    if (!(lastErr instanceof RateLimitedEndpoint) && !(lastErr instanceof CursorUnknownAtEndpoint) && !(lastErr instanceof VersionBehindAtEndpoint) && !(lastErr instanceof VersionUnnamedAtEndpoint) && !(lastErr instanceof MethodUnsupportedAtEndpoint) && !(lastErr instanceof BusyAtEndpoint)) cooldown.set(ep.id, Date.now() + COOLDOWN_MS);
+    if (!(lastErr instanceof RateLimitedEndpoint) && !(lastErr instanceof CursorUnknownAtEndpoint) && !(lastErr instanceof VersionBehindAtEndpoint) && !(lastErr instanceof VersionUnnamedAtEndpoint) && !(lastErr instanceof MethodUnsupportedAtEndpoint) && !(lastErr instanceof PartialIndexAtEndpoint) && !(lastErr instanceof BusyAtEndpoint)) cooldown.set(ep.id, Date.now() + COOLDOWN_MS);
     // Our own error classes carry text written here. Anything else is the
     // runtime's or the endpoint's, and for the person's own endpoint that text
     // can quote the URL, key and all, so only its kind is relayed.
     const ours = lastErr instanceof EndpointError || lastErr instanceof RateLimitedEndpoint;
     const why =
-      ep.id === "your SOLANA_RPC_URL" && !ours
+      ep.id === OWN_ENDPOINT && !ours
         ? `could not be read (${lastErr instanceof Error ? lastErr.name : "error"}; the message is not relayed, because it can contain your endpoint's URL)`
         : lastErr instanceof Error
           ? transportCause(lastErr)
@@ -738,7 +874,7 @@ async function rpc<T>(method: string, params: unknown[], trace?: RpcTrace, pin?:
   }
   if (endpointsAsked > 0 && methodUnsupported === endpointsAsked) {
     throw new ChainUnavailableError(
-      `none of the Solana RPC endpoints asked serves ${method} (deprecated in Agave 4.5, November 2026; ${problems.join("; ")}). Point SOLANA_RPC_URL at an indexer-backed endpoint that supports it, or rely on the bundled registry.`,
+      `none of the Solana RPC endpoints asked serves ${method} (Solana's node software is dropping older reads: Agave 4.5 deprecated them and 5.0 removes them; ${problems.join("; ")}). An update of this server may know a new endpoint. Until then, point SOLANA_RPC_URL at an endpoint that serves it.`,
     );
   }
   // Every endpoint asked said it was overloaded: the reason is that, in the
@@ -782,6 +918,12 @@ function errorCauseCode(e: unknown): string | null {
 function isTerminalTransportError(e: unknown): boolean {
   const code = errorCauseCode(e);
   return code !== null && TERMINAL_TRANSPORT_CODE.test(code);
+}
+
+/** True when a request never reached a node by this name, or the name's host said the node is not there. */
+export function nameFailed(e: unknown): boolean {
+  if (e instanceof EndpointError) return /^HTTP (?:3\d\d|404|410)\b/.test(e.message);
+  return e instanceof TypeError && errorCauseCode(e) !== null;
 }
 
 function transportCause(e: Error): string {
@@ -829,14 +971,17 @@ class BusyAtEndpoint extends EndpointError {
   }
 }
 
-/** JSON-RPC code for an unsupported or removed RPC method (e.g. getProgramAccounts on nodes without account scans). */
+/** JSON-RPC code for an unsupported or removed RPC method. */
 const METHOD_NOT_FOUND = -32601;
-/** Account-scan RPC methods deprecated in Agave 4.5 where one endpoint may refuse -32601 while another still answers. */
+/** JSON-RPC code for "this node does not index that program", which only an index-backed read can get. */
+const PROGRAM_NOT_INDEXED = -32010;
+/** Account scans, which a node may serve while refusing them to callers without an account. */
 const SCAN_METHODS = new Set(["getProgramAccounts"]);
-/** Deprecated with it, but light enough that a refusal is not worth waiting out. */
-const TOKEN_SCAN = "getTokenAccountsByOwner";
-/** One endpoint does not serve an account-scan method: move on to the next endpoint without cooling this one. */
+const INDEXED_METHODS = new Set(["getProgramAccounts", "getTokenAccountsByOwner"]);
+/** One endpoint does not serve this read: move on to the next endpoint without cooling this one. */
 class MethodUnsupportedAtEndpoint extends EndpointError {}
+/** One endpoint holds only some programs' accounts, so its "no such account" is not the chain's. */
+class PartialIndexAtEndpoint extends EndpointError {}
 
 /** The node's code for "this transaction is in a format newer than the request allows". */
 const TX_VERSION_UNSUPPORTED = -32015;

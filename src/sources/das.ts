@@ -56,6 +56,11 @@ const gateFor = (url: string) => originGate(url, DAS_MIN_INTERVAL_MS);
 // the offline fixtures too; if getAsset stops answering for it, DAS is gone.
 const CANARY = "8BvHMsQZ2vihNBWFw3NcLYdpJzKsuz3kSrJUUwC5Lx4K";
 
+/** The same node under its newer name, for the day the older one stops resolving. Never asked while the first name works. */
+const PUBLIC_DAS_ALIAS = "https://api.mainnet.solana.com";
+/** Until when the other name is used, after the first one could not be reached. */
+let firstNameFailedUntil = 0;
+
 function endpoints(): { id: string; url: string }[] {
   const custom = process.env.DAS_RPC_URL?.trim();
   // Registered before the first request: an index that echoes the request
@@ -64,7 +69,7 @@ function endpoints(): { id: string; url: string }[] {
     registerUrlCredentials(custom);
     requireSecureEndpoint("DAS_RPC_URL", custom);
   }
-  const list = [{ id: "rpc-mainnet-beta", url: PUBLIC_DAS }];
+  const list = [{ id: "rpc-mainnet-beta", url: Date.now() < firstNameFailedUntil ? PUBLIC_DAS_ALIAS : PUBLIC_DAS }];
   return custom ? [{ id: "your DAS_RPC_URL", url: custom }, ...list] : list;
 }
 
@@ -86,6 +91,14 @@ async function call<T>(method: string, params: Record<string, unknown>, signal?:
   const withoutTheMethod: string[] = [];
   const missingAsset: string[] = [];
   const all = endpoints();
+  /** Endpoints that must all agree before "missing" or "not served" is said. A name that failed is replaced by the other one. */
+  let voices = all.length;
+  const tryOtherName = (ep: { id: string; url: string }) => {
+    if (ep.url !== PUBLIC_DAS) return;
+    firstNameFailedUntil = Date.now() + 60_000;
+    all.push({ id: ep.id, url: PUBLIC_DAS_ALIAS });
+    voices = all.length - 1;
+  };
   for (const ep of all) {
     assertOnline(ep.url);
     // A caller whose deadline has passed gets no further requests spent on it.
@@ -121,6 +134,7 @@ async function call<T>(method: string, params: Record<string, unknown>, signal?:
       if (r.status >= 300 && r.status < 400) {
         await r.body?.cancel().catch(() => undefined);
         last = `${ep.id} answered HTTP ${r.status}, a redirect this server refuses to follow`;
+        tryOtherName(ep);
         continue;
       }
       if (r.status === 429 || r.status >= 500) {
@@ -136,6 +150,7 @@ async function call<T>(method: string, params: Record<string, unknown>, signal?:
     } catch (e) {
       if (e instanceof OversizedBodyError) throw e;
       noteSourceUse(sourceName(ep.url), { failed: 1 });
+      if (e instanceof TypeError && (e.cause as { code?: unknown } | undefined)?.code !== undefined) tryOtherName(ep);
       // `JSON.parse` puts a slice of the offending body into its own message,
       // so this text is partly written by the endpoint. It travels into the
       // capability note and from there into a successful status answer.
@@ -187,12 +202,12 @@ async function call<T>(method: string, params: Record<string, unknown>, signal?:
     }
     return { result: j.result as T, endpoint: ep.id };
   }
-  if (withoutTheMethod.length === all.length) {
+  if (withoutTheMethod.length === voices) {
     throw new DasUnsupported(`no configured endpoint serves ${method} (${withoutTheMethod.join(", ")})`);
   }
   // An endpoint that does not serve the method has no opinion about the
   // asset, so absence needs every endpoint that DOES serve it to say missing.
-  if (missingAsset.length > 0 && missingAsset.length + withoutTheMethod.length === all.length) throw new AssetMissingError("The asset index returned an explicit missing-asset response.");
+  if (missingAsset.length > 0 && missingAsset.length + withoutTheMethod.length === voices) throw new AssetMissingError("The asset index returned an explicit missing-asset response.");
   throw new UpstreamUnavailableError(
     `${SOURCE} did not answer (${last}). That is the asset index being busy or unreachable, not a problem with what you asked; the other sources still work.`,
     {

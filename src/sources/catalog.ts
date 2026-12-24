@@ -134,26 +134,8 @@ export const SOURCES: readonly SourceEntry[] = [
     officialDocs: "https://publicnode.com/",
     statusPage: "https://allnodes.statuspage.io/",
     lastVerified: VERIFIED,
-    fallback: "rpc-leorpc",
-    retention: "unknown (not documented)",
-  },
-  {
-    id: "rpc-leorpc",
-    name: "LeoRPC public Solana endpoint",
-    kind: "chain-rpc",
-    tier: 1,
-    keyRequired: false,
-    keyEnvVar: null,
-    wired: true,
-    answers: ["last-resort chain reads when the two endpoints ahead of it in the fallback order are both rate-limiting"],
-    cannotSee: ["the same off-chain market data no RPC node can see"],
-    officialDocs: "https://leorpc.com/",
-    statusPage: null,
-    lastVerified: VERIFIED,
     fallback: null,
     retention: "unknown (not documented)",
-    note:
-      "Reached with the vendor's shared public token in the URL - no signup and nothing issued to this user. Measured slowest of the three.",
   },
   {
     id: "metaplex-core",
@@ -457,21 +439,23 @@ export const WIRED_SOURCES: readonly SourceEntry[] = SOURCES.filter((s) => s.wir
  * catch it being busy. A user's own SOLANA_RPC_URL is inserted ahead of all of
  * these by src/sources/solana.ts.
  *
- * Note: Agave 4.5 (anza-xyz/agave PR 17045, merged 2026-11-24) deprecated account-scan RPC methods
- * (including getProgramAccounts, used by on-chain collection discovery under
- * known issuer keys and by the holder and wallet census, which falls back to
- * the asset index), with removal planned in Agave 5.0. When an
- * endpoint answers -32601 for getProgramAccounts, solana.ts rotates to the
- * next endpoint and surfaces a clear unavailable reason if none serves it.
+ * Note: Agave 4.5 (anza-xyz/agave PR 17045, merged 2026-11-24) deprecated the
+ * account scans, and Agave 5.0 (mainnet expected January 2027) stops serving
+ * 31 reads from the node itself, getAccountInfo among them. An endpoint that
+ * answers -32601 for any read is passed over by solana.ts for the next one,
+ * and the reason is said plainly if none serves it. Read 2026-12-23:
+ * https://solana.com/upgrades/rpc-v2-0-and-agave-rpc-removal
  */
-export const PUBLIC_RPC_ENDPOINTS: readonly { id: string; url: string; keepsHistory: boolean }[] = [
+export const PUBLIC_RPC_ENDPOINTS: readonly { id: string; url: string; keepsHistory: boolean; aliasOf?: string }[] = [
   { id: "rpc-mainnet-beta", url: "https://api.mainnet-beta.solana.com", keepsHistory: true },
+  // The same node under the name that replaced "mainnet-beta" on 16 Nov 2026.
+  // It shares the first one's limits, so it is asked only when that name fails.
+  { id: "rpc-mainnet", url: "https://api.mainnet.solana.com", keepsHistory: true, aliasOf: "rpc-mainnet-beta" },
   // Measured 2026-10-08: both answer getSignaturesForAddress with an EMPTY
   // list for assets mainnet-beta returns six transactions for, and
   // getTransaction with null. They serve current state, not history, so a
   // signature list is never read from them (see rpc() in solana.ts).
   { id: "rpc-publicnode", url: "https://solana-rpc.publicnode.com", keepsHistory: false },
-  { id: "rpc-leorpc", url: "https://solana.leorpc.com/?api_key=FREE", keepsHistory: false },
 ];
 
 /**

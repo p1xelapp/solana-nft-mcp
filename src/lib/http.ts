@@ -483,7 +483,7 @@ export function sourceName(urlOrLabel: string): string {
   if (sameOrigin(process.env.DAS_RPC_URL)) return "your asset index endpoint (DAS_RPC_URL)";
   // api.mainnet.solana.com is the Foundation's newer name for the same public
   // endpoint (the "mainnet-beta" label was retired on 16 Nov 2026).
-  if (host === "api.mainnet-beta.solana.com" || host === "api.mainnet.solana.com" || host === "solana-rpc.publicnode.com" || host === "solana.leorpc.com") return "the free public Solana RPC";
+  if (host === "api.mainnet-beta.solana.com" || host === "api.mainnet.solana.com" || host === "solana-rpc.publicnode.com") return "the free public Solana RPC";
   if (host === "api-mainnet.magiceden.dev" || host === "api-mainnet.magiceden.io") return "Magic Eden";
   if (host === "api.opensea.io") return "OpenSea";
   if (host === "registry.npmjs.org") return "npm";

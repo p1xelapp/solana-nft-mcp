@@ -3807,7 +3807,7 @@ registerTool(
       const prov = await getProvenanceWithSales(mint, depth);
       const provSummary =
         `${prov.name ? `"${prov.name}"` : mint}${prov.burned ? " (burned)" : ""}: ` +
-        `${prov.events.length} provenance event(s) decoded${prov.historyComplete ? " (complete history)" : " (incomplete history; check skippedTransactions and unread_gap)"}. ` +
+        `${prov.events.length} provenance event(s) decoded${prov.historyComplete ? (prov.mintObserved ? " (complete history)" : " (every transaction the endpoint listed; the mint itself was not recognised)") : " (incomplete history; check skippedTransactions and unread_gap)"}. ` +
         "Use verify_claim with claim sale to confirm any single sale receipt.";
       return ok({ summary: provSummary, ...prov });
     } catch (e) {
