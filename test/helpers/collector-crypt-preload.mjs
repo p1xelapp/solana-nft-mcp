@@ -146,7 +146,7 @@ globalThis.fetch = async (input, init) => {
     if (method === "getAssetBatch" && process.env.CC_TEST_BATCH === "down") return json({ jsonrpc: "2.0", id, error: { code: -32603, message: "internal error" } });
     if (method === "getAssetsByOwner") await new Promise((r) => setTimeout(r, 300));
     if (method === "getAssetsByOwner") ownersRead = true;
-    if (method === "getProgramAccounts" && process.env.CC_TEST_OWNERS === "down" && target === "CoREENxT6tW1HoK8ypY1SxRMZTcVPm7R94rH4PZNhX7d") return json({ jsonrpc: "2.0", id, result: [{ pubkey: FROZEN_CARD, account: coreAccount(frozenBytes) }] });
+    if (method === "getProgramAccounts" && process.env.CC_TEST_OWNERS === "down" && target === "CoREENxT6tW1HoK8ypY1SxRMZTcVPm7R94rH4PZNhX7d") return json({ jsonrpc: "2.0", id, result: { context: { slot: 1 }, value: [{ pubkey: FROZEN_CARD, account: coreAccount(frozenBytes) }] } });
     if (method === "getAssetsByOwner" && process.env.CC_TEST_OWNERS === "down") return json({ jsonrpc: "2.0", id, error: { code: -32603, message: "internal error" } });
     if (method === "getAssetsByOwner") return json({ jsonrpc: "2.0", id, result: { total: 0, limit: 1000, page: 1, items: [] } });
     if (method === "getAssetBatch") return json({ jsonrpc: "2.0", id, result: (params.ids ?? []).map((x) => (x === SPOOF_CARD || CORE_CARDS.includes(x) ? null : asset(x, { supply: 1, owner: x === LIVE_CARD ? HOLDER : SPOOF_CARD, name: "Named card", attributes: [] }))) });
@@ -160,7 +160,7 @@ globalThis.fetch = async (input, init) => {
       return json({ jsonrpc: "2.0", id, result: { context: { slot: 1 }, value: { data: [b.toString("base64"), "base64"], owner: "CcmRKTuZCGJBWQwMHvDYApBRvSZNHqGJXkznqpDTSQUr", lamports: 1, executable: false, rentEpoch: 0 } } });
     }
     // The pNFT's token record: key, bump, state, no rule set, then a staking delegate or none.
-    if (method === "getAccountInfo" && process.env.CC_TEST_STATE && ![LIVE_CARD, metadata.metadataAccount].includes(target)) {
+    if (method === "getAccountInfo" && process.env.CC_TEST_STATE && ![LIVE_CARD, LISTING_ACCOUNT, metadata.metadataAccount].includes(target)) {
       const state = Number(process.env.CC_TEST_STATE);
       const data = Buffer.from([11, 255, state, 0, ...(state === 1 ? [1, ...new Uint8Array(32), 1, 3] : [0, 0]), ...new Uint8Array(4)]);
       return json({ jsonrpc: "2.0", id, result: { context: { slot: 1 }, value: { data: [data.toString("base64"), "base64"], owner: metadata.owner, lamports: 1, executable: false, rentEpoch: 0 } } });

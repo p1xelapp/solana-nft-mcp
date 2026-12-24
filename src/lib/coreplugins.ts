@@ -759,7 +759,7 @@ export function deriveTrust(
 
 /**
  * Who has frozen a Core item, from its own account: none, one or more
- * addresses. Null when that could not be read. A marketplace that leaves the
+ * addresses, or "update authority" or "owner". Null when that could not be read. A marketplace that leaves the
  * item with its seller may freeze it for as long as it is listed.
  */
 export function coreFrozenBy(b64: string | undefined): string[] | null {
@@ -768,7 +768,7 @@ export function coreFrozenBy(b64: string | undefined): string[] | null {
     const account = decodeCoreAccountPlugins(b64);
     const freezes = account.plugins.filter((p) => p.type === "FreezeDelegate" || p.type === "PermanentFreezeDelegate");
     if (account.decodeNote || freezes.some((p) => p.unreadable || typeof p.data?.frozen !== "boolean")) return null;
-    return freezes.filter((p) => p.data?.frozen === true).map((p) => p.authority);
+    return freezes.filter((p) => p.data?.frozen === true).map((p) => p.authority.replace(/^address /, ""));
   } catch {
     return null;
   }
