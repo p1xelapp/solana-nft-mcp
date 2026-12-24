@@ -531,13 +531,16 @@ export function entryForSymbol(symbol: string): RegistryEntry | undefined {
  * taken for a bundled entry: a copy can pick "mad_lads_". Null when what was
  * typed is the entry's own name, id, symbol or slug.
  */
-export function readAsNote(typed: string, entry: Pick<RegistryEntry, "id" | "name" | "meSymbol" | "openseaSlug">): string | null {
+export function readAsNote(typed: string, entry: Pick<RegistryEntry, "id" | "name" | "aliases" | "meSymbol" | "openseaSlug">): string | null {
   const t = typed.trim();
   const other = ANOTHERS_SYMBOL.get(nameKey(t));
   if ((!other || other.symbol === entry.meSymbol) && ([entry.id, entry.meSymbol, entry.openseaSlug].includes(t) || nameForSymbol(t) !== null)) return null;
   const named = `${entry.name}${entry.meSymbol ? ` (${entry.meSymbol} on Magic Eden)` : ""}`;
   const said = nameKey(t) === nameKey(entry.name) ? `This is ${named}.` : `"${clean(t).slice(0, 80)}" was read as ${named}.`;
   if (other && other.symbol !== entry.meSymbol) return `${said} Another collection there, ${other.name}, has the symbol "${other.symbol}": for that one, paste https://magiceden.io/marketplace/${other.symbol} as the collection.`;
+  // The well-known one is meant far more often, and a copy can file the same name.
+  const filed = nameKey(t) === nameKey(entry.name) || (entry.aliases ?? []).some((a) => nameKey(a) === nameKey(t)) ? symbolsForCollectionName(t).filter((s) => s !== entry.meSymbol) : [];
+  if (filed.length > 0 && !entry.id.startsWith("candy-")) return `${said} Magic Eden files ${filed.length === 1 ? "another collection" : `${filed.length} other collections`} under that name (${filed.slice(0, 3).join(", ")}), which can be a copy: pass that symbol only if it is the one meant.`;
   return /^[A-Za-z0-9.-]*_[A-Za-z0-9_.-]*$/.test(t) ? `${said} If you mean a collection whose symbol is exactly "${t}", paste its Magic Eden page.` : null;
 }
 

@@ -17,7 +17,7 @@ import { TypedError } from "./errors.js";
 import { RECOVERY_WORDS } from "./recovery-words.js";
 import { withoutInvisible } from "./untrusted.js";
 
-export type PastedSecret = "private-key" | "hex-key" | "recovery-phrase" | "api-key";
+export type PastedSecret = "private-key" | "hex-key" | "key-shape" | "recovery-phrase" | "api-key";
 
 const B58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
 const PKCS8_ED25519 = Buffer.from("302e020100300506032b657004220420", "hex");
@@ -48,30 +48,39 @@ function isSecretKey(bytes: Buffer): boolean {
 }
 
 /**
- * Whether the text holds a recovery phrase: 12 of its words in a row, whatever
- * is around or between them (numbers, commas, capitals, quotes, dashes). Every
- * word is on one public list of 2,048, and ordinary questions are not made of
- * it: "the", "is", "of" and "cards" are not on the list. A text of exactly a
- * phrase's length may hold two words that are not, for a phrase copied wrong.
+ * Whether the text holds a recovery phrase: among 12 words in a row, whatever
+ * is around or between them (numbers, commas, capitals, quotes, dashes), ten
+ * from the public list of 2,048. Somebody whose phrase "does not work" has
+ * often written one word of it wrong, and says so in a sentence. Ordinary
+ * questions do not come near: "the", "is", "of" and "cards" are not on the
+ * list. "You swap the same few things ... what you receive" has ten all the
+ * same, by saying "you" three times, so nine of the ten must differ.
  */
 function holdsRecoveryPhrase(text: string): boolean {
   const words = text.normalize("NFKC").toLowerCase().match(/\p{L}+/gu) ?? [];
   if (words.some(isJoinedPhrase) || (words.length < 12 && isJoinedPhrase(words.join("")))) return true;
   // One word short, with nothing else in the text, is a phrase with a word left out.
   if (words.length === 11 && words.every((w) => RECOVERY_WORDS.has(w))) return true;
-  if (words.length < 12) return false;
-  let run = 0;
   let known = 0;
-  for (const w of words) {
-    if (RECOVERY_WORDS.has(w)) {
-      known++;
-      if (++run === 12) return true;
-    } else run = 0;
+  let short = 0;
+  for (let i = 0; i < words.length; i++) {
+    if (RECOVERY_WORDS.has(words[i]!)) known++;
+    if (i >= 12 && RECOVERY_WORDS.has(words[i - 12]!)) known--;
+    if (i >= 11 && (known === 12 || (known >= 10 && new Set(words.slice(i - 11, i + 1).filter((w) => RECOVERY_WORDS.has(w))).size >= 9))) return true;
+    // Each word is told from the others by its first four letters, so some people write only those.
+    short = RECOVERY_WORDS.has(words[i]!) || (words[i]!.length === 4 && FIRST_FOUR.has(words[i]!)) ? short + 1 : 0;
+    if (short === 12) return true;
   }
-  if (words.length % 3 !== 0 || words.length > 24) return false;
-  // Each word is told from the others by its first four letters, so some people write only those.
-  return known >= words.length - 2 || words.every((w) => RECOVERY_WORDS.has(w) || (w.length === 4 && FIRST_FOUR.has(w)));
+  // "1st is ..., 2nd is ...": the words with their labels taken off, and then nothing else among them.
+  const bare = words.filter((w) => !LABEL.has(w));
+  let run = 0;
+  for (let i = 0; bare.length < words.length && i < bare.length; i++) {
+    run = RECOVERY_WORDS.has(bare[i]!) ? run + 1 : 0;
+    if (run >= 12 && new Set(bare.slice(i - 11, i + 1)).size >= 11) return true;
+  }
+  return false;
 }
+const LABEL: ReadonlySet<string> = new Set(["st", "nd", "rd", "th", "is", "no", "nr", "the", "and", "then"]);
 const FIRST_FOUR: ReadonlySet<string> = new Set([...RECOVERY_WORDS].map((w) => w.slice(0, 4)));
 
 /** Letters that are nothing but 12 to 24 of the words run together: "legalwinnerthank..." went to a marketplace as a symbol. */
@@ -89,7 +98,7 @@ function isJoinedPhrase(letters: string): boolean {
 
 const B58_RUN = /[1-9A-HJ-NP-Za-km-z]+/g;
 
-/** A key somebody copied with a space or a line break in it: neighbouring pieces that make one together. */
+/** A key somebody copied with a space, a line break, a dash or quotes in it: neighbouring pieces that make one together. */
 function keyInPieces(text: string): boolean {
   const pieces = [...text.matchAll(B58_RUN)];
   for (let i = 0; i < pieces.length; i++) {
@@ -97,7 +106,7 @@ function keyInPieces(text: string): boolean {
     let longest = joined.length;
     for (let j = i + 1; j < pieces.length && j < i + 8 && joined.length <= 90; j++) {
       const from = pieces[j - 1]!.index + pieces[j - 1]![0].length;
-      if (!/^\s{1,4}$/.test(text.slice(from, pieces[j]!.index))) break;
+      if (!/^[\s"'`+,\\_.|-]{1,8}$/.test(text.slice(from, pieces[j]!.index))) break;
       joined += pieces[j]![0];
       longest = Math.max(longest, pieces[j]![0].length);
       if (longest < 12 || joined.length < 64 || joined.length > 90) continue;
@@ -109,6 +118,7 @@ function keyInPieces(text: string): boolean {
 }
 
 /** Services that sell access to a node and write the key in the address itself. */
+const EXPLORERS = /^(?:xray\.helius\.xyz|orb\.helius\.dev)$/i;
 const NODE_HOSTS = /\b(?:helius|quiknode|quicknode|alchemy|alchemyapi|rpcpool|triton|syndica|ankr|chainstack|getblock|blockdaemon|shyft|infura|drpc|nownodes|instantnodes|extrnode)\b/i;
 
 /**
@@ -126,19 +136,33 @@ function holdsApiKey(t: string, isSymbol: (s: string) => boolean): boolean {
   for (const [link] of t.matchAll(/(?:https?|wss?):\/\/[^\s"'<>]{8,2000}/gi)) {
     if (/[?&](?:api[-_]?key|apikey|access[-_]?token|token|key)=(?![1-9A-HJ-NP-Za-km-z]{32,44}(?:[&#]|$))[^&\s]{8,}/i.test(link)) return true;
     const [, host = "", path = ""] = /^\w+:\/\/([^/?#]+)(.*)$/.exec(link) ?? [];
-    if (NODE_HOSTS.test(host) && /[\w-]{16,}/.test(path)) return true;
+    if (NODE_HOSTS.test(host) && !EXPLORERS.test(host) && /[\w-]{16,}/.test(path)) return true;
   }
   return false;
+}
+
+/** 32 numbers from 0 to 255 in brackets: the seed alone, as some tools write it. */
+function holdsSeedNumbers(t: string): boolean {
+  const list = /\[\s{0,3}(\d{1,3}(?:\s{0,3},\s{0,3}\d{1,3}){31})\s{0,3},?\s{0,3}\]/.exec(t);
+  return list !== null && list[1]!.split(",").every((n) => Number(n) <= 255);
 }
 
 /** What secret this text carries, or null. A key is certain where it can be derived; the rest is judged by shape. */
 export function walletSecretIn(text: string, isSymbol: (s: string) => boolean = () => false): PastedSecret | null {
   // Nothing a person pastes on purpose is longer, and the scan stays linear.
   // An invisible character inside a key hid it here, and the answer then showed the key without it.
-  const t = withoutInvisible(text.slice(0, 20_000));
+  // A line break can arrive as the two characters \n.
+  const t = withoutInvisible(text.slice(0, 20_000)).replace(/\\[nrt]/g, "  ");
   for (const [token] of t.matchAll(/(?<![1-9A-HJ-NP-Za-km-z])[1-9A-HJ-NP-Za-km-z]{64,90}(?![1-9A-HJ-NP-Za-km-z])/g)) {
     const bytes = base58Bytes(token);
     if (bytes && isSecretKey(bytes)) return "private-key";
+  }
+  // Run together with the word before or behind it: "mykey5Jab...".
+  for (const [run] of t.matchAll(/(?<![1-9A-HJ-NP-Za-km-z])[1-9A-HJ-NP-Za-km-z]{89,120}(?![1-9A-HJ-NP-Za-km-z])/g)) {
+    for (const token of [run.slice(0, 88), run.slice(0, 87), run.slice(-88), run.slice(-87)]) {
+      const bytes = base58Bytes(token);
+      if (bytes && isSecretKey(bytes)) return "private-key";
+    }
   }
   for (const [token] of t.matchAll(/(?<![0-9a-f])[0-9a-f]{128}(?![0-9a-f])/gi)) {
     if (isSecretKey(Buffer.from(token, "hex"))) return "private-key";
@@ -147,24 +171,34 @@ export function walletSecretIn(text: string, isSymbol: (s: string) => boolean = 
     if (isSecretKey(Buffer.from(token, "base64"))) return "private-key";
   }
   // The form Solana's own command line writes: 64 numbers from 0 to 255.
-  for (const [token] of t.matchAll(/(?<![\d,])\d{1,3}(?:\s{0,3},\s{0,3}\d{1,3}){63}(?![\d,])/g)) {
-    const numbers = token.split(",").map(Number);
+  for (const [token] of t.matchAll(/(?<!\d)\d{1,3}(?:[\s,;]{1,4}\d{1,3}){63}(?!\d)/g)) {
+    const numbers = token.split(/[\s,;]+/).map(Number);
     if (numbers.every((n) => n <= 255) && isSecretKey(Buffer.from(numbers))) return "private-key";
   }
   if (keyInPieces(t)) return "private-key";
   if (/(?<![0-9a-f])(?:0x)?[0-9a-f]{64}(?![0-9a-f])/i.test(t)) return "hex-key";
+  // The same 32 bytes in pairs, or in base64. Nothing that can be looked up here is written so.
+  const pairs = /(?<![0-9a-z])(?:(?:0x)?[0-9a-f]{2}[\s:,-]{1,2}){31}(?:0x)?[0-9a-f]{2}(?![0-9a-z])/i.exec(t);
+  if ((pairs && /[a-f]/i.test(pairs[0])) || /(?<![A-Za-z0-9+/_=-])[A-Za-z0-9+/]{43}=(?![A-Za-z0-9+/=])/.test(t) || holdsSeedNumbers(t)) return "key-shape";
   if (holdsRecoveryPhrase(t)) return "recovery-phrase";
   return holdsApiKey(t, isSymbol) ? "api-key" : null;
 }
 
+/** Another account in the same wallet app is made from the same phrase, so it is no way out. */
+const NEW_WALLET = "make a new wallet with a new recovery phrase (another account in the same wallet has the old one)";
+
 const WORDING = {
   "private-key": {
     headline: "That is a wallet's private key, not something to look up. It was not sent to any source, and nothing was looked up.",
-    next: "Whoever has this key controls the wallet, and it is now in this chat. Do not paste it anywhere again. If the wallet holds anything, make a new wallet and move everything to it. A transaction or a wallet can be looked up by its signature or its public address, which are safe to share.",
+    next: `Whoever has this key controls the wallet, and it is now in this chat. Do not paste it anywhere again. If the wallet holds anything, ${NEW_WALLET} and move everything to it. A transaction or a wallet can be looked up by its signature or its public address, which are safe to share.`,
   },
   "hex-key": {
     headline: "That is 64 hexadecimal characters: the form of a wallet's private key, and of a transaction id on Ethereum or Bitcoin. It was not sent to any source, and nothing was looked up.",
-    next: "If it is a key, whoever has it controls the wallet, and it is now in this chat: make a new wallet and move everything to it. If it is a transaction id, this server reads Solana only, where a transaction is 87 or 88 letters and digits.",
+    next: `If it is a key, whoever has it controls the wallet, and it is now in this chat: ${NEW_WALLET} and move everything to it. If it is a transaction id, this server reads Solana only, where a transaction is 87 or 88 letters and digits.`,
+  },
+  "key-shape": {
+    headline: "That has the form of a wallet's private key, so it was not sent to any source and nothing was looked up.",
+    next: `If it is one, whoever has it controls the wallet, and it is now in this chat: ${NEW_WALLET} and move everything to it. A wallet or an item is looked up by its public address, which is 32 to 44 letters and digits.`,
   },
   "api-key": {
     headline: "That holds what looks like an API key or access token, so it was not sent to any source and nothing was looked up.",
@@ -172,13 +206,14 @@ const WORDING = {
   },
   "recovery-phrase": {
     headline: "That has the shape of a wallet's recovery phrase, so it was not sent to any source and nothing was looked up.",
-    next: "If it is one, whoever has it controls the wallet, and it is now in this chat: make a new wallet and move everything to it. No support team, giveaway or marketplace ever needs it. If it was only a search, use fewer words or a collection's name.",
+    next: `If it is one, whoever has it controls the wallet, and it is now in this chat: ${NEW_WALLET} and move everything to it. No support team, giveaway or marketplace ever needs it. If it was only a search, use fewer words or a collection's name.`,
   },
 } as const;
 
 const SHORT = {
   "private-key": "a wallet's private key was pasted",
   "hex-key": "text shaped like a private key in hexadecimal was pasted",
+  "key-shape": "text shaped like a private key was pasted",
   "recovery-phrase": "text shaped like a wallet's recovery phrase was pasted",
   "api-key": "text shaped like an API key was pasted",
 } as const;
@@ -198,10 +233,13 @@ export class WalletSecretError extends TypedError {
 export function refuseWalletSecrets(args: unknown, isSymbol?: (s: string) => boolean): void {
   // More parts than any call here takes; the library refuses such a call next.
   let left = 2_000;
+  // Longer than all the text any call here takes. The rest is refused for its length and goes nowhere.
+  let letters = 60_000;
   const walk = (v: unknown, depth: number): void => {
     if (--left < 0 || depth > 6) return;
     if (typeof v === "string") {
-      const found = v.length >= 20 ? walletSecretIn(v, isSymbol) : null;
+      const found = v.length >= 20 && letters > 0 ? walletSecretIn(v.slice(0, letters), isSymbol) : null;
+      letters -= v.length;
       if (found) throw new WalletSecretError(found);
     } else if (Array.isArray(v)) {
       if (v.length === 64 && v.every((n) => Number.isInteger(n) && n >= 0 && n <= 255) && isSecretKey(Buffer.from(v as number[]))) throw new WalletSecretError("private-key");

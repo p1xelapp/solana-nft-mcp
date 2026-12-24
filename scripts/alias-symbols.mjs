@@ -42,6 +42,7 @@ for (const [symbol, entry] of spelled) {
   await wait(1_000);
 }
 for (const f of found) console.error(`CHECK ${f}`);
-if (unread.length) console.error(`${unread.length} not answered: ${unread.join(", ")}`);
+if (unread.length) console.error(`${unread.length} not answered, so nothing is known about: ${unread.join(", ")}`);
 console.log(`${spelled.size} spellings, ${found.length} belong to another collection`);
-process.exit(found.length ? 1 : 0);
+// A run that was refused has checked nothing, and must not read as a pass.
+process.exit(found.length ? 1 : unread.length ? 2 : 0);

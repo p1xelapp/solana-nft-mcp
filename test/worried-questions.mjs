@@ -68,6 +68,25 @@ await check("the plain cases are certain", () => {
   ]) assert.equal(shown(q)[0], id, q);
 });
 
+await check("a fee before the money comes is a fraud, and an ordinary question does not begin with a robbery", () => {
+  const first = (q) => explainMechanics(q)[0]?.id;
+  for (const q of ["the platform says I must pay taxes before I can withdraw my winnings", "broker wants 15% tax to release my funds", "I need to pay a tax fee before my SOL withdrawal is released", "exchange froze my account until I pay capital gains tax to them"]) assert.equal(first(q), "q-is-this-a-scam", q);
+  for (const q of ["do I owe tax if I sold a card at a loss", "how do I report nft losses"]) assert.equal(first(q), "q-taxes", q);
+  for (const q of ["is SOL going down today", "I opened the collection page and the picture is blank", "I connected my wallet to magic eden, how do I list my card", "who took all the cheap mad lads", "someone swept the floor and took all cheap cards, what does that mean", "I clicked the link to the collection and it says no items", "someone sent me a card as a birthday gift, where do I see it", "is the grand theft auto nft real", "what is a hacker house nft", "how do I confirm a transaction went through", "which collector owned this card first", "can I trust the floor price you give me", "does the buyer or seller pay the royalty first"]) assert.ok(!SAFETY.has(first(q)), `${q}: ${first(q)}`);
+  for (const q of ["me robaron mis nft que hago", "roubaram minha carteira", "on m a volé mes nft", "sombody stol my crads", "wallet hackeada", "у меня украли нфт", "我的钱包被盗了", "why did my wallet send all its SOL to an address I dont know"]) assert.equal(first(q), "q-wallet-drained", q);
+  // Written in a script the rules do not read: the pointer is given whatever it asks.
+  assert.notEqual(safetyPointer("почему моя карта пропала", []), null);
+});
+
+await check("the advice says who pays when an offer is accepted, and what a new wallet needs", () => {
+  const text = (id) => { const e = MECHANICS.find((m) => m.id === id); return `${e.plain} ${e.pitfall} ${e.documented ?? ""}`; };
+  for (const id of ["venue-tensor", "q-make-an-offer", "q-cost-to-buy-or-sell", "q-who-gets-paid"]) assert.match(text(id), /accept/, id);
+  assert.match(text("q-candy-moved-to-solana"), /between 1 January 2024 and 20 May 2026/);
+  assert.match(text("q-send-to-someone"), /compare all of it/);
+  assert.match(text("q-wallet-drained"), /new wallet with a new phrase/);
+  assert.match(text("q-is-this-a-scam"), /tax to pay before your own money is released/);
+});
+
 await check("a term, an id and the glossary are looked up as before", () => {
   assert.equal(explainMechanics("escrow").length > 0, true);
   assert.equal(shown("q-taxes")[0], "q-taxes");

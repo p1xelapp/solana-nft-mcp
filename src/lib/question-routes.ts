@@ -22,7 +22,16 @@ const SECRET = "(?:(?:seed|recovery|secret|backup|pass) ?(?:phrase|phrases|words
 const DEVICE = "(?:phone|iphone|android|samsung|cell|cellphone|mobile|laptop|computer|pc|ipad|tablet|device)";
 const FAMILY = "(?:son|daughter|kid|kids|child|children|grandson|granddaughter|nephew|niece|teenager|brother|sister|wife|husband|boy|girl)";
 
+/** Somebody looking at a collection, or asking how to use a site: opening its page is no sign of trouble. */
+const BROWSING = /\bhow (?:do|can|to|does|should)\b(?: \w+){0,2} (?:list|sell|buy|see|find|make|view|bid|offer|check|sort|filter)\b|\b(?:collection|item|marketplace|listing|card|asset) page\b|\blink (?:to|of|for) (?:the|my|a|this|that)(?: \w+){0,2} (?:collection|card|item|nft|listing)\b|\b(?:picture|image|photo)s?\b(?: \w+){0,3} (?:blank|missing|broken|not load\w*)\b|\b(?:swept|sweeps?|sweeping)\b(?: \w+){0,3} floor\b/;
+
 const ROUTES: readonly Route[] = [
+  // "I must pay taxes before I can withdraw" is not a tax question.
+  {
+    show: ["q-is-this-a-scam", "q-taxes"],
+    when: /\b(?:tax|taxes|fee|fees|deposit|charge|fine|penalty|bond)\b(?: \w+){0,8} (?:before|until|unless|so that|to|then)\b(?: \w+){0,5} (?:releas\w*|unlock\w*|unfreez\w*|unfroz\w*|withdraw\w*|get (?:my|the|it)|payout|paid out|receive|cash ?out)\b|\b(?:froze|frozen|locked|blocked|holding|held|withdraw\w*|releas\w*)\b(?: \w+){0,6} (?:until|unless|before|if|but) (?:i|we|you|they)\b(?: \w+){0,4} (?:pay|paid|send|deposit)\b/,
+    unless: /\b(?:irs|hmrc|accountant|tax return)\b|\b(?:marketplace|creator|network|royalty|gas|magic eden|tensor|opensea) (?:fee|fees|charge)\b/,
+  },
   {
     show: ["q-taxes"],
     when: /\b(?:tax|taxes|taxed|taxable|1099\w*|irs|hmrc|cra|cost basis|capital gains?|accountant|cpa|turbotax|write (?:it |them |this |that )?off|deduct\w*|owe (?:the )?(?:government|irs)|what do (?:i|they|we) owe|report (?:my |the |any )?(?:nft |crypto |card )?(?:loss|losses|gains?|income|profits?))\b/,
@@ -46,27 +55,45 @@ const ROUTES: readonly Route[] = [
     when: new RegExp(
       [
         // Said as something that happened.
-        "\\b(?:hacked|hacker|hackers|got hack|drained|drainer|draining|emptied|robbed|phished|compromised|stole|stolen|stealed|stealing|theft|thief|thieves|rugged|rug ?pull\\w*)\\b",
+        "\\b(?:hacked|hackd|haked|hacker|hackers|got hack|drained|drainer|draining|emptied|robbed|phished|compromised|stole|stolen|stol|stoled|stollen|stealed|stealing|theft|thief|thieves|rugged|rug ?pull\\w*)\\b",
         "\\b(?:hack|hacks|hacking|robbing|scam) (?:me|us|my)\\b",
         "\\bsc[ae]m+(?:e?d|ered)\\b",
-        "\\b(?:took|taking|takes|cleaned out|wiped out)\\b(?: \\w+){0,3} (?:everything|all|nfts?|cards?|sol|money|wallet|funds|collection)\\b",
+        // "Took all the cheap ones" is said of a buyer.
+        "\\b(?:took|taking|takes|cleaned out|wiped out|stole)\\b(?: \\w+){0,2} (?:everything|it all|all of it|all$|(?:my|our)(?: \\w+)? (?:nfts?|cards?|sol|money|wallet|funds|collection|stuff|coins?|tokens?)|(?:all|the) (?:the )?(?:money|funds|sol)|(?:nfts?|cards?|sol|money) from (?:me|my))\\b",
+        "\\bmy wallet (?:just |has |is )?(?:send|sends|sent|sending|transfer\\w*|moved|moving)\\b",
         "\\beverything (?:i (?:had|own|owned) )?(?:is |was |has |just |got )*(?:gone|missing|disappeared|taken|vanished)\\b",
-        "\\b(?:wallet|account|balance|sol)\\b(?: \\w+){0,3} (?:empty|emptied|empties|emptying|at zero|is zero|is 0|drops? to|going down|goes down)\\b",
+        "\\b(?:wallet|account|balance|sol)\\b(?: \\w+){0,3} (?:empty|emptied|empties|emptying|at zero|is zero|is 0|drops? to)\\b|\\bmy (?:\\w+ )?(?:balance|sol|money)\\b(?: \\w+){0,3} (?:going down|goes down)\\b",
         "\\b(?:wallet|money|sol|funds|nfts?|cards?|coins?|tokens?|stuff)\\b(?: \\w+){0,6} (?:by itself|by themselves|on its own|on their own|without (?:me|my|asking)|i didnt (?:do|make|send|approve)|i did not (?:do|make|send|approve))\\b",
         // Gave the secret away.
         `\\b(?:gave|given|typed|entered|put|shared|sent|told|posted|pasted|showed|wrote|submitted|uploaded|leaked|exposed|replied|i read|read out|said)\\b(?: \\w+){0,8} ${SECRET}\\b`,
+        `\\b(?:took|takes|has|have|got|stole|knows|know) (?:my|our|her|his) ${SECRET}\\b`,
         `\\b${SECRET}\\b(?: \\w+){0,5} (?:leaked|exposed|got out|was seen|has been seen)\\b`,
         // Went somewhere unasked, or somebody else can move it.
         "\\b(?:went|goes|going|go|sent|moved) (?:out|to (?:some|an?|another)(?: \\w+){0,2} (?:address|wallet|account))\\b(?: \\w+){0,8} (?:never|second|every time|as soon|not me|dont know)\\b",
         "\\b(?:unknown|strange|weird|random)\\b(?: \\w+){0,3} (?:approval|permission|delegate|account can|wallet can|wallet shows)\\b|\\b(?:delegate|approval)\\b(?: \\w+){0,6} (?:i never|i didnt|never set)\\b",
+        "\\btransactions? (?:that )?i (?:didnt|did not|never) (?:make|do|sign|approve|send|made|did|signed|approved|sent)\\b",
         "\\b(?:sold|moved)\\b(?: \\w+){0,8} (?:i didnt|i never|i did not|not by me)\\b",
         // Approved something.
         "\\b(?:signed|approved|accepted|authorized|confirmed)\\b(?: \\w+){0,5} (?:weird|strange|something|wrong|suspicious|bad|fake|transaction|popup|pop up|request|contract|without reading|by mistake)\\b",
-        "\\b(?:clicked|opened|connected|linked)\\b(?: \\w+){0,9} (?:link|site|website|page|wallet|popup|dapp)\\b",
         "\\b(?:the )?police\\b|\\breport (?:a |the |this |my |him |her )?(?:theft|scam\\w*|fraud|crime|thief)\\b|\\b(?:someone|somebody|they|he|she) (?:has|have|is in|got into|got in|have access to) (?:access to )?my (?:wallet|phantom|account|nfts?)\\b",
       ].join("|"),
     ),
-    unless: /\b(?:son|daughter|kid|child|grandson|granddaughter|nephew|niece|teenager|brother|sister|wife|husband)\b(?: \w+){0,3} (?:bought|spent|purchased|ordered)\b|\bcandy\b.*\bsolana\b.*\bby themselves\b|\b(?:can|could|will|would|going to|gonna)\b(?: \w+){0,3} (?:be stolen|get stolen|get hacked|be hacked|get drained)\b/,
+    unless: /\b(?:son|daughter|kid|child|grandson|granddaughter|nephew|niece|teenager|brother|sister|wife|husband)\b(?: \w+){0,3} (?:bought|spent|purchased|ordered)\b|\bcandy\b.*\bsolana\b.*\bby themselves\b|\b(?:can|could|will|would|going to|gonna)\b(?: \w+){0,3} (?:be stolen|get stolen|get hacked|be hacked|get drained)\b|\bgrand theft|\bhacker ?(?:house|space)|\b(?:his|her|their) wallet (?:is|was) empty\b/,
+  },
+  // The same in the languages most often written here, and in other scripts by the word alone.
+  {
+    show: ["q-wallet-drained", "q-is-this-a-scam"],
+    when: /\b(?:rob(?:aron|ado|ados|ada|adas|o)|hackea(?:ron|do|da|ram)|hackead[oa]s|vacia(?:ron|do|da)|roub(?:aram|ado|ados|ada|adas|o)|esvazia(?:ram|do|da)|vole(?:e|es|s)? (?:mes|mon|ma|mais|tous|tout)|(?:a|ont|ete) vole(?:e|es|s)?|pirate(?:e|es)|gestohlen|geklaut|gehackt|ausgeraubt|leer ?geraumt|rubat[oiae]|svuotat[oa]|gestolen|leeggehaald|calindi|dicuri|skradzi\w*|ukradl\w*|bi hack|mat cap)\b/,
+  },
+  {
+    show: ["q-is-this-a-scam", "q-wallet-drained"],
+    when: /\b(?:estafa\w*|golpista|golpe|arnaqu\w*|escroc\w*|betrug|betrogen|abzocke|truffa\w*|oplicht\w*|opgelicht|dolandiric\w*|penipuan|ditipu|oszust\w*|lua dao)\b/,
+  },
+  // A link that was opened, unless what follows is about what the page shows.
+  {
+    show: ["q-wallet-drained", "q-is-this-a-scam"],
+    when: /\b(?:clicked|opened|connected|linked|tapped)\b(?: \w+){0,9} (?:link|site|website|page|wallet|popup|dapp|attachment|file)\b/,
+    unless: BROWSING,
   },
   {
     show: ["venue-candy-sealed-item"],
@@ -84,7 +111,7 @@ const ROUTES: readonly Route[] = [
   {
     show: ["q-is-this-a-scam", "q-hide-spam"],
     when: /\b(?:random|unknown|strange|weird|mystery|mysterious|unexpected|unsolicited|surprise)\b(?: \w+){0,4} (?:nfts?|tokens?|coins?|items?|cards?|airdrops?|things?|pictures?|collectibles?|drops?)\b|\b(?:nfts?|tokens?|coins?|items?|cards?|airdrop|something|things?|stuff)\b(?: \w+){0,6} (?:i (?:never|didnt|did not|dont|do not) (?:buy|bought|buyed|ask\w*|order\w*|know|recogni[sz]e|remember|want\w*)|out of nowhere|showed up|appeared|just popped)\b|\b(?:stranger|someone|somebody|random (?:person|guy|wallet)|nobody i know)\b(?: \w+){0,2} (?:sent|airdropped|dropped|gave) me\b/,
-    unless: /\b(?:tax|metadata|token.?2022|standard)\b|\b(?:address|wallet) i (?:dont|do not) (?:know|recogni[sz]e)\b/,
+    unless: /\b(?:tax|metadata|token.?2022|standard)\b|\b(?:address|wallet) i (?:dont|do not) (?:know|recogni[sz]e)\b|\b(?:birthday|christmas|wedding|anniversary|as a (?:gift|present))\b/,
   },
   {
     show: ["q-is-this-a-scam"],
@@ -99,14 +126,15 @@ const ROUTES: readonly Route[] = [
         "\\b(?:guy|someone|somebody|person|people|admin|mod|moderator|support|agent|stranger|friend|girl|dude|man|woman)\\b(?: \\w+){0,4} (?:on|from|in) (?:discord|telegram|twitter|whatsapp|instagram|facebook|reddit|x|phantom|magic eden|opensea|candy|support)\\b",
         "\\b(?:phantom|magic eden|opensea|candy|solana|wallet|customer|tech) (?:support|help ?desk|team|admin|staff|employee|agent)\\b",
         "\\b(?:got|received|recieved|get|getting) (?:an? |this |some )?(?:email|e mail|text|sms|message|msg|letter|dm|call)\\b|\\b(?:email|message|text|popup|pop up) (?:says|said|saying)\\b|\\b(?:email|message|text|popup|pop up|site|website|link|page) (?:asks|asked|asking|wants|telling|tells|told)\\b",
-        "\\b(?:safe|ok|okay|alright|dangerous|risky|bad|smart)\\b(?: \\w+){0,2} to (?:connect|open|click|sign|share|give|accept|trade|swap|use|link|approve|scan|enter|show|post|tell|touch|download|install|join|paste|type)\\b|\\bshould i (?:open|click|sign|accept|connect|scan|approve|answer|reply|trust)\\b",
+        "\\b(?:safe|ok|okay|alright|dangerous|risky|bad|smart)\\b(?: \\w+){0,2} to (?:connect|import|open|click|sign|share|give|accept|trade|swap|use|link|approve|scan|enter|show|post|tell|touch|download|install|join|paste|type)\\b|\\bshould i (?:open|click|sign|accept|connect|import|scan|approve|answer|reply|trust)\\b",
         "\\bis (?:this|that|it|he|she|the site|this site|this link|this website|this person) (?:\\w+ )?(?:safe|real|trusted)\\b|\\bcan i trust\\b",
         "\\b(?:server|app|tool|bot|program|you|u)\\b(?: \\w+){0,3} (?:steal|need my (?:wallet|key|phrase|seed|password)|take my (?:nfts?|sol|money))\\b",
         "\\b(?:steal|hack|drain|take)\\b(?: \\w+){0,5} (?:my|with my|from my|just my|knowing my|have my|has my|know my) (?:wallet )?address\\b|\\b(?:know|knows|share|sharing|give|giving|have|has|got|post|posting|show|public) (?:out )?(?:my |your )?(?:public )?(?:wallet )?address\\b",
+        "\\b(?:pretend\\w* to be|impersonat\\w*|posing as|claim(?:s|ing) to be)\\b|\\b(?:on|at|through|via|to) (?:his|her|their) (?:own )?(?:site|website|page|platform|link|app)\\b",
         "\\b(?:send|pay)\\b(?: \\w+){0,4} (?:first|upfront|up front|deposit)\\b|\\b(?:unlock|release|gas|processing|verification) fee\\b|\\bqr code\\b",
       ].join("|"),
     ),
-    unless: /\bwhat (?:is|are) (?:a |an )?(?:compressed|cnfts?|programmable|pnfts?|delegates?)\b|\bcollectors? address\b|\bverify (?:a|the|this) (?:claim|collection|owner|sale)\b/,
+    unless: /\bwhat (?:is|are) (?:a |an )?(?:compressed|cnfts?|programmable|pnfts?|delegates?)\b|\bcollectors? address\b|\bverify (?:a|the|this) (?:claim|collection|owner|sale)\b|\breal ?time\b|\btrust (?:the|this|these|that|your|those)(?: \w+){0,2} (?:price|prices|floor|data|number|numbers|figure|figures|answer|answers|result|results)\b|\b(?:buyer|seller)\b.*\bpay\b.*\b(?:royalt\w*|fees?)\b|\bconfirm (?:a|the|my|if|that)(?: \w+){0,2} (?:transaction|sale|purchase|transfer)\b/,
   },
   {
     show: ["venue-candy-auctions-are-off-chain-until-settled"],
@@ -343,7 +371,7 @@ const SIGNS: Readonly<Record<"other" | "done" | "lost" | "asked" | "secret" | "n
   lost:
     /\b(?:elsewhere|weird stuff|went to|goes out|0 000|stopped (?:answering|replying)|blocked me|gone|missing|emptied|empty|emptying|empties|vanish\w*|disap+ear\w*|dis+ap+ear\w*|zero|nothing left|lost|left my (?:wallet|account)|leaving my|went out|going out|moved out|taken|took|drops? to|cleaned)\b/,
   asked:
-    /\b(?:voucher|connection|connect|react|says (?:move|send|connect|pay)|asks?|asked|asking|wants?|wanted|needs? me|told me|tells me|telling me|says? (?:i|my|to|that|you)|said (?:i|my|to|that|you)|offer(?:s|ed|ing)? (?:me|to)|promis\w*|have to|must|first|deposit|fee|urgent\w*|expires?|within|hours|immediately|right now|before)\b/,
+    /\b(?:voucher|connection|connect|react|says (?:move|send|connect|pay)|asks?|asked|asking|wants?|wanted|needs? me|told me|tells me|telling me|says? (?:i|my|to|that|you)|said (?:i|my|to|that|you)|offer(?:s|ed|ing)? (?:me|to)|promis\w*|have to|must|(?:send|sends|pay|pays|transfer)(?: \w+){0,4} first|first (?:send|pay|transfer)|deposit|fee|urgent\w*|expires?|within|hours|immediately|right now|before)\b/,
   secret: /\b(?:phrase|words?|keys?|password|code|codes|backup|remote|screen|login|2fa|passcode|json|file)\b/,
   night: /\b(?:asleep|sleeping|woke up|overnight|at \d+ ?am|didnt do|did not do|didnt touch|wasnt me|not me|i never (?:sent|sold|moved|approved|signed))\b/,
 };
@@ -353,6 +381,7 @@ const OWN = /\b(?:wallet|phantom|solflare|backpack|account|sol|money|funds|balan
 function trouble(q: string): { id: string; first: boolean } | null {
   const has = Object.fromEntries(Object.entries(SIGNS).map(([k, re]) => [k, re.test(q)])) as Record<keyof typeof SIGNS, boolean>;
   if ((!OWN.test(q) && !has.secret) || /\bbuy ?backs?\b/.test(q)) return null;
+  if (BROWSING.test(q) && !has.secret && !has.night) return null;
   if (/\bi sent (?:him |her |them )?(?:everything|all)\b/.test(q)) return { id: "q-wallet-drained", first: true };
   const n = Object.values(has).filter(Boolean).length;
   const happened = has.done || has.lost || has.night;
@@ -366,8 +395,12 @@ function trouble(q: string): { id: string; first: boolean } | null {
 /** How many entries the rules may put in front. */
 const MOST = 3;
 
+/** "My wallet was robbed" in scripts the rules above do not read: Russian, Ukrainian, Chinese, Japanese, Korean, Arabic, Hindi. */
+const ROBBED = /украл|украд|взлом|мошен|вкрал|шахра|被盗|被盜|被偷|被骗|被騙|盗号|诈骗|詐騙|盗まれ|詐欺|乗っ取|해킹|도난|사기|سرق|احتيال|اختراق|चोरी|धोख/;
+
 /** Ids of the entries a question is about, best first; empty when no rule knows it. A term on its own ("escrow") is left to the word count. */
 export function routesFor(topic: string): string[] {
+  if (ROBBED.test(topic.normalize("NFKC").toLowerCase())) return ["q-wallet-drained", "q-is-this-a-scam"];
   const q = plain(topic);
   if (!q.includes(" ")) return [];
   const ids: string[] = [];
@@ -396,7 +429,9 @@ const SAFETY: ReadonlySet<string> = new Set(["q-wallet-drained", "q-is-this-a-sc
  */
 export function safetyPointer(topic: string, shown: readonly string[]): string | null {
   const q = plain(topic);
-  if ((q.split(" ").length < 5 && !SIGNS.lost.test(q)) || shown.some((id) => SAFETY.has(id))) return null;
+  // A question in a script the rules do not read may be about anything.
+  const unread = /[^\p{Script=Latin}\P{L}]{4}/u.test(topic);
+  if ((q.split(" ").length < 5 && !SIGNS.lost.test(q) && !unread) || shown.some((id) => SAFETY.has(id))) return null;
   return "If something left the wallet that its owner did not send, or a recovery phrase or key was given to anyone, ask for the topic q-wallet-drained first. If somebody is asking for something, or a gift or message came unasked, ask for q-is-this-a-scam.";
 }
 

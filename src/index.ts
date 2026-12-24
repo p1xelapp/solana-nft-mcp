@@ -29,7 +29,7 @@ import { elsewhereQuotes, elsewhereSentence, notSearched, searchElsewhere, type 
 import { foldName } from "./lib/item-name.js";
 import { BOOK_TOO_LARGE, floorOf, LISTING_VENUES, listingFeeNote, listingSentence, listingsBy, listingVenueOf, openToAll, readBook, readListing, unreadSentence, VENUE_KEYS, withBookQuotes, type BookRead, type ChainListing, type ListingVenue } from "./lib/chain-listings.js";
 import { GLOSSARY, PRESENTATION_RULES } from "./glossary.js";
-import { entryText, identify, questionSubject, readLink, INSIDE_A_SET, wordsMissingFrom, wrongShape, wrongShapeUnlessCollection, base58ByteLength, fungibleToken, tokenWording, isLoader, findOnChainByName } from "./identify.js";
+import { entryText, identify, questionSubject, readLink, strangeSiteIn, INSIDE_A_SET, wordsMissingFrom, wrongShape, wrongShapeUnlessCollection, base58ByteLength, fungibleToken, tokenWording, isLoader, findOnChainByName } from "./identify.js";
 import { knownElsewhere, notOnSolana, originalElsewhere } from "./lib/elsewhere-names.js";
 import { safetyPointer } from "./lib/question-routes.js";
 import { roleOf, knownIssuer, namedWallet, describeIssuerKey, collectionIssuerLive } from "./issuers.js";
@@ -2285,6 +2285,8 @@ registerTool(
             // Not a Core account: the address of an older kind of collection,
             // Mad Lads' among them, or no collection at all.
             if (e instanceof TypedError && e.kind === "wrong-kind") return "not-core" as const;
+            // The supply is missing then, and nothing else: the market is read from other sources.
+            if (r.meSymbol && e instanceof TypedError && e.kind !== "bad-input") return "unread" as const;
             throw e;
           })
         : Promise.resolve(null),
@@ -2292,7 +2294,7 @@ registerTool(
     let symbolCheck = checkedSymbol;
     /** Why Magic Eden is not read for an older collection that is one all the same. */
     let olderGap: string | null = null;
-    const collectionRead = collectionFound === "not-core" ? null : collectionFound;
+    const collectionRead = collectionFound === "not-core" || collectionFound === "unread" ? null : collectionFound;
     if (address && !r.meSymbol && collectionRead?.account?.kind === "asset") {
       const parent = collectionRead.account.collection;
       throw new WrongKindError(`${address} is a single Core item, not a collection`, {
@@ -2354,6 +2356,8 @@ registerTool(
       } else {
         out.onchainNote = `${r.coreCollection} decoded as a Metaplex Core ${acct?.kind ?? "account"}, not a collection, so no supply counters were read from it.`;
       }
+    } else if (collectionFound === "unread") {
+      out.onchainNote = "The chain did not answer just now, so the supply and the listings kept there are missing here. That is their service, not your setup: ask again in a minute.";
     } else {
       // Silence about supply read as "unknown" or "zero" depending on the
       // reader. Say what was and was not inspected.
@@ -6990,6 +6994,9 @@ registerTool(
     const unknown = unknownWords(topic);
     const elsewhere = notOnSolana(topic);
     const SHOWN = 3;
+    // "Is magiceden-claim.xyz legit" was answered with what a scam is, and not a word about the site.
+    const site = strangeSiteIn(topic);
+    const aboutTheSite = site && (site.suspect || entries.slice(0, SHOWN).some((e) => e.id === "q-is-this-a-scam")) ? site.wording : null;
     // The vocabulary lives here too. It used to be a `collector://glossary`
     // resource, which meant a person had to attach a file to get the one thing
     // that stops a floor being read as a valuation. Words are part of
@@ -7009,7 +7016,7 @@ registerTool(
         // for a pure vocabulary question. Without this line a reader sees the
         // zero first and reports that nothing was found, with the whole
         // glossary sitting underneath it.
-        summary: (elsewhere && !wantsAll ? `${elsewhere} ` : "") + (wantsAll
+        summary: (aboutTheSite ? `${aboutTheSite.headline} ${aboutTheSite.next} ` : "") + (elsewhere && !wantsAll ? `${elsewhere} ` : "") + (wantsAll
           ? `Returned all ${vocabulary.length} glossary terms and the presentation rules in vocabulary below.`
           : entries.length === 0 && vocabulary.length > 0
             ? `Matched ${vocabulary.length} glossary ${vocabulary.length === 1 ? "term" : "terms"} in vocabulary below (no mechanics entry matched).`

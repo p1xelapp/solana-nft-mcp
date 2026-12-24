@@ -80,6 +80,16 @@ await check("a name in Magic Eden's directory is not answered with a better know
   assert.equal((await identify("Portals")).identifiers.meSymbol, "portals");
 });
 
+await check("a well-known name another collection has too is answered with the known one, and names the other", async () => {
+  for (const [name, symbol, other] of [["Portals", "portals", "151"], ["Bozos", "bozo_collective", "bozos_456"], ["SolPunks", "solpunks", "solpunks_spl20"]]) {
+    const s = await call("get_collection_stats", { collection: name });
+    assert.ok(s.readAs?.includes(`(${other}`), `${name}: ${s.readAs}`);
+    const i = await identify(name);
+    assert.equal(i.identifiers.meSymbol, symbol);
+    assert.ok(i.summary.includes(other), i.summary);
+  }
+});
+
 await check("a collection of Solana is not said to belong to another chain", async () => {
   const i = await identify("Kanpai Pandas");
   assert.equal(i.identifiers.meSymbol, "kanpaipandas");
@@ -105,6 +115,51 @@ await check("a link to another chain is refused by name, and nothing is asked", 
     if (chain) assert.ok(i.summary.includes(chain), `${url}: ${i.summary}`);
   }
   assert.equal(fs.readFileSync(env.NAMES_LOG, "utf8"), "");
+});
+
+await check("a false site is never read as the real one, wherever it stands in a sentence", async () => {
+  for (const text of [
+    "is this ok? evilmagiceden.io/marketplace/mad_lads",
+    "claim-magiceden.io/marketplace/mad_lads is it ok",
+    "look evil.com/magiceden.io/marketplace/mad_lads",
+    "look at evil.com?u=magiceden.io/marketplace/mad_lads",
+    "hxxps://evil.com/magiceden.io/marketplace/mad_lads ok?",
+    "is magiceden.io@evil.com/marketplace/mad_lads fine",
+    "should I click magiceden-claim.xyz/airdrop",
+    "is magiceden-claim.xyz legit",
+    "is candy-digital-claim.xyz real",
+    "is m\u0430giceden.io ok",
+    `compare ${link("mad_lads")} and https://mad-lads-claim.xyz`,
+  ]) {
+    const i = await identify(text);
+    assert.deepEqual(i.identifiers, {}, text);
+    assert.match(i.summary, /That link leads to .*Do not connect a wallet/s, `${text}: ${i.summary}`);
+    const s = await call("get_collection_stats", { collection: text });
+    assert.ok(s.isError && !/floorSol/.test(s.all), `${text}: ${s.all.slice(0, 300)}`);
+  }
+  // And the explainer speaks about the site too.
+  const e = await call("explain_mechanics", { topic: "is magiceden-claim.xyz legit" });
+  assert.match(e.summary, /^That link leads to magiceden-claim\.xyz, and nothing about it should be trusted/);
+});
+
+await check("a page of a marketplace is not a collection of that name, and an address is found behind a symbol", async () => {
+  for (const page of ["runes", "rewards", "u/pranksy"]) assert.match((await identify(`https://magiceden.io/${page}`)).summary, /page of magiceden\.io that is not an item's/, page);
+  assert.equal((await identify("https://magiceden.io/marketplace/Mad_Lads")).identifiers.meSymbol, "mad_lads");
+  const { readLink } = await import(pathToFileURL(path.join(build, "dist", "identify.js")).href);
+  const address = "J1S9H3QjnRtBbbuD4HjPV6RpRhwuk4zKbxsnCHuTgh9w";
+  assert.equal(readLink(`https://magiceden.io/item-details/mad_lads/${address}`).part, address);
+  assert.match(readLink(`${link("mad_lads")} ${link("degods")}`).wording.headline, /2 links/);
+  for (const name of ["LaserCat397.eth", "bob@example.com", "mad lads on magiceden.io", "St. Louis Cardinals", "what is the floor of Cook.fun DRiP Collectibles"]) assert.equal(readLink(name), null, name);
+});
+
+await check("a word with two readings is told by identify too", async () => {
+  assert.match((await identify("Pepemon")).summary, /"pepemon" is also the exact symbol/);
+});
+
+await check("with the chain down, the market of a known collection is still answered, and the gap is named", async () => {
+  const s = await call("get_collection_stats", { collection: "Portals" });
+  assert.ok(!s.isError, s.all.slice(0, 300));
+  assert.match(s.onchainNote, /chain did not answer just now/);
 });
 
 await check("a link in a sentence to a site not known here is still refused", async () => {

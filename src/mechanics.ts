@@ -281,7 +281,7 @@ export const MECHANICS: MechanicsEntry[] = [
     pitfall:
       "A low number says when an inscription was made. It is not a rarity rank. This server does not read inscriptions, so it cannot give an item's number.",
     documented:
-      "Metaplex: up to 10 MB can be stored. The cost is rent, which grows with the size, and Metaplex's own command-line tool works it out for a set of files before anything is written.",
+      "Metaplex: the data is written to the chain itself, up to 10 MB. Its page gives no cost; the space is paid for as rent, like any account's, so it grows with the size.",
     verified: true,
     source: "https://www.metaplex.com/docs/smart-contracts/inscription",
     sourceRead: "2026-12-24",
@@ -824,7 +824,7 @@ export const MECHANICS: MechanicsEntry[] = [
     title: "Tensor",
     venue: "tensor",
     plain:
-      "Tensor charges a 2% fee to the buyer and nothing to the seller. Where a collection enforces royalties, the buyer always pays them in full; where royalties are optional, the buyer picks none, half or all. Its shared escrow holds SOL for your bids, not items.",
+      "Tensor's 2% fee and the creator's royalty are paid by whoever takes the other side's price: the buyer of a listing pays them on top, and a seller who accepts a bid receives the bid less both. Whoever listed or bid pays Tensor nothing. Enforced royalties are paid in full; for optional ones the same person picks none, half or all. Its shared escrow holds SOL for your bids, not items.",
     pitfall:
       "Shared escrow is a funding pool, not a vault for cards. Do not read it as Tensor holding collectibles.",
     documented:
@@ -878,7 +878,7 @@ export const MECHANICS: MechanicsEntry[] = [
     pitfall:
       "An empty OpenSea result for a Solana collection usually means 'not one of the supported collections', not 'no listings'.",
     documented:
-      "Using OpenSea, you can swap tokens on Solana and buy and sell Solana NFTs from a selected group of collections; 1% fee for selling NFTs, included in the price displayed to buyers.",
+      "Using OpenSea, you can swap tokens on Solana and buy and sell Solana NFTs from a selected group of collections; typically a 1% fee for selling NFTs, included in the price displayed to buyers, says its page on fees (support.opensea.io, article 8867091).",
     verified: true,
     source: "https://support.opensea.io/en/articles/8867082-which-blockchains-are-compatible-with-opensea",
     sourceRead: READ,
@@ -1258,7 +1258,7 @@ export const MECHANICS: MechanicsEntry[] = [
     category: "question",
     title: "How is an NFT listed on Tensor, and taken down again?",
     plain:
-      "On Tensor's page for the collection, open the LIST tab, pick the NFTs, set the price, and sign. To take a listing down, open the ORDERS tab there, show your own orders only, click yours, and choose Cancel Order & Withdraw. The seller pays Tensor nothing; the buyer pays 2% on top, and the royalty where it is enforced.",
+      "On Tensor's page for the collection, open the LIST tab, pick the NFTs, set the price, and sign. To take a listing down, open the ORDERS tab there, show your own orders only, click yours, and choose Cancel Order & Withdraw. A listing costs its seller nothing; the buyer pays 2% on top, and the royalty where it is enforced.",
     pitfall:
       "'Increase by' raises the price of each further NFT listed together, so leave it at zero for one price. While it is listed, a Metaplex Core item sits in Tensor's listing account, and a wallet app may stop showing it.",
     documented:
@@ -1288,13 +1288,13 @@ export const MECHANICS: MechanicsEntry[] = [
     category: "question",
     title: "Can I borrow against an NFT, and what if the loan is not repaid?",
     plain:
-      "Loan sites such as Sharky and Citrus lend SOL against an NFT. While the loan runs, the item is locked in its owner's wallet or held by the loan program, and cannot be sold or moved. If it is not repaid in time, the lender can take the item. Before signing, read on the site itself how long the loan runs, the whole amount to repay, and whether it can be repaid early.",
+      "Loan sites such as Sharky and Citrus lend SOL against an NFT. While the loan runs, the item is locked in its owner's wallet or held in the loan site's account, and cannot be sold or moved. If it is not repaid in time, the lender can claim the item. Before signing, read on the site itself how long the loan runs, the whole amount to repay, and whether it can be repaid early.",
     pitfall:
       "An item under a loan looks frozen, or looks held by a program. Neither means it was sold or stolen. This server does not read loans: it cannot say what is owed or when.",
-    verified: false,
-    unverifiedReason:
-      "The loan sites' own documentation did not load on 2026-12-24, so the terms above are how such loans work in general and not any one site's. Metaplex's page does name loan collateral as a use of the freeze right.",
-    source: `${CORE_SC}/plugins/freeze-delegate`,
+    documented:
+      "Citrus's own page: the item stays frozen in the borrower's own wallet until the loan ends; a Metaplex Core item goes to a Citrus account instead and comes back when the loan is over; a lender who is not repaid can claim it. Sharky's own help pages did not load on 2026-12-24, so its terms are not known here.",
+    verified: true,
+    source: "https://docs.famousfoxes.com/citrus",
     sourceRead: "2026-12-24",
     keywords: ["loan", "loans", "borrow", "borrow against", "lend", "lending", "collateral", "sharky", "citrus", "rain.fi", "foreclosed", "foreclosure", "repay"],
   },
@@ -1335,7 +1335,7 @@ export const MECHANICS: MechanicsEntry[] = [
     plain:
       "An approval lets another address move or burn that token without asking again. Phantom's help page sends Solana users to Famous Fox's Revoker, which cancels approvals; type its address yourself. An item locked by staking or a loan has to be unlocked there first. get_asset and get_asset_trust name an approval that stands on an item.",
     pitfall:
-      "Disconnecting a site does not cancel the approvals it was given. And cancelling approvals does not help once somebody knows the recovery phrase: then everything has to move to a new wallet.",
+      "Disconnecting a site does not cancel the approvals it was given. And cancelling approvals does not help once somebody knows the recovery phrase: then everything has to move to a new wallet with a new phrase.",
     documented:
       "Solana's documentation: revoking clears the delegate and sets the amount it may move to zero, after which it can no longer transfer or burn. Metaplex's: the owner of a locked programmable NFT cannot revoke its delegate until it is unlocked.",
     verified: true,
@@ -1441,11 +1441,11 @@ export const MECHANICS: MechanicsEntry[] = [
     title: "When did Candy move to Solana, and what about items nobody asked to move?",
     venue: "candy",
     plain:
-      "Candy announced the move on 22 April 2026. Items of active customers, meaning people who had signed in by 20 May 2026, were moved without asking and without a fee, and in November Candy said all of those were on Solana. Items of anybody else move only when their owner asks. Until then no tool that reads the chain can show them. Before Solana they were on Palm, with a move to The Root Network begun in 2025.",
+      "Candy announced the move on 22 April 2026. Items of people who had signed in or bought something between 1 January 2024 and 20 May 2026 were moved without asking and without a fee, and in November Candy said all of those were on Solana. Items of anybody else, say somebody last there in 2022, move only when their owner asks, and until then no tool that reads the chain can show them.",
     pitfall:
       "For those who have to ask, Candy has said it can be done up until 31 December 2026, for a fee, on its new site, and that items not moved stay visible on candy.io at least until then. After that date, read what Candy says now. Sales and supply from before the move are on another chain and are not counted here.",
     documented:
-      "Candy's post of 29 April 2026 gives the date and says a technical services fee applies. Its post of 16 July 2025 describes the move from Palm to The Root Network. On 17 November 2026 it said 1.3 million of over 5 million items had been reactivated.",
+      "Candy's post of 29 April 2026 gives the date and says a technical services fee applies. Before Solana the items were on Palm; its post of 16 July 2025 describes a move from there to The Root Network. On 17 November 2026 it said 1.3 million of over 5 million items had been reactivated.",
     verified: true,
     source: "https://blog.candy.io/candy-collectibles-migration-to-solana-what-fans-need-to-know/",
     sourceRead: "2026-12-24",
@@ -1503,7 +1503,7 @@ export const MECHANICS: MechanicsEntry[] = [
     plain:
       "A wallet is a key that can move what an address holds; the items are on the chain and not in the phone. Lose the phone and you can restore the wallet on another device with its recovery phrase, its private key, or the Google or Apple account it was made with, which may also ask for the wallet's PIN. With none of those, the items stay visible and nobody can move them.",
     pitfall:
-      "Write the phrase on paper and give it to nobody, here included: whoever has it has the wallet. If somebody else has the phone, move the items to a new wallet as soon as the old one is restored.",
+      "Write the phrase on paper and give it to nobody, here included: whoever has it has the wallet. If somebody else has the phone, move the items to a new wallet, with a new phrase, as soon as the old one is restored.",
     documented:
       "Phantom says its support cannot find a lost phrase, key or PIN, and that making a new wallet restores nothing.",
     verified: true,
@@ -1535,7 +1535,7 @@ export const MECHANICS: MechanicsEntry[] = [
     pitfall:
       "Rare is not the same as wanted: many scarce traits sell for the floor. Look at what similar ones really sold for. A low serial number is another thing again, and counts for much on numbered cards and for little elsewhere.",
     documented:
-      "HowRare.is says that rarity does not always mean desirability, and that buying on rank alone will most likely not make money. OpenRarity was made because sites' ranks often differed.",
+      "HowRare.is says that rarity does not always mean desirability, and that buying on rank alone will most likely not make money. OpenRarity's own pages (openrarity.gitbook.io/developers) say it was made because sites' ranks often differed.",
     verified: true,
     source: "https://howrare.is/faq",
     sourceRead: "2026-12-24",
@@ -1576,9 +1576,9 @@ export const MECHANICS: MechanicsEntry[] = [
     category: "question",
     title: "How do I send an NFT to a friend, or to another wallet of mine?",
     plain:
-      "Open the item in your wallet app, choose Send, paste the other Solana address and compare its first and last characters. The sender pays a small network fee in SOL, and receiving costs nothing. The item keeps its own address and its history. This server cannot send anything.",
+      "Open the item in your wallet app, choose Send, paste the other Solana address, compare all of it, the middle too, and send one cheap item first. The sender pays a small network fee in SOL, and receiving costs nothing. The item keeps its own address and its history. This server cannot send anything.",
     pitfall:
-      "A sent item cannot be called back. An item that is listed, staked, locked for a loan or frozen will not send: take the listing down or unstake it first, and get_asset_trust says whether a project has locked it. An address copied from your own history can be a lookalike, so copy it from the other wallet.",
+      "A sent item cannot be called back. An item that is listed, staked, locked for a loan or frozen will not send: take the listing down or unstake it first, and get_asset_trust says whether a project has locked it. An address in your own history can be a lookalike, made to match at both ends, so copy it from the other wallet itself.",
     documented:
       "Only the owner or a transfer delegate can move a Core item, and a transfer fails while the item is frozen.",
     verified: true,
@@ -1593,9 +1593,9 @@ export const MECHANICS: MechanicsEntry[] = [
     plain:
       "On the marketplace itself: an offer needs your signature, and nothing here can sign. Offers, also called bids, can be for one item, for any item of a collection or, on some sites, for a trait. This server does not read them, so it cannot tell you the best offer; the item's page on Magic Eden, Tensor or OpenSea shows its own.",
     pitfall:
-      "Accepting an offer sells at once at that price. Look at the currency and the amount before you sign, since a low offer can be made to look like a good one. The best offer is usually below the floor: the gap is the price of selling right now.",
+      "Accepting an offer sells at once, and whoever accepts pays: on Tensor and Magic Eden the marketplace's 2%, and any royalty, come out of the offer. Look at the currency and the amount before you sign, since a low offer can be made to look like a good one. The best offer is usually below the floor: the gap is the price of selling right now.",
     documented:
-      "On Tensor a collection bid is paid in up front, in SOL, and comes back when the order is cancelled. One shared balance can also stand behind several bids, which switch off when it runs short.",
+      "Tensor's shared escrow: one balance in SOL can stand behind many bids. A bid it can no longer pay for switches off, and adding SOL can switch old, forgotten bids on again, so look through them first.",
     verified: true,
     source: "https://docs.tensor.trade/trade/shared-escrow",
     sourceRead: "2026-12-24",
@@ -1636,7 +1636,7 @@ export const MECHANICS: MechanicsEntry[] = [
     category: "question",
     title: "I was scammed, or my wallet was emptied. What now?",
     plain:
-      "If anyone got your recovery phrase, that wallet is unsafe for good: make a new wallet and move what is left to it. If you only approved something on a site, disconnect the site and cancel its approvals. A transfer on Solana cannot be undone, not by your wallet app, a marketplace or this server. Then report it, with the transaction links.",
+      "If anyone got your recovery phrase, or you do not know how it happened, that wallet is unsafe for good: make a new wallet with a new phrase (another account in the same wallet keeps the old one) and move what is left to it. If you only approved something on a site, disconnect it and cancel its approvals. Nobody can undo a transfer on Solana, this server included. Then report it, with the transaction links.",
     pitfall:
       "Whoever offers to get it back for a fee, or asks for access to your wallet to help, is usually the second scam. And look first whether it was a theft: an item you listed for sale also sits at an address you do not know. get_asset_provenance shows where it went.",
     documented:
@@ -1651,11 +1651,11 @@ export const MECHANICS: MechanicsEntry[] = [
     category: "question",
     title: "Is this message, link or free NFT a scam?",
     plain:
-      "Nobody real needs your recovery phrase or private key: not support, not a marketplace, not a wallet, not a project. A message that your wallet must be validated, synced, verified or upgraded is a scam. An NFT or token you did not expect, saying you won something or must claim it on a site, is bait: receiving it does no harm, following it does. Open sites by typing their address yourself.",
+      "Nobody real needs your recovery phrase or private key: no support, marketplace, wallet or project. A message that your wallet must be validated, synced or upgraded is a scam. So is a fee, deposit or tax to pay before your own money is released. An NFT or token you did not expect, with a prize to claim on a site, is bait: receiving it does no harm, following it does. Open sites by typing their address yourself.",
     pitfall:
       "This server cannot tell you that a site, a person or an offer is safe. It can say what an item or an address really is: give it the address, not the link. In a direct swap, whoever sends first has only the other side's word; check the item's address, not its picture.",
     documented:
-      "Phantom says its support never asks for a recovery phrase, that a scam token does no harm by arriving, and not to follow links in token names or NFT descriptions, nor to swap, sell or send unknown tokens. Its wallet can hide them and report them as spam.",
+      "Phantom says its support never asks for a recovery phrase, that a scam token does no harm by arriving, and not to follow links in token names or NFT descriptions, nor to swap, sell or send unknown tokens. Its wallet can hide them and report them as spam. The US Federal Trade Commission describes fake investment sites that let people take money out only after paying high fees (consumer.ftc.gov, What To Know About Cryptocurrency and Scams).",
     verified: true,
     source: "https://help.phantom.com/articles/i-was-scammed-or-my-wallet-was-drained-what-can-i-do-5487893286291",
     sourceRead: "2026-12-24",
@@ -1681,13 +1681,13 @@ export const MECHANICS: MechanicsEntry[] = [
     category: "question",
     title: "What does it cost to buy or sell?",
     plain:
-      "On Magic Eden and Tensor a buyer pays the asking price, plus a 2% marketplace fee, plus the creator's royalty where it applies, and the seller receives the asking price. The price OpenSea shows is the whole total, and its seller receives less than that. Every transaction also costs a network fee (gas) paid in SOL, which is a tiny part of one SOL.",
+      "On Magic Eden and Tensor a buyer pays the asking price, plus a 2% marketplace fee, plus the creator's royalty where it applies, and the seller receives the asking price. Whoever accepts an offer there receives it less the 2% and any royalty. The price OpenSea shows is the whole total, and its seller receives less. Every transaction also costs a network fee (gas), a tiny part of one SOL.",
     pitfall:
       "Magic Eden's printed price beside OpenSea's makes Magic Eden look cheaper than it is. get_collection_stats puts them on the same basis.",
     documented:
-      "Tensor: 2% for the buyer, nothing for the seller. Magic Eden's help centre gives 2% on Solana and no fee for listing; that page refuses automated reading, so it was read in a search engine's copy.",
+      "Tensor: 2% for the taker, nothing for the maker; somebody who sells to a bid receives it less royalties and the fee. Magic Eden's help centre gives 2% on Solana and no fee for listing; that page refuses automated reading, so it was read in a search engine's copy.",
     observed:
-      "On a Candy card sold on Magic Eden the buyer paid 0.224 SOL and the seller received 0.2: the price, 2% and the 10% royalty.",
+      "On a Candy card sold on Magic Eden the buyer paid 0.224 SOL and the seller received 0.2: the price, 2% and the 10% royalty. Accepted offers of 1 SOL there paid the seller 0.98 before any royalty.",
     verified: true,
     source: "https://docs.tensor.trade/trade/fees-and-royalties.md",
     sourceRead: "2026-12-23",
@@ -1758,7 +1758,7 @@ export const MECHANICS: MechanicsEntry[] = [
     category: "question",
     title: "Who gets paid when this sells?",
     plain:
-      "The seller, the marketplace, and sometimes the creators. Marketplace fees are fixed and small - Magic Eden and Tensor charge buyers 2%, OpenSea takes 1% out of the sale. The creator's cut is the variable one: enforced when the collection's rules make the chain refuse non-compliant transfers, and otherwise a courtesy the buyer or the marketplace can reduce.",
+      "The seller, the marketplace, and sometimes the creators. Marketplace fees are fixed and small - Magic Eden and Tensor charge 2% to the buyer of a listing or to the seller who accepts an offer, OpenSea takes 1% out of the sale. The creator's cut is the variable one: enforced when the collection's rules make the chain refuse non-compliant transfers, and otherwise a courtesy the buyer or the marketplace can reduce.",
     pitfall:
       "A listed royalty percentage is a rate, not a receipt. Whether it is actually paid depends on the collection's rule set and the marketplace.",
     documented:
@@ -2117,7 +2117,8 @@ export function mentions(haystack: string, query: string): boolean {
  */
 export function explainMechanics(topic: string): MechanicsEntry[] {
   const { phrase, words } = terms(topic);
-  if (!phrase) return [];
+  // Nothing left in Latin letters: a rule may still know the word for theft in another script.
+  if (!phrase) return routesFor(String(topic ?? "")).flatMap((id) => MECHANICS.filter((e) => e.id === id));
 
   // --- exact identity first ------------------------------------------------
   const asked = new Set<string>([phrase, phrase.replace(/\s+/g, ""), phrase.replace(/\s+/g, "-"), ...phrase.split(" ")]);
@@ -2157,11 +2158,11 @@ export function explainMechanics(topic: string): MechanicsEntry[] {
   const best = Math.max(0, ...scored.map((s) => s.score));
   // What the question is about, by the words people use for it, before what it shares words with.
   const routed = exact.length > 0 ? [] : routesFor(topic).flatMap((id) => MECHANICS.filter((e) => e.id === id));
-  return [
-    ...exact.sort((a, b) => a.id.localeCompare(b.id)),
-    ...routed,
-    ...scored.filter((s) => s.score >= best * 0.35 && !routed.includes(s.entry)).sort((a, b) => b.score - a.score || a.entry.id.localeCompare(b.entry.id)).map((s) => s.entry),
-  ];
+  const counted = scored.filter((s) => s.score >= best * 0.35 && !routed.includes(s.entry)).sort((a, b) => b.score - a.score || a.entry.id.localeCompare(b.entry.id)).map((s) => s.entry);
+  // "How do I confirm a transaction went through" shares words with the entry on
+  // stolen items, and nothing in it says trouble: such an entry does not lead then.
+  if (exact.length === 0 && routed.length === 0 && counted.length > 1 && counted[0]!.id === "q-wallet-drained" && topic.trim().split(/\s+/).length > 3) counted.splice(0, 2, counted[1]!, counted[0]!);
+  return [...exact.sort((a, b) => a.id.localeCompare(b.id)), ...routed, ...counted];
 }
 
 /** The words of a topic that no entry has anywhere: what the entries found are not about. */

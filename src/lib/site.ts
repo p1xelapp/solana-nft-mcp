@@ -35,17 +35,22 @@ export function borrowedName(authority: string): { name: string; at: string | nu
   return hit ? { name: hit.name, at: hit.at } : null;
 }
 
-export function strangeSite(u: URL, address: string | null): { headline: string; next: string } {
-  const host = clean(u.hostname.toLowerCase().replace(/^www\./, "")).slice(0, 80);
+/** What about this link speaks against it, if anything does. */
+export function signsAgainst(u: URL): string[] {
   const authority = `${u.username ? `${u.username}@` : ""}${u.hostname}`;
   const borrowed = borrowedName(authority);
   const word = claimWordIn(u);
-  const signs = [
+  return [
     ...(borrowed ? [`It has ${borrowed.name}'s name in it and is not ${borrowed.name}'s site${borrowed.at ? `, which is ${borrowed.at}` : ""}. Copies made to empty wallets look like that.`] : []),
     ...(u.username ? ["What stands before the @ in a link is not the site; the site is what follows it."] : []),
     ...(u.hostname.split(".").some((l) => l.startsWith("xn--")) ? ["Its address is written with letters of another alphabet, which can look like another site's name."] : []),
     ...(word ? [`It has "${word}" in it, which pages that empty wallets often do.`] : []),
   ];
+}
+
+export function strangeSite(u: URL, address: string | null): { headline: string; next: string } {
+  const host = clean(u.hostname.toLowerCase().replace(/^www\./, "")).slice(0, 80);
+  const signs = signsAgainst(u);
   return {
     headline: `That link leads to ${host}, ${signs.length ? "and nothing about it should be trusted" : "a site this server does not know, so it cannot tell you whether it is safe"}. ${signs.length ? `${signs.join(" ")} ` : ""}Nothing was opened.`,
     next:

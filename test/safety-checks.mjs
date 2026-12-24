@@ -75,6 +75,36 @@ await check("a private key is told from a transaction signature, in every form i
   }
 });
 
+await check("a phrase with a word wrong, or told in a sentence, is still a phrase, and a key is one however it is broken up", async () => {
+  const words = [...(await load("lib/recovery-words")).RECOVERY_WORDS];
+  const pick = (n) => Array.from({ length: n }, () => words[randomBytes(4).readUInt32LE() % words.length]);
+  const refused = (what, text) => assert.notEqual(walletSecretIn(text), null, `missed: ${what}`);
+  for (let i = 0; i < 25; i++) {
+    const wrong = pick(12);
+    wrong[5] = "qqzx";
+    refused("one word wrong in a sentence", `my seed phrase is ${wrong.join(" ")} it does not work`);
+    refused("eleven words in a sentence", `my phrase is ${pick(11).join(" ")} and I lost the last one`);
+    refused("and before the last", `${pick(11).join(" ")} and ${pick(1)[0]}`);
+    refused("each word labelled", pick(12).map((w, n) => `${n + 1}st is ${w}`).join(", "));
+    const key = madeUpKey();
+    const text = base58(key);
+    refused("a dash", `${text.slice(0, 40)}-${text.slice(40)}`);
+    refused("two strings", `"${text.slice(0, 44)}" "${text.slice(44)}"`);
+    refused("a word in front", `key${text}`);
+    refused("numbers with spaces", [...key].join(" "));
+    refused("numbers, a comma at the end", `${[...key].join(",")},`);
+    refused("a seed in pairs", key.subarray(0, 32).toString("hex").match(/../g).join(" "));
+    refused("a seed in base64", key.subarray(0, 32).toString("base64"));
+    refused("a seed as numbers", JSON.stringify([...key.subarray(0, 32)]));
+  }
+  // Ordinary text of the same length is not.
+  for (const text of ["You swap, and the same few things decide what you receive: what you pay, what you add and what you left", "https://xray.helius.xyz/token/J1S9H3QjnRtBbbuD4HjPV6RpRhwuk4zKbxsnCHuTgh9w", "is the floor of the collection higher today than what it was before the last sale of that rare card"]) assert.equal(walletSecretIn(text), null, text);
+  const long = JSON.stringify({ symbols: Array.from({ length: 50 }, () => "aB3".repeat(7_000)) });
+  const started = performance.now();
+  (await load("lib/private-key")).refuseWalletSecrets(JSON.parse(long));
+  assert.ok(performance.now() - started < 2_000, "a crafted message holds the server");
+});
+
 await check("a key that was split, encoded or written in hexadecimal is still a key", () => {
   for (let i = 0; i < 40; i++) {
     const key = madeUpKey();
@@ -188,7 +218,7 @@ await check("a pasted private key or phrase reaches no source, no answer and no 
     assert.ok(a.isError, `call ${i} was answered`);
     assert.ok(!a.all.includes(key) && !a.all.includes("zebra canyon"), `call ${i} repeats it`);
   }
-  for (const i of [0, 1, 2, 3, 4, 5, 6, 7, 8, 11, 12, 14, 15, 16]) assert.match(answers[i].text, /wallet's private key.*(?:make a new wallet and move everything)/s, `call ${i}`);
+  for (const i of [0, 1, 2, 3, 4, 5, 6, 7, 8, 11, 12, 14, 15, 16]) assert.match(answers[i].text, /wallet's private key.*make a new wallet with a new recovery phrase.*move everything/s, `call ${i}`);
   for (const i of [9, 10, 13, 17]) assert.match(answers[i].text, /recovery phrase/, `call ${i}`);
 });
 

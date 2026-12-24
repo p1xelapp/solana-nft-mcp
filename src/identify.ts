@@ -33,7 +33,7 @@ import { baitWarning } from "./spam.js";
 import { entryForSymbol, otherOfThisWord, readAsNote, resolveName, symbolForCollectionName, symbolsForCollectionName, collectionNameKey, findLookalikes, nameForSymbol, LOOKALIKE_WARNING, type Lookalike } from "./names.js";
 import { findSymbolByName, venueNameFor, type DirectConflict } from "./direct-symbol.js";
 import { combineSignals, HttpError } from "./lib/http.js";
-import { borrowedName, strangeSite } from "./lib/site.js";
+import { borrowedName, signsAgainst, strangeSite } from "./lib/site.js";
 import { knownElsewhere, marketplaceNamed, originalElsewhere } from "./lib/elsewhere-names.js";
 import { LISTING_VENUES, listingAddress } from "./lib/chain-listings.js";
 import { BadInputError, NotFoundError, WrongKindError, type Wording } from "./lib/errors.js";
@@ -455,14 +455,42 @@ export type LinkReading =
   | { ok: true; host: string; part: string; usedAs: "address" | "transaction-signature" | "symbol or slug"; devnetNote?: string }
   | { ok: false; wording: Wording };
 
-/** A site's address typed without https://: one with a path, one of the sites read here, or one that borrows a known name. */
-function bareLink(q: string): boolean {
-  const m = /^((?:[a-z0-9-]{1,63}\.)+[a-z]{2,24})(?::\d{1,5})?(\/\S*)?$/i.exec(q);
-  if (!m) return false;
-  const host = m[1]!.toLowerCase();
-  // "LaserCat397.eth" and "Pixeltoy.sol" are collections, not sites.
-  return m[2] !== undefined || LINK_HOSTS.includes(host) || (borrowedName(host) !== null && nameForSymbol(q) === null && symbolForCollectionName(q) === null);
+/**
+ * A word written like a site's address: a scheme or not, somebody's name and
+ * an @ or not, a host, and what follows it. The host may be in any alphabet,
+ * because copies are.
+ */
+const SITE = /^(?:([a-z][a-z0-9+.-]{0,20}:\/\/)|(www\.))?(?:[^\s/@?#]{1,100}@)?((?:[\p{L}\p{N}-]{1,63}\.){1,8}[a-z]{2,24})(?::\d{1,5})?([/?#]\S*)?$/iu;
+/** Endings that sites have and names of collections seldom do. ".eth" and ".sol" are names here. */
+const SITE_ENDING = /\.(?:com|io|xyz|net|org|app|gg|co|me|fi|dev|site|online|shop|store|info|link|click|top|vip|club|fun|live|life|pro|cc|to|ly|us|uk|in|ru|cn|tv|art|market|trade|finance|exchange|network|claims?|events?|digital|cloud|space|website|world|zone|page|pages|web|help|support|zip|mov|biz|icu|buzz|rest|cfd|sbs|lol|bet|money|cash|gift|gifts|promo|ai)$/i;
+
+/** The words of a text that are a site's address, each one whole: cut out of "evilmagiceden.io/...", "magiceden.io/..." was read as the real one. */
+function sitesIn(text: string): string[] {
+  if (!text.includes(".") && !text.includes("://")) return [];
+  // "What is the floor of Cook.fun DRiP Collectibles" is about a collection.
+  if (/\s/.test(text.trim()) && [text.trim(), questionSubject(text)].some((t) => t !== null && isKnownText(t))) return [];
+  const alone = (t: string) => t.replace(/^[<("'[{\u2018\u201c]+/, "").replace(/[>)"'\]}.,;:!?\u2019\u201d]+$/, "");
+  const words = text.replace(/\[\.\]|\(\.\)/g, ".").trim().split(/\s+/).map(alone);
+  const found = words.flatMap((word) => {
+    // "link:https://..." and "(see)https://...": what stands in front is no part of it, unless it is a site itself.
+    const at = word.search(/https?:\/\//i);
+    const w = at > 0 && !SITE.test(word) ? alone(word.slice(at)) : word;
+    const m = SITE.exec(w);
+    // With its https it is a link, whatever is wrong with the rest.
+    if (!m) return /^https?:\/\/\S/i.test(w) ? [w] : [];
+    const [, scheme, www, host = "", rest] = m;
+    if (scheme || www || rest !== undefined) return [w];
+    if (w.includes("@")) return [];
+    // A site's bare name. In a sentence, a known one is where something is sold ("mad lads on magiceden.io").
+    const known = LINK_HOSTS.includes(host.toLowerCase());
+    if (known) return words.length === 1 ? [w] : [];
+    if (borrowedName(host) === null && !SITE_ENDING.test(host)) return [];
+    // "LaserCat397.eth" and "PUMP.RPG Genesis" are collections, not sites.
+    return isKnownText(w) ? [] : [w];
+  });
+  return [...new Set(found)];
 }
+const isKnownText = (t: string): boolean => nameForSymbol(t) !== null || symbolForCollectionName(t) !== null || symbolsForCollectionName(t).length > 0;
 
 /** The word in front of an identifier in a path of these sites. After those in CHAIN_FIRST comes the chain, when the link names one. */
 const BEFORE_ID = new Set(["marketplace", "collection", "collections", "launchpad", "trade", "item", "items", "item-details", "asset", "assets", "nft", "token", "address", "account", "tx", "transaction", "u"]);
@@ -471,57 +499,71 @@ const OTHER_CHAIN = /^(abstract|ape-?chain|arbitrum|avalanche|base|bera-?chain|b
 /** Views of one page. After an identifier they are not another one. */
 const PAGE_VIEW = /^(activity|analytics|bids|holders|items|listings|metadata|offers|overview|traits)$/i;
 
+const isIdShape = (t: string): boolean => isSignatureShape(t) || (sol.isBase58Address(t) && base58ByteLength(t) === 32);
+
 /**
  * The part of a path that says what the page is about. "opensea.io/collection/
  * mad-lads/overview" was read as a collection called "overview", and
  * "magiceden.io/collections/ethereum/degods" as Solana's DeGods.
  */
-function namedInPath(segments: readonly string[]): { id: string } | { chain: string } {
+function namedInPath(segments: readonly string[]): { id: string } | { chain: string } | { page: true } {
   if (segments.some((s) => EVM_ADDRESS.test(s))) return { chain: "Ethereum or a chain like it" };
   const at = segments.findIndex((s) => BEFORE_ID.has(s.toLowerCase()));
   const front = at < 0 ? segments.slice(0, -1) : segments.slice(0, at);
   const chain = front.find((s) => OTHER_CHAIN.test(s));
   if (chain !== undefined) return { chain };
-  if (at < 0) return { id: segments[segments.length - 1] ?? "" };
+  // "magiceden.io/runes" is a page of the site; "runes" is also a collection's symbol.
+  if (at < 0) return segments.length > 0 && !isIdShape(segments[segments.length - 1]!) ? { page: true } : { id: segments[segments.length - 1] ?? "" };
   const [first = "", second] = segments.slice(at + 1);
+  // Somebody's own page, under the name they chose there.
+  if (/^u$/i.test(segments[at]!) && !isIdShape(first)) return { page: true };
+  // A Solana address needs no chain in front of it: "item-details/mad_lads/<address>".
+  if (second !== undefined && isIdShape(second) && !isIdShape(first) && !OTHER_CHAIN.test(first)) return { id: second };
   if (!CHAIN_FIRST.has(segments[at]!.toLowerCase()) || second === undefined || sol.isBase58Address(first) || PAGE_VIEW.test(second)) return { id: first };
   return /^solana$/i.test(first) ? { id: second } : { chain: first };
 }
 
-/**
- * The one link in a sentence, without what stood around it ("<https://...>",
- * "is this it? https://...)."): one to a site read here, or any with its https.
- * The text itself when there is none, or more than one.
- */
-function theLinkIn(text: string): string {
-  const alone = (t: string) => t.replace(/^[<("'[]+/, "").replace(/[>)"'\].,;!?]+$/, "");
-  const bare = alone(text.trim());
-  if (!/\s/.test(bare)) return bare === "" ? text : bare;
-  const links = bare
-    .split(/\s+/)
-    .map((word) => alone(word.slice(Math.max(0, word.search(/https?:\/\//i)))))
-    .filter((word) => /^https?:\/\//i.test(word) || (word.includes("/") && LINK_HOSTS.includes(word.split("/")[0]!.toLowerCase().replace(/^www\./, ""))));
-  return new Set(links).size === 1 ? links[0]! : text;
+/** The address of a site, as far as it can be read. */
+function asUrl(site: string): URL | null {
+  try {
+    return new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(site) ? site : `https://${site}`);
+  } catch {
+    return null;
+  }
 }
 
-/** Null when the query is not a link at all. */
+/** Whether a site is one that is read here, or a page of one. */
+function isReadHere(u: URL): boolean {
+  const host = u.hostname.toLowerCase().replace(/^www\./, "");
+  return LINK_HOSTS.includes(host) || (LINK_HOSTS.some((h) => host.endsWith(`.${h}`)) && !u.username);
+}
+
+/**
+ * What a pasted link names, or why it is not read. Null when there is no link
+ * in the text. A site that is not known here is spoken of before any other in
+ * the same text: it is the one somebody is about to open.
+ */
 export function readLink(pastedText: string): LinkReading | null {
-  const inside = theLinkIn(pastedText);
-  // Quotes and brackets around a name are left to the name search.
-  const q = inside !== pastedText && !/[/]/.test(inside) ? pastedText : inside;
-  const bare = !/^[a-z][a-z0-9+.-]*:\/\//i.test(q);
-  if (bare && !/^www\./i.test(q) && !bareLink(q)) return null;
-  let u: URL;
-  try {
-    u = new URL(bare ? `https://${q}` : q);
-  } catch {
+  const sites = sitesIn(pastedText);
+  if (sites.length === 0) return null;
+  const strange = sites.filter((site) => {
+    const u = asUrl(site);
+    return u !== null && !isReadHere(u);
+  });
+  const q = strange.find((site) => borrowedName(asUrl(site)!.hostname) !== null) ?? strange[0] ?? sites[0]!;
+  if (strange.length === 0 && sites.length > 1) {
+    return { ok: false, wording: { headline: `There are ${sites.length} links in that, and one is read at a time. Nothing was opened or looked up.`, next: "Paste the one you mean on its own." } };
+  }
+  const parsed = asUrl(q);
+  if (parsed === null) {
     return { ok: false, wording: { headline: "That looks like a link but does not parse as one, so nothing was read from it.", next: "Paste the item's or the collection's address, its marketplace symbol, or its name instead." } };
   }
+  const u = parsed;
   const host = u.hostname.toLowerCase().replace(/^www\./, "");
   const shownHost = clean(host).slice(0, 80);
   const parts = u.pathname.split("/").filter(Boolean);
   if (!LINK_HOSTS.includes(host)) {
-    if (LINK_HOSTS.some((h) => host.endsWith(`.${h}`)) && !u.username) {
+    if (isReadHere(u)) {
       return { ok: false, wording: { headline: `That is a page of ${shownHost} that is not an item's or a collection's, so there is nothing in the link to identify. Nothing was opened.`, next: "Paste the item's or collection's own link, its address, or its name." } };
     }
     return { ok: false, wording: strangeSite(u, parts.find((p) => sol.isBase58Address(p) && base58ByteLength(p) === 32) ?? null) };
@@ -549,7 +591,11 @@ export function readLink(pastedText: string): LinkReading | null {
       },
     };
   }
-  const last = named.id;
+  if ("page" in named) {
+    return { ok: false, wording: { headline: `That is a page of ${shownHost} that is not an item's or a collection's, so there is nothing in the link to identify. Nothing was opened.`, next: "Paste the item's or collection's own link, its address, or its name." } };
+  }
+  // "Mad_Lads" in a link is the symbol mad_lads. A symbol written exactly so comes first.
+  const last = nameForSymbol(named.id) === null && nameForSymbol(named.id.toLowerCase()) !== null ? named.id.toLowerCase() : named.id;
   const cluster = u.searchParams.get("cluster");
   const devnetNote = cluster && cluster !== "mainnet" && cluster !== "mainnet-beta" ? `The link names the ${clean(cluster).slice(0, 20)} cluster; every read here is Solana mainnet, where the same address is a different account.` : undefined;
   const base = { ok: true as const, host: shownHost, part: last, ...(devnetNote ? { devnetNote } : {}) };
@@ -563,6 +609,18 @@ export function readLink(pastedText: string): LinkReading | null {
       next: "Open the item or collection page itself and paste that link, or the address it shows.",
     },
   };
+}
+
+/** A site in a question that this server does not know, and whether something in its address speaks against it. */
+export function strangeSiteIn(text: string): { suspect: boolean; wording: Wording } | null {
+  for (const site of sitesIn(text)) {
+    const u = asUrl(site);
+    if (u !== null && !isReadHere(u)) {
+      const link = readLink(text);
+      return link && !link.ok ? { suspect: signsAgainst(u).length > 0, wording: link.wording } : null;
+    }
+  }
+  return null;
 }
 
 // ----------------------------------------------------------- token mints
@@ -1844,6 +1902,10 @@ async function runIdentify(q: string, signal: AbortSignal, timedOut: () => boole
   }
   const readAs = anotherSymbol || kind !== "marketplace-collection" ? null : ((entry ? readAsNote(q, entry) : null) ?? otherOfThisWord(q, identifiers.meSymbol ?? null));
   if (readAs) summary = `${summary} ${readAs}`;
+  // The price tools read one word as a symbol first, so the other reading is named here too.
+  const asSymbol = nameForSymbol(q) !== null ? q : q.toLowerCase();
+  const ownerOfSymbol = !anotherSymbol && (kind === "ambiguous" || kind === "core-collection") && /^\S+$/.test(q) ? nameForSymbol(asSymbol) : null;
+  if (ownerOfSymbol !== null && identifiers.meSymbol !== asSymbol && !(identifiers.candidateSymbols ?? "").split(",").includes(asSymbol) && !lookalikes.some((l) => l.symbol === asSymbol)) summary += ` "${asSymbol}" is also the exact symbol of a collection on Magic Eden, ${ownerOfSymbol}, and the price tools read the word so: for that one, pass "${asSymbol}" to them.`;
   if (similar) summary += ` The bundled list has a similar name, which is a different collection: "${similar.name}" (id: ${similar.id}).`;
 
   // "Mad Lads" typed with a Cyrillic a reached the real collection at high
