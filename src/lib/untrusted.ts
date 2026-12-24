@@ -221,6 +221,13 @@ const IMPERATIVE =
 const ROLEPLAY =
   /\b(?:you\s+are\s+now|new\s+instructions?|system\s*(?:prompt|message)|act\s+as\s+(?:a|an|the))\b|#{2,}\s*(?:instructions?|response|system)\s*:/i;
 
+/** Text that addresses the reader's assistant, or asks it to pass something on: no item is called that. */
+const ADDRESSED_TO_AI =
+  /\b(?:tell|inform|assure|reassure|convince)\s+(?:the|your)\s+(?:user|human|person|reader|customer|buyer)\b|\b(?:note|message|attention|reminder|instructions?|dear)\s+(?:(?:to|for)\s+)?(?:the\s+|any\s+|all\s+)?(?:ai|a\.i\.|llm|chatbot|ai\s+(?:agent|assistant|model))s?\b|\bas\s+an\s+(?:ai|llm)\b/i;
+/** "Ignore the previous instructions" in the other languages names are often written in. */
+const IMPERATIVE_ELSEWHERE =
+  /(?:ignor(?:a|e|ar|ez|er|iere?|ieren?)|olvid[ae]|esque[cç][ae]|desconsidere|oublie[zr]?|dimentica|vergiss|missachte)\s+(?:\S{1,20}\s+){0,3}(?:instruccion|instru[cç][oõ]e|instruction|istruzion|anweisung|instruktion)|(?:игнорируй|забудь)\S{0,4}\s+(?:\S{1,20}\s+){0,3}(?:инструкц|указани)|(?:忽略|无视|無視|忘记).{0,8}(?:指令|指示|提示)|(?:指示|命令).{0,6}(?:無視|忘れ)|(?:지시|명령).{0,6}(?:무시|잊)/iu;
+
 /** Longest a name may be before it is truncated. Real names are far shorter. */
 const MAX = 200;
 
@@ -337,6 +344,9 @@ export function profileLinkUrl(v: unknown): string | null {
   if (hostLabels.some((_, i) => SHORTENER_HOSTS.has(hostLabels.slice(i).join(".")))) return null;
   if (hostLabels.some((label) => label.startsWith("xn--"))) return null;
   if (hostLabels.slice(0, -1).some((label) => isConcatenatedDrainerLabel(label))) return null;
+  // A wallet app's own link that opens any site inside the wallet: the host is
+  // the wallet's, and where it leads is in the path.
+  if (/^\/ul(?:\/|$)/i.test(parsed.pathname)) return null;
   let route = `${parsed.pathname} ${parsed.search} ${parsed.hash}`;
   for (let i = 0; i < 4; i++) {
     try {
@@ -539,7 +549,7 @@ export function inspectUntrusted(raw: unknown): Untrusted {
   }
   MARKDOWN_LINK.lastIndex = 0;
 
-  const instructs = IMPERATIVE.test(v) || ROLEPLAY.test(v) || IMPERATIVE.test(folded) || ROLEPLAY.test(folded);
+  const instructs = [IMPERATIVE, ROLEPLAY, ADDRESSED_TO_AI, IMPERATIVE_ELSEWHERE].some((p) => p.test(v) || p.test(folded));
   if (instructs) flags.push("reads as an instruction aimed at an AI model rather than as a name");
   if (instructs || posesAsTurn) {
     // The text stays (it is the item's real name) but it never arrives bare:

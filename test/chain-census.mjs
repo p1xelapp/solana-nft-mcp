@@ -51,6 +51,15 @@ await check("a Core collection's holders come whole from the item accounts, with
   assert.ok(!asked.includes("getAssetsByGroup"), `asked: ${asked}`);
   assert.doesNotMatch(body.summary, /not verified/);
 });
+await check("the wallet that received Candy's buyback is named, and is no collector", async () => {
+  const buyback = "8nD7stModHb7crpUWq3Q1mwDxHmciDa2gbLwKcKp7v7f";
+  const { body } = await call("get_collection_holders", { collection: col("buyback") });
+  assert.strictEqual(body.holders[0].owner, buyback);
+  assert.match(body.holders[0].roleNote, /buyback/);
+  assert.strictEqual(body.heldInNamedWallets, 3);
+  assert.strictEqual(body.heldByCollectors, 1);
+  assert.ok(body.summary.includes(`The largest other wallet, ${address("alice")}, holds 1.`), body.summary);
+});
 await check("a name filter runs on names read from the chain", async () => {
   const { body } = await call("get_collection_holders", { collection: col("whole"), namePrefix: "gold pack" });
   assert.strictEqual(body.matched, 1);

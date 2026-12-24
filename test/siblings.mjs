@@ -101,7 +101,7 @@ const signature = (label) => base58(createHash("sha512").update(label).digest())
   const disputed = [row({ price: 2 }), row({ price: 3 })];
   const s2 = summarizeSales(disputed, { windowStartUnix: t, windowEndUnix: t + 100 });
   const b2 = breakdownByName(disputed, names);
-  assert.strictEqual(s2.volumeSol, 0);
+  assert.strictEqual(s2.volumeSol, null, "one sale and no price that can be read is no total, not a total of 0");
   assert.strictEqual(b2.rows[0].volumeSol, 0, `a disputed price adds nothing to byName either: ${b2.rows[0].volumeSol}`);
   assert.strictEqual(b2.rows[0].sales, 1);
   assert.strictEqual(b2.rows[0].pricedSales, 0);

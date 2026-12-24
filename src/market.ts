@@ -582,7 +582,7 @@ export interface SalesSummary {
  */
 export function summarizeSales(
   events: MeCollectionActivity[],
-  opts: { windowStartUnix: number; windowEndUnix: number; truncated?: boolean; stale?: boolean; cachedAt?: string | null },
+  opts: { windowStartUnix: number; windowEndUnix: number; truncated?: boolean; stale?: boolean; cachedAt?: string | null; reachedUnix?: number | null },
 ): SalesSummary {
   const { windowStartUnix, windowEndUnix } = opts;
   const truncated = Boolean(opts.truncated);
@@ -616,6 +616,8 @@ export function summarizeSales(
     // shape is dropped here: it is the venue's text, not an address.
     inWindow.push({ ...e, buyer: plainId(e.buyer) ?? undefined, seller: plainId(e.seller) ?? undefined, tokenMint: plainId(e.tokenMint) ?? undefined, signature: plainId(e.signature) ?? undefined });
   }
+  // How far back the feed was read. One row with an odd old date is not that.
+  const reach = truncated && oldestSeen !== null && typeof opts.reachedUnix === "number" ? Math.max(oldestSeen, opts.reachedUnix) : oldestSeen;
   const deduped = dedupeEvents(inWindow);
   const duplicateEvents = deduped.duplicates;
   const conflictingDuplicates = deduped.conflictingDuplicates;
@@ -893,7 +895,7 @@ export function summarizeSales(
         if (row.covered === false) return row;
         const dayStart = Date.UTC(Number(row.date.slice(0, 4)), Number(row.date.slice(5, 7)) - 1, Number(row.date.slice(8, 10))) / 1000;
         const dayEnd = dayStart + 86_400;
-        const cut = truncated && oldestSeen !== null ? oldestSeen : -Infinity;
+        const cut = truncated && reach !== null ? reach : -Infinity;
         const from = Math.max(dayStart, windowStartUnix, cut);
         // The window end is an inclusive second: a window ending 23:59:59 covers the whole day.
         const to = Math.min(dayEnd, windowEndUnix + 1);
@@ -909,7 +911,7 @@ export function summarizeSales(
       const quietButCovered = sparse.length === 0 && oldestSeen !== null && oldestSeen <= windowStartUnix && !truncated && !stale;
       if ((sparse.length === 0 && !quietButCovered) || !Number.isFinite(spanDays) || spanDays > 400) return sparse.map(covered).sort((a, b) => a.date.localeCompare(b.date));
       const byDate = new Map<string, DailyPoint>(sparse.map((d) => [d.date, d]));
-      const oldestDay = truncated && oldestSeen !== null ? utcDay(oldestSeen) : null;
+      const oldestDay = truncated && reach !== null ? utcDay(reach) : null;
       for (let t = windowStartUnix; t <= windowEndUnix + 86_399; t += 86_400) {
         const date = utcDay(t);
         if (!date || byDate.has(date) || date > (utcDay(windowEndUnix) ?? date)) continue;
@@ -926,7 +928,7 @@ export function summarizeSales(
       .map(([venue, v]) => ({ venue, sales: v.sales, volumeSol: v.priced ? round(v.sol) : null, ...unpricedIn(v), currency: "SOL" as const })),
     ...(otherPaid.size ? { otherCurrencies: [...otherPaid.values()] } : {}),
     coverage: {
-      oldestSeen: iso(oldestSeen),
+      oldestSeen: iso(reach),
       newestSeen: iso(newestSeen),
       truncated,
       eventsRead: Array.isArray(events) ? events.length : 0,

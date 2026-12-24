@@ -543,7 +543,7 @@ const kinds = (r) => r.events.map((e) => e.event);
     // R5-03: a short page bigger than the cap is not a complete census.
     const capped = await read("cap-short", { max: 1 });
     assert.strictEqual(capped.body.truncated, true, "rows beyond the cap were seen: not complete");
-    assert.strictEqual(capped.body.assetsInCollection, 1);
+    assert.strictEqual(capped.body.assetsInCollection, null, "one row read is not the size of the collection");
     assert.strictEqual(capped.body.membershipComplete, false);
     assert.ok(capped.body.readThis.some((s) => /INCOMPLETE/.test(s)), "the sentence says so");
     assert.ok(!capped.body.readThis.some((s) => /Every asset the index reports/.test(s)));

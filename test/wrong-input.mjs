@@ -289,8 +289,19 @@ await check("part of one collection's name finds it, and part of several names l
 await check("a player's name is told to be an item inside a set, and a group's name reaches the group", async () => {
   const judge = await call("search_collections", { query: "Aaron Judge gold" });
   assert.match(judge.text, /inside a collection, not a collection/);
+  // "2024 MLB Postseason Gems" is in the list too, so no one word is missing from every match.
+  assert.match((await call("search_collections", { query: "2026 MLB Postseason ICONs" })).data.summary, /^No collection found here has all of those words in its name: the nearest, "[^"]*2026 MLB[^"]*", lacks "postseason"/);
+  assert.match((await call("search_collections", { query: "Absolute Batman Postseason" })).data.summary, /^No collection found here has "postseason" in its name; these are the nearest/);
+  const pen = await call("search_collections", { query: "The Bullpen" });
+  assert.ok((pen.data.results ?? []).length < 10, `"the" matched ${pen.data.results?.length} collections`);
+  assert.doesNotMatch((await call("search_collections", { query: "Absolute Batman" })).data.summary, /^No collection/);
   const dc = await call("search_collections", { query: "DC comics" });
   assert.match(dc.data.summary, /Found \d{2,} in the curated registry/, dc.data.summary);
+});
+await check("the wallet that received Candy's buyback is named, not called mistyped", async () => {
+  const who = await call("identify", { query: "8nD7stModHb7crpUWq3Q1mwDxHmciDa2gbLwKcKp7v7f" });
+  assert.match(who.data.summary, /received the cards sold back in Candy's MLB ICON buyback/);
+  assert.doesNotMatch(who.data.summary, /mistyped/);
 });
 await check("a coin and collectibles from elsewhere are said to be that", async () => {
   assert.match((await call("identify", { query: "BONK" })).data.summary, /also the name of a coin/);
@@ -317,6 +328,7 @@ await check("a timeout uses the timeout wording and names this tool's own argume
   assert.equal(r.isError, true);
   assert.equal(r.data.error, "timeout");
   assert.match(r.data.next, /a smaller limit or a trait filter/);
+  assert.match(r.data.next, /get_collection_stats reads what is listed on Tensor and OpenSea/, "what still answers while Magic Eden does not");
 });
 
 // ------------------------------------------------------------ verify_claim

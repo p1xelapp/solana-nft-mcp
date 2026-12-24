@@ -52,6 +52,19 @@ const table: { derivedAt: string; issuers: IssuerRow[]; unreadable?: string[] } 
   }
 })();
 
+/**
+ * Wallets with a known part to play that is neither an issuer's key nor a
+ * marketplace's escrow. The first holds thousands of cards, more than any
+ * collector, and "who holds the most" named it as one.
+ */
+const NAMED_WALLETS = new Map<string, string>([
+  [
+    "8nD7stModHb7crpUWq3Q1mwDxHmciDa2gbLwKcKp7v7f",
+    "the wallet that received the cards sold back in Candy's MLB ICON buyback (29 November to 11 December 2026). That comes from the buyback's own transactions, not from an announcement",
+  ],
+]);
+export const namedWallet = (address: string): string | null => NAMED_WALLETS.get(address) ?? null;
+
 /** The issuer a key is known for, from the dated table, or null. */
 export function knownIssuer(address: string): (IssuerRow & { derivedAt: string }) | null {
   const row = table.issuers.find((i) => i.address === address);
@@ -268,6 +281,8 @@ export function roleOf(
   }
   const venue = knownVenueAccount(address);
   if (venue) return { role: "venue-escrow", note: venue };
+  const named = namedWallet(address);
+  if (named) return { role: "wallet", note: `${named}. Not counted as a collector.` };
   const hint = known
     ? known.former
       ? `known as ${known.issuer}'s former key (seen as the update authority of the registered collections on ${known.lastSeenAsAuthority ?? "an earlier table date"}, of none as of ${known.derivedAt.slice(0, 10)})`

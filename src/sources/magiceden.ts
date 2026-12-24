@@ -1016,6 +1016,8 @@ export interface CollectionActivityRead {
    */
   typeMismatchDropped?: number;
   oldestSeen: number | null;
+  /** How far back the walk came, whatever single rows with an odd date say. */
+  reachedUnix: number | null;
   newestSeen: number | null;
   stale: boolean;
   cachedAt: string;
@@ -1045,6 +1047,7 @@ export async function collectionActivities(
   const events: MeCollectionActivity[] = [];
   let pagesRead = 0;
   let oldestSeen: number | null = null;
+  let reachedUnix: number | null = null;
   let newestSeen: number | null = null;
   let truncated = false;
   let stale = false;
@@ -1082,15 +1085,21 @@ export async function collectionActivities(
     appendAll(events, kept);
     // The window boundary is read from every row the venue sent, kept or not:
     // the walk's position in time does not depend on the filter.
+    const times: number[] = [];
     for (const a of batch) {
       // Only a REPRESENTABLE time can set the boundary. A blockTime of -1e20
       // on one row became oldestSeen, satisfied the window check, and ended
       // the walk after page one with truncated: false.
       const t = usableBlockTime(a.blockTime);
       if (t === null) continue;
+      times.push(t);
       if (oldestSeen === null || t < oldestSeen) oldestSeen = t;
       if (newestSeen === null || t > newestSeen) newestSeen = t;
     }
+    // How far back the walk has come: the newest of the page's last three times.
+    // One row dated a year back, in the middle of today's, used to end the walk
+    // there and call the week complete: 500 of 2,000 sales.
+    if (times.length > 0) reachedUnix = Math.max(...times.slice(-3));
     // Only an EMPTY page is the end of what ME will serve. A short one is not:
     // the listings endpoint on the same API has answered 99 of 100 and then
     // served more at the next offset, so a short page here only means "keep
@@ -1101,7 +1110,7 @@ export async function collectionActivities(
     }
     // Newest-first: once a page reaches past the caller's window there is
     // nothing older left to want.
-    if (opts.sinceUnix !== undefined && oldestSeen !== null && oldestSeen <= opts.sinceUnix) {
+    if (opts.sinceUnix !== undefined && reachedUnix !== null && reachedUnix <= opts.sinceUnix) {
       truncated = false;
       break;
     }
@@ -1109,7 +1118,7 @@ export async function collectionActivities(
     truncated = true;
   }
 
-  return { events, truncated, pagesRead, oldestSeen, newestSeen, stale, cachedAt, ...(dropped > 0 ? { typeMismatchDropped: dropped } : {}) };
+  return { events, truncated, pagesRead, oldestSeen, reachedUnix, newestSeen, stale, cachedAt, ...(dropped > 0 ? { typeMismatchDropped: dropped } : {}) };
 }
 
 /**
@@ -1140,6 +1149,7 @@ export interface MeListing {
   tokenAddress?: string;
   seller?: string;
   price?: number; // SOL
+  priceInfo?: unknown;
   expiry?: number;
   listingSource?: string;
   rarity?: {
@@ -1154,6 +1164,13 @@ export interface MeListing {
     sellerFeeBasisPoints?: number;
   };
 }
+
+/**
+ * A listing asked in another token carries that token under priceInfo, and
+ * `price` is then Magic Eden's own conversion (an 800 USDC sale read 6.73). It
+ * is no SOL ask, so it is passed on with no price: counted, never compared.
+ */
+const solAsks = (rows: MeListing[]): MeListing[] => rows.map((l) => (mePayment(l).kind === "sol" ? l : { ...l, price: undefined }));
 
 export interface CollectionListingsRead {
   listings: MeListing[];
@@ -1239,7 +1256,7 @@ export async function collectionListings(
       { fresh: opts.fresh },
     );
   const { data, stale, cachedAt } = await readFrom(offset);
-  const served = page<MeListing>("collection listings", data);
+  const served = solAsks(page<MeListing>("collection listings", data));
   // The venue has answered 41 rows to a request for 25. Over-delivery below
   // its documented page cap is the venue's habit, not a shape change; past
   // the cap it is one, and the guard still refuses it.
@@ -1259,7 +1276,7 @@ export async function collectionListings(
   let nextRows: MeListing[] = [];
   if (venueReportedEnd && offset === 0) {
     const next = await readFrom(LISTING_PAGE_MAX);
-    nextRows = page<MeListing>("collection listings", next.data);
+    nextRows = solAsks(page<MeListing>("collection listings", next.data));
     if (next.stale)
       throw new UpstreamUnavailableError("Magic Eden's first listing page came back empty and its next page could not be refreshed.", {
         headline: "Magic Eden did not finish answering just now, so whether anything is listed could not be told.",

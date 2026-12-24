@@ -274,7 +274,7 @@ await edge("E24", "the issuer's wallet is named as the issuer, not a whale", asy
   const row = body.holders.find((h) => h.owner === CANDY_WALLET);
   must(row && row.role === "issuer", `the issuer's row carries the role: ${JSON.stringify(row)}`);
   must(/issuer/i.test(body.readThis[0]), "the first sentence says so");
-  must(body.heldByIssuer + body.heldInVenueEscrow + body.heldByCollectors === body.nonBurntMatched, "the three custody buckets add up");
+  must(body.heldByIssuer + body.heldInVenueEscrow + body.heldInOpenSeaListings + (body.heldInNamedWallets ?? 0) + body.heldByCollectors === body.nonBurntMatched, "the custody buckets add up");
   const id = await call("identify", { query: CANDY_WALLET });
   must(id.body?.kind === "issuer-key", `identify names the key: ${id.body?.kind}`);
   return { note: `issuer ${body.issuer.name ?? "unnamed"} holds ${body.heldByIssuer}, escrow ${body.heldInVenueEscrow}, collectors ${body.heldByCollectors}; identify=${id.body.kind}` };

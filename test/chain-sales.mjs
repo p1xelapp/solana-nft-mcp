@@ -788,6 +788,7 @@ await check("a failure reason reads as a sentence, and its code sits in its own 
   const cases = [
     [new Error("Solana RPC -32603: Internal error"), /overloaded/, "solana-rpc -32603"],
     [new Error("Solana RPC -32603 from your SOLANA_RPC_URL (its message is not relayed, because a provider can echo your key in it)"), /your own Solana endpoint/, "solana-rpc -32603"],
+    [new Error("public Solana RPC is not answering right now. Every endpoint was tried and none returned a result (your SOLANA_RPC_URL (rpc.example.com) HTTP 401; rpc-publicnode HTTP 503)."), /^your own Solana endpoint/, "solana-rpc HTTP 401"],
     [new DOMException("The operation was aborted.", "AbortError"), /ran past its time budget/, "timeout"],
     [new Error("public Solana RPC is not answering right now. Every endpoint that keeps transaction history was tried and none returned a result (rpc-mainnet-beta HTTP 429: asked for a 10 s pause; rpc-publicnode HTTP 503). That is the free public RPC being busy."), /none of the Solana endpoints asked answered, and at least one asked for a pause/, "solana-rpc HTTP 429"],
     [new Error("the Solana endpoint this read was pinned to stopped answering part-way (rpc-mainnet-beta HTTP 503)"), /^the Solana endpoint this read was pinned to stopped answering part-way$/, "solana-rpc HTTP 503"],

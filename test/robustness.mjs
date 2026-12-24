@@ -318,7 +318,8 @@ async function startWith(env = {}) {
     get_source_status: {},
     explain_mechanics: { topic: "freeze" },
     get_integration_recipe: { goal: "sales-bot" },
-    verify_claim: { claim: "supply", subject: "mad_lads", value: 10_000 },
+    // A supply claim is read from the collection's own account, so it takes an address.
+    verify_claim: { claim: "supply", subject: "J1S9H3QjnRtBbbuD4HjPV6RpRhwuk4zKbxsnCHuTgh9w", value: 10_000 },
   };
   const refused = [];
   const missing = [];

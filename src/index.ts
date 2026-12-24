@@ -29,9 +29,9 @@ import { elsewhereQuotes, elsewhereSentence, NOT_CORE, notSearched, searchElsewh
 import { foldName } from "./lib/item-name.js";
 import { collectionBook, floorOf, LISTING_VENUES, listingFeeNote, listingSentence, listingsBy, listingVenueOf, openToAll, readListing, unreadSentence, VENUE_KEYS, withBookQuotes, type ChainListing, type ListingVenue } from "./lib/chain-listings.js";
 import { GLOSSARY, PRESENTATION_RULES } from "./glossary.js";
-import { identify, INSIDE_A_SET, wordsMissingFrom, wrongShape, wrongShapeUnlessCollection, base58ByteLength, fungibleToken, tokenWording, isLoader, findOnChainByName } from "./identify.js";
+import { entryText, identify, INSIDE_A_SET, wordsMissingFrom, wrongShape, wrongShapeUnlessCollection, base58ByteLength, fungibleToken, tokenWording, isLoader, findOnChainByName } from "./identify.js";
 import { knownElsewhere } from "./lib/elsewhere-names.js";
-import { roleOf, knownIssuer, describeIssuerKey, collectionIssuer } from "./issuers.js";
+import { roleOf, knownIssuer, namedWallet, describeIssuerKey, collectionIssuer } from "./issuers.js";
 import { RECIPES, RECIPE_GOALS, SOURCE_TERMS } from "./recipes.js";
 import { verifyClaim } from "./verify.js";
 import { chainRowsInRange, chainSaleRow, chainScanSummary, feedSignatures, getProvenanceWithSales, scanCollectionSales } from "./lib/chain-sales.js";
@@ -55,7 +55,7 @@ import { readSafeMetadataUri } from "./lib/metadata-uri.js";
 import { CC_CARD_COLLECTIONS, CC_LISTED_COLLECTIONS, ccListings, ccSearch, ccListingSentence, ccMarket, ccWallet, readCcListing } from "./lib/cc-listings.js";
 import { CC_COLLECTION_LEGACY, collectorCryptCard, isCollectorCryptCollection, withInsuredValueSource } from "./lib/phygital.js";
 import { findSymbolByName } from "./direct-symbol.js";
-import { HttpError, BusyError, AbortedError, looksOffline, noConnection, NoReplyError, OFFLINE_WORDING, OversizedBodyError, plainReason } from "./lib/http.js";
+import { HttpError, BusyError, AbortedError, looksOffline, noConnection, NoReplyError, OFFLINE_WORDING, OversizedBodyError, ownEndpointErrorCode, plainReason } from "./lib/http.js";
 import { runWithSignal, ambientSignal, runMeasured, queuedMs, type SourceUse } from "./lib/context.js";
 import { checkedFloor, checkTraitFloorsAgainstRows, custodyOfListings, floorNotRequested, withinBudget, usableAsk, type CheckedFloor, type Custody } from "./lib/custody.js";
 import { containsSecret, redactSecrets, redactDeep, registerSecret, registerUrlCredentials, MIN_NAMED_SECRET_LENGTH } from "./lib/secrets.js";
@@ -360,6 +360,18 @@ const SMALLER_READ: Record<string, string> = {
   get_asset_provenance: "a lower depth (faster, but it can skip the part of the history that answers who bought it)",
 };
 
+/** While Magic Eden does not answer: what still does, for the question that was asked. */
+const WITHOUT_MAGIC_EDEN: Record<string, string> = {
+  get_recent_sales: "Until then, chainScan true reads the newest sales of a Metaplex Core collection straight from the chain.",
+  get_collection_sales: "Until then, get_recent_sales with chainScan true reads the newest sales of a Metaplex Core collection straight from the chain.",
+  find_listings: "Until then, get_collection_stats reads what is listed on Tensor and OpenSea from the chain, for a Metaplex Core collection given by address.",
+  get_floor_prices: "Until then, get_collection_stats reads what is listed on Tensor and OpenSea from the chain, for a Metaplex Core collection given by address.",
+  get_wallet_activity: "Until then, get_wallet_holdings reads what the wallet holds from the chain.",
+};
+/** What a backup said when it was tried and could not help, told with the failure it was tried for. */
+const backupSaid = new WeakMap<object, string>();
+const SOURCE_TROUBLE = new Set(["upstream-unavailable", "upstream-rate-limit", "upstream-refused", "timeout", "busy"]);
+
 /** A timeout's next step: ask again, and which of this tool's own arguments make the read smaller. */
 function timeoutNext(tool: string): string {
   const smaller = SMALLER_READ[tool];
@@ -490,7 +502,7 @@ function explain(err: unknown, tool = ""): { headline: string; next: string; kin
         }
         // Someone with an endpoint of their own was told to set one.
         if (process.env.SOLANA_RPC_URL?.trim() && /^public Solana RPC is not answering right now/.test(msg)) {
-          return { kind: "upstream-unavailable", headline: `${/from your SOLANA_RPC_URL/.test(msg) ? "Your own Solana endpoint (SOLANA_RPC_URL) answered with an error" : "Your own Solana endpoint (SOLANA_RPC_URL) did not answer"}, and the public ones did not answer either.`, next: `Try again in ${chainPauseText()}. If it goes on, look at that endpoint's own dashboard: a used-up plan or a wrong key looks like this. get_source_status asks each endpoint how it is doing.` };
+          return { kind: "upstream-unavailable", headline: `${ownEndpointErrorCode(msg) ? "Your own Solana endpoint (SOLANA_RPC_URL) answered with an error" : "Your own Solana endpoint (SOLANA_RPC_URL) did not answer"}, and the public ones did not answer either.`, next: `Try again in ${chainPauseText()}. If it goes on, look at that endpoint's own dashboard: a used-up plan or a wrong key looks like this. get_source_status asks each endpoint how it is doing.` };
         }
         return { kind: "upstream-unavailable", headline: "The public Solana endpoint did not answer just now (their service, not your setup).", next: `Try again in ${chainPauseText()}. For heavy use, set SOLANA_RPC_URL to an RPC of your own; ownership history needs one that keeps transaction history.` };
       case "upstream-unavailable":
@@ -723,6 +735,10 @@ const guard =
         const raw = err instanceof Error ? err.message : String(err);
         const detail = inspectUntrusted(redactSecrets(raw).replace(/\s+/g, " ").trim().slice(0, 300)).value;
         const e = explain(err, tool);
+        const other = /^Magic Eden\b/.test(raw) && SOURCE_TROUBLE.has(e.kind) ? WITHOUT_MAGIC_EDEN[tool] : undefined;
+        if (other) e.next = `${e.next} ${other}`;
+        const backup = typeof err === "object" && err !== null ? backupSaid.get(err) : undefined;
+        if (backup) e.headline = `${e.headline} ${backup}`;
         // The prose carries the reason in words; the raw detail and any code
         // stay in their own fields for whoever debugs it.
         const reason = plainReason(err);
@@ -818,6 +834,8 @@ function walletRole(wallet: string): { walletRole?: string; walletRoleNote?: str
   // authority live. The table's name is a dated hint.
   const venue = sol.knownVenueAccount(wallet);
   if (venue) return { walletRole: "venue-escrow", walletRoleNote: venue };
+  const named = namedWallet(wallet);
+  if (named) return { walletRole: "named-wallet", walletRoleNote: `This is ${named}.` };
   const k = knownIssuer(wallet);
   if (k) {
     return {
@@ -1768,6 +1786,25 @@ registerTool(
       ...(onChain?.matches ?? []).map((m) => m.name),
     ];
     const missingNumbers = nothing ? [] : numbersNotFound(query, foundNames);
+    // The words no match carries: six collections came back for "2026 MLB
+    // Postseason ICONs" with nothing to say that none is called Postseason.
+    const candidates = [...results.map((r) => ({ name: r.name, text: entryText(r) })), ...foundNames.map((n) => ({ name: n, text: n }))].filter((c) => c.name !== "");
+    const lacking = nothing ? [] : candidates.map((c) => wordsMissingFrom(query, c.text).filter((w) => !/^\d+$/.test(w)));
+    const missingWords = lacking.length && lacking.every((l) => l.length > 0) ? lacking[0]!.filter((w) => lacking.every((l) => l.includes(w))) : [];
+    // Each lacks a word, but not the same one ("2024 MLB Postseason Gems" beside
+    // "2026 MLB Base Series ICONs"): name the nearest and what it lacks.
+    let nearest: { name: string; lacks: string[] } | undefined;
+    if (lacking.length > 0 && missingWords.length === 0 && lacking.every((l) => l.length > 0)) {
+      const all = candidates.map((c) => wordsMissingFrom(query, c.text).length);
+      const at = all.indexOf(Math.min(...all));
+      nearest = { name: candidates[at]!.name, lacks: lacking[at]! };
+    }
+    const quotedWords = (words: readonly string[]) => words.slice(0, 3).map((w) => `"${clean(w)}"`).join(" or ");
+    const notNamed = missingWords.length
+      ? `No collection found here has ${quotedWords(missingWords)} in its name; these are the nearest. ${INSIDE_A_SET} `
+      : nearest
+        ? `No collection found here has all of those words in its name: the nearest, "${clean(nearest.name)}", lacks ${quotedWords(nearest.lacks)}. ${INSIDE_A_SET} `
+        : "";
     // A broad word like "batman" matches 77 registry entries, and their notes
     // and keywords made that 35 KB on their own. The notes are context for one
     // collection a reader has already chosen, not something to read 77 times.
@@ -1796,7 +1833,7 @@ registerTool(
         const late = notReadInTime.length ? ` ${notReadInTime.join(" and ")} could not be read in time.` : "";
         if (nothing) return `${knownElsewhere(query) ? `${knownElsewhere(query)} ` : ""}No collection matched this search in the places listed below.${late} That is what was searched, not proof that no such collection exists. ${INSIDE_A_SET}`;
         return (
-          `Found ${found.join("; ")}.${late} ` +
+          `${notNamed}Found ${found.join("; ")}.${late} ` +
           (results.length ? "Registry entries carry the identifiers the other tools take." : "None is in the curated registry, so check the name and address of the one you mean before using its figures; look-alike collections share names.")
         );
       })(),
@@ -3063,6 +3100,7 @@ function recentSalesSummary(
   osPart: Record<string, unknown> | undefined,
   sameTransactions: number,
   extra?: string,
+  newest?: { price: number | null; currency: string | null; time: string | null; name?: string | null },
 ): string {
   const osRows = osPart && Array.isArray(osPart.sales) ? osPart.sales.length : null;
   const parts: string[] = [];
@@ -3070,7 +3108,8 @@ function recentSalesSummary(
   if (osRows !== null) parts.push(`${osRows} OpenSea sale(s)${sameTransactions > 0 && meCount !== null ? `, ${sameTransactions} of them the same sale in both lists, so ${meCount + osRows - sameTransactions} different sales in all` : ""}`);
   else parts.push("OpenSea sales not read");
   const tail = extra ? ` ${extra}` : "";
-  return `${label}: ${parts.join(", ")}. Check each row's currency and read time before comparing amounts; use verify_claim with claim sale to confirm any single fill on chain.${tail}`;
+  const last = newest && typeof newest.price === "number" && newest.currency && newest.time ? ` The newest there with a price: ${newest.price} ${newest.currency}${newest.name ? ` for ${newest.name}` : ""}, ${newest.time.slice(0, 16).replace("T", " ")} UTC.` : "";
+  return `${label}: ${parts.join(", ")}.${last} Check each row's currency and read time before comparing amounts; use verify_claim with claim sale to confirm any single fill on chain.${tail}`;
 }
 
 async function withChainScan(enabled: boolean | undefined, collection: string, answer: () => Promise<ToolResult>): Promise<ToolResult> {
@@ -3297,7 +3336,7 @@ registerTool(
       const hint = chainScanHint(core, chainScan, magiceden.sales, linked ? linked.opensea : undefined);
       const sameCount = linked && typeof linked.opensea.sameTransactions === "number" ? linked.opensea.sameTransactions : 0;
       return ok(compactRecentSalesPayload({
-        summary: recentSalesSummary(r.name ?? r.meSymbol, magiceden.sales.length, linked?.opensea, sameCount),
+        summary: recentSalesSummary(r.name ?? r.meSymbol, magiceden.sales.length, linked?.opensea, sameCount, undefined, magiceden.stale ? undefined : magiceden.sales.find((s) => typeof s.price === "number")),
         ...(linked ? { ...magiceden, sales: linked.magicedenSales, symbolKnown: true, opensea: linked.opensea } : { ...magiceden, symbolKnown: true, ...openseaNotRead }),
         ...(hint ? { chainScanHint: hint } : {}),
       }));
@@ -4225,7 +4264,8 @@ registerTool(
       listedBy.map(async ({ venue, read }) => {
         const { name, possessive } = LISTING_VENUES[venue];
         if (!read) return { venue, summary: isEscrow ? "" : `; whether it has items listed on ${name} could not be read`, block: { note: `Whether this wallet has items listed on ${name} could not be read just now. Items listed there are missing from the lists above.` } };
-        const rows = [...read.listings].sort((a, b) => Number(a.expired) - Number(b.expired) || (b.price ?? 0) - (a.price ?? 0));
+        // By currency first: 90 USDC is not more than 2 SOL.
+        const rows = [...read.listings].sort((a, b) => Number(a.expired) - Number(b.expired) || (a.currency ?? "~").localeCompare(b.currency ?? "~") || (b.price ?? 0) - (a.price ?? 0));
         // A Core item's own account decides. The index speaks for the rest, and
         // when it still names the seller it is behind a listing just made.
         const checked = rows.slice(0, VENUE_ROWS_CHECKED).map((l) => l.mint);
@@ -4577,7 +4617,7 @@ registerTool(
       const r = roleOf(owner, authorityStale ? null : updateAuthority, issuerReadStatus === "unavailable" ? "unavailable" : "ok");
       const p = holderPrograms.get(owner);
       const openSeaListing = r.role !== "issuer" && p?.kind === "program" && p.program === sol.OPENSEA_SOLANA_PROGRAM;
-      const kindUnknown = r.role === "wallet" && (!p || p.kind === "unread" || (p.kind === "program" && !sol.isWalletProgram(p.program) && !openSeaListing));
+      const kindUnknown = r.role === "wallet" && namedWallet(owner) === null && (!p || p.kind === "unread" || (p.kind === "program" && !sol.isWalletProgram(p.program) && !openSeaListing));
       return {
         owner,
         held: count,
@@ -4607,7 +4647,9 @@ registerTool(
     const unknownRoleHeld = holders.filter((h) => h.role === "unknown").reduce((s, h) => s + h.held, 0);
     // Over the rows whose OWNER IS KNOWN, never over every non-burned row: a
     // row with no owner reported was being counted as a collector's.
-    const otherOwnersHeld = ownerKnown - issuerHeld - escrowHeld - openSeaListingHeld - unknownRoleHeld;
+    const isNamed = (h: { owner: string; role: string }) => h.role === "wallet" && namedWallet(h.owner) !== null;
+    const namedHeld = holders.filter(isNamed).reduce((s, h) => s + h.held, 0);
+    const otherOwnersHeld = ownerKnown - issuerHeld - escrowHeld - openSeaListingHeld - unknownRoleHeld - namedHeld;
 
     // The COUNTS above cover every row read. The two lists are bounded
     // separately so the whole answer stays inside what a client carries:
@@ -4684,10 +4726,17 @@ registerTool(
     if (fittedHolders.note) readThis.push(fittedHolders.note);
     if (fittedAssets.note) readThis.push(fittedAssets.note);
 
+    const top = holders[0];
+    const topRole = top && (isNamed(top) ? `, ${namedWallet(top.owner)}` : { issuer: ", the issuer's own key", "venue-escrow": ", a marketplace's escrow", "opensea-listing": ", an OpenSea listing", wallet: "", unknown: "" }[top.role]);
+    // "Who holds the most" asks for a collector, and the first row is often not one.
+    const collector = holders.find((h) => h.role === "wallet" && !isNamed(h));
+    const topHolder = top
+      ? ` The most in one place: ${top.held}, held by ${top.owner}${topRole ?? ""}.${topRole && collector ? ` The largest other wallet, ${collector.owner}, holds ${collector.held}.` : ""}`
+      : "";
     return ok({
       summary: census
-        ? `${rows.length} ${wantName ? "matching " : ""}item(s) held by ${byOwner.size} address(es), every owner read from the chain. ${undecided > 0 ? `${undecided} more could not be checked against the filter. ` : ""}Marketplace escrow counts as a holder here; heldByCollectors leaves it out.`
-        : `The index returned ${rows.length} matching item(s) across ${byOwner.size} known holder address(es) in the pages read. ${undecided > 0 ? `${undecided} more could not be checked against the filter. ` : ""}Individual owners were not verified on chain.`,
+        ? `${rows.length} ${wantName ? "matching " : ""}item(s) held by ${byOwner.size} address(es), every owner read from the chain. ${undecided > 0 ? `${undecided} more could not be checked against the filter. ` : ""}Marketplace escrow counts as a holder here; heldByCollectors leaves it out.${topHolder}`
+        : `The index returned ${rows.length} matching item(s) across ${byOwner.size} known holder address(es) in the pages read. ${undecided > 0 ? `${undecided} more could not be checked against the filter. ` : ""}Individual owners were not verified on chain.${topHolder}`,
       collection,
       filter: {
         trait: trait ? clean(trait) : null,
@@ -4726,6 +4775,8 @@ registerTool(
       heldInVenueEscrow: escrowHeld,
       /** Items in OpenSea listing accounts: listed for sale on OpenSea, not held by a collector. */
       heldInOpenSeaListings: openSeaListingHeld,
+      /** Items in a wallet known not to be a collector's, such as the one that received Candy's buyback; its roleNote says which. */
+      ...(namedHeld > 0 ? { heldInNamedWallets: namedHeld } : {}),
       /** Known-owner rows that are neither the update authority nor a known escrow. "Collector" is the ordinary reading, not a proven identity. Rows with no owner reported are NOT in this number; see assetsWithNoOwnerReported. */
       heldByCollectors: ownerKnown > 0 && unknownRoleHeld === ownerKnown ? null : otherOwnersHeld,
       /**
@@ -4837,12 +4888,16 @@ registerTool(
       const why = "timedOut" in heldRead ? `Magic Eden did not answer within ${PROFILE_BUDGET_MS.holdings / 1000} s` : `Magic Eden did not answer (${plainReason(heldRead.error).sentence.replace(/\.$/, "")})`;
       const chain = await within(PROFILE_BUDGET_MS.chainHoldings, () => sol.coreWalletCensus(wallet)).catch(() => null);
       if (!chain || !("value" in chain) || chain.value.stale || chain.value.items.length === 0) {
-        if ("error" in heldRead) throw heldRead.error;
         // "Shows none" is said only about a scan that answered. A scan that
         // failed, or a wallet too large for one reply, is not an empty wallet.
         const scannedEmpty = chain !== null && "value" in chain && !chain.value.stale;
+        const chainSaid = scannedEmpty ? "the chain shows no Metaplex Core items for it (other standards were not checked)" : "its items could not be read from the chain either";
+        if ("error" in heldRead) {
+          if (typeof heldRead.error === "object" && heldRead.error !== null) backupSaid.set(heldRead.error, `As for this wallet, ${chainSaid}.`);
+          throw heldRead.error;
+        }
         throw new AbortedError(
-          `Magic Eden did not return this wallet's holdings within ${PROFILE_BUDGET_MS.holdings / 1000} s, and ${scannedEmpty ? "the chain shows no Metaplex Core items for it (other standards were not checked)" : "its items could not be read from the chain either, so nothing here says what it holds"}. ` +
+          `Magic Eden did not return this wallet's holdings within ${PROFILE_BUDGET_MS.holdings / 1000} s, and ${chainSaid}. ` +
             "Retry shortly, or pass a smaller maxItems (the default reads up to 1000 items in pages of 500).",
         );
       }
@@ -4927,13 +4982,22 @@ registerTool(
           }
         : undefined;
 
+    const ceiling = floorCeiling(quotes, holdings.totalItems, {
+      capped: held.capped,
+      stale: held.stale,
+      cachedAt: held.cachedAt,
+      raise: "maxItems",
+    });
+    const worth = typeof ceiling.ceilingSol === "number" && ceiling.itemsPriced > 0
+      ? ` ${ceiling.itemsPriced} of them, each at its collection's lowest ask on Magic Eden, add up to ${ceiling.ceilingSol} SOL. That is a ceiling, not what they would sell for.`
+      : "";
     return ok({
       wallet,
       ownershipVerifiedOnchain: chainOnly !== null,
       ...(chainOnly ? { holdingsReadFrom: "chain", ownersReadAtSlot: chainOnly.slot } : {}),
       summary: chainOnly
-        ? `This wallet holds ${holdings.totalItems} Metaplex Core item(s), read from the chain because ${chainOnly.why}. Other standards, and items listed in a marketplace's escrow, are not in this count.`
-        : `Magic Eden's ${held.stale ? "cached " : ""}index pages contained ${holdings.totalItems} item(s) for this wallet. Current ownership was not checked.`,
+        ? `This wallet holds ${holdings.totalItems} Metaplex Core item(s), read from the chain because ${chainOnly.why}. Other standards, and items listed in a marketplace's escrow, are not in this count.${worth}`
+        : `Magic Eden's ${held.stale ? "cached " : ""}index pages contained ${holdings.totalItems} item(s) for this wallet. Current ownership was not checked.${worth}`,
       ...walletRole(wallet),
       holdings: {
         ...holdings,
@@ -4969,12 +5033,7 @@ registerTool(
           : undefined,
       // Capped or stale holdings can never produce a present-tense ceiling:
       // the coverage of the read travels with the numbers derived from it.
-      floorCeiling: floorCeiling(quotes, holdings.totalItems, {
-        capped: held.capped,
-        stale: held.stale,
-        cachedAt: held.cachedAt,
-        raise: "maxItems",
-      }),
+      floorCeiling: ceiling,
       account: age,
       ...(timeBudget ? { timeBudget } : {}),
       readThis: [
@@ -5308,6 +5367,7 @@ registerTool(
       windowStartUnix: sinceUnix,
       windowEndUnix: nowUnix,
       truncated: read.truncated,
+      reachedUnix: read.reachedUnix,
       // A cached feed cannot describe the window up to now: whatever sold
       // since the cache was taken is simply not in it.
       stale: read.stale,
@@ -5375,6 +5435,7 @@ registerTool(
                 windowStartUnix: sinceUnix,
                 windowEndUnix: nowUnix,
                 truncated: read.truncated,
+                reachedUnix: read.reachedUnix,
                 stale: read.stale,
                 cachedAt: read.cachedAt,
               }),

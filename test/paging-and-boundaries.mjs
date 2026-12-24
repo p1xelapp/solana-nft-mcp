@@ -227,6 +227,42 @@ const SOL_B = "EZhbvFzQyGgbaaUuSB9rBYKnfFrS8ny6ypRN5szDGDWc";
   ok("an activity filter is checked against the rows that come back, and a short page does not end the feed");
 }
 
+// One row dated a year back, among today's, says nothing about how far the walk came.
+{
+  const { summarizeSales } = await import("../dist/market.js");
+  const now = Math.floor(Date.now() / 1000);
+  const DAY = 86_400;
+  const at = (i) => (i === 40 ? now - 400 * DAY : now - 60 * i);
+  const feed = Array.from({ length: 2000 }, (_, i) => ({ signature: `odd${i}`, type: "buyNow", tokenMint: `M${i}`, price: 1, blockTime: at(i) }));
+  route = (u) => {
+    if (!u.includes("/activities")) return json({});
+    const off = Number(new URL(u).searchParams.get("offset"));
+    return json(feed.slice(off, off + 500));
+  };
+  const whole = await me.collectionActivities("odddateprobe", { types: ["buyNow"], maxPages: 6, sinceUnix: now - 7 * DAY });
+  assert.strictEqual(whole.events.length, 2000, "every sale of the week was read");
+  assert.strictEqual(whole.truncated, false);
+  const cut = await me.collectionActivities("odddateprobe", { types: ["buyNow"], maxPages: 2, sinceUnix: now - 7 * DAY });
+  assert.strictEqual(cut.truncated, true);
+  const window = { windowStartUnix: now - 7 * DAY, windowEndUnix: now, truncated: true };
+  assert.ok(Date.parse(summarizeSales(cut.events, { ...window, reachedUnix: cut.reachedUnix }).coverage.oldestSeen) / 1000 > now - DAY, "days nobody read are not called read");
+  // Control: a feed that really passes the window ends there.
+  route = (u) => (u.includes("/activities") ? json(Array.from({ length: 500 }, (_, i) => ({ signature: `p${u.length}${i}`, type: "buyNow", tokenMint: `M${i}`, price: 1, blockTime: now - i * 3 * 3600 }))) : json({}));
+  const past = await me.collectionActivities("pastwindowprobe", { types: ["buyNow"], maxPages: 6, sinceUnix: now - 7 * DAY });
+  assert.strictEqual(past.pagesRead, 1);
+  assert.strictEqual(past.truncated, false);
+  ok("one row with an odd old date does not end the walk or stretch what it covered");
+}
+
+// A listing asked in dollars has a `price` that is the marketplace's own conversion.
+{
+  const usdc = { splPrice: { address: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", rawAmount: "800000000", decimals: 6 } };
+  route = (u) => (u.includes("/listings") ? json([{ tokenMint: "A", price: 6.73, seller: "S", priceInfo: usdc }, { tokenMint: "B", price: 7, seller: "S", priceInfo: { solPrice: { rawAmount: "7000000000" } } }, { tokenMint: "C", price: 8, seller: "S" }]) : json({}));
+  const read = await me.collectionListings("dollarprobe", { limit: 100, offset: 0 });
+  assert.deepStrictEqual(read.listings.map((l) => l.price), [undefined, 7, 8]);
+  ok("a listing asked in dollars is never given a SOL price");
+}
+
 // ------------------------------------------------------------- directory
 {
   // One entry's image is megabytes. The 500-row page holding it is over the

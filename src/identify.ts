@@ -27,7 +27,7 @@ import * as sol from "./sources/solana.js";
 import * as das from "./sources/das.js";
 import { splMintAuthority } from "./lib/coreplugins.js";
 import { REGISTRY, searchRegistry, type RegistryEntry, copiedNameWarning, registryByAddress } from "./registry.js";
-import { collectionIssuer, currentIssuerKeys, describeIssuerKey, knownIssuer, tableCollectionsOf, type CollectionIssuer } from "./issuers.js";
+import { collectionIssuer, currentIssuerKeys, describeIssuerKey, knownIssuer, namedWallet, tableCollectionsOf, type CollectionIssuer } from "./issuers.js";
 import { WalletSecretError, walletSecretIn } from "./lib/private-key.js";
 import { baitWarning } from "./spam.js";
 import { resolveName, symbolForCollectionName, symbolsForCollectionName, collectionNameKey, findLookalikes, nameForSymbol, LOOKALIKE_WARNING, type Lookalike } from "./names.js";
@@ -162,7 +162,7 @@ function wordFit(query: string, texts: readonly string[]): { full: number[]; nea
 }
 
 /** Everything an entry is known by. */
-const entryText = (e: RegistryEntry): string => [e.name, ...(e.aliases ?? []), ...e.keywords, e.id.replace(/-/g, " "), (e.meSymbol ?? "").replace(/_/g, " ")].join(" ");
+export const entryText = (e: RegistryEntry): string => [e.name, ...(e.aliases ?? []), ...e.keywords, e.id.replace(/-/g, " "), (e.meSymbol ?? "").replace(/_/g, " ")].join(" ");
 const quoted = (words: readonly string[]): string => words.slice(0, 3).map((w) => `"${w}"`).join(" or ");
 /** "Shohei Ohtani" is the first thing a card fan types, and no collection has that name. */
 export const INSIDE_A_SET = "A player or a character is an item inside a collection, not a collection: pick the set, then find_listings or get_collection_sales with nameContains finds the cards.";
@@ -1562,6 +1562,12 @@ async function runIdentify(q: string, signal: AbortSignal, timedOut: () => boole
     followUpQuestion = `Which collection do you mean? Reply with one of those ids, add a year/character/series word to narrow it, or paste an address.`;
     confidence = "low";
     next.push("search_collections");
+  } else if (looksLikeAddress(q) && namedWallet(q)) {
+    // From a table, so it is known also while the chain cannot be read.
+    kind = "wallet-or-unknown-account";
+    summary = `${shown} is ${namedWallet(q)}. It is not a collectible and not a collector's wallet: get_wallet_holdings lists what it holds.`;
+    confidence = "high";
+    next.push("get_wallet_holdings", "explain_mechanics");
   } else if (looksLikeAddress(q) && checked.some((c) => c.source === "solana-rpc" && c.result === "error")) {
     kind = "unknown";
     summary = `${shown} is a valid Solana address, but the chain could not be read just now, so it could not be classified. Retry shortly.`;
@@ -1692,7 +1698,9 @@ async function runIdentify(q: string, signal: AbortSignal, timedOut: () => boole
   if (kind !== "unknown" && (hadDisguised || (!looksLikeAddress(q) && disguisedSpelling(shown)))) {
     spellingWarning = SPELLING_WARNING;
     confidence = "low";
-    summary += ` ${SPELLING_WARNING}`;
+    // First, not last: four sentences of near names came before it. And a name
+    // in disguise is no upcoming drop and no player.
+    summary = `${SPELLING_WARNING} ${summary.replace(` ${NEAR_MISS}`, "")}`;
   }
 
   return {

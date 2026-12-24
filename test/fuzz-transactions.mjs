@@ -40,13 +40,14 @@ const found = (tx, sig, extra = []) => {
   let sold = []; try { sold = cs.itemsSoldByCollectorCrypt(tx).items; } catch { /* another marketplace's */ }
   return [...extra, ...(other.movedItems ?? []), ...sold];
 };
-for (const f of fs.readdirSync(path.join(fx, "chain-sales")).filter((n) => n.endsWith(".json"))) {
+// Sorted: the order a folder lists its files in differs by system, and with it which case a seed picks.
+for (const f of fs.readdirSync(path.join(fx, "chain-sales")).filter((n) => n.endsWith(".json")).sort()) {
   const j = JSON.parse(fs.readFileSync(path.join(fx, "chain-sales", f), "utf8"));
   const tx = j.reply?.result; const sig = j.params?.[0];
   if (tx?.transaction) add(f, tx, sig, found(tx, sig));
 }
 for (const d of ["collector-crypt-sales-2026-12-09", "collector-crypt-sales-2026-12-22"]) {
-  for (const f of fs.readdirSync(path.join(fx, d))) {
+  for (const f of fs.readdirSync(path.join(fx, d)).sort()) {
     const j = JSON.parse(fs.readFileSync(path.join(fx, d, f), "utf8"));
     const tx = j.tx ?? j.reply?.result ?? j.result; const sig = j.signature ?? j.params?.[0] ?? tx?.transaction?.signatures?.[0];
     if (tx?.transaction) add(f, tx, sig, found(tx, sig, j.item ? [j.item] : []));
@@ -105,8 +106,9 @@ for (let i = 0; i < 12_000 * ROUNDS; i++) {
   const all = places(tx);
   // Half the time a piece near the top, where whole lists live.
   const near = rnd() < 0.4 ? all.filter(([, , p]) => p.split(".").length <= 4) : all;
-  const [box, key, where] = pick(near);
+  const [box, key, place] = pick(near);
   const how = int(3);
+  const where = how === 2 && Array.isArray(box[key]) ? `${place} cut short` : place;
   if (how === 0) { if (Array.isArray(box)) box.splice(Number(key), 1); else delete box[key]; }
   else if (how === 1) box[key] = null;
   else if (Array.isArray(box[key])) box[key] = box[key].slice(0, int(box[key].length + 1)); else box[key] = null;
@@ -147,11 +149,11 @@ if (process.env.FUZZ_SHOW) for (const [k, w] of hiddenText) console.log("HIDDEN"
 const rows = [...breaches].sort((a, b) => b[1].n - a[1].n);
 if (process.env.FUZZ_SHOW) for (const [k, b] of rows) console.log(`${String(b.n).padStart(4)}  ${k}\n      ${b.eg}`);
 /**
- * Accepted: one entry lost from inside a list, or one account out of an
- * instruction's list. The rest is a shorter transaction that is valid in
- * itself, and no node sends that.
+ * Accepted: one entry lost from inside a list, or an instruction or account
+ * list cut short. The rest is a shorter transaction that is valid in itself,
+ * and no node sends that. A list that is missing whole is not accepted.
  */
-const ACCEPTED = /(instructions|accounts|accountKeys|[bB]alances)\.#$|\.instructions$/;
+const ACCEPTED = /(instructions|accounts|accountKeys|[bB]alances)\.#$|\.(instructions|accounts) cut short$/;
 const left = rows.filter(([k]) => !ACCEPTED.test(k));
 const bad = left;
 assert.deepEqual(bad.map(([k, b]) => `${k} (${b.n}) ${b.eg}`), [], "a missing piece changed the answer instead of making it uncertain");

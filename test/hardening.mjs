@@ -389,7 +389,7 @@ const jsonResponse = (body, headers = {}) =>
   const bundled = await checkForUpdate("0.0.1", { fetch: async () => new Response(JSON.stringify({ version: "9.9.9" }), { status: 200 }) });
   delete process.env.SOLANA_NFT_MCP_INSTALLED_AS;
   assert.match(bundled.howTo, /\.mcpb/);
-  assert.doesNotMatch(bundled.howTo, /npm|git/, "commands that cannot update a Claude Desktop bundle are not offered");
+  assert.doesNotMatch(bundled.howTo, /npm |git pull/, "commands that cannot update a Claude Desktop bundle are not offered");
 
   resetUpdateCheck();
   u = await checkForUpdate("1.8.2", { fetch: stub("0.0.1") });

@@ -1093,6 +1093,17 @@ const OWN_FAILURE_WITH_LIST =
   /^(no Solana endpoint asked would serve this transaction in a format the request allowed|no endpoint asked knew the signature the previous page of this history ended on, so the history past it was not listed|the Solana endpoint this read was pinned to stopped answering part-way|no Solana endpoint that could serve this read answered) \(/;
 
 /**
+ * The code a person's own endpoint answered with, from the reader's list of
+ * what each endpoint said, or null when it did not answer at all. A refused
+ * key and a used-up plan both answer, and calling that "did not answer" sent
+ * people to look at their network.
+ */
+export function ownEndpointErrorCode(msg: string): string | null {
+  const m = /your SOLANA_RPC_URL(?: \([^()]*\))* (?:provider error (-?\w{1,7})|(HTTP \d{3}))/.exec(msg) ?? /Solana RPC (-?\w{1,7}) from your SOLANA_RPC_URL/.exec(msg);
+  return m ? (m[1] ?? m[2])! : null;
+}
+
+/**
  * The reason behind a failure as a sentence, with any code kept apart.
  *
  * Error text from the readers is written for whoever runs the server, and it
@@ -1133,8 +1144,8 @@ export function plainReason(err: unknown): { sentence: string; code: string | nu
     // Every endpoint refusing TLS is about this machine's connection, not the
     // endpoints being busy, and the sentence says so.
     if (/Every endpoint refused the TLS connection/.test(msg)) return { sentence: "every Solana endpoint asked refused the secure (TLS) connection from this machine", code: listCode() };
-    const ownCode = /Solana RPC (-?\d{1,6}) from your SOLANA_RPC_URL/.exec(msg);
-    if (ownCode) return { sentence: `your own Solana endpoint (SOLANA_RPC_URL) answered with an error, and none of the public ones answered${paused ? "; at least one asked for a pause after too many requests" : ""}`, code: `solana-rpc ${ownCode[1]}` };
+    const ownCode = ownEndpointErrorCode(msg);
+    if (ownCode) return { sentence: `your own Solana endpoint (SOLANA_RPC_URL) answered with an error, and none of the public ones answered${paused ? "; at least one asked for a pause after too many requests" : ""}`, code: `solana-rpc ${ownCode}` };
     return { sentence: `none of the Solana endpoints asked answered${paused ? ", and at least one asked for a pause after too many requests" : ""}`, code: listCode() };
   }
   const listed = OWN_FAILURE_WITH_LIST.exec(msg);

@@ -103,6 +103,20 @@ const cases = {
     const sol = await import("../dist/sources/solana.js");
     assert.equal((await sol.walletAge(WALLET)).ageDays, 800);
   },
+  async "a reply that is not a list is never a wallet with no transactions"() {
+    for (const odd of [null, {}, "ok"]) {
+      serve((_host, method) => ({ result: method === "getFirstAvailableBlock" ? 0 : odd }));
+      const sol = await import("../dist/sources/solana.js");
+      await assert.rejects(sol.walletAge(WALLET), JSON.stringify(odd));
+    }
+    let n = 0;
+    serve((_host, method) => ({ result: method === "getFirstAvailableBlock" ? 0 : n++ === 0 ? sigs(Array.from({ length: 1000 }, (_, i) => i / 100)) : { odd: true } }));
+    const sol = await import("../dist/sources/solana.js");
+    const age = await sol.walletAge(WALLET, 3);
+    assert.equal(age.transactions, 1000);
+    assert.equal(age.transactionsExact, false);
+    assert.match(age.note, /next page came back unreadable/);
+  },
   async "a person's own node with full history is the one used"() {
     process.env.SOLANA_RPC_URL = OWN;
     const own = new URL(OWN).hostname;

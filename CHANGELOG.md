@@ -158,6 +158,73 @@ Collector Crypt
   they own appears, and `explain_mechanics` covers insured value, instant
   buyback, gacha packs, its USDC marketplace and its two collections.
 
+Prices compared like for like
+
+- Marketplaces are ranked by what the buyer pays. Magic Eden and Tensor quote
+  what the seller asks, and their fee and the royalty come on top; OpenSea's
+  price is the total. The dearer one was named cheapest in 4 of 16 collections.
+- A collection asked for by address reaches Magic Eden too, and the address of
+  an older collection such as Mad Lads is accepted. A marketplace that was not
+  read is named, so "cheapest" never covers one that nobody asked.
+- Volume is unknown, not 0 SOL, when none of the sales carried a price. What a
+  top buyer spent includes the fee and the royalty.
+- A sale paid out of a second wallet, by a swap, or straight from a program's
+  account is "cannot be told", no longer "contradicted: no payment". A creator's
+  first ever royalty counts toward the price.
+- `verify_claim` confirms the seller of a Tensor or OpenSea listing as the item's
+  owner, and reads who holds an older or compressed item.
+- One sale in two feeds is counted once in the first sentence.
+
+When a source is slow, down or has changed
+
+- An answer comes within 50 seconds, with what is ready, and names what was
+  not read. One silent marketplace used to hold it for up to three minutes, and
+  most apps stop listening after one.
+- An old copy is used for a limited time and its age is in the first sentence.
+  After that the answer is "could not be read".
+- A renamed field reads as "the format changed", never as 0 sales or no floor.
+- No internet, a company network that blocks secure connections, a busy source
+  and a page that moved each get their own words and next step. While Magic Eden
+  does not answer, the error names the tool that still can.
+- Solana's next software drops 31 kinds of read, expected on the main network in
+  January 2027. A node that no longer serves one is passed over for the next
+  node, for that read only. LeoRPC no longer answers and was removed.
+- Your own endpoint: if its history is short, the answer never calls it complete,
+  and an error from it is told as yours to check.
+- A free OpenSea key that stops working is replaced once.
+
+Safety
+
+- A pasted private key or recovery phrase is refused before anything is sent, with
+  what to do next. Links to copies of known sites and claim pages are flagged.
+- A collection that borrows a registered collection's name carries a warning.
+- Text from marketplaces is checked in the five fields that were missed, and
+  before links are removed from it.
+
+Everyday questions
+
+- `explain_mechanics` answers "my wallet was drained", "is this a scam", "what does
+  buying cost me" and "why is it not in my wallet", and knows Phygitals, Beezie and
+  Courtyard. It gives the best three entries and lists the rest by name, and says
+  when nothing it holds covers a place you name.
+- A wallet or one card where a collection belongs, a shortened address, two
+  addresses at once, a coin, a collection of another chain or a player's name:
+  each is told apart, with what to paste instead. Accents no longer matter.
+- A search says which word no collection carries. "The Bullpen" no longer matches 89
+  collections on the word "the".
+- Lowest serials are found when Magic Eden leaves the names out.
+
+Apps and installing
+
+- The update notice fits how this copy was installed. Claude Desktop's extension is
+  updated by installing the new `.mcpb` over the old one; it used to be told to run
+  npm, which cannot update it. If you have the 1.18.0 extension, do that once.
+- A message too long to read is answered with an error, not silence.
+- The rules that keep an answer honest come first in the server's instructions,
+  because some apps keep only the first 512 characters.
+- README: company networks, a Mac or Windows app that cannot find Node, Codex's
+  time limit, Copilot CLI, JetBrains and LM Studio.
+
 ## 1.19.0 - 2026-11-15
 
 ### 2026-12-08

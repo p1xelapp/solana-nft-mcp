@@ -75,7 +75,9 @@ for (let round = 0; round < 1500 * ROUNDS; round++) {
   const mine = fills.filter(inWindow), paid = mine.filter((f) => f.money !== null && !clash.has(f));
   seen.sales += mine.length;
   assert.equal(s.sales, mine.length, "sales"); assert.equal(s.pricedSales, paid.length, "priced sales");
-  near(s.volumeSol, paid.reduce((t, f) => t + f.money, 0), "volume");
+  // Sales with no usable price at all: unknown, never 0.
+  if (s.sales > 0 && s.pricedSales === 0) assert.equal(s.volumeSol, null);
+  else near(s.volumeSol, paid.reduce((t, f) => t + f.money, 0), "volume");
   const usd = mine.filter((f) => f.kind === "usdc");
   assert.equal(s.coverage.paidInOtherCurrency, usd.length);
   if (usd.length) { assert.equal(s.otherCurrencies.length, 1); assert.equal(s.otherCurrencies[0].currency, "USDC"); near(s.otherCurrencies[0].amount, usd.reduce((t, f) => t + f.usdc, 0), "USDC total"); }
@@ -105,7 +107,7 @@ for (let round = 0; round < 1500 * ROUNDS; round++) {
   // An unreadable sale adds a sale, never money, and is said.
   const blank = { ...fill().e, blockTime: END - 5, price: undefined, priceInfo: undefined, source: "magiceden_v2" }; [blank.buyer, blank.seller] = WALLETS;
   const more = market.summarizeSales([...structuredClone(feed), blank], WINDOW);
-  assert.equal(more.sales, s.sales + 1); assert.equal(more.volumeSol, s.volumeSol); assert.equal(more.coverage.unpricedSales, s.coverage.unpricedSales + 1);
+  assert.equal(more.sales, s.sales + 1); assert.equal(more.volumeSol, more.pricedSales === 0 ? null : s.volumeSol, "sales with no readable price have no total, not a total of 0"); assert.equal(more.coverage.unpricedSales, s.coverage.unpricedSales + 1);
   // A read cut short, or an old copy, always says so.
   for (const [opt, word] of [[{ truncated: true }, /older sales exist/], [{ stale: true, cachedAt: "2026-12-22T00:00:00.000Z" }, /LAST-KNOWN/]]) {
     const cut = market.summarizeSales(structuredClone(feed), { ...WINDOW, ...opt });

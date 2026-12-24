@@ -21,6 +21,15 @@ page answers those three for each one.
 | **Node and the MCP SDK** - a major Node release, or an SDK protocol change | `npm test` runs a real client handshake against the built server (`test/protocol.mjs`); the engines field pins the floor at Node 22 and CI runs the suite on 22 and 24 | A client that cannot connect at all, or an older client that still works because every result carries both structured and text content | Bump the SDK, run the suite, fix whatever the handshake test names; ~1-2 hours | Medium |
 | **Dependabot** - dependency advisories and version bumps | Weekly batched pull requests with a cooldown; CI runs the full suite on each | Nothing - this never reaches a user directly | Merge what passes; treat a major bump as its own task with the suite as the gate; minutes per batch | High by design |
 
+## Dates to act on
+
+| By | What | Do |
+| --- | --- | --- |
+| January 2027 | Solana's node software 5.0 stops serving 31 kinds of read. A node that drops one is passed over for the next, and `get_source_status` shows which answers | When the weekly check reports "Method not found", look for a public endpoint that still serves that read and add it in `src/sources/solana.ts` |
+| Late January 2027 | Fixes for version 1 of the MCP SDK end | Move to version 2 and keep answering the 2025-11-25 protocol |
+| January 2027 | npm tokens that skip two-factor sign-in can no longer publish | Publish by hand, or from a workflow with trusted publishing |
+| 30 April 2027 | Support for Node 22 ends | Raise the floor in `engines` and drop 22 from CI |
+
 ## Questions that can still go wrong
 
 These are not bugs. They are the edges of what public sources can see, and the wording that
@@ -28,7 +37,7 @@ keeps an honest answer honest.
 
 | The question | What the server returns today | How to say it |
 | --- | --- | --- |
-| **A collection that only trades on Tensor** | Magic Eden and OpenSea both report no such collection; the chain still answers for supply and ownership if a Core address is known | "Neither marketplace this server reads lists it. It may trade on Tensor, which is not wired here - absence in these two is not absence from the market." |
+| **A collection that only trades on Tensor** | For a Metaplex Core collection, its Tensor listings and recent sales are read from the chain. For an older collection they are not, and the answer names Tensor as not read | "Magic Eden and OpenSea do not list it. Tensor's listings can be read here only for Metaplex Core collections, so it may still trade there." |
 | **A collection only on OpenSea, when key issue failed** | The OpenSea half is absent and named, with the reason and the retry window | "OpenSea could not be read for this - no key could be issued today. Chain and Magic Eden answers stand; the OpenSea figure is missing, not zero." |
 | **A brand-new collection in no directory yet** | `searched` lists every layer and its date; `directoryComplete` says whether any layer was the full catalogue | "Nothing by that name in the layers read, the newest of which is from <date>. A mint address from one of its items finds it straight from the chain instead." |
 | **A dead collection with no sales for years** | Supply and ownership answer from the chain; floor and recent sales come back empty with the feed named | "The chain still knows it. Nobody has listed or sold one on the marketplaces read, so there is no floor - no price, rather than a price of zero." |
@@ -54,7 +63,7 @@ Three signals, none of which need you to remember to look:
 
 - **The weekly live check** (`.github/workflows/live-check.yml`, Mondays 15:00 UTC) opens or updates one issue titled "Live source check: a source is not answering" whenever a source fails or degrades, and pings the `LIVE_CHECK_WEBHOOK` repository secret if you set one to a Discord webhook. Close the issue when a run is green again.
 - **Dependabot** batches dependency bumps weekly; CI runs the full suite on each.
-- **Users see it too.** At startup the server asks the npm registry once and prints one line if a newer version is published; `get_source_status` reports the same in its `update` field, so an assistant can tell them. Every answer already names its source and read time, and every miss names the layer that missed, so a stale directory or a dead marketplace reads as exactly that.
+- **Users see it too.** At startup the server asks the npm registry once and prints one line if a newer version is published; `get_source_status` reports the same in its `update` field, so an assistant can tell them. The weekly check also reads the fields that prices and sales are built from: a renamed field answers normally and would otherwise read as "no sales". Every answer already names its source and read time, and every miss names the layer that missed, so a stale directory or a dead marketplace reads as exactly that.
 
 ## Files that are not code
 

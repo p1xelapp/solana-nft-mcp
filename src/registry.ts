@@ -466,7 +466,11 @@ export function searchRegistry(query: string): RegistryEntry[] {
   // "DC comics" and "MLB cards" name a whole group, as "DC" and "MLB" do.
   const bare = q.replace(/\b(?:comics?|cards?|collectibles?|nfts?|collections?)\b/g, " ").trim();
   if (bare !== q && /^(?:dc|mlb)$/.test(bare)) return searchRegistry(bare);
-  const terms = q.split(/\s+/).filter((t) => t.length > 1 || /\d/.test(t));
+  // "The Bullpen" matched 89 collections on "the" alone, and the right one sat
+  // below them. A query made of nothing but such words still searches them.
+  const words = q.split(/\s+/).filter((t) => t.length > 1 || /\d/.test(t));
+  const telling = words.filter((t) => !/^(?:the|of|and|an|in|on|for|to|by|at|with|from)$/.test(t));
+  const terms = telling.length ? telling : words;
   if (terms.length === 0) return [];
   // Matching ANY one term was too generous once the registry held 400 Candy
   // collections: "zzzz brand new collection name" matched 27 of them on the

@@ -19,6 +19,7 @@ const log = process.env.SOLANA_NFT_MCP_TEST_LOG;
 const issuer = address("issuer");
 const alice = address("alice");
 const bob = address("bob");
+const BUYBACK = "8nD7stModHb7crpUWq3Q1mwDxHmciDa2gbLwKcKp7v7f";
 const col = (label) => address(`col-${label}`);
 const item = (label, collection, owner, name = `Card ${label}`) => ({ pubkey: address(`item-${label}`), account: { owner: CORE, data: [assetBytes(owner, collection, name).toString("base64"), "base64"] } });
 const three = (label) => [item(`${label}-1`, col(label), alice, "Gold Pack 1"), item(`${label}-2`, col(label), alice, "Card 2"), item(`${label}-3`, col(label), bob, "Card 3")];
@@ -27,6 +28,7 @@ const three = (label) => [item(`${label}-1`, col(label), alice, "Gold Pack 1"), 
 const collections = new Map([
   [col("whole"), { size: 3, scan: three("whole") }],
   [col("traits"), { size: 3, scan: three("traits") }],
+  [col("buyback"), { size: 4, scan: [item("b1", col("buyback"), BUYBACK), item("b2", col("buyback"), BUYBACK), item("b3", col("buyback"), BUYBACK), item("b4", col("buyback"), alice)] }],
   [col("noname"), { size: 1, scan: "refuse" }],
   [col("drift"), { size: 4, scan: three("drift") }],
   [col("refused"), { size: 3, scan: "refuse" }],

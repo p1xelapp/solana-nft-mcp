@@ -3586,6 +3586,8 @@ export async function walletAge(wallet: string, maxPages = 3) {
   let complete = false;
   /** Set when a later page could not be listed because no endpoint knew its cursor. */
   let cursorGap = false;
+  /** Set when a later page came back as something other than a list. */
+  let unreadPage = false;
   for (let page = 0; page < maxPages; page++) {
     let sigs: { signature: string; blockTime: number | null }[];
     try {
@@ -3600,7 +3602,14 @@ export async function walletAge(wallet: string, maxPages = 3) {
       if (e instanceof CursorUnknownError && before) { cursorGap = true; break; }
       throw e;
     }
-    if (!Array.isArray(sigs) || sigs.length === 0) {
+    // Anything but a list says nothing about the wallet. It used to be read as
+    // the end of the list: "0 transactions. Every signature was counted."
+    if (!Array.isArray(sigs)) {
+      if (page === 0) throw new Error("Solana RPC returned an unexpected signature list");
+      unreadPage = true;
+      break;
+    }
+    if (sigs.length === 0) {
       complete = true;
       break;
     }
@@ -3622,7 +3631,7 @@ export async function walletAge(wallet: string, maxPages = 3) {
   // precisely on the budget is reported as exact instead of being told its
   // "true first transaction is earlier" when it is not.
   let sentinelFailed = false;
-  if (!complete && before && !cursorGap) {
+  if (!complete && before && !cursorGap && !unreadPage) {
     try {
       const sentinel = await rpc<{ signature: string; blockTime: number | null }[]>(
         "getSignaturesForAddress",
@@ -3653,6 +3662,8 @@ export async function walletAge(wallet: string, maxPages = 3) {
       ? "Every signature was counted."
       : cursorGap
         ? `Stopped after ${count} signatures: no endpoint knew the signature the next page had to continue from. The wallet is AT LEAST this old and this busy; the true first transaction MAY be earlier.`
+        : unreadPage
+        ? `Stopped after ${count} signatures: the next page came back unreadable. The wallet is AT LEAST this old and this busy; the true first transaction MAY be earlier.`
         : `Stopped after ${count} signatures (${maxPages} pages)${sentinelFailed ? ", and the one extra signature that would have settled whether more exist could not be read" : ""}. ` +
           `The wallet is AT LEAST this old and this busy; the true first transaction MAY be earlier.`,
   };

@@ -64,6 +64,12 @@ const show = (s) => JSON.stringify(s.slice(0, 120));
 const LINES = Number(process.env.FUZZ_LINES ?? 4000) * ROUNDS;
 const open = { again: new Map(), broken: 0 };
 
+// The first search reads the bundled list of 30,000 names; every one after it is timed.
+{
+  const t = cpu();
+  names.resolveName("undead punks");
+  console.log(`first search: ${Math.round(cpu() - t)} ms of processor time`);
+}
 for (let i = 0; i < LINES; i++) {
   const s = line(); current = s;
   // ---- cleaning
