@@ -81,12 +81,14 @@ check("a Collector Crypt card's traits read as one card: grader, grade, cert, in
 
 check("get_asset shows a card's listing on Collector Crypt's own marketplace, and says when it could not", async () => {
   const at = async (mode) => (await call("get_asset", { mint: LIVE_CARD }, { CC_TEST_STATE: "0", ...(mode ? { CC_TEST_LISTED: mode } : {}) })).data;
-  const [yes, none, unapproved, busy, another, elsewhere] = await Promise.all(["yes", "", "unapproved", "busy", "another", "elsewhere"].map(at));
+  const [yes, none, unapproved, busy, another, elsewhere, fresh] = await Promise.all(["yes", "", "unapproved", "busy", "another", "elsewhere", "fresh"].map(at));
   assert.deepEqual([yes.collectorCryptListing.price, yes.collectorCryptListing.currency, yes.collectorCryptListing.priceIs], [24, "USDC", "no-marketplace-fee-on-top"]);
   assert.match(yes.summary, /It is listed on Collector Crypt's own marketplace for 24 USDC, with no marketplace fee on top\.$/);
   assert.equal(none.collectorCryptListing, undefined);
   assert.match(none.summary, /The holder the asset index named at \S+ has not listed it on Collector Crypt's own marketplace/);
   for (const d of [unapproved, elsewhere]) assert.match(d.summary, /shows no approval for this listing to move it, so a purchase may fail/);
+  // The index's record can be older than a listing made moments ago.
+  assert.match(fresh.summary, /with no marketplace fee on top\.$/);
   // A failed read, or some other card's listing, is never "not listed".
   for (const d of [busy, another]) {
     assert.equal(d.collectorCryptListing, undefined);

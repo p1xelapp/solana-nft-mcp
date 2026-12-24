@@ -71,7 +71,7 @@ function asset(id, { supply, owner, name, attributes }) {
     content: { json_uri: "https://arweave.net/x", metadata: { name, symbol: "CC", attributes }, links: {} },
     grouping: process.env.CC_TEST_PROOF === "unverified" ? [] : [{ group_key: "collection", group_value: process.env.CC_TEST_PROOF === "elsewhere" ? HOLDER : CC_COLLECTION }],
     royalty: { basis_points: 200 },
-    ownership: { owner, frozen: true, delegated: Boolean(process.env.CC_TEST_LISTED) && process.env.CC_TEST_LISTED !== "unapproved", delegate: { yes: LISTING_ACCOUNT, elsewhere: LAST_HOLDER }[process.env.CC_TEST_LISTED] ?? null },
+    ownership: { owner, frozen: true, delegated: Boolean(process.env.CC_TEST_LISTED) && !["unapproved", "fresh"].includes(process.env.CC_TEST_LISTED), delegate: { yes: LISTING_ACCOUNT, elsewhere: LAST_HOLDER }[process.env.CC_TEST_LISTED] ?? null },
     token_info: { supply, decimals: 0, token_program: TOKEN_PROGRAM },
     compression: { compressed: process.env.CC_TEST_COMPRESSED === "1" },
     burnt: false,
@@ -151,12 +151,13 @@ globalThis.fetch = async (input, init) => {
     if (method === "getAssetsByOwner") return json({ jsonrpc: "2.0", id, result: { total: 0, limit: 1000, page: 1, items: [] } });
     if (method === "getAssetBatch") return json({ jsonrpc: "2.0", id, result: (params.ids ?? []).map((x) => (x === SPOOF_CARD || CORE_CARDS.includes(x) ? null : asset(x, { supply: 1, owner: x === LIVE_CARD ? HOLDER : SPOOF_CARD, name: "Named card", attributes: [] }))) });
     // The holder's listing on Collector Crypt's marketplace at 24 USDC. CC_TEST_LISTED:
-    // yes, unapproved, elsewhere (approved to another address), busy, hangs, or another
+    // yes, unapproved, fresh (unapproved, but listed moments ago), elsewhere (approved to another address), busy, hangs, or another
     // (a listing of some other card at that address).
     if (method === "getAccountInfo" && target === LISTING_ACCOUNT && process.env.CC_TEST_LISTED) {
       if (process.env.CC_TEST_LISTED === "hangs") return new Promise((_, no) => init.signal?.addEventListener("abort", () => no(init.signal.reason), { once: true }));
       if (process.env.CC_TEST_LISTED === "busy") return json({ jsonrpc: "2.0", id, error: { code: -32000, message: "server error" } });
       const b = listing(HOLDER, process.env.CC_TEST_LISTED === "another" ? REDEEMED_CARD : LIVE_CARD, 24);
+      if (process.env.CC_TEST_LISTED === "fresh") b.writeBigInt64LE(BigInt(Math.floor(Date.now() / 1000)), 122);
       return json({ jsonrpc: "2.0", id, result: { context: { slot: 1 }, value: { data: [b.toString("base64"), "base64"], owner: "CcmRKTuZCGJBWQwMHvDYApBRvSZNHqGJXkznqpDTSQUr", lamports: 1, executable: false, rentEpoch: 0 } } });
     }
     // The pNFT's token record: key, bump, state, no rule set, then a staking delegate or none.
