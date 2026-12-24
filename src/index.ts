@@ -32,7 +32,7 @@ import { roleOf, knownIssuer, describeIssuerKey, collectionIssuer } from "./issu
 import { RECIPES, RECIPE_GOALS, SOURCE_TERMS } from "./recipes.js";
 import { verifyClaim } from "./verify.js";
 import { chainRowsInRange, chainSaleRow, chainScanSummary, feedSignatures, getProvenanceWithSales, scanCollectionSales } from "./lib/chain-sales.js";
-import { decodeCoreAccountPlugins, decodeOracleValidation, deriveTrust, oracleAccountsToRead, oracleReadingKey, splMintAuthority, type OracleReading } from "./lib/coreplugins.js";
+import { coreFreeze, decodeCoreAccountPlugins, decodeOracleValidation, deriveTrust, oracleAccountsToRead, oracleReadingKey, splMintAuthority, type OracleReading } from "./lib/coreplugins.js";
 import { clean, cleanFields, inspectUntrusted, neutraliseStructure, profileLinkUrl, safeHttpsUrl, withoutLinks } from "./lib/untrusted.js";
 import { summarizeHoldings, summarizeActivity, summarizeOpenSeaEvents, openSeaSalesAgainstMagicEden, floorCeiling, compareReaderCounts, chainCountIsATotal, type FloorQuoteForValue } from "./wallet.js";
 import * as das from "./sources/das.js";
@@ -48,6 +48,7 @@ import { NotFoundError, EscrowError, WrongKindError, AmbiguousError, BadInputErr
 import { checkForUpdate, updateNotice } from "./lib/update.js";
 import { ANSWER_BUDGET_BYTES, fitRows, omit } from "./lib/fit.js";
 import { readSafeMetadataUri } from "./lib/metadata-uri.js";
+import { CC_LISTED_COLLECTIONS, ccListings, ccListingSentence, ccMarket, ccWallet, readCcListing } from "./lib/cc-listings.js";
 import { CC_COLLECTION_LEGACY, collectorCryptCard, isCollectorCryptCollection, withInsuredValueSource } from "./lib/phygital.js";
 import { findSymbolByName } from "./direct-symbol.js";
 import { HttpError, BusyError, AbortedError, OversizedBodyError, plainReason } from "./lib/http.js";
@@ -1796,7 +1797,7 @@ registerTool(
       "Get collection supply, Magic Eden and OpenSea floors, volume, 7-day trend, royalty, and top holders. " +
       "Accepts a registry id, Magic Eden symbol, or Core collection address. Decodes on-chain Core supply (minted and " +
       "current size) even when no marketplace indexes the collection. Adds OpenSea floor, volume, 7-day trend, royalty, " +
-      "and OpenSea top holders when available, checking collection identity before comparing floors. Reads Tensor's and OpenSea's listings from the chain with no key, for Core collections of up to 37,000 items. For a full on-chain " +
+      "and OpenSea top holders when available, checking collection identity before comparing floors. Reads Tensor's and OpenSea's listings from the chain with no key, for Core collections of up to 37,000 items, and Collector Crypt's own marketplace. For a full on-chain " +
       "holder census including unlisted items, use get_collection_holders.",
     annotations: READ_ONLY,
     inputSchema: {
@@ -1886,6 +1887,11 @@ registerTool(
     const bookFor = (out.onchain as { address?: string; currentSize?: number } | undefined) ?? {};
     const bookTooBig = typeof bookFor.currentSize === "number" && bookFor.currentSize > sol.HOLDER_SCAN_MAX_ITEMS;
     const bookAsked = bookFor.address && !bookTooBig ? collectionBook(bookFor.address, AbortSignal.timeout(STATS_LISTINGS_BUDGET_MS)).catch(() => "unread" as const) : null;
+    // Collector Crypt's own marketplace, where most of its listings are.
+    const ccCollection = r.coreCollection && CC_LISTED_COLLECTIONS.includes(r.coreCollection) ? r.coreCollection : r.meSymbol === "collector_crypt" ? CC_COLLECTION_LEGACY : null;
+    const ccStop = new AbortController();
+    const ccFrom = Date.now();
+    const ccMarketAsked = ccCollection ? ccMarket(ccCollection, AbortSignal.any([ccStop.signal, AbortSignal.timeout(STATS_LISTINGS_BUDGET_MS)])).catch(() => "unread" as const) : null;
     // Magic Eden and OpenSea are read side by side. Read one after the other,
     // the two added up: 10 s on a quiet evening and past a client's 55 s
     // deadline while other readers shared the endpoints. Each part writes its
@@ -2193,6 +2199,12 @@ registerTool(
           : "Tensor's and OpenSea's listings could not be read from the chain just now, so a cheaper one there may be missing.",
       };
     }
+    // It only adds to the answer, which is ready now: two seconds more. The newer
+    // collection has little else to read, so its scan gets six from its own start.
+    const ccTimer = setTimeout(() => ccStop.abort(), Math.max(2_000, 6_000 - (Date.now() - ccFrom)));
+    const ccBlock = await ccMarketAsked;
+    clearTimeout(ccTimer);
+    if (ccBlock) out.collectorCryptMarket = ccBlock === "unread" ? { note: "The listings on Collector Crypt's own marketplace could not be read just now. Most of its listings are there." } : ccBlock.block;
     const osBlockAny = out.opensea;
     const osOk = osBlockAny !== null && typeof osBlockAny === "object" && !("error" in osBlockAny);
     if (Object.keys(sourceErrors).length) out.sourceErrors = sourceErrors;
@@ -2369,6 +2381,7 @@ registerTool(
       const missing = unreadSentence(book);
       if (missing) extra.push(missing);
     }
+    if (ccBlock) extra.push("Collector Crypt's own marketplace prices in USDC, so it is in collectorCryptMarket and not in this comparison.");
     if (quotes.length > 0 || osQuote) {
       out.reconciliation = osQuote && !rankable && identity ? { ...withUnrankedQuote(quotes, osQuote, identity, extra), identity } : reconcileFloors(quotes, extra);
     }
@@ -2420,6 +2433,7 @@ registerTool(
         if (from.length) summaryParts.push(`${LISTING_VENUES[v].name} on chain from ${from.join(" and from ")} (${listed} listed${book.stale ? ", cached" : ""})`);
       }
     }
+    if (ccBlock) summaryParts.push(ccBlock === "unread" ? "the listings on Collector Crypt's own marketplace could not be read just now" : ccBlock.summary);
     const missing = book && book !== "unread" ? unreadSentence(book) : null;
     out.summary = `${colLabel}: ${summaryParts.join("; ")}. ${missing ? `${missing} ` : ""}Floors are asking prices; use get_recent_sales for paid prices.`;
     return ok(out);
@@ -3145,7 +3159,7 @@ registerTool(
     description:
       "Inspect one NFT by mint address across on-chain Core bytes, the chain's asset index (DAS), and Magic Eden. " +
       "Returns metadata (name, image, collection, traits, listing state) and checks owner agreement across readers " +
-      "only when both were read live. Also reads the item's fixed-price Tensor or OpenSea listing from the chain, with no key, and surfaces " +
+      "only when both were read live. Also reads the item's fixed-price Tensor, OpenSea or Collector Crypt listing from the chain, with no key, and surfaces " +
       "burned stubs, escrow custody, and marketplace metadata mismatches.",
     annotations: READ_ONLY,
     inputSchema: { mint: addressSchema.describe("Asset mint address") },
@@ -3275,6 +3289,12 @@ registerTool(
         read: await readListing(venue, mint, extraReads).catch(() => "unread" as const),
       })),
     );
+    // Collector Crypt's marketplace leaves the card with its seller, so only a
+    // listing by the wallet that holds it now can still be bought.
+    const ccAsked =
+      !gone && holder !== null && listedAt === null && [indexed?.collection, core?.kind === "asset" ? core.collection : null].some((c) => c && CC_LISTED_COLLECTIONS.includes(c))
+        ? readCcListing(mint, holder, AbortSignal.any([extraReads, AbortSignal.timeout(4_000)])).catch(() => "unread" as const)
+        : null;
     // What kind of account holds the item, when it is not a person's wallet.
     // OpenSea opens an account per listing, so only its owning program can say
     // it is one; Magic Eden's escrow is a single known address.
@@ -3531,7 +3551,12 @@ registerTool(
     // The item's own account could not be read. A Core item keeps its collection
     // there, so finding no metadata account would not mean that it has none.
     const itemUnread = (coreRes.status === "rejected" && !(coreRes.reason instanceof NotFoundError || coreRes.reason instanceof WrongKindError)) || (coreRead !== null && !core && !coreRead.burned);
-    const [ownRecord, lockRecord] = await Promise.all([
+    // Collector Crypt's sealed packs leave the issuer's freeze to their collection.
+    const ownFreeze = core ? coreFreeze(coreRead?.data) : null;
+    const askCollectionFreeze = ccAsked !== null && core?.kind === "asset" && core.collection && ownFreeze !== null && !ownFreeze.permanent ? core.collection : null;
+    const [ccListing, collectionFreeze, ownRecord, lockRecord] = await Promise.all([
+      ccAsked,
+      askCollectionFreeze ? sol.getAccountRaw(askCollectionFreeze, extraReads).then((a) => (a?.owner === sol.CORE_PROGRAM ? coreFreeze(a.data) : null), () => null) : null,
       settleCollection && !(itemUnread && (noIndex || indexed?.standard === "metaplex-core")) ? sol.tokenMetadataCollection(mint, extraReads).then((names) => ({ names }), () => null) : null,
       live && pnft && indexed.frozen === true && indexed.owner ? sol.tokenRecord(mint, indexed.owner, extraReads).catch(() => "unread" as const) : null,
     ]);
@@ -3539,6 +3564,22 @@ registerTool(
     // An open listing is no use when the item cannot move. A programmable NFT's
     // flag says nothing, so its token record is asked instead.
     const cannotMove = pnft ? lockRecord !== null && lockRecord !== "unread" && lockRecord.state === "locked" : indexed?.frozen === true;
+    // Collector Crypt freezes a Core card itself while it is listed there and
+    // unfreezes it in the sale, so only a freeze by somebody else stops one.
+    const ccOpen = ccListing && ccListing !== "unread" ? ccListing : null;
+    const frozenBy = ownFreeze === null || (askCollectionFreeze && collectionFreeze === null) ? null : [...ownFreeze.by, ...(collectionFreeze?.by ?? [])];
+    const ccLocked = !ccOpen
+      ? null
+      : core
+        ? (frozenBy?.some((a) => a !== ccOpen.account) ?? null)
+        : cannotMove
+          ? pnft || (!indexStale && indexed?.delegate !== ccOpen.account) || null
+          : indexed === null || indexStale || lockRecord === "unread" || (pnft && indexed.frozen === true && lockRecord === null)
+            ? null
+            : false;
+    const frozenByListing = ccOpen !== null && frozenBy !== null && frozenBy.length > 0 && !ccLocked;
+    // A record from before the listing cannot show its approval.
+    const ccJustListed = ccOpen !== null && Date.now() - Date.parse(ccOpen.changedAt) < 120_000;
     const heldBack = !openAt.length
       ? null
       : cannotMove
@@ -3558,7 +3599,19 @@ registerTool(
         : atVenue && !gone && heldListing === null
           ? `The holder on record is ${atVenue.possessive} listing account, but that account is closed now: the item was sold or withdrawn, and the record of its holder has not caught up.`
           : null;
-    const listingNote = [...openAt.map((l) => `${listingSentence(l)}${heldBack && !l.expired ? ` ${heldBack}` : ""}`), ...(unlistedNote ? [unlistedNote] : [])].join(" ") || null;
+    const ccNote =
+      ccAsked === null
+        ? null
+        : ccListing === "unread"
+          ? "Whether it is listed on Collector Crypt's own marketplace could not be read just now."
+          : ccListing
+            ? ccListingSentence(ccListing, { holderIsCurrent, locked: ccLocked, approved: indexed === null || indexStale || ccJustListed ? null : indexed.delegate ? indexed.delegate === ccListing.account : indexed.delegated === false ? false : null })
+            : holderIsCurrent
+              ? core
+                ? "Its holder has not listed it on Collector Crypt's own marketplace."
+                : `The holder the asset index named at ${indexed?.readAt} has not listed it on Collector Crypt's own marketplace.`
+              : null;
+    const listingNote = [...openAt.map((l) => `${listingSentence(l)}${heldBack && !l.expired ? ` ${heldBack}` : ""}`), ...(unlistedNote ? [unlistedNote] : []), ...(ccNote ? [ccNote] : [])].join(" ") || null;
     const holderNote = live ? programHolderNote(indexed.owner, mint, heldListing) : undefined;
     // The public index leaves an unproven collection out altogether, so what the
     // item's own account names is reported even when the index named nothing.
@@ -3669,6 +3722,7 @@ registerTool(
             collectionVerified: collectionProof ?? indexed.collectionVerified,
             ...(collectionNote ? { collectionNote } : {}),
             frozen: indexed.frozen,
+            ...(frozenByListing ? { frozenNote: "Frozen by its listing on Collector Crypt's own marketplace, which unfreezes it when it is sold or taken off sale." } : {}),
             ...(live && pnft && indexed.frozen === true ? { ...(lockRecord && lockRecord !== "unread" ? { tokenRecord: lockRecord } : {}), frozenNote: pnftFrozenNote(lockRecord, holderNote !== undefined) } : {}),
             delegated: indexed.delegated,
             royaltyPct: indexed.royaltyPct,
@@ -3701,6 +3755,8 @@ registerTool(
         ]),
       ),
       ...(unlistedNote ? { listingNote: unlistedNote } : {}),
+      ...(ccListing && ccListing !== "unread" ? { collectorCryptListing: { ...ccListing, currency: "USDC", priceIs: "no-marketplace-fee-on-top", feeNote: "The marketplace adds no fee; its 2% comes out of what the seller gets. Network costs are extra. Whether the marketplace is paused was not checked.", readFrom: "Collector Crypt's marketplace program on chain, read just now" } } : {}),
+      ...(ccNote && (!ccListing || ccListing === "unread") ? { collectorCryptListingNote: ccNote } : {}),
       ...(card ? { card: filedOnly ? { ...card, membershipNote: `Read as a Collector Crypt card only because Magic Eden files it under that collection${indexClaimsCollectorCrypt ? " and the asset index lists it there" : ""}. The item's own record was not read for proof.` } : card } : {}),
       ...(metadataFallback ? { metadataFallback } : {}),
       checkByHand: explorerLinks(mint),
@@ -3769,7 +3825,7 @@ registerTool(
     description:
       "List collectibles held by a wallet across Magic Eden and the chain's asset index, with spam and custody checks. " +
       "Covers every standard (including compressed and unlisted items), checks Core items directly on chain to separate " +
-      "stale migrated rows, lists what the wallet has for sale on Tensor and OpenSea, flags likely airdrop spam/vouchers, and compares both reader counts. Answers 'what is in " +
+      "stale migrated rows, lists what the wallet has for sale on Tensor, OpenSea and Collector Crypt, flags likely airdrop spam/vouchers, and compares both reader counts. Answers 'what is in " +
       "this wallet' and 'does this address own anything'. Read-only; never asks for keys.",
     annotations: READ_ONLY,
     inputSchema: {
@@ -3799,9 +3855,13 @@ registerTool(
       () => null,
       () => (isEscrow ? null : sol.coreWalletCensus(wallet, { signal: scanStop.signal }).catch(() => null)),
     );
+    // After the reads of what the wallet holds, not beside them: a scan the endpoint
+    // refuses can make it pause, and that must never cost anybody their list.
+    const ccAsked = chainRead.then(() => (isEscrow ? null : ccListings({ seller: wallet }, AbortSignal.any([scanStop.signal, listingStop.signal])).catch(() => "unread" as const)));
     const [[meRes, dasRes], chainScan] = await Promise.all([Promise.allSettled([meRead, dasRead]), chainRead]);
     const listingTimer = setTimeout(() => listingStop.abort(), 2_000);
     const listedBy = await listingsAsked;
+    const ccRead = await ccAsked;
     clearTimeout(listingTimer);
     const listedByWallet = (mint: string | null, venue: ListingVenue): boolean => listedBy.some((x) => x.venue === venue && x.read?.listings.some((l) => l.mint === mint));
     const marketplace = meRes.status === "fulfilled" ? meRes.value : null;
@@ -3976,6 +4036,7 @@ registerTool(
     // A listing account can outlive its item: of 6,000 of Tensor's read on
     // 2026-12-23, ten no longer held theirs. So each item's holder is looked up
     // before it counts.
+    const ccHeldAsked = ccRead && ccRead !== "unread" ? ccWallet(ccRead) : null;
     const venueListings = await Promise.all(
       listedBy.map(async ({ venue, read }) => {
         const { name, possessive } = LISTING_VENUES[venue];
@@ -4036,11 +4097,13 @@ registerTool(
         return { venue, summary, block };
       }),
     );
+    const ccHeld = isEscrow ? null : ccRead === "unread" ? { summary: "", block: { note: "Whether this wallet has items listed on Collector Crypt's own marketplace could not be read just now." } } : await ccHeldAsked;
     const holdingsSummary =
       `Wallet ${wallet}: ${marketplace ? `${meKept.length} shown on Magic Eden` : "Magic Eden unavailable"}, ` +
       `${coreOnly ? `${idxCount} Metaplex Core item(s) read from the chain (the asset index did not answer, so other standards are missing)` : index ? `${idxCount} indexed on chain${index.truncated ? " (truncated)" : ""}` : "asset index unavailable"}` +
       (tally["not-held"] ? ` (${tally["not-held"]} index row(s) no longer held on chain)` : "") +
       venueListings.map((v) => v.summary).join("") +
+      (ccHeld?.summary ?? "") +
       (spamSummary && spamSummary.likelySpam > 0 ? `; ${spamSummary.likelySpam} likely airdrop spam` : "") +
       ". Call get_wallet_profile to group and price by collection.";
 
@@ -4088,6 +4151,7 @@ registerTool(
           }
         : undefined,
       ...(isEscrow ? {} : Object.fromEntries(venueListings.map((v) => [`${v.venue}Listings`, v.block]))),
+      ...(ccHeld ? { collectorCryptListings: ccHeld.block } : {}),
       comparison: comparison.note,
       countsComparable: comparison.comparable,
       ...(addressNote ? { addressNote } : {}),

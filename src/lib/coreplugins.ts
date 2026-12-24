@@ -758,6 +758,28 @@ export function deriveTrust(
 }
 
 /**
+ * Who has frozen a Core item or collection, from its own account: addresses,
+ * "update authority" or "owner". `permanent` says it carries a permanent freeze
+ * delegate of its own; an item without one takes its collection's. Null when
+ * that could not be read. A marketplace that leaves an item with its seller may
+ * freeze it for as long as it is listed.
+ */
+export function coreFreeze(b64: string | undefined): { by: string[]; permanent: boolean } | null {
+  if (!b64) return null;
+  try {
+    const account = decodeCoreAccountPlugins(b64);
+    const freezes = account.plugins.filter((p) => p.type === "FreezeDelegate" || p.type === "PermanentFreezeDelegate");
+    if (account.decodeNote || freezes.some((p) => p.unreadable || typeof p.data?.frozen !== "boolean")) return null;
+    return {
+      by: freezes.filter((p) => p.data?.frozen === true).map((p) => p.authority.replace(/^address /, "")),
+      permanent: freezes.some((p) => p.type === "PermanentFreezeDelegate"),
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Convenience for a single account with no collection context (tests, quick
  * looks). The result is marked incomplete for assets because the collection
  * was not read; callers with the collection bytes should use

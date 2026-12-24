@@ -12,6 +12,8 @@
 
 /** The two Solana collections: Token Metadata / programmable NFTs, and Metaplex Core (with compressed items). */
 export const CC_COLLECTION_LEGACY = "CCryptWBYktukHDQ2vHGtVcmtjXxYzvw8XNVY64YN2Yf";
+/** Sealed packs, sold on the same marketplace. Run by another authority, so its items are not read as graded cards. */
+export const CC_COLLECTION_PACKS = "CGq5TajpcznCwkwXp5u99Tv1CmU2Hkb5pEajHxkMn63n";
 export const CC_COLLECTION_CORE = "CCryptUfeFSZ3Fgc9FLeKrhLVAP67FSqi1GuVoj9CRac";
 /** Update authority of both collections and of every card sampled on 2026-12-09. */
 export const CC_UPDATE_AUTHORITY = "DQPERZ9e86pNJ4mhUnCEP8V75yxZofsipoVrRWT5Wdxd";

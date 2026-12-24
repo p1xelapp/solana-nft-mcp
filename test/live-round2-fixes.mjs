@@ -175,8 +175,10 @@ await check("captured Candy ICON Buyback tx decodes as direct-transfer (never a 
     `
     const stats = ${JSON.stringify(fx.meCollectorCryptStats.body)};
     const json = (b, s = 200) => new Response(JSON.stringify(b), { status: s, headers: { "content-type": "application/json" } });
-    globalThis.fetch = async (input) => {
+    globalThis.fetch = async (input, init) => {
       const u = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
+      // Nothing is listed on Collector Crypt's own marketplace: its scan has a limit of its own.
+      if (String(init?.body).includes("getProgramAccounts")) return json({ jsonrpc: "2.0", id: JSON.parse(init.body).id, result: [] });
       if (u.pathname === "/v2/collections/collector_crypt/stats") return json(stats);
       if (u.pathname === "/v2/collections/collector_crypt/listings") return json([]);
       if (u.pathname === "/v2/collections/collector_crypt") return json({ error: "rate limited" }, 429);
