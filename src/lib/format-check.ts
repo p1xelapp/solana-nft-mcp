@@ -9,6 +9,7 @@
  * stored nor sent anywhere.
  */
 import { UpstreamUnavailableError } from "./errors.js";
+import { secondsFrom } from "./time.js";
 
 export interface FormatChange {
   source: string;
@@ -43,11 +44,13 @@ export function assertUsable(source: string, what: string, read: number, usable:
  * Fields that are numbers on Magic Eden, which another version of its API may
  * send as text. `price` is not one: it is in SOL where others are in lamports,
  * and an API that turned it into text may have changed the unit with it. A
- * price as text stays unread.
+ * price as text stays unread. For the same reason a figure in lamports is read
+ * from text only as whole digits: "2.3" is not 2.3 lamports.
  */
 const NUMBERS = new Set(["floorPrice", "floor", "listedCount", "volumeAll", "volume7d", "avgPrice24hr", "totalVolume", "blockTime", "lastTradeAt", "slot", "sellerFeeBasisPoints", "supply"]);
+const WITH_DECIMALS = new Set(["totalVolume"]);
 
-/** The same body with those fields as numbers where plain digits came as text. Nothing else is touched. */
+/** The same body with those fields as numbers where plain digits came as text, and block times in seconds. Nothing else is touched. */
 export function numbersFromText(value: unknown, depth = 0): unknown {
   if (value === null || typeof value !== "object" || depth > 6) return value;
   if (Array.isArray(value)) {
@@ -57,8 +60,10 @@ export function numbersFromText(value: unknown, depth = 0): unknown {
   const o = value as Record<string, unknown>;
   for (const [k, v] of Object.entries(o)) {
     if (typeof v === "string") {
-      if (NUMBERS.has(k) && /^\d{1,20}(?:\.\d{1,18})?$/.test(v)) o[k] = Number(v);
-    } else numbersFromText(v, depth + 1);
+      if (NUMBERS.has(k) && (WITH_DECIMALS.has(k) ? /^\d{1,20}(?:\.\d{1,18})?$/ : /^\d{1,20}$/).test(v)) o[k] = Number(v);
+      if (k === "blockTime") o[k] = secondsFrom(o[k]);
+    } else if (k === "blockTime") o[k] = secondsFrom(v);
+    else numbersFromText(v, depth + 1);
   }
   return value;
 }

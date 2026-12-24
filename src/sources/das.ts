@@ -18,8 +18,9 @@
 
 import { createHash } from "node:crypto";
 
-import { AbortedError, assertOnline, attemptMs, cached, noConnection, noteReach, outOfTime, turnAt, combineSignals, originGate, readBoundedJson, OversizedBodyError, requireSecureEndpoint, retryAfterMs, pauseOrigin, originPauseLeftMs, sourceName } from "../lib/http.js";
-import { noteSourceUse, withAmbient } from "../lib/context.js";
+import { AbortedError, assertOnline, attemptMs, cached, noConnection, noteNoReply, noteReach, outOfTime, turnAt, combineSignals, originGate, readBoundedJson, OversizedBodyError, requireSecureEndpoint, retryAfterMs, pauseOrigin, originPauseLeftMs, sourceName } from "../lib/http.js";
+import { ambientSignal, budgetLeftMs, noteSourceUse, withAmbient } from "../lib/context.js";
+import { BoundedMap } from "../lib/bounded.js";
 import { clean, safeHttpsUrl } from "../lib/untrusted.js";
 import { USER_AGENT } from "../lib/version.js";
 import { objectRows } from "../lib/shapes.js";
@@ -155,7 +156,9 @@ async function call<T>(method: string, params: Record<string, unknown>, signal?:
     } catch (e) {
       if (e instanceof OversizedBodyError) throw e;
       noteSourceUse(sourceName(ep.url), { failed: 1 });
-      if (limit.aborted && !signal?.aborted) noteReach(ep.url, "no-reply");
+      if (limit.aborted && !signal?.aborted) {
+        if (!noteNoReply(ep.url, ms, 20_000) && budgetLeftMs() <= 0) throw outOfTime("the asset index", "was cut off");
+      }
       else if (noConnection(e)) noteReach(ep.url, "no-connection");
       if (e instanceof TypeError && (e.cause as { code?: unknown } | undefined)?.code !== undefined) tryOtherName(ep);
       // `JSON.parse` puts a slice of the offending body into its own message,
@@ -284,6 +287,11 @@ export async function capability(opts: { fresh?: boolean; signal?: AbortSignal }
             checkedAt,
           };
   } catch (e) {
+    // A question that was stopped, or ran out of its own time, learned nothing
+    // about the index, and must not tell the next one that it is down.
+    if (!(e instanceof DasUnsupported) && (opts.signal?.aborted || ambientSignal()?.aborted || budgetLeftMs() <= 0)) {
+      return { available: false, state: "temporarily-unreachable", endpoint: null, note: "the asset index was not checked: this question ended first", checkedAt };
+    }
     value =
       e instanceof DasUnsupported
         ? { available: false, state: "withdrawn", endpoint: null, note: "the public RPC no longer serves DAS methods", checkedAt }
@@ -434,13 +442,34 @@ const READ_DEADLINE_MS = 25_000;
 /**
  * A census reads whole 1,000-row pages, and the public index answered one in
  * about a second on a quiet day and in twelve on a busy one (the
- * 2,000-row read was abandoned at 25 s). Clients allow four minutes; a
- * census that takes one of them is still an answer.
+ * 2,000-row read was abandoned at 25 s). It ends before the whole question
+ * does, so that the reason given is this list and not "the index is down".
  */
-const CENSUS_DEADLINE_MS = 60_000;
+const CENSUS_DEADLINE_MS = 45_000;
 
 /** The endpoints this read would have used, for an error that has to name them. */
 const endpointNames = (): string => endpoints().map((e) => e.id).join(", ");
+
+/** Lists that were cut off by the clock, by what they list. Their pages are kept longer, so asking again goes on from there. */
+const cutLists = new BoundedMap<true>(200, 5 * 60_000);
+const PAGE_TTL_MS = 60_000;
+const CUT_PAGE_TTL_MS = 5 * 60_000;
+const pageTtlMs = (list: string): number => (cutLists.get(list) ? CUT_PAGE_TTL_MS : PAGE_TTL_MS);
+
+/** A long list this server's own time limit cut off part-way. */
+export class ListCutError extends AbortedError {
+  readonly wording = {
+    headline: "That list is long, and this server's own time limit ended before all of it was read.",
+    next: "Ask again now: the pages already read are kept for five minutes, so the next try goes on from there.",
+  };
+}
+
+/** The error for a walk that ran out of time after `pages` pages, which are then kept for the next try. */
+function listCut(list: string, pages: number, what: string, ms: number): Error {
+  if (pages === 0) return deadlinePassed(what, ms);
+  cutLists.set(list, true);
+  return new ListCutError(`${SOURCE}: ${pages} page(s) of ${what} were read within ${ms / 1000} s, and there are more`);
+}
 
 const deadlinePassed = (what: string, ms = READ_DEADLINE_MS): Error =>
   new AbortedError(
@@ -792,10 +821,10 @@ export async function getAssetsByOwner(owner: string, max = 2000, opts: { signal
   let stale = false;
   let cachedAt = new Date().toISOString();
   for (;;) {
-    if (deadline.aborted) throw deadlinePassed(`listing what ${owner} holds`);
+    if (deadline.aborted) throw listCut(`owner:${owner}`, page - 1, `listing what ${owner} holds`, READ_DEADLINE_MS);
     let hit;
     try {
-      hit = await cached<{ items: RawAsset[]; rejected: number; endpoint: string }>(`das:owner:${owner}:${page}:${limit}`, 60_000, async (producer) => {
+      hit = await cached<{ items: RawAsset[]; rejected: number; endpoint: string }>(`das:owner:${owner}:${page}:${limit}`, pageTtlMs(`owner:${owner}`), async (producer) => {
         const { result, endpoint } = await call<{ items?: unknown }>(
           "getAssetsByOwner",
           {
@@ -825,7 +854,8 @@ export async function getAssetsByOwner(owner: string, max = 2000, opts: { signal
         return { items: usable, rejected: rows.length - usable.length, endpoint };
       }, { signal: deadline });
     } catch (e) {
-      if (e instanceof AbortedError || deadline.aborted) throw deadlinePassed(`listing what ${owner} holds`);
+      if (opts.signal?.aborted && !(budgetLeftMs() <= 0)) throw deadlinePassed(`listing what ${owner} holds`);
+      if (e instanceof AbortedError || deadline.aborted || budgetLeftMs() <= 0) throw listCut(`owner:${owner}`, page - 1, `listing what ${owner} holds`, READ_DEADLINE_MS);
       throw e;
     }
     const data = hit.data;
@@ -940,12 +970,12 @@ export async function getAssetsByGroup(
   let stale = false;
   let cachedAt = new Date().toISOString();
   for (;;) {
-    if (deadline.aborted) throw deadlinePassed(`listing what is in collection ${collection}`, deadlineMs);
+    if (deadline.aborted) throw listCut(`group:${collection}`, page - 1, `listing what is in collection ${collection}`, deadlineMs);
     let hit;
     try {
       hit = await cached<{ items: RawAsset[]; rejected: number; endpoint: string }>(
         `das:group:${collection}:${page}:${limit}`,
-        60_000,
+        pageTtlMs(`group:${collection}`),
         async (producer) => {
           const { result, endpoint } = await call<{ items?: unknown }>(
             "getAssetsByGroup",
@@ -965,7 +995,7 @@ export async function getAssetsByGroup(
         { signal: deadline },
       );
     } catch (e) {
-      if (e instanceof AbortedError || deadline.aborted) throw deadlinePassed(`listing what is in collection ${collection}`, deadlineMs);
+      if (e instanceof AbortedError || deadline.aborted || budgetLeftMs() <= 0) throw listCut(`group:${collection}`, page - 1, `listing what is in collection ${collection}`, deadlineMs);
       throw e;
     }
     const data = hit.data;

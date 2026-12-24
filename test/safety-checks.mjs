@@ -2,7 +2,7 @@
 // known collection and a bait item are named as such, and text written by
 // strangers cannot carry a link, a mail address or a broken character out.
 import assert from "node:assert/strict";
-import { generateKeyPairSync, randomBytes } from "node:crypto";
+import { createHash, generateKeyPairSync, randomBytes, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -75,15 +75,69 @@ await check("a private key is told from a transaction signature, in every form i
   }
 });
 
+await check("a key that was split, encoded or written in hexadecimal is still a key", () => {
+  for (let i = 0; i < 40; i++) {
+    const key = madeUpKey();
+    const b58 = base58(key);
+    for (const text of [`${b58.slice(0, 40)} ${b58.slice(40)}`, `${b58.slice(0, 80)}\n${b58.slice(80)}`, `key: ${b58.slice(0, 30)}\r\n${b58.slice(30, 60)}\r\n${b58.slice(60)} thanks`, key.toString("base64"), key.toString("base64url")]) {
+      assert.equal(walletSecretIn(text), "private-key", text.replaceAll(/\S{12,}/g, "…"));
+    }
+    const seed = key.subarray(0, 32).toString("hex");
+    for (const text of [seed, `0x${seed}`, seed.toUpperCase(), `is ${seed} mine?`]) assert.equal(walletSecretIn(text), "hex-key");
+    // Two addresses side by side, and two signatures, are not a key in pieces.
+    assert.equal(walletSecretIn(`${base58(randomBytes(32))} ${base58(randomBytes(32))}`), null);
+    assert.equal(walletSecretIn(`${base58(randomBytes(64))}\n${base58(randomBytes(64))}`), null);
+  }
+});
+
+await check("an API key is recognised, and an id inside a marketplace link is not one", () => {
+  const hex = (n) => randomBytes(n).toString("hex");
+  const uuid = randomUUID();
+  for (const text of [uuid, `my key is ${uuid}`, hex(16), `sk-${hex(20)}`, `ghp_${hex(18)}`, `https://mainnet.helius-rpc.com/?api-key=${uuid}`, `https://name.solana-mainnet.quiknode.pro/${hex(20)}/`, `https://rpc.example.com/?token=${hex(10)}`]) {
+    assert.equal(walletSecretIn(text), "api-key", text.replaceAll(/[0-9a-f-]{12,}/g, "…"));
+  }
+  const symbol = hex(16);
+  assert.equal(walletSecretIn(symbol, (s) => s === symbol), null, "a collection whose symbol has that shape");
+  for (const text of ["11111111111111111111111111111111", "11111111111111111111111111111112", "sk_gift_cards", "rk_collection", "key_cabal", "xoxo_", "https://api.mainnet-beta.solana.com", `https://candy.io/collectibles/${uuid}`, "https://magiceden.io/marketplace/mad_lads?activeTab=items", "https://solscan.io/tx/" + base58(randomBytes(64))]) assert.equal(walletSecretIn(text), null, text);
+});
+
+await check("the recovery word list is the published one, letter for letter", async () => {
+  const { RECOVERY_WORDS } = await load("lib/recovery-words");
+  assert.equal(createHash("sha256").update(`${[...RECOVERY_WORDS].join("\n")}\n`).digest("hex"), "2f5eed53a4727b4bf8880d8f3f199efc90e58503646d9ff8eff3a2ed3b24dbda");
+});
+
 await check("a recovery phrase is recognised, and ordinary questions are not one", () => {
   assert.equal(walletSecretIn(PHRASE), "recovery-phrase");
   assert.equal(walletSecretIn(`${PHRASE} ${PHRASE}`), "recovery-phrase");
+  const words = PHRASE.split(" ");
+  const title = (w) => w[0].toUpperCase() + w.slice(1);
+  for (const [how, text] of Object.entries({
+    "a capital first": title(PHRASE),
+    "capitals": words.map(title).join(" "),
+    "shouted": PHRASE.toUpperCase(),
+    "numbered": words.map((w, i) => `${i + 1}. ${w}`).join(" "),
+    "numbered lines": words.map((w, i) => `${i + 1}) ${w}`).join("\n"),
+    "a full stop": `${PHRASE}.`,
+    "in quotes": `"${PHRASE}"`,
+    "in a sentence": `my seed phrase is ${PHRASE}, is it safe?`,
+    "18 words": [...words, ...words.slice(0, 6)].join(" "),
+    "dashes": words.join("-"),
+    "underscores": words.join("_"),
+    "commas": words.join(","),
+    "one word mistyped": PHRASE.replace("marble", "marbel"),
+    "words an ordinary question also has": "any candy more price there they then owner zebra canyon velvet marble",
+  })) assert.equal(walletSecretIn(text), "recovery-phrase", how);
   for (const q of [
     "what is the cheapest mad lads listing on magic eden right now please",
     "Absolute Batman (2024) #1 First Edition Variant Cover B by Nick Dragotta",
     "show me every single card that this wallet bought since last monday thanks",
     "2023 Topps Chrome Shohei Ohtani Gold Refractor PSA 10 card number 17",
     "zebra canyon velvet marble",
+    "can you find cheap shohei ohtani cards with low serial numbers please",
+    "judge ohtani trout betts soto acuna witt skenes lindor harper seager alvarez",
+    "superman batman flash aquaman cyborg robin nightwing joker catwoman bane riddler penguin",
+    "quiero saber cuanto vale una carta digital mlb candy shohei ohtani numero uno",
+    "how many people hold more than five first edition cards from this release",
   ]) assert.equal(walletSecretIn(q), null, q);
   const from = Date.now();
   walletSecretIn("1,".repeat(200_000));
@@ -105,15 +159,40 @@ await check("a pasted private key or phrase reaches no source, no answer and no 
     ["get_floor_prices", { symbols: [key] }],
     ["identify", { query: PHRASE }],
     ["search_collections", { query: PHRASE }],
+    // Fields with a length limit, or a list: the limit used to answer first.
+    ["get_collection_stats", { collection: key }],
+    ["find_listings", { symbol: key }],
+    ["find_listings", { symbol: "zebra", nameContains: PHRASE }],
+    ["get_top_traders", { symbol: key }],
+    ["find_in_group", { symbol: key, items: [key] }],
+    ["explain_mechanics", { topic: JSON.stringify([...madeUpKey()]) }],
+    ["identify", { query: PHRASE.replaceAll(" ", "_") }],
   ]);
-  assert.ok(!sent.includes(key) && !sent.includes("zebra"), "it was sent to a source");
+  assert.ok(!sent.includes(key) && !sent.includes("zebra") && sent.trim() === "", "it was sent to a source");
   assert.ok(!stderr.includes(key), "it is in the log");
   for (const [i, a] of answers.entries()) {
     assert.ok(a.isError, `call ${i} was answered`);
     assert.ok(!a.all.includes(key) && !a.all.includes("zebra canyon"), `call ${i} repeats it`);
   }
-  for (const i of [0, 1, 2, 3, 4, 5]) assert.match(answers[i].text, /wallet's private key.*(?:make a new wallet and move everything)/s, `call ${i}`);
-  for (const i of [9, 10]) assert.match(answers[i].text, /recovery phrase/, `call ${i}`);
+  for (const i of [0, 1, 2, 3, 4, 5, 6, 7, 8, 11, 12, 14, 15, 16]) assert.match(answers[i].text, /wallet's private key.*(?:make a new wallet and move everything)/s, `call ${i}`);
+  for (const i of [9, 10, 13, 17]) assert.match(answers[i].text, /recovery phrase/, `call ${i}`);
+});
+
+await check("a key in hexadecimal, an API key and a mail address are refused, not sent and not repeated", async () => {
+  const seed = randomBytes(32).toString("hex");
+  const uuid = randomUUID();
+  const token = `sk-${randomBytes(20).toString("hex")}`;
+  const mail = "someone.private@example.org";
+  const tools = [["identify", "query"], ["search_collections", "query"], ["get_collection_stats", "collection"], ["get_collection_holders", "collection"]];
+  const { answers, sent, stderr } = await ask([seed, `0x${seed}`, uuid, token, `https://mainnet.helius-rpc.com/?api-key=${uuid}`, mail].flatMap((text) => tools.map(([tool, field]) => [tool, { [field]: text }])));
+  assert.equal(sent.trim(), "", "something was looked up");
+  for (const [i, a] of answers.entries()) {
+    assert.ok(a.isError, `call ${i} was answered`);
+    for (const text of [seed, uuid, token, mail]) assert.ok(!a.all.includes(text) && !stderr.includes(text), `call ${i} repeats it`);
+  }
+  assert.match(answers[0].text, /64 hexadecimal characters.*make a new wallet/s);
+  assert.match(answers[8].text, /API key.*replace it/s);
+  assert.match(answers[20].text, /email address/);
 });
 
 await check("a stranger's collection under a registered name is never described without a warning", async () => {

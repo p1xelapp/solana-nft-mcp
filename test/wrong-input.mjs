@@ -293,7 +293,7 @@ await check("a player's name is told to be an item inside a set, and a group's n
   assert.match((await call("search_collections", { query: "2026 MLB Tricons" })).data.summary, /^No collection found here has all of those words in its name: the nearest, "[^"]*", lacks "(?:tricons|2026)"/);
   // Last year's drop is not this year's: the year counts as a word of the name.
   assert.match((await call("search_collections", { query: "2021 MLB Postseason ICONs" })).data.summary, /^No collection found here has all of those words in its name: the nearest, "[^"]*", lacks "(?:2021|postseason)"/);
-  assert.match((await call("search_collections", { query: "2031 MLB All-Star ICONs" })).data.summary, /^No collection found here has "2031" in its name; these are the nearest. A collection from another year is a different one/);
+  assert.match((await call("search_collections", { query: "2031 MLB All-Star ICONs" })).data.summary, /^No collection found here has "2031" in its name; these are the nearest\. A collection from another year \([^)]*\) is a different one/);
   assert.doesNotMatch((await call("search_collections", { query: "2026 MLB Postseason ICONs" })).data.summary, /^No collection found/);
   assert.doesNotMatch((await call("search_collections", { query: "Mad Lads #2024" })).data.summary, /has "2024" in its name/);
   assert.match((await call("search_collections", { query: "Absolute Batman Postseason" })).data.summary, /^No collection found here has "postseason" in its name; these are the nearest/);

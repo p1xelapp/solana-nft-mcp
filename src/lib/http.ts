@@ -112,6 +112,9 @@ function commit(key: string, data: unknown, at = Date.now()) {
   if (approxBytes < 0) approxBytes = 0;
 }
 
+/** How much later than a shared read's own end a question stops waiting for it. */
+const OWN_LIMIT_GRACE_MS = 500;
+
 /**
  * How long a copy may stand in for a source that does not answer: an hour, or
  * 24 times its normal life when that is longer. Without a limit an app left
@@ -231,7 +234,24 @@ export async function cached<T>(
     }
     entry.waiters++;
     entry.budget.until = Math.max(entry.budget.until, shareBudget().until);
-    const data = await raceSignal(entry.promise as Promise<T>, waiterSignal, "the caller's deadline passed while waiting for a shared read of this data");
+    // A shared read may take as long as the question with the most time left.
+    // This one still ends at its own limit: it waited for the other's, close
+    // to 100 s for an answer apps give up on after 60.
+    const mine = budgetLeftMs();
+    let clock: NodeJS.Timeout | undefined;
+    const data = await raceSignal(
+      mine === Number.POSITIVE_INFINITY
+        ? (entry.promise as Promise<T>)
+        : Promise.race([
+            entry.promise as Promise<T>,
+            // A little later than the read's own end, which knows better what was reached.
+            new Promise<never>((_, reject) => {
+              clock = setTimeout(() => { leave(); reject(outOfTime(COPY_OF[origin] ?? "the source", "was cut off")); }, Math.max(0, mine) + OWN_LIMIT_GRACE_MS);
+            }),
+          ]),
+      waiterSignal,
+      "the caller's deadline passed while waiting for a shared read of this data",
+    ).finally(() => clearTimeout(clock));
     return { data, stale: false, cachedAt: new Date(entry.observedAt ?? Date.now()).toISOString() };
   } catch (err) {
     // An abort is the caller leaving, not the upstream failing: it must not be
@@ -497,7 +517,8 @@ let lastAnswerAt = 0;
  */
 export function attemptMs(url: string, ms: number): number {
   const s = silent.get(urlOrigin(url));
-  const own = s && s.times >= 2 && s.until > Date.now() ? Math.min(ms, SILENT_ATTEMPT_MS) : ms;
+  // An "until" further off than it can be: the computer's clock was set back.
+  const own = s && s.times >= 2 && s.until > Date.now() && s.until <= Date.now() + SILENT_MS ? Math.min(ms, SILENT_ATTEMPT_MS) : ms;
   // Whole milliseconds: AbortSignal.timeout refuses a fraction.
   return Math.ceil(Math.min(own, Math.max(0, budgetLeftMs())));
 }
@@ -515,17 +536,32 @@ export async function turnAt(gate: (signal?: AbortSignal) => Promise<void>, who:
   }
 }
 
-/** What came of one request: a reply that began, one that arrived whole, none in time, or no connection. */
-export function noteReach(url: string, what: "headers" | "answered" | "no-reply" | "no-connection"): void {
+/**
+ * A request that got no reply in the `given` time, of the `asked` a full
+ * attempt takes. True when that says something about the source: an attempt the
+ * question's own limit cut short says nothing, and two of those made the next
+ * question treat a healthy node as one that hangs. An attempt that was short
+ * because the source is already known to hang does not renew that belief, so
+ * one full attempt goes through each minute; renewed by every short one, a
+ * source that answers in 5 s was given 4 s for as long as anybody asked.
+ */
+export function noteNoReply(url: string, given: number, asked: number): boolean {
+  const origin = urlOrigin(url);
+  const s = silent.get(origin);
+  const live = s !== undefined && s.until > Date.now();
+  if (given < asked) return live && s.times >= 2 && given >= Math.min(asked, SILENT_ATTEMPT_MS);
+  silent.set(origin, { times: (live ? s.times : 0) + 1, until: Date.now() + SILENT_MS });
+  return true;
+}
+
+/** What came of one request: a reply that began, one that arrived whole, or no connection. */
+export function noteReach(url: string, what: "headers" | "answered" | "no-connection"): void {
   const origin = urlOrigin(url);
   if (what === "headers" || what === "answered") {
     lastAnswerAt = Date.now();
     unreached.delete(origin);
     // A reply that begins and never ends is a source that does not answer.
     if (what === "answered") silent.delete(origin);
-  } else if (what === "no-reply") {
-    const s = silent.get(origin);
-    silent.set(origin, { times: (s && s.until > Date.now() ? s.times : 0) + 1, until: Date.now() + SILENT_MS });
   } else unreached.set(origin, Date.now());
 }
 
@@ -808,8 +844,8 @@ export async function fetchRetry(
       // again: three tries of 15 s, in each read of a question.
       // A turn in this server's own queue that did not come is not that.
       if (sent && (attemptDeadline?.aborted || (e instanceof Error && e.name === "TimeoutError"))) {
-        noteReach(url, "no-reply");
-        throw new NoReplyError(sourceName(url));
+        if (noteNoReply(url, timeoutMs, asked) || budgetLeftMs() > 0) throw new NoReplyError(sourceName(url));
+        throw outOfTime(sourceName(url), "was cut off");
       }
       if (noConnection(e)) noteReach(url, "no-connection");
       if (i < retries) {
@@ -858,10 +894,10 @@ const causeCode = (e: unknown): string => {
 };
 
 /** Nothing more is asked once a question has taken as long as most apps wait for an answer. */
-export function outOfTime(who: string): UpstreamUnavailableError {
-  return new UpstreamUnavailableError(`${who} was not asked, because this question had already taken as long as most apps wait for an answer`, {
-    headline: `This question had already taken as long as most apps wait for an answer, so ${who} was not asked.`,
-    next: "Ask again in a minute: what was read is kept, so the next try starts further along.",
+export function outOfTime(who: string, what = "was not asked"): UpstreamUnavailableError {
+  return new UpstreamUnavailableError(`${who} ${what}, because this question had already taken as long as most apps wait for an answer`, {
+    headline: `This question had already taken as long as most apps wait for an answer, so ${who} ${what}.`,
+    next: "Ask again now: what was read is kept for a few minutes, so the next try starts further along.",
   });
 }
 
@@ -1050,7 +1086,8 @@ export async function fetchJson<T>(
   } catch (e) {
     // A timeout or a cancel mid-body is a timeout, not a format change.
     if (e instanceof Error && e.name === "TimeoutError") {
-      noteReach(url, "no-reply");
+      // Ended by the question's own limit, it says nothing about the source.
+      if (budgetLeftMs() > 0) noteNoReply(url, 1, 1);
       throw new NoReplyError(source);
     }
     if (e instanceof OversizedBodyError || e instanceof AbortedError || (e instanceof Error && (e.name === "AbortError" || e.name === "TimeoutError"))) throw e;

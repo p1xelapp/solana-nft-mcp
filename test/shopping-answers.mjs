@@ -131,8 +131,8 @@ check("the cheapest one is found wherever it is for sale", async () => {
 
 check("the lowest serial is found wherever it is for sale", async () => {
   const [d, judge] = await ask([["find_listings", { symbol: SYMBOL, lowestSerials: true }], ["find_listings", { symbol: SYMBOL, lowestSerials: true, nameContains: "Ramirez" }]]);
-  assert.match(d.summary, /the lowest listed is #1 on (OpenSea for 2\.5|Magic Eden for 2\.35) SOL, then #1 on/);
-  assert.match(judge.summary, /the lowest listed is #3 on Magic Eden for 2\.3 SOL, then #7 on Tensor for 2\.4 SOL/);
+  assert.match(d.summary, /the lowest listed is #1 on (OpenSea for 2\.5|Magic Eden for 2\.35) SOL; the lowest on (Magic Eden|OpenSea|Tensor) is #1 for/);
+  assert.match(judge.summary, /the lowest listed is #3 on Magic Eden for 2\.3 SOL; the lowest on Tensor is #7 for 2\.4 SOL/);
   assert.deepEqual(judge.otherMarketplaces.listings.map((l) => [l.serial, l.editionSize, l.marketplace]), [[7, 25, "Tensor"]]);
 });
 

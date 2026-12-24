@@ -691,6 +691,8 @@ const anchorHex = (n: Node): string | null => {
 };
 const isTransfer = (n: Node) => coreDisc(n) === IX_TRANSFER_V1 && n.accounts.length >= 5;
 const present = (a: string | undefined): string | null => (a && a !== CORE && a !== SYSTEM && sol.isBase58Address(a) ? a : null);
+/** An account of a marketplace's own instruction. A marketplace program writes one left out as the program's own address. */
+const slot = (n: Node, i: number): string | null => (n.accounts[i] === n.programId ? null : present(n.accounts[i]));
 
 /**
  * Whether a transaction is only offers, listings or delistings, so that no
@@ -1240,11 +1242,11 @@ export function decodeSale(raw: unknown, item: string, expectSignature?: string)
     return { ...named, status: "not-a-sale", kind: def.kind === "log" ? "item-not-moved" : def.kind, reason: `This is ${venueInfo.venue.name} ${def.name}, ${what}. No sale happened in it.` };
   }
 
-  const seller = present(vn.accounts[def.seller!]);
-  const buyer = present(vn.accounts[def.buyer!]);
+  const seller = slot(vn, def.seller!);
+  const buyer = slot(vn, def.buyer!);
   if (!seller || !buyer) return { ...named, status: "cannot-tell", reason: `The ${venueInfo.venue.name} ${def.name} instruction does not carry usable buyer and seller accounts where its layout puts them.` };
   if (!vn.accounts.includes(item)) return { ...named, status: "cannot-tell", reason: `The ${venueInfo.venue.name} ${def.name} instruction that moved the item does not name it, so the fill and the item cannot be tied together.` };
-  const itemTo = new Set([buyer, ...(def.itemToAlso ?? []).map((s) => present(vn.accounts[s])).filter((a): a is string => a !== null)]);
+  const itemTo = new Set([buyer, ...(def.itemToAlso ?? []).map((s) => slot(vn, s)).filter((a): a is string => a !== null)]);
   if (!itemTo.has(newOwner)) {
     return { ...named, seller, buyer, status: "cannot-tell", reason: `The item went to ${newOwner}, which is not the buyer ${buyer} that the ${venueInfo.venue.name} ${def.name} layout names, so the layout does not describe this transaction.` };
   }
@@ -1332,8 +1334,8 @@ function decodeTokenSale(p: Parsed, item: string, out: Omit<ChainSale, "status" 
     changed.length === 2 && !p.tokenRehomed.has(from) && !p.tokenRehomed.has(to) &&
     held(p.tokenPre, from) === 1n && held(p.tokenPost, from) === 0n && held(p.tokenPre, to) === 0n && held(p.tokenPost, to) === 1n;
   if (!balancesAgree) return odd("the balances before and after do not show one unit leaving the seller's account and arriving in the buyer's");
-  const seller = present(vn.accounts[def.seller!]);
-  const buyer = present(vn.accounts[def.buyer!]);
+  const seller = slot(vn, def.seller!);
+  const buyer = slot(vn, def.buyer!);
   if (!seller || !buyer || a.owner !== seller || b.owner !== buyer) return odd("its token accounts do not belong to the seller and the buyer that instruction names");
 
   // Other single-unit tokens that changed hands beside it, so a bundle gets no per-item price.
@@ -1362,7 +1364,7 @@ function priceFill(
   const sale = { ...named, seller, buyer, layout: def.layout, ...(self ? { selfFill: true as const } : {}) };
 
   // ------------------------------------------------------------ the money
-  const sellerSide = new Set([seller, ...(def.sellerAlso ?? []).map((s) => present(vn.accounts[s])).filter((a): a is string => a !== null && a !== vn.programId)]);
+  const sellerSide = new Set([seller, ...(def.sellerAlso ?? []).map((s) => slot(vn, s)).filter((a): a is string => a !== null)]);
   const notPaidTo = new Set([buyer, newOwner]);
   const subtree = nodes.map((_, i) => i).filter((i) => within(nodes, i, v));
   // The marketplace's own instructions: every one its program ran in this
@@ -1402,7 +1404,7 @@ function priceFill(
   // inexact figure can be off by.
   const closedRent = p.keys.reduce((s, _, i) => (p.pre[i]! > 0n && p.post[i]! === 0n ? s + p.pre[i]! : s), 0n);
   const openedRent = p.keys.reduce((s, _, i) => (p.pre[i]! === 0n && p.post[i]! > 0n ? s + p.post[i]! : s), 0n);
-  const rentTo = def.rentTo === undefined ? null : present(vn.accounts[def.rentTo]);
+  const rentTo = def.rentTo === undefined ? null : slot(vn, def.rentTo);
   /** What the buyer sent out, less what came back, in the marketplace's own transfers. */
   const buyerOut = (cur: string): bigint => {
     let d = 0n;

@@ -582,7 +582,7 @@ export interface SalesSummary {
  */
 export function summarizeSales(
   events: MeCollectionActivity[],
-  opts: { windowStartUnix: number; windowEndUnix: number; truncated?: boolean; stale?: boolean; cachedAt?: string | null; reachedUnix?: number | null },
+  opts: { windowStartUnix: number; windowEndUnix: number; truncated?: boolean; stale?: boolean; cachedAt?: string | null; reachedUnix?: number | null; failedPage?: number | undefined; unknownKinds?: number | undefined },
 ): SalesSummary {
   const { windowStartUnix, windowEndUnix } = opts;
   const truncated = Boolean(opts.truncated);
@@ -767,12 +767,17 @@ export function summarizeSales(
 
   const notes: string[] = [];
   notes.push(
-    truncated
+    opts.failedPage
+      ? `Page ${opts.failedPage} of Magic Eden's feed could not be read, so this covers only the most recent part of the window, up to where the read stopped - older sales exist. Ask again in a minute for the rest.`
+      : truncated
       ? "The activity feed was still returning full pages when the page budget ran out, so this covers only the most recent part of the window - older sales exist. Raise the page budget for the full window."
       : stale
         ? `Magic Eden did not answer for this read, so these figures come from the feed as it stood at ${cachedAt ?? "an unrecorded earlier time"}. They are LAST-KNOWN, not current: anything that sold since is missing, and the window's closing hours are not covered. Ask again in a minute for a live read.`
-        : "The activity feed ran out before the page budget did, so this is everything Magic Eden held for the window at the moment of this read.",
+        : opts.unknownKinds
+          ? "The activity feed ran out before the page budget did, so the whole window was read."
+          : "The activity feed ran out before the page budget did, so this is everything Magic Eden held for the window at the moment of this read.",
   );
+  if (opts.unknownKinds) notes.push(`${opts.unknownKinds} row(s) in it are of a kind this version does not know. They are in no figure here, so sales may be missing.`);
   if (deduped.identityFallbacks) {
     notes.push(
       `${deduped.identityFallbacks} row(s) carried no transaction signature and were identified by item, type, both sides, price and block time instead. That identity is weaker than a signature: two genuinely separate fills of the same item at the same price in the same block would be counted once.`,

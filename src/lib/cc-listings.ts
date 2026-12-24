@@ -171,6 +171,12 @@ export async function ccMarket(collections: readonly string[], signal?: AbortSig
   const cheapest = front.filter((l) => of(l) !== "gone");
   const gone = front.length - cheapest.length;
   const checked = front.filter((l) => of(l) !== "unchecked").length;
+  // One whose seller no longer has the card is nobody's lowest ask.
+  const seen = new Set(front);
+  const lowestIn = (rows: CcListing[]) => {
+    const l = rows.find((x) => !seen.has(x) || of(x) !== "gone");
+    return { lowestAsk: l?.price ?? null, ...(l && !(seen.has(l) && of(l) === "held") ? { lowestAskSellerChecked: false } : {}) };
+  };
   const n = read.listings.length;
   const middle = n ? Math.round((read.listings[(n - 1) >> 1]!.price + read.listings[n >> 1]!.price) * 50) / 100 : null;
   const part = missing.length ? ", not counting one of its collections, which could not be read just now" : collections.length === 1 ? " in this collection" : "";
@@ -182,7 +188,7 @@ export async function ccMarket(collections: readonly string[], signal?: AbortSig
         : "Collector Crypt's own marketplace has listings this version cannot read, so what is for sale there is unknown",
     block: {
       listed: read.listings.length,
-      ...(collections.length > 1 ? { byCollection: good.map((g) => ({ collection: g.collection, listed: g.listings.length, lowestAsk: g.listings[0]?.price ?? null })) } : {}),
+      ...(collections.length > 1 ? { byCollection: good.map((g) => ({ collection: g.collection, listed: g.listings.length, ...lowestIn(g.listings) })) } : {}),
       ...(missing.length ? { collectionsNotRead: missing } : {}),
       currency: "USDC",
       priceIs: "no-marketplace-fee-on-top",

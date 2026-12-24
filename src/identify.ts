@@ -286,7 +286,7 @@ export function base58ByteLength(s: string): number | null {
 }
 
 export interface WrongShape {
-  kind: "name-service-name" | "other-chain-address" | "transaction-signature" | "invalid-address" | "wallet-secret";
+  kind: "name-service-name" | "other-chain-address" | "transaction-signature" | "invalid-address" | "wallet-secret" | "email-address";
   wording: Wording;
 }
 
@@ -309,8 +309,19 @@ export function wrongShape(raw: string): WrongShape | null {
   }
   // Before the signature: a private key has the same shape, and telling its
   // owner that it is public is the one thing that must never happen.
-  const secret = q.length >= 47 ? walletSecretIn(q) : null;
+  const secret = q.length >= 20 ? walletSecretIn(q, (s) => nameForSymbol(s.toLowerCase()) !== null || symbolForCollectionName(s) !== null) : null;
   if (secret) return { kind: "wallet-secret", wording: new WalletSecretError(secret).wording! };
+  // Not a secret, and still nobody's to repeat: a mail address was echoed back
+  // as the name of a collection that was not found.
+  if (/^\S{1,64}@[^\s@.]+(?:\.[^\s@.]+)+$/.test(q)) {
+    return {
+      kind: "email-address",
+      wording: {
+        headline: "That is an email address. No collection, item or wallet can be looked up by one, so it was not sent to any source and nothing was looked up.",
+        next: "Paste the wallet's address (32 to 44 letters and digits), an item's or a collection's address, a marketplace link, or a collection's name.",
+      },
+    };
+  }
   if (isSignatureShape(q)) {
     return {
       kind: "transaction-signature",
@@ -391,7 +402,7 @@ export function wrongShape(raw: string): WrongShape | null {
 export function wrongShapeUnlessCollection(raw: string): WrongShape | null {
   const shape = wrongShape(raw);
   const q = raw.trim();
-  if (!shape || shape.kind === "transaction-signature" || shape.kind === "wallet-secret" || EVM_ADDRESS.test(q)) return shape;
+  if (!shape || shape.kind === "transaction-signature" || shape.kind === "wallet-secret" || shape.kind === "email-address" || EVM_ADDRESS.test(q)) return shape;
   return nameForSymbol(q) !== null || nameForSymbol(q.toLowerCase()) !== null || symbolForCollectionName(q) !== null ? null : shape;
 }
 
@@ -896,6 +907,7 @@ async function runIdentify(q: string, signal: AbortSignal, timedOut: () => boole
   const shape = entry ? null : wrongShapeUnlessCollection(q);
   if (shape) {
     if (shape.kind === "wallet-secret") throw new WalletSecretError(walletSecretIn(q) ?? "private-key");
+    if (shape.kind === "email-address") throw new BadInputError("an email address was pasted", shape.wording);
     return settledByShape(q, shape.kind, shape.wording, checked);
   }
 

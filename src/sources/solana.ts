@@ -23,8 +23,8 @@
 
 import { createHash } from "node:crypto";
 import { CC_PROGRAMS } from "../lib/phygital.js";
-import { AbortedError, attemptMs, cached, noConnection, noteReach, originGate, outOfTime, turnAt, readBoundedJson, OversizedBodyError, sleep, assertOnline, combineSignals, requireSecureEndpoint, retryAfterMs, pauseOrigin, originPauseLeftMs, plainReason, sourceName } from "../lib/http.js";
-import { ambientSignal, noteSourceUse, runDetached, runWithSignal, withAmbient } from "../lib/context.js";
+import { AbortedError, attemptMs, cached, noConnection, noteNoReply, noteReach, originGate, outOfTime, turnAt, readBoundedJson, OversizedBodyError, sleep, assertOnline, combineSignals, requireSecureEndpoint, retryAfterMs, pauseOrigin, originPauseLeftMs, plainReason, sourceName } from "../lib/http.js";
+import { ambientSignal, budgetLeftMs, noteSourceUse, runDetached, runWithSignal, withAmbient } from "../lib/context.js";
 import { clean, inspectUntrusted } from "../lib/untrusted.js";
 import { PUBLIC_RPC_ENDPOINTS } from "./catalog.js";
 import { ChainUnavailableError, NotFoundError, TypedError, WrongKindError } from "../lib/errors.js";
@@ -257,7 +257,11 @@ const lacksMethod = new Map<string, number>();
 const unreachable = new Map<string, number>();
 /** Whether an endpoint keeps full history, or holds accounts of every program read here. */
 const endpointFacts = new Map<string, { value: Promise<boolean | null>; until: number }>();
-const believed = (m: Map<string, number>, key: string): boolean => (m.get(key) ?? 0) > Date.now();
+/** A time still to come, and no further off than it was ever set: further means the computer's clock was put back. */
+const stillAhead = (until: number, longestMs: number): boolean => until > Date.now() && until <= Date.now() + longestMs;
+const believed = (m: Map<string, number>, key: string): boolean => stillAhead(m.get(key) ?? 0, LEARNED_MS);
+/** Something read at `at` is younger than `ttlMs`. A time in the future is a clock put back, and not young. */
+const younger = (at: number, ttlMs: number): boolean => at <= Date.now() && Date.now() - at < ttlMs;
 
 /** One small question about an endpoint itself, outside the retries and fallbacks of rpc(). Undefined when it did not answer. */
 async function askEndpoint(ep: RpcEndpoint, method: string, params: unknown[], opts: { maxBytes?: number; signal?: AbortSignal } = {}): Promise<unknown> {
@@ -303,7 +307,7 @@ async function orGivenUp<T>(p: Promise<T>, signal: AbortSignal | undefined): Pro
 function endpointFact(ep: RpcEndpoint, what: string, ask: () => Promise<boolean | null>): Promise<boolean | null> {
   const key = `${ep.url} ${what}`;
   const known = endpointFacts.get(key);
-  if (known && known.until > Date.now()) return known.value;
+  if (known && stillAhead(known.until, LEARNED_MS)) return known.value;
   const entry = { value: ask(), until: Date.now() + LEARNED_MS };
   endpointFacts.set(key, entry);
   void entry.value.then((v) => {
@@ -528,12 +532,13 @@ async function rpc<T>(method: string, params: unknown[], trace?: RpcTrace, pin?:
   // sleep below end too, not just the fetch.
   signal = withAmbient(signal);
   const all = endpoints();
-  const now = Date.now();
-  const isCooling = (ep: RpcEndpoint) => (cooldown.get(ep.id) ?? 0) >= now || believed(lacksMethod, `${ep.url} ${method}`);
+  const isCooling = (ep: RpcEndpoint) => stillAhead(cooldown.get(ep.id) ?? 0, COOLDOWN_MS) || believed(lacksMethod, `${ep.url} ${method}`);
   // Cooling endpoints are demoted, never removed. Skipping them entirely lets
   // one fresh endpoint fail and produce "every endpoint was tried" while two
   // recovered ones were never asked - a self-inflicted outage.
   let list = [...all.filter((ep) => !isCooling(ep)), ...all.filter(isCooling)];
+  /** Said when the person's own endpoint was left out of a history read, which is not "it did not answer". */
+  let passedOver = "";
   if (HISTORY_METHODS.has(method)) {
     // A pinned walk that landed on an endpoint without history restarts on
     // another one (pinnedWalk does that once) instead of reading nothing.
@@ -549,6 +554,7 @@ async function rpc<T>(method: string, params: unknown[], trace?: RpcTrace, pin?:
         throw new NoHistoryPinError(`${own.id} keeps only recent transactions, so this walk restarts on an endpoint that keeps them all`);
       }
       list = list.filter((ep) => ep !== own);
+      passedOver = `${label(own)} was not asked, because it keeps only recent transactions or did not say how far back it goes`;
     }
   }
   if (pin) {
@@ -561,7 +567,7 @@ async function rpc<T>(method: string, params: unknown[], trace?: RpcTrace, pin?:
       );
     }
   }
-  const problems: string[] = [];
+  const problems: string[] = passedOver ? [passedOver] : [];
   /** An endpoint that keeps no history answered null for a transaction: it proves nothing about it. */
   let prunedNull = false;
   let cursorUnknown = false;
@@ -590,6 +596,8 @@ async function rpc<T>(method: string, params: unknown[], trace?: RpcTrace, pin?:
     }
     endpointsAsked++;
     let lastErr: unknown;
+    /** The question's own limit ended the attempt, which says nothing about the endpoint. */
+    let cutShort = false;
     for (let attempt = 0; attempt < ATTEMPTS_PER_ENDPOINT; attempt++) {
       // A caller that has already given up gets no further requests spent on
       // its behalf, and none of the source's rate budget either.
@@ -742,7 +750,10 @@ async function rpc<T>(method: string, params: unknown[], trace?: RpcTrace, pin?:
           }
         }
         cooldown.delete(ep.id);
-        if (saysMissing(method, j.result) && (await orGivenUp(holdsAllAccounts(ep), signal)) === false) {
+        const holdsAll = saysMissing(method, j.result) ? await orGivenUp(holdsAllAccounts(ep), signal) : true;
+        // No answer about itself is no reason to believe the person's own
+        // endpoint about an absence: a partial index says "no such account".
+        if (holdsAll === false || (holdsAll === null && ep.id === OWN_ENDPOINT)) {
           throw new PartialIndexAtEndpoint("does not hold the accounts of every program, and had no such account");
         }
         // publicnode kept about two days of transactions on 2026-12-22 and
@@ -805,10 +816,11 @@ async function rpc<T>(method: string, params: unknown[], trace?: RpcTrace, pin?:
         }
         // No reply in time: the next endpoint is asked at once, not this one again.
         if (limit.aborted && !signal?.aborted) {
-          noteReach(ep.url, "no-reply");
+          cutShort = !noteNoReply(ep.url, ms, 12_000);
           break;
         }
-        if (noConnection(e)) noteReach(ep.url, "no-connection");
+        // The second name of a node that is down is not a second host that is.
+        if (noConnection(e) && !ep.aliasOf) noteReach(ep.url, "no-connection");
         // A TLS refusal (for example tlsv1 alert access denied) will not clear
         // 1.5 s later on the same host: rotate to the next endpoint at once
         // and put this one on cooldown.
@@ -832,7 +844,7 @@ async function rpc<T>(method: string, params: unknown[], trace?: RpcTrace, pin?:
     // A busy moment is not a broken endpoint either: putting all three public
     // endpoints on a minute's cooldown after one overloaded read demoted the
     // only one that keeps history.
-    if (!(lastErr instanceof RateLimitedEndpoint) && !(lastErr instanceof CursorUnknownAtEndpoint) && !(lastErr instanceof VersionBehindAtEndpoint) && !(lastErr instanceof VersionUnnamedAtEndpoint) && !(lastErr instanceof MethodUnsupportedAtEndpoint) && !(lastErr instanceof PartialIndexAtEndpoint) && !(lastErr instanceof BusyAtEndpoint)) cooldown.set(ep.id, Date.now() + COOLDOWN_MS);
+    if (!cutShort && !(lastErr instanceof RateLimitedEndpoint) && !(lastErr instanceof CursorUnknownAtEndpoint) && !(lastErr instanceof VersionBehindAtEndpoint) && !(lastErr instanceof VersionUnnamedAtEndpoint) && !(lastErr instanceof MethodUnsupportedAtEndpoint) && !(lastErr instanceof PartialIndexAtEndpoint) && !(lastErr instanceof BusyAtEndpoint)) cooldown.set(ep.id, Date.now() + COOLDOWN_MS);
     // Our own error classes carry text written here. Anything else is the
     // runtime's or the endpoint's, and for the person's own endpoint that text
     // can quote the URL, key and all, so only its kind is relayed.
@@ -858,7 +870,8 @@ async function rpc<T>(method: string, params: unknown[], trace?: RpcTrace, pin?:
       .filter((ep) => ep.keepsHistory !== false && pausedHere.has(ep.url) && waitIsWorthIt(ep.url))
       .map((ep) => ({ url: ep.url, left: originPauseLeftMs(ep.url) }))
       .sort((a, b) => a.left - b.left)[0];
-    if (pausing && pausing.left <= SHORT_PAUSE_MS) {
+    // Waited out only when there is time left to ask afterwards.
+    if (pausing && pausing.left <= SHORT_PAUSE_MS && pausing.left + 1_000 < budgetLeftMs()) {
       if (pausing.left > 0) await sleep(pausing.left + 50, signal);
       let served = false;
       try {
@@ -920,7 +933,7 @@ async function rpc<T>(method: string, params: unknown[], trace?: RpcTrace, pin?:
     // "every endpoint refused TLS" sentence was cut every time.
     `public Solana RPC is not answering right now. ${causeNote} Every endpoint ${HISTORY_METHODS.has(method) ? "that keeps transaction history " : ""}was tried and none returned a result ` +
       `(${problems.join("; ")}). ` +
-      `Set SOLANA_RPC_URL to any endpoint you prefer - this server still needs no key of its own.`,
+      (process.env.SOLANA_RPC_URL?.trim() ? "" : "Set SOLANA_RPC_URL to any endpoint you prefer - this server still needs no key of its own."),
   );
 }
 
@@ -1149,6 +1162,8 @@ export async function rpcHealth(timeoutMs = 6_000, signal?: AbortSignal): Promis
   signal = withAmbient(signal);
   const out: RpcEndpointHealth[] = [];
   for (const ep of endpoints()) {
+    // A second name of a node already in this list is not one more source.
+    if (ep.aliasOf) continue;
     try {
       assertOnline(ep.url);
     } catch (e) {
@@ -3368,6 +3383,9 @@ export async function itemSignedInto(collection: string, key: string, opts: { de
   if (signedInMissed.get(id)) return null;
   const timer = AbortSignal.timeout(opts.deadlineMs ?? 5_000);
   const signal = opts.signal ? AbortSignal.any([opts.signal, timer]) : timer;
+  // Set when something that should have been looked at could not be: then
+  // finding nothing is not an answer, and is not kept as one.
+  let gap = false;
   try {
     let before: string | undefined;
     for (let page = 0; page < 5; page++) {
@@ -3377,7 +3395,10 @@ export async function itemSignedInto(collection: string, key: string, opts: { de
       const sigs = (await rpc<unknown>("getSignaturesForAddress", params, undefined, undefined, signal).catch(async (e: unknown) => {
         for (const ep of endpoints().filter((x) => x.keepsHistory === false)) {
           const list = await askEndpoint(ep, "getSignaturesForAddress", params, { signal, maxBytes: 2_000_000 });
-          if (Array.isArray(list) && list.length > 0) return list as unknown[];
+          if (Array.isArray(list) && list.length > 0) {
+            gap = true;
+            return list as unknown[];
+          }
         }
         throw e;
       })) as { signature: string; err: unknown }[];
@@ -3388,6 +3409,7 @@ export async function itemSignedInto(collection: string, key: string, opts: { de
         const s = oldestFirst[i];
         if (!s) continue;
         const tx = await getParsedTransaction<ParsedTx>(s.signature, { signal });
+        if (tx === null) gap = true;
         if (!signsItemInto(tx, collection, key)) continue;
         const value = { signature: s.signature, at: isoFromBlockTime(tx!.blockTime) };
         signedInFound.set(id, value);
@@ -3396,6 +3418,7 @@ export async function itemSignedInto(collection: string, key: string, opts: { de
       if (sigs.length < 1000) break;
       before = sigs.at(-1)!.signature;
     }
+    if (gap) return "unread";
     signedInMissed.set(id, true);
   } catch {
     // It only adds to an answer that stands without it, so a read that fails
@@ -3605,9 +3628,9 @@ export async function collectionsByAuthority(authority: string, opts: { signal?:
   // answered "not found" as if the chain had been searched.
   const kept = (why: string): CollectionDiscovery | null =>
     good ? { ...good.value, staleBecause: why, note: `${good.value.note} This is the list read at ${good.value.readAt}; ${why}.` } : null;
-  if (!opts.fresh && good && Date.now() - good.at < DISCOVERY_TTL_MS) return good.value;
+  if (!opts.fresh && good && younger(good.at, DISCOVERY_TTL_MS)) return good.value;
   const recent = discoveryFailures.get(authority);
-  if (!opts.fresh && recent && Date.now() - recent.at < discoveryWaitMs(recent)) {
+  if (!opts.fresh && recent && younger(recent.at, discoveryWaitMs(recent))) {
     const why = `the last attempt to refresh it, ${Math.round((Date.now() - recent.at) / 60_000)} minute(s) ago, ${recent.refused ? "was refused" : "failed"} (${recent.note}), and it is asked for again ${Math.ceil(discoveryWaitMs(recent) / 60_000)} minute(s) after a failure`;
     return kept(why) ?? failed(`the chain's list was not read: ${why}`, recent.refused ? "refused" : "failed");
   }
@@ -3655,7 +3678,8 @@ export async function collectionsByAuthority(authority: string, opts: { signal?:
     });
     discoveryInflight.set(authority, run);
   }
-  const signal = withAmbient(opts.signal);
+  const left = budgetLeftMs();
+  const signal = left === Number.POSITIVE_INFINITY ? withAmbient(opts.signal) : combineSignals(Math.max(0, Math.ceil(left)), withAmbient(opts.signal));
   if (!signal) return run;
   if (signal.aborted) return kept("this call ran out of time before a refresh") ?? failed("not read: this call ran out of time before the chain's list could be read");
   // The caller's deadline ends the caller's wait, never the shared read.

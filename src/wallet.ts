@@ -288,8 +288,12 @@ export function summarizeActivity(
   // read the inherited function and concatenate "1" onto its source text.
   const bump = (r: Record<string, number>, k: string) => (r[k] = (Object.hasOwn(r, k) ? r[k]! : 0) + 1);
 
-  // Feed is newest-first; walk oldest-first so "bought then sold" reads in time order.
-  const chrono = [...events].reverse();
+  // Feed is newest-first; walk oldest-first so "bought then sold" reads in time
+  // order. The feed's own order settles rows of the same second, and a row with
+  // no usable time stays beside its neighbour.
+  let last = -Infinity;
+  const timed = [...events].reverse().map((e, i) => ({ e, i, at: (last = usableBlockTime(e.blockTime) ?? last) }));
+  const chrono = timed.sort((a, b) => (a.at === b.at ? a.i - b.i : a.at - b.at)).map((x) => x.e);
   for (const e of chrono) {
     const type = e.type ? clean(e.type) : "unknown";
     if (e.blockTime !== undefined && e.blockTime !== null && usableBlockTime(e.blockTime) === null) unusableTimestamps++;
@@ -536,7 +540,7 @@ export function summarizeActivity(
   return {
     currency: "SOL",
     source: "magiceden",
-    window: { from: iso(chrono[0]?.blockTime), to: iso(events[0]?.blockTime), events: events.length, truncated },
+    window: { from: iso(chrono[0]?.blockTime), to: iso(chrono.at(-1)?.blockTime), events: events.length, truncated },
     byType,
     venues,
     buys: { ...buys, totalSol: round(buys.totalSol) },

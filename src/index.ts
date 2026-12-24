@@ -24,12 +24,12 @@ import * as me from "./sources/magiceden.js";
 import * as os from "./sources/opensea.js";
 import * as sol from "./sources/solana.js";
 import { REGISTRY, copiedNameWarning, searchRegistry, registryByAddress, isOpenSeaGroupSlug } from "./registry.js";
-import { reconcileFloors, withUnrankedQuote, mePayment, type FloorQuote } from "./lib/reconcile.js";
+import { reconcileFloors, withUnrankedQuote, pricesNotCurrent, buyerCostSentence, mePayment, type FloorQuote } from "./lib/reconcile.js";
 import { elsewhereQuotes, elsewhereSentence, NOT_CORE, notSearched, searchElsewhere, type Elsewhere, type ElsewhereRow } from "./lib/elsewhere.js";
 import { foldName } from "./lib/item-name.js";
 import { collectionBook, floorOf, LISTING_VENUES, listingFeeNote, listingSentence, listingsBy, listingVenueOf, openToAll, readListing, unreadSentence, VENUE_KEYS, withBookQuotes, type ChainListing, type ListingVenue } from "./lib/chain-listings.js";
 import { GLOSSARY, PRESENTATION_RULES } from "./glossary.js";
-import { entryText, identify, INSIDE_A_SET, wordsMissingFrom, wrongShape, wrongShapeUnlessCollection, base58ByteLength, fungibleToken, tokenWording, isLoader, findOnChainByName } from "./identify.js";
+import { entryText, identify, readLink, INSIDE_A_SET, wordsMissingFrom, wrongShape, wrongShapeUnlessCollection, base58ByteLength, fungibleToken, tokenWording, isLoader, findOnChainByName } from "./identify.js";
 import { knownElsewhere } from "./lib/elsewhere-names.js";
 import { roleOf, knownIssuer, namedWallet, describeIssuerKey, collectionIssuerLive } from "./issuers.js";
 import { RECIPES, RECIPE_GOALS, SOURCE_TERMS } from "./recipes.js";
@@ -44,7 +44,7 @@ import { sourceStatus } from "./status.js";
 import { summarizeSales, bestDeals, dedupeEvents, breakdownByName, parseSerial, applyNameFilter, nameMatchDetail, matchesName, checkTraitFilters, countSameFills } from "./market.js";
 import { resolveName, symbolForCollectionName, collectionNameKey, nameForSymbol, directorySpelling, numbersNotFound } from "./names.js";
 import { baitWarning, classifyAirdrop, summariseAirdrops } from "./spam.js";
-import { refuseWalletSecrets } from "./lib/private-key.js";
+import { refuseWalletSecrets, WalletSecretError } from "./lib/private-key.js";
 import { addressForSymbol, checkSymbolMatchesCollection, symbolForCoreCollection } from "./symbol-check.js";
 import { explainMechanics, unknownWords, mechanicsForTrust, mentions } from "./mechanics.js";
 import { PROMPT_TEXTS, PROMPT_LIST } from "./prompts.js";
@@ -115,13 +115,14 @@ const server = new McpServer(
  * process is capped and redacted here, at the last point before the wire.
  */
 const MAX_ERROR_TEXT = 2_000;
+/** The time one question may spend asking sources. Many apps stop waiting for an answer after 60 s. */
+const ANSWER_BUDGET_MS = 50_000;
 /**
  * How long in-flight answers get to finish after the client closes stdin.
- * Longer than the longest answer budget (40 s for search_collections and
- * get_floor_prices): a shorter grace stops a one-shot pipe's search before
- * the answer it is allowed to take that long over.
+ * Longer than any answer may take: a shorter grace ended a one-shot pipe with
+ * no answer at all, for a read of 47 s that was allowed 50.
  */
-const STDIN_CLOSED_GRACE_MS = 45_000;
+const STDIN_CLOSED_GRACE_MS = ANSWER_BUDGET_MS + 10_000;
 function boundErrorText(transport: StdioServerTransport): void {
   const send = transport.send.bind(transport);
   const bound = (s: string) => {
@@ -248,12 +249,14 @@ function boundErrorText(transport: StdioServerTransport): void {
 // the ninth was added - a stale count is a small lie that erodes trust in the
 // larger numbers this server reports.
 let toolCount = 0;
+const TOOL_NAMES = new Set<string>();
 const registerTool: typeof server.registerTool = (...args) => {
   toolCount++;
   // Stamp the tool name for the call log before the guarded handler runs.
   // Handlers are async but read the name synchronously on entry, so this is
   // correct even when two calls overlap.
   const [name, config, handler] = args as unknown as [string, unknown, (...h: unknown[]) => unknown];
+  TOOL_NAMES.add(name);
   return (server.registerTool as unknown as (n: string, c: unknown, h: (...x: unknown[]) => unknown) => ReturnType<typeof server.registerTool>)(
     name,
     config,
@@ -424,6 +427,7 @@ function explain(err: unknown, tool = ""): { headline: string; next: string; kin
     return { kind: "busy", headline: "This server already has more requests queued for that source than it will politely send.", next: "Wait a few seconds and ask again, or ask for fewer things at once." };
   // A per-attempt timeout or an abort reaches here as the runtime's own
   // DOMException, named by the runtime rather than by any upstream text.
+  if (err instanceof das.ListCutError) return { kind: "timeout", ...err.wording };
   if (err instanceof NoReplyError) return { kind: "timeout", headline: `${err.message} (their service, not your setup).`, next: timeoutNext(tool) };
   if (err instanceof AbortedError || (err instanceof Error && (err.name === "TimeoutError" || err.name === "AbortError")))
     return { kind: "timeout", headline: "That request ran past its time budget and was abandoned rather than left running.", next: timeoutNext(tool) };
@@ -501,6 +505,13 @@ function explain(err: unknown, tool = ""): { headline: string; next: string; kin
           return { kind: "upstream-unavailable", headline: "Every Solana endpoint refused the secure (TLS) connection from this machine.", next: "That points at this machine's network (a proxy, firewall or blocked address), not at what you asked. Try another network. On a company network that inspects secure traffic, set NODE_EXTRA_CA_CERTS to the company's certificate file in this server's env settings." };
         }
         // Someone with an endpoint of their own was told to set one.
+        if (/was not asked, because it keeps only recent transactions/.test(msg)) {
+          return {
+            kind: "upstream-unavailable",
+            headline: "This needs the full history, and the public Solana endpoint that keeps it did not answer just now. Your own endpoint (SOLANA_RPC_URL) was not asked for this part: it keeps only recent transactions, or did not say how far back it goes.",
+            next: `Try again in ${chainPauseText()}. An endpoint of your own that keeps full (archive) history would be used here.`,
+          };
+        }
         if (process.env.SOLANA_RPC_URL?.trim() && /^public Solana RPC is not answering right now/.test(msg)) {
           return { kind: "upstream-unavailable", headline: `${ownEndpointErrorCode(msg) ? "Your own Solana endpoint (SOLANA_RPC_URL) answered with an error" : "Your own Solana endpoint (SOLANA_RPC_URL) did not answer"}, and the public ones did not answer either.`, next: `Try again in ${chainPauseText()}. If it goes on, look at that endpoint's own dashboard: a used-up plan or a wrong key looks like this. get_source_status asks each endpoint how it is doing.` };
         }
@@ -634,8 +645,6 @@ function chainPauseText(): string {
   return left > 90_000 ? `about ${Math.ceil(left / 60_000)} minutes, which is the pause it asked for` : "a minute";
 }
 
-/** The time one question may spend asking sources. Many apps stop waiting for an answer after 60 s. */
-const ANSWER_BUDGET_MS = 50_000;
 /** An older copy is worth a sentence from this age on. */
 const OLD_COPY_MS = 2 * 60_000;
 
@@ -719,7 +728,6 @@ const guard =
     const oldCopies = new Map<string, number>();
     return runMeasured(extra?.signal, uses, async () => {
       try {
-        refuseWalletSecrets(args[0]);
         const result = await fn(...args);
         const errKind = result.structuredContent?.error;
         logCall(tool, args[0], Math.round(performance.now() - started), result.isError ? { ok: false, kind: typeof errKind === "string" ? errKind : "error" } : { ok: true });
@@ -1627,7 +1635,13 @@ registerTool(
     // zero-width characters passed the schema and returned eight unrelated
     // collections, and "Mad" typed in full-width letters matched nothing a person would
     // read as the same word.
-    const query = clean(typed).normalize("NFKC").trim();
+    // A link is read for what it names. Cleaned as text it became "[link
+    // removed]", and the search looked for a collection called "removed".
+    const link = readLink(typed);
+    if (link && !link.ok) throw new BadInputError("a link with nothing to search for in it", link.wording);
+    const query = clean(link ? link.part : typed).normalize("NFKC").trim();
+    const mail = wrongShape(query);
+    if (mail?.kind === "email-address") throw new BadInputError("an email address was pasted", mail.wording);
     if (!query) {
       throw new BadInputError("the search text is empty once invisible characters are removed", {
         headline: "The search text is empty once invisible and formatting characters are removed, so there was nothing to search for.",
@@ -1796,22 +1810,31 @@ registerTool(
     // with the 2026 drop and no word about it. Any other number, or one behind
     // a "#", can be an item's own, and numberNotFound speaks for those.
     const isYear = (w: string) => /^(?:19|20)\d\d$/.test(w) && !new RegExp(`#\\s*${w}(?!\\d)`).test(query);
-    const lacking = nothing ? [] : candidates.map((c) => wordsMissingFrom(query, c.text).filter((w) => !/^\d+$/.test(w) || isYear(w)));
+    // It is missing only from a result that carries another year: Okay Bears
+    // has none in its name, and "Okay Bears 2022" is that collection.
+    const yearsIn = (t: string): string[] => t.match(/(?<!\d)(?:19|20)\d\d(?!\d)/g) ?? [];
+    const lacking = nothing ? [] : candidates.map((c) => wordsMissingFrom(query, c.text).filter((w) => !/^\d+$/.test(w) || (isYear(w) && yearsIn(c.name).length > 0)));
     const missingWords = lacking.length && lacking.every((l) => l.length > 0) ? lacking[0]!.filter((w) => lacking.every((l) => l.includes(w))) : [];
     // Each lacks a word, but not the same one ("2024 MLB Postseason Gems" beside
     // "2026 MLB Base Series ICONs"): name the nearest and what it lacks.
-    let nearest: { name: string; lacks: string[] } | undefined;
+    // Two can be equally near, each lacking something else.
+    let nearest: { name: string; lacks: string[] }[] = [];
     if (lacking.length > 0 && missingWords.length === 0 && lacking.every((l) => l.length > 0)) {
       const all = candidates.map((c) => wordsMissingFrom(query, c.text).length);
-      const at = all.indexOf(Math.min(...all));
-      nearest = { name: candidates[at]!.name, lacks: lacking[at]! };
+      const least = Math.min(...all);
+      nearest = candidates
+        .flatMap((c, i) => (all[i] === least ? [{ name: c.name, lacks: lacking[i]! }] : []))
+        .filter((n, i, list) => list.findIndex((o) => o.lacks.join(" ") === n.lacks.join(" ")) === i)
+        .slice(0, 2);
     }
     const quotedWords = (words: readonly string[]) => words.slice(0, 3).map((w) => `"${clean(w)}"`).join(" or ");
-    const hint = (words: readonly string[]) => (words.every(isYear) ? "A collection from another year is a different one, with its own prices." : INSIDE_A_SET);
+    const yearsFound = [...new Set(candidates.flatMap((c) => yearsIn(c.name)))].sort();
+    const otherYear = `A collection from another year (${yearsFound.slice(0, 4).join(", ")}${yearsFound.length > 4 ? " and others" : ""} here) is a different one, with its own prices.`;
+    const hint = (words: readonly string[]) => (words.every(isYear) ? otherYear : `${words.some(isYear) ? `${otherYear} ` : ""}${INSIDE_A_SET}`);
     const notNamed = missingWords.length
       ? `No collection found here has ${quotedWords(missingWords)} in its name; these are the nearest. ${hint(missingWords)} `
-      : nearest
-        ? `No collection found here has all of those words in its name: the nearest, "${clean(nearest.name)}", lacks ${quotedWords(nearest.lacks)}. ${hint(nearest.lacks)} `
+      : nearest.length
+        ? `No collection found here has all of those words in its name: ${nearest.map((n, i) => `${i === 0 ? "the nearest" : "and as near"}, "${clean(n.name)}", lacks ${quotedWords(n.lacks)}`).join(", ")}. ${nearest.some((n) => n.lacks.every(isYear)) ? `${otherYear} ` : hint(nearest[0]!.lacks)} `
         : "";
     // A broad word like "batman" matches 77 registry entries, and their notes
     // and keywords made that 35 KB on their own. The notes are context for one
@@ -2440,6 +2463,7 @@ registerTool(
         currency: "SOL",
         priceIs: "seller-ask",
         stale: Boolean(mkt.stale),
+        ...(meFloorCheck?.status === "backed" ? {} : { unchecked: true }),
         ...(meFloorCheck?.floorListing ? { listing: { mint: meFloorCheck.floorListing.mint, maker: meFloorCheck.floorListing.seller }, listingCustody: "backed" as const } : {}),
         ...(meListings ? { alsoListed: meListings } : {}),
       });
@@ -2553,14 +2577,17 @@ registerTool(
     // Every marketplace this answer did not read, in a sentence each. With one
     // of them unread, nothing here is called the cheapest.
     const notRead: string[] = meGap && !meEmpty ? [meGap] : [];
+    if ((mkt as { floorNotGiven?: unknown } | undefined)?.floorNotGiven === true) notRead.push("Magic Eden sent no floor, so a cheaper one may be there.");
+    if (meFloorCheck?.cheaperUnchecked !== undefined) notRead.push(`Magic Eden reports a floor of ${meFloorCheck.cheaperUnchecked} SOL that was not among the listings it returned, so a cheaper one may be there.`);
     if (!book || book === "unread") {
       const missing = osBlock && typeof osBlock.floor === "number" ? "Tensor's listings were" : "Tensor's and OpenSea's listings were";
       notRead.push(
         `${missing} not read${bookTooBig ? " (this collection is too large to read them all from the chain)" : bookFor.address ? " just now" : ", because they are read from the chain for Metaplex Core collections only"}, so a cheaper one may be there.`,
       );
     }
+    const bookGap = book && book !== "unread" ? unreadSentence(book) : null;
     // The collection's own royalty record: what a buyer adds to a seller's price.
-    const compare = { royaltyPct: collectionRead?.data ? collectionRoyaltyPct(collectionRead.data) : null, notRead };
+    const compare = { royaltyPct: collectionRead?.data ? collectionRoyaltyPct(collectionRead.data) : null, notRead: bookGap ? [...notRead, bookGap] : notRead };
     const rankable = !identity || identity.verdict === "verified" || identity.verdict === "verified-by-source";
     const extra: string[] = [];
     const osRanked = osQuote && rankable ? osQuote : null;
@@ -2585,8 +2612,6 @@ registerTool(
         const others = book.venues[v].cheapest.filter((l) => used && l.currency !== used.currency).map((l) => (l.price === null ? "another token" : l.currency));
         if (others.length) extra.push(`${LISTING_VENUES[v].name} also has listings priced in ${others.join(" and ")}; they are in chainListings and not in this comparison.`);
       }
-      const missing = unreadSentence(book);
-      if (missing) extra.push(missing);
     }
     if (ccBlock) extra.push("Collector Crypt's own marketplace prices in USDC, so it is in collectorCryptMarket and not in this comparison.");
     if (quotes.length > 0 || osQuote) {
@@ -2644,12 +2669,13 @@ registerTool(
       }
     }
     if (ccBlock) summaryParts.push(ccBlock === "unread" ? "the listings on Collector Crypt's own marketplace could not be read just now" : ccBlock.summary);
-    const missing = book && book !== "unread" ? unreadSentence(book) : null;
+    const notNow = pricesNotCurrent(quotes);
     const copyWarning = copiedNameWarning(r.coreCollection, (out.onchain as { name?: string } | undefined)?.name);
     if (copyWarning) out.authenticityWarning = copyWarning;
-    const totals = (out.reconciliation as { floors?: FloorQuote[]; cheapest?: FloorQuote } | undefined) ?? {};
-    const best = totals.cheapest?.buyerPays !== undefined ? ` Counting fees and royalty, ${totals.cheapest.source === "magiceden" ? "Magic Eden" : totals.cheapest.source === "tensor" ? "Tensor" : "OpenSea"} costs a buyer least: ${totals.cheapest.buyerPays} ${totals.cheapest.currency} in all.` : "";
-    out.summary = `${copyWarning ? `${copyWarning} ` : ""}${colLabel}: ${summaryParts.join("; ")}.${best} ${[...(meGap && meEmpty ? [meGap] : []), ...notRead, ...(missing ? [missing] : [])].map((s) => `${s} `).join("")}Floors are asking prices; use get_recent_sales for paid prices.`;
+    const totals = (out.reconciliation as { floors?: FloorQuote[]; cheapest?: FloorQuote; sameLowest?: FloorQuote[] } | undefined) ?? {};
+    // Said only where a fee makes the order of the prices printed misleading.
+    const best = (totals.cheapest ?? totals.sameLowest?.[0])?.buyerPays !== undefined ? buyerCostSentence(totals) : "";
+    out.summary = `${copyWarning ? `${copyWarning} ` : ""}${colLabel}: ${summaryParts.join("; ")}.${best} ${[...(meGap && meEmpty ? [meGap] : []), ...notRead, ...(bookGap ? [bookGap] : []), ...(quotes.length > 1 ? notNow : [])].map((s) => `${s} `).join("")}Floors are asking prices; use get_recent_sales for paid prices.`;
     return ok(out);
   }),
 );
@@ -3114,7 +3140,7 @@ function recentSalesSummary(
   osPart: Record<string, unknown> | undefined,
   sameTransactions: number,
   extra?: string,
-  newest?: { price: number | null; currency: string | null; time: string | null; name?: string | null },
+  newest?: NewestSale,
 ): string {
   const osRows = osPart && Array.isArray(osPart.sales) ? osPart.sales.length : null;
   const parts: string[] = [];
@@ -3122,8 +3148,45 @@ function recentSalesSummary(
   if (osRows !== null) parts.push(`${osRows} OpenSea sale(s)${sameTransactions > 0 && meCount !== null ? `, ${sameTransactions} of them the same sale in both lists, so ${meCount + osRows - sameTransactions} different sales in all` : ""}`);
   else parts.push("OpenSea sales not read");
   const tail = extra ? ` ${extra}` : "";
-  const last = newest && typeof newest.price === "number" && newest.currency && newest.time ? ` The newest there with a price: ${newest.price} ${newest.currency}${newest.name ? ` for ${newest.name}` : ""}, ${newest.time.slice(0, 16).replace("T", " ")} UTC.` : "";
+  const last = newest ? ` The newest with a price: ${newest.price} ${newest.currency} on ${newest.on}${newest.name ? ` for ${newest.name}` : ""}, ${newest.time.slice(0, 16).replace("T", " ")} UTC.${newest.later ? ` ${newest.later} later sale(s) below have no settled price.` : ""}` : "";
   return `${label}: ${parts.join(", ")}.${last} Check each row's currency and read time before comparing amounts; use verify_claim with claim sale to confirm any single fill on chain.${tail}`;
+}
+
+interface NewestSale {
+  on: string;
+  price: number;
+  currency: string;
+  time: string;
+  name: string | null;
+  /** Later sales in these feeds whose price is not settled. */
+  later: number;
+}
+
+/**
+ * The latest sale with a price that is settled: not one whose currency the two
+ * marketplaces dispute, not one wallet selling to itself, and not one dated
+ * after now. The feeds are not taken to be in order.
+ */
+function newestSale(feeds: { on: string; rows: readonly unknown[] }[]): NewestSale | undefined {
+  let best: (Omit<NewestSale, "later"> & { at: number }) | undefined;
+  const unsettled: number[] = [];
+  for (const { on, rows } of feeds) {
+    for (const row of rows) {
+      const s = row as { price?: unknown; currency?: unknown; time?: unknown; selfFill?: unknown; timeNote?: unknown; name?: unknown; item?: unknown };
+      const at = typeof s.time === "string" ? Date.parse(s.time) : NaN;
+      if (s.selfFill || s.timeNote || !Number.isFinite(at) || at > Date.now() + 15 * 60_000) continue;
+      if (typeof s.price !== "number" || !(s.price > 0) || typeof s.currency !== "string") {
+        // One sale in both lists is counted on Magic Eden's row.
+        if (on === "Magic Eden" || !(row as { sameTransactionAs?: unknown }).sameTransactionAs) unsettled.push(at);
+        continue;
+      }
+      if (best && at <= best.at) continue;
+      const name = s.name ?? s.item;
+      best = { on, price: s.price, currency: s.currency, time: s.time as string, name: typeof name === "string" && name ? name : null, at };
+    }
+  }
+  const { at, ...sale } = best ?? { at: 0 };
+  return best && { ...(sale as Omit<NewestSale, "later">), later: unsettled.filter((t) => t > at).length };
 }
 
 async function withChainScan(enabled: boolean | undefined, collection: string, answer: () => Promise<ToolResult>): Promise<ToolResult> {
@@ -3349,8 +3412,14 @@ registerTool(
       const linked = openseaPart ? markSameFills(magiceden.sales, openseaPart) : null;
       const hint = chainScanHint(core, chainScan, magiceden.sales, linked ? linked.opensea : undefined);
       const sameCount = linked && typeof linked.opensea.sameTransactions === "number" ? linked.opensea.sameTransactions : 0;
+      // OpenSea's rows count only when they are proven to be this collection's.
+      const osProven = ["verified", "registry"].includes(String((linked?.opensea.identity as { verdict?: unknown } | undefined)?.verdict));
+      const newest = newestSale([
+        ...(magiceden.stale ? [] : [{ on: "Magic Eden", rows: linked ? linked.magicedenSales : magiceden.sales }]),
+        ...(linked && osProven && linked.opensea.stale !== true && Array.isArray(linked.opensea.sales) ? [{ on: "OpenSea", rows: linked.opensea.sales as unknown[] }] : []),
+      ]);
       return ok(compactRecentSalesPayload({
-        summary: recentSalesSummary(r.name ?? r.meSymbol, magiceden.sales.length, linked?.opensea, sameCount, undefined, magiceden.stale ? undefined : magiceden.sales.find((s) => typeof s.price === "number")),
+        summary: recentSalesSummary(r.name ?? r.meSymbol, magiceden.sales.length, linked?.opensea, sameCount, undefined, newest),
         ...(linked ? { ...magiceden, sales: linked.magicedenSales, symbolKnown: true, opensea: linked.opensea } : { ...magiceden, symbolKnown: true, ...openseaNotRead }),
         ...(hint ? { chainScanHint: hint } : {}),
       }));
@@ -4760,7 +4829,7 @@ registerTool(
     if (fittedAssets.note) readThis.push(fittedAssets.note);
 
     const top = holders[0];
-    const topRole = top && (isNamed(top) ? `, ${namedWallet(top.owner)}` : { issuer: ", the issuer's own key", "venue-escrow": ", a marketplace's escrow", "opensea-listing": ", an OpenSea listing", wallet: "", unknown: "" }[top.role]);
+    const topRole = top && (isNamed(top) ? `, ${namedWallet(top.owner)}` : { issuer: ", the issuer's own key", "venue-escrow": ", a marketplace's escrow", "opensea-listing": ", an OpenSea listing", wallet: "", unknown: ", which is not known to be a person's wallet" }[top.role]);
     // "Who holds the most" asks for a collector, and the first row is often not one.
     const collector = holders.find((h) => h.role === "wallet" && !isNamed(h));
     const topHolder = top
@@ -4942,7 +5011,7 @@ registerTool(
       held = {
         tokens: chain.value.items.map((i) => {
           const reg = i.collection ? byAddress.get(i.collection) : undefined;
-          return { mintAddress: i.id, ...(i.name ? { name: i.name } : {}), ...(i.collection ? { collection: reg?.meSymbol ?? i.collection } : {}), ...(reg ? { collectionName: reg.name } : {}) };
+          return { mintAddress: i.id, ...(i.name ? { name: i.name } : {}), ...(i.collection ? { collection: reg?.meSymbol ?? i.collection } : {}), ...(reg ? { collectionName: reg.name } : {}), readFromChain: true as const };
         }),
         capped: false,
         overlap: 0,
@@ -5025,7 +5094,7 @@ registerTool(
       raise: "maxItems",
     });
     const worth = typeof ceiling.ceilingSol === "number" && ceiling.itemsPriced > 0
-      ? ` ${ceiling.itemsPriced} of them, each at its collection's lowest ask on Magic Eden, add up to ${ceiling.ceilingSol} SOL. That is a ceiling, not what they would sell for.`
+      ? ` ${ceiling.itemsPriced} of them, each at the lowest ask Magic Eden reports for its collection, add up to ${ceiling.ceilingSol} SOL. Those asks were not checked, and that is not what the items would sell for.`
       : "";
     return ok({
       wallet,
@@ -5074,7 +5143,7 @@ registerTool(
       ...(timeBudget ? { timeBudget } : {}),
       readThis: [
         chainOnly
-          ? `${chainOnly.why}, so holdings are the Metaplex Core items whose own accounts name this wallet as owner. Compressed, programmable and older Token Metadata items are not covered, and listed counts are unknown (they show as 0). Ask again later for the full marketplace view.`
+          ? `${chainOnly.why}, so holdings are the Metaplex Core items whose own accounts name this wallet as owner. Compressed, programmable and older Token Metadata items are not covered, and listed counts are unknown (they show as null). Ask again later for the full marketplace view.`
           : "Holdings are what Magic Eden indexes for this address. The index can omit items or retain old owners and listings after a wallet migration. A fresh response does not prove current custody; get_asset checks a Core item against account bytes.",
         ...(held.capped
           ? [`The walk stopped at maxItems (${maxItems}), so counts are a LOWER BOUND on indexed entries and shares cover only those entries. They are not minimum current holdings or ownership shares. Raise maxItems to read more of the index.`]
@@ -5408,6 +5477,8 @@ registerTool(
       // since the cache was taken is simply not in it.
       stale: read.stale,
       cachedAt: read.cachedAt,
+      failedPage: read.failedPage,
+      unknownKinds: read.unknownKinds,
     });
     // Same rows as the figures above it: the filtered set when a name filter
     // ran, otherwise the collection. Built from the whole window under a
@@ -5422,7 +5493,7 @@ registerTool(
       symbol,
       collectionName: nameForSymbol(symbol),
       symbolKnown: true,
-      summary: `${filtered ? `${summary.sales} of the ${windowEvents.length} sale(s) Magic Eden's feed showed in the requested ${days}-day window ${summary.sales === 1 ? "has" : "have"} a name that contains "${needle}".` : `Magic Eden's feed showed ${summary.sales} sale(s) in the requested ${days}-day window.${needle ? " The name filter could not run, so they are all the collection's sales." : ""}`}${summary.medianSol !== null ? ` Those with a SOL price come to ${summary.volumeSol} SOL, with a middle price of ${summary.medianSol} SOL.` : ""}${symbol === "collector_crypt" ? " Most Collector Crypt cards sell on its own marketplace, which this tool does not read: get_recent_sales with chainScan true shows those." : ""} Check the coverage below before reporting a window total.`,
+      summary: `${filtered ? `${summary.sales} of the ${windowEvents.length} sale(s) Magic Eden's feed showed in the requested ${days}-day window ${summary.sales === 1 ? "has" : "have"} a name that contains "${needle}".` : `Magic Eden's feed showed ${summary.sales} sale(s) in the requested ${days}-day window.${needle ? " The name filter could not run, so they are all the collection's sales." : ""}`}${summary.medianSol !== null ? ` Those with a SOL price come to ${summary.volumeSol} SOL, with a middle price of ${summary.medianSol} SOL.` : ""}${symbol === "collector_crypt" ? " Most Collector Crypt cards sell on its own marketplace, which this tool does not read: get_recent_sales with chainScan true shows those." : ""}${read.failedPage ? ` Page ${read.failedPage} of the feed could not be read, so older sales in the window are missing.` : ""}${read.unknownKinds ? ` ${read.unknownKinds} more row(s) are of a kind this version does not know and are in no count, so sales may be missing.` : ""}${nameFilterIncomplete ? ` The names of ${nameFilterRun.unresolved} more could not be read, so there may be more.` : ""} Check the coverage below before reporting a window total.`,
       readThis: [`These figures are about the collection named above. Several Solana collections share a short name, so name it in your answer rather than repeating the question's words back.`, NOT_ADVICE],
       // The filter is echoed as the server read it, neutralised: the caller's
       // words come back through a model, and `search_collections` cleans its
@@ -5474,6 +5545,8 @@ registerTool(
                 reachedUnix: read.reachedUnix,
                 stale: read.stale,
                 cachedAt: read.cachedAt,
+                failedPage: read.failedPage,
+                unknownKinds: read.unknownKinds,
               }),
               collectionWideNote: `These are the collection's figures over the window, with no name filter applied. They answer a different question from the one asked ("${clean(nameContains)}").`,
             }
@@ -5496,7 +5569,7 @@ registerTool(
         stale: read.stale,
         cachedAt: read.cachedAt,
         ...(read.typeMismatchDropped
-          ? { typeMismatchDropped: read.typeMismatchDropped, typeMismatchNote: `${read.typeMismatchDropped} row(s) the marketplace returned were not sales and were left out of every figure here.` }
+          ? { typeMismatchDropped: read.typeMismatchDropped, typeMismatchNote: `${read.typeMismatchDropped} row(s) the marketplace returned were not of the kind asked for and were left out of every figure here${read.unknownKinds ? `; ${read.unknownKinds} of them are of a kind this version does not know, and may be sales` : ""}.` }
           : {}),
       },
       next: "get_floor_prices for the current ask; find_listings for advertised asks; transferability is not checked; get_top_traders for the biggest wallets over all time.",
@@ -5506,7 +5579,6 @@ registerTool(
 
 /** How long a listings search waits for OpenSea and Tensor. */
 const ELSEWHERE_BUDGET_MS = 12_000;
-const LISTING_NAMES: Record<string, string> = { magiceden: "Magic Eden", tensor: "Tensor", "opensea-onchain": "OpenSea", opensea: "OpenSea" };
 
 const elsewhereRow = (r: ElsewhereRow) => ({ marketplace: LISTING_VENUES[r.venue].name, name: r.name, tokenMint: r.mint, price: r.price, currency: r.currency, priceIs: r.priceIs, seller: r.seller, expiresAt: r.expiresAt });
 
@@ -5714,7 +5786,7 @@ registerTool(
       ].sort((a, b) => a.serial - b.serial);
       return ok({
         summary:
-          `Lowest-serial scan for ${nameForSymbol(symbol) ?? symbol}: ${lowest[0] ? `the lowest listed is ${lowest.map((l) => `#${l.serial} on ${l.at}`).join(", then ")}. ` : ""}${rows.length} Magic Eden listing(s) returned from ${seen.length} read${staleSerials.length ? ` (${staleSerials.length} stale excluded)` : ""}. ${unnamed > 0 ? `The names of ${unnamed} of them could not be read, so a lower serial may be among those. ` : ""}${firstRowsMissing ? `${FIRST_ROWS_NOTE} ` : ""}` +
+          `Lowest-serial scan for ${nameForSymbol(symbol) ?? symbol}: ${lowest[0] ? `the lowest ${venueReportedEnd && !firstRowsMissing ? "listed" : "found"} is #${lowest[0].serial} on ${lowest[0].at}${lowest[1] ? `; the lowest on ${lowest[1].at.split(" for ")[0]} is #${lowest[1].serial}${lowest[1].at.includes(" for ") ? ` for ${lowest[1].at.split(" for ")[1]}` : ""}` : ""}. ` : ""}${venueReportedEnd && !firstRowsMissing ? "" : `Magic Eden's list was not read to its end, so a lower one may be listed there. `}${rows.length} Magic Eden listing(s) returned from ${seen.length} read${staleSerials.length ? ` (${staleSerials.length} stale excluded)` : ""}. ${unnamed > 0 ? `The names of ${unnamed} of them could not be read, so a lower serial may be among those. ` : ""}${firstRowsMissing ? `${FIRST_ROWS_NOTE} ` : ""}` +
           `${elsewhere.read ? `OpenSea and Tensor were searched too: ${elsewhereSerials.length} with a serial.${elsewhere.undecided ? ` ${elsewhere.undecided} more there could not be checked against this search.` : ""}${elsewhere.caveat ? ` ${elsewhere.caveat}` : ""}` : notSearched(elsewhere.why).replace("a cheaper one", "a lower serial")} Prices are asks; use get_collection_sales for paid prices.`,
         symbol,
         collectionName: nameForSymbol(symbol),
@@ -5996,15 +6068,34 @@ registerTool(
     const titleOnly = own === undefined && priced.length > 0;
     const elsewhere = await elsewhereAsked;
     const meName = typeof cheapestAsk === "number" ? (own ?? priced[0])! : null;
-    const compared = reconcileFloors(
+    // Magic Eden's list is read cheapest first, so one match read is the
+    // cheapest there. With none, whether a cheaper one exists is only known
+    // when the list was read to its end.
+    const bookEnded = needle ? stopReason === "end" : listings.venueReportedEnd;
+    const meGaps = [
+      ...(listings.firstRowsMissing ? ["Magic Eden left out its cheapest listings, so a cheaper one may be there."] : []),
+      ...(!listings.firstRowsMissing && (!meName || titleOnly) && !bookEnded ? [`Magic Eden's list goes on past the ${listingsSeen} listing(s) read, so a cheaper one may be there.`] : []),
+    ];
+    const elsewhereGaps = !elsewhere.read
+      ? []
+      : [
+          ...(elsewhere.undecided ? [`${elsewhere.undecided} listing(s) on Tensor or OpenSea could not be checked against this search, so a cheaper one may be there.`] : []),
+          ...(elsewhere.caveat ? [elsewhere.caveat] : []),
+        ];
+    const inOtherTokens = kept.some((l) => l.otherToken) || (elsewhere.read && elsewhere.rows.some((r) => r.currency !== "SOL"));
+    const listingQuotes: FloorQuote[] =
       [
-        ...(meName && !titleOnly ? [{ source: "magiceden", value: meName.priceSol as number, currency: "SOL", priceIs: "seller-ask" as const, stale: listings.stale, ...(custodyByMint.get(meName.tokenMint ?? "")?.state === "backed" ? { listingCustody: "backed" as const } : {}) }] : []),
+        ...(meName && !titleOnly ? [{ source: "magiceden", value: meName.priceSol as number, currency: "SOL", priceIs: "seller-ask" as const, stale: listings.stale, ...(custodyByMint.get(meName.tokenMint ?? "")?.state === "backed" ? { listingCustody: "backed" as const } : { unchecked: true }) }] : []),
         ...elsewhereQuotes(elsewhere),
-      ],
+      ];
+    const compared = reconcileFloors(
+      listingQuotes,
       [],
-      { royaltyPct: elsewhere.read ? elsewhere.royaltyPct : null },
+      { royaltyPct: elsewhere.read ? elsewhere.royaltyPct : null, notRead: [...meGaps, ...elsewhereGaps] },
     );
-    const best = elsewhere.read && compared.cheapest ? compared.cheapest : null;
+    const best = elsewhere.read ? buyerCostSentence(compared, inOtherTokens ? " of the listings priced in SOL" : "") : "";
+    // Why no cheapest is named, where the prices beside each other invite one.
+    const unsaid = elsewhere.read && listingQuotes.length > 0 ? [...meGaps, ...pricesNotCurrent(listingQuotes)] : [];
     const ccFound = ownMarket ? await ownMarket : null;
     const listingsSummary =
       `${nameForSymbol(symbol) ?? symbol}: ${fitted.rows.length} Magic Eden listing(s) shown` +
@@ -6012,7 +6103,7 @@ registerTool(
       (staleRows.length ? ` (${staleRows.length} stale excluded after chain check)` : "") +
       (listings.firstRowsMissing ? `. ${FIRST_ROWS_NOTE.replace(/\.$/, "")}` : "") +
       `. ${ownMarket ? (ccFound?.summary ?? "Collector Crypt's own marketplace, where most of its cards are listed, could not be read just now, so a cheaper one may be there.") : elsewhereSentence(elsewhere)}` +
-      (best ? ` Counting fees and royalty, ${LISTING_NAMES[best.source] ?? best.source} costs a buyer least: ${best.buyerPays ?? best.value} SOL${best.buyerPays === undefined ? " before them" : " in all"}.` : "") +
+      (best || unsaid.map((s) => ` ${s}`).join("")) +
       " Prices are asks, not paid sales; use get_collection_sales for paid prices.";
     return ok({
       summary: listingsSummary,
@@ -6584,6 +6675,23 @@ for (const [name, title, description] of PROMPT_LIST) {
 
 // ------------------------------------------------------------------ main
 
+/** A collection's symbol or name, for the one that is 32 hexadecimal characters. */
+const isCollectionText = (s: string): boolean => nameForSymbol(s.toLowerCase()) !== null || symbolForCollectionName(s) !== null;
+
+/** The answer to a call that carries a private key, a recovery phrase or an API key, or null. */
+function secretRefusal(args: unknown, tool: string): ToolResult | null {
+  const started = performance.now();
+  try {
+    refuseWalletSecrets(args, isCollectionText);
+    return null;
+  } catch (e) {
+    if (!(e instanceof WalletSecretError)) throw e;
+    const { headline, next } = e.wording!;
+    logCall(TOOL_NAMES.has(tool) ? tool : "a tool", args, Math.round(performance.now() - started), { ok: false, kind: e.kind });
+    return { content: [{ type: "text", text: `${headline} ${next}` }], structuredContent: { error: e.kind, message: headline, next, detail: e.message }, isError: true };
+  }
+}
+
 /**
  * Lets a prompt be attached by a client that sends no arguments at all.
  *
@@ -6599,8 +6707,15 @@ function tolerateMissingPromptArguments(transport: StdioServerTransport): void {
   const inner: OnMessage | undefined = transport.onmessage?.bind(transport);
   if (!inner) return;
   const wrapped: OnMessage = (message) => {
-    const m = message as unknown as { method?: unknown; params?: { arguments?: unknown } };
+    const m = message as unknown as { id?: unknown; method?: unknown; params?: { name?: unknown; arguments?: unknown } };
     if (m.method === "prompts/get" && m.params && m.params.arguments === undefined) m.params.arguments = {};
+    if (m.method === "tools/call") {
+      const refusal = secretRefusal(m.params?.arguments, typeof m.params?.name === "string" ? m.params.name : "a tool");
+      if (refusal) {
+        if (m.id !== undefined) transport.send({ jsonrpc: "2.0", id: m.id, result: refusal } as unknown as JSONRPCMessage).catch(() => undefined);
+        return;
+      }
+    }
     inner(message);
   };
   transport.onmessage = wrapped;

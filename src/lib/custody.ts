@@ -280,6 +280,8 @@ export interface CheckedFloor {
   listingsRead: { mint: string; seller: string | null; priceSol: number | null; custody: Custody["state"] }[];
   /** A few of the stale listings, cheapest first. */
   staleExamples: { mint: string; priceSol: number | null; seller: string | null; why: string }[];
+  /** Magic Eden's own figure when it is below the checked floor and no stale listing explains it: a cheaper ask was reported and not seen. */
+  cheaperUnchecked?: number;
   sentence: string;
 }
 
@@ -310,7 +312,15 @@ export async function checkedFloor(symbol: string, venueFloorSol: number | null,
   if (page.stale) {
     return { ...base, status: "unread", floorSol: venueFloorSol, checked: false, sentence: "Magic Eden's listing book did not answer just now (a cached page was all there was), so its floor was not checked against the chain; this is Magic Eden's own figure." };
   }
-  const rows = [...page.listings].sort((a, b) => (usableAsk(a.price) ?? Infinity) - (usableAsk(b.price) ?? Infinity));
+  // One asked in another token has no place in a SOL price order. It is set
+  // aside, and the listings in SOL are still checked.
+  const inSol = page.listings.filter((l) => !l.otherToken);
+  const aside = page.listings.length - inSol.length;
+  const asideNote = aside ? ` ${aside} listing(s) priced in another token are not in this check.` : "";
+  if (aside && inSol.length === 0) {
+    return { ...base, status: "unread", floorSol: venueFloorSol, checked: false, sentence: `Every listing Magic Eden returned is priced in another token, so its SOL figure is its own conversion and no SOL ask was checked.` };
+  }
+  const rows = [...inSol].sort((a, b) => (usableAsk(a.price) ?? Infinity) - (usableAsk(b.price) ?? Infinity));
   if (rows.length === 0) {
     return { ...base, status: "unread", floorSol: venueFloorSol, checked: false, sentence: `${page.firstRowsMissing ? "Magic Eden left the first 100 rows out of its own list, the cheapest ones" : "Magic Eden returned no listings to check"}, so its floor was not checked against the chain; this is Magic Eden's own figure.` };
   }
@@ -344,13 +354,16 @@ export async function checkedFloor(symbol: string, venueFloorSol: number | null,
         ? ` ${stale} cheaper listing(s) on Magic Eden were skipped because the chain shows the seller no longer holds the item (moved, burned or listed elsewhere).`
         : "";
     if (c.state === "backed") {
+      const cheaper = venueFloorSol !== null && stale === 0 && venueFloorSol < price * (1 - 1e-6);
+      const converted = cheaper && page.listings.some((o) => typeof o.otherToken?.convertedSol === "number" && Math.abs(o.otherToken.convertedSol - venueFloorSol) <= venueFloorSol * 0.02);
       return {
         ...common,
+        ...(cheaper ? { cheaperUnchecked: venueFloorSol } : {}),
         status: "backed",
         floorSol: price,
         checked: true,
         floorListing: { mint: l.tokenMint as string, seller: sol.venueAddress(l.seller), priceSol: price },
-        sentence: `Checked against the chain: ${price} SOL is the cheapest of the ${rows.length} listings Magic Eden returned whose item is still held by its seller or Magic Eden's escrow.${skipped}${venueFloorSol !== null && venueFloorSol !== price ? ` Magic Eden's own reported floor is ${venueFloorSol} SOL.${stale === 0 && venueFloorSol < price ? " That cheaper ask, probably one of its pools, was not in the list it returned, so it was not checked." : ""}` : ""}`,
+        sentence: `Checked against the chain: ${price} SOL is the cheapest of the ${rows.length} listings Magic Eden returned whose item is still held by its seller or Magic Eden's escrow.${skipped}${venueFloorSol !== null && venueFloorSol !== price ? ` Magic Eden's own reported floor is ${venueFloorSol} SOL.${converted ? " That is its own conversion of a listing priced in another token." : cheaper ? " That cheaper ask, probably one of its pools, was not in the list it returned, so it was not checked." : ""}` : ""}${asideNote}`,
       };
     }
     if (c.state === "unread") {

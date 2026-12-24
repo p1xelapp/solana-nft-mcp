@@ -854,6 +854,20 @@ async function verifyFloor(symbol: string, claimed: number): Promise<Omit<Verifi
   if (check.staleBelowFloor > 0) caveats.push(`The check excluded ${check.staleBelowFloor} cheaper Magic Eden listing(s) whose custody did not match.`);
 
   caveats.push("Custody was checked. Order execution, transfer restrictions and buyer fees were not checked.");
+  // Magic Eden reports a cheaper ask that its list left out. Which of the two
+  // is the floor is not known, so neither is confirmed or denied; a claim that
+  // is neither is still wrong.
+  const cheaper = check.cheaperUnchecked;
+  if (cheaper !== undefined && [cheaper, floor].some((f) => near(f, claimed, roomFor(claimed, f, 0)))) {
+    return {
+      ...base,
+      reproduce,
+      verdict: "unverifiable",
+      explanation: `${check.sentence} So the floor is ${cheaper} SOL if that cheaper ask can be bought and ${floor} SOL if not, and the claimed ${claimed} SOL can be neither confirmed nor denied.`,
+      evidence,
+      caveats,
+    };
+  }
   if (near(floor, claimed, roomFor(claimed, floor, 0))) {
     return {
       ...base,

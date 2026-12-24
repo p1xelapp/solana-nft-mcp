@@ -6,7 +6,8 @@
  * allowance and honor the pause on a 429.
  */
 
-import { cached, fetchJson, HttpError, OversizedBodyError, rateLimiter, StopError } from "../lib/http.js";
+import { AbortedError, cached, fetchJson, HttpError, OversizedBodyError, rateLimiter, StopError } from "../lib/http.js";
+import { BoundedMap } from "../lib/bounded.js";
 import { clean, safeHttpsUrl } from "../lib/untrusted.js";
 import { USER_AGENT } from "../lib/version.js";
 import { appendAll, assertPageSize, finitePositive, isCollectionSymbol, objectRows } from "../lib/shapes.js";
@@ -119,7 +120,8 @@ function assertEvents(what: string, rows: readonly { type?: unknown; blockTime?:
 }
 
 /** Whether Magic Eden shows the item for sale, or null when its record does not say in a way this version reads. */
-export function shownListed(t: { listStatus?: unknown }): boolean | null {
+export function shownListed(t: { listStatus?: unknown; readFromChain?: true }): boolean | null {
+  if (t.readFromChain) return null;
   const said = t.listStatus === "listed" ? true : t.listStatus === "unlisted" ? false : null;
   noteFormat("Magic Eden", "listed-or-not mark on items", said !== null);
   return said;
@@ -276,7 +278,9 @@ export async function collectionStats(symbol: string, opts: { fresh?: boolean; s
   const volume7dSol = sol(data.volume7d);
   const listedCount = count(data.listedCount);
   // Listings and no floor at all: the field is gone, not the asks.
-  const floorNotGiven = (listedCount ?? 0) > 0 && data.floorPrice === undefined;
+  // A floor of 0 beside listings is no price either.
+  const floorSol = sol(data.floorPrice) || null;
+  const floorNotGiven = (listedCount ?? 0) > 0 && floorSol === null;
   if ((listedCount ?? 0) > 0) noteFormat("Magic Eden", "floor prices", !floorNotGiven);
   return {
     // The marketplace writes this back; `collectionAttributes` already cleans
@@ -284,12 +288,12 @@ export async function collectionStats(symbol: string, opts: { fresh?: boolean; s
     symbol: clean(data.symbol),
     // A floor beside "0 listed" in the same answer is the last floor the
     // venue kept, not an ask anyone can fill now.
-    floorPriceSol: listedCount === 0 ? null : sol(data.floorPrice),
+    floorPriceSol: listedCount === 0 ? null : floorSol,
     listingValidityChecked: false,
-    ...(floorNotGiven ? { floorNotGiven: true as const, floorNote: `Magic Eden counts ${listedCount} listed and sent no floor with it, so the floor is unknown, not absent. find_listings reads the listings themselves.` } : {}),
-    ...(listedCount === 0 && sol(data.floorPrice) !== null
+    ...(floorNotGiven ? { floorNotGiven: true as const, floorNote: `Magic Eden counts ${listedCount} listed and sent no usable floor with it, so the floor is unknown, not absent. find_listings reads the listings themselves.` } : {}),
+    ...(listedCount === 0 && floorSol !== null
       ? { floorNote: "Magic Eden reports no listings, so there is no current ask to quote; the floor it still carries is an old one." }
-      : sol(data.floorPrice) !== null
+      : floorSol !== null
         ? { floorNote: "Magic Eden's index-reported ask. Custody and active orders were not checked; an API listing can remain after the asset moves to another wallet." }
         : {}),
     listedCount,
@@ -869,7 +873,12 @@ export interface MeWalletToken {
   sellerFeeBasisPoints?: number;
   updateAuthority?: string;
   supply?: number;
+  /** Built from the item's own account, which has no listed-or-not mark to miss. */
+  readFromChain?: true;
 }
+
+/** Wallet walks that stopped part-way, for the next try. */
+const cutWallets = new BoundedMap<{ tokens: MeWalletToken[]; seen: string[]; rawRows: number; overlap: number; offset: number }>(20, 5 * 60_000);
 
 /**
  * Every collectible Magic Eden indexes for a wallet, paged 500 at a time up
@@ -884,12 +893,24 @@ export interface MeWalletToken {
  * the inflation, it cannot recover the omission.
  */
 export async function walletTokensAll(wallet: string, max: number) {
-  const { data, stale, cachedAt } = await cached(`me:wall:v2:${wallet}:${max}`, 120_000, async () => {
-    const tokens: MeWalletToken[] = [];
-    const seen = new Set<string>();
-    let rawRows = 0;
-    let overlap = 0;
-    let offset = 0;
+  const key = `${wallet}:${max}`;
+  const { data, stale, cachedAt } = await cached(`me:wall:v2:${key}`, 120_000, async () => {
+    // A walk the time limit ended goes on where it stopped, if the row it
+    // stopped at is still in the same place. Started over each time, a large
+    // wallet on a slow day was never read to its end, however often asked.
+    const before = cutWallets.get(key);
+    const last = before?.tokens.at(-1)?.mintAddress;
+    let from = 0;
+    if (before && typeof last === "string") {
+      const [row] = page<MeWalletToken>("wallet tokens", await me<unknown>(`/wallets/${wallet}/tokens?offset=${before.offset - 1}&limit=1&listedOnly=false`));
+      if (row?.mintAddress === last) from = before.offset;
+    }
+    const kept = from > 0 ? before! : null;
+    const tokens: MeWalletToken[] = kept ? [...kept.tokens] : [];
+    const seen = new Set<string>(kept?.seen);
+    let rawRows = kept?.rawRows ?? 0;
+    let overlap = kept?.overlap ?? 0;
+    let offset = from;
     while (offset < max) {
       let batch: MeWalletToken[];
       try {
@@ -903,6 +924,7 @@ export async function walletTokensAll(wallet: string, max: number) {
             `Magic Eden will not list holdings for ${wallet} - it is a marketplace escrow or program account, not a user wallet.`,
           );
         }
+        if (offset > 0) cutWallets.set(key, { tokens: [...tokens], seen: [...seen], rawRows, overlap, offset });
         throw e;
       }
       assertPageSize("Magic Eden", "wallet tokens", batch, Math.min(500, max - offset));
@@ -1015,6 +1037,10 @@ export interface CollectionActivityRead {
    * an unfiltered feed under the requested label.
    */
   typeMismatchDropped?: number;
+  /** Of those, rows of a kind this version does not know: they may be sales. */
+  unknownKinds?: number;
+  /** The page that could not be read, where the walk stopped with what it had. */
+  failedPage?: number;
   oldestSeen: number | null;
   /** How far back the walk came, whatever single rows with an odd date say. */
   reachedUnix: number | null;
@@ -1056,6 +1082,8 @@ export async function collectionActivities(
   // accepts rows labelled with either.
   const wanted = types.length ? new Set<string>(types.flatMap((t) => (t === "buy" || t === "buyNow" ? ["buy", "buyNow"] : [t]))) : null;
   let dropped = 0;
+  let unknownKinds = 0;
+  let failedPage: number | undefined;
 
   for (let p = 0; p < budget; p++) {
     const offset = p * ACTIVITY_PAGE;
@@ -1072,7 +1100,17 @@ export async function collectionActivities(
         assertEvents("sales feed", rows);
         return rows;
       },
-    );
+    ).catch((e: unknown) => {
+      // Only the first page may fail the call. A later one ends the walk with
+      // the sales in hand, and the answer says where it stopped.
+      if (p === 0 || e instanceof AbortedError) throw e;
+      return null;
+    });
+    if (hit === null) {
+      failedPage = p + 1;
+      truncated = true;
+      break;
+    }
     const batch = hit.data;
     stale = stale || hit.stale;
     // Pages are cached separately, so a walk mixes a page fetched now with one
@@ -1082,6 +1120,7 @@ export async function collectionActivities(
     pagesRead++;
     const kept = wanted ? batch.filter((a) => typeof a.type === "string" && wanted.has(a.type)) : batch;
     dropped += batch.length - kept.length;
+    unknownKinds += batch.filter((a) => !knownEvent(a)).length;
     appendAll(events, kept);
     // The window boundary is read from every row the venue sent, kept or not:
     // the walk's position in time does not depend on the filter.
@@ -1118,7 +1157,7 @@ export async function collectionActivities(
     truncated = true;
   }
 
-  return { events, truncated, pagesRead, oldestSeen, reachedUnix, newestSeen, stale, cachedAt, ...(dropped > 0 ? { typeMismatchDropped: dropped } : {}) };
+  return { events, truncated, pagesRead, oldestSeen, reachedUnix, newestSeen, stale, cachedAt, ...(dropped > 0 ? { typeMismatchDropped: dropped } : {}), ...(unknownKinds > 0 ? { unknownKinds } : {}), ...(failedPage ? { failedPage } : {}) };
 }
 
 /**
@@ -1149,6 +1188,8 @@ export interface MeListing {
   tokenAddress?: string;
   seller?: string;
   price?: number; // SOL
+  /** Asked in another token; the number is Magic Eden's own conversion to SOL, which no comparison may use. */
+  otherToken?: { convertedSol: number | null };
   priceInfo?: unknown;
   expiry?: number;
   listingSource?: string;
@@ -1170,7 +1211,7 @@ export interface MeListing {
  * `price` is then Magic Eden's own conversion (an 800 USDC sale read 6.73). It
  * is no SOL ask, so it is passed on with no price: counted, never compared.
  */
-const solAsks = (rows: MeListing[]): MeListing[] => rows.map((l) => (mePayment(l).kind === "sol" ? l : { ...l, price: undefined }));
+const solAsks = (rows: MeListing[]): MeListing[] => rows.map((l) => (mePayment(l).kind === "sol" ? l : { ...l, price: undefined, otherToken: { convertedSol: typeof l.price === "number" ? l.price : null } }));
 
 export interface CollectionListingsRead {
   listings: MeListing[];
