@@ -1495,6 +1495,8 @@ export interface CoreAccountRead {
   group?: { name: string; updateAuthority: string };
   /** Set when the account is a burned asset's stub: one zero byte, still owned by the Core program. */
   burned?: true;
+  /** An item's own bytes in base64, for its plugins. */
+  data?: string;
   /**
    * The slot the endpoint says this account read describes, when it reported
    * one. It is the anchor for the rest of a walk: every later read in the same
@@ -1553,7 +1555,8 @@ export async function getCoreAccountWithMeta(
       if (end > slice.bytes.length) throw new Error("Incomplete Core group account");
       return { decoded: null, group: { ...accountName(name.value), updateAuthority: base58Encode(slice.bytes.subarray(1, 33)) }, slot };
     }
-    return { decoded: decodeCoreAccount(info.value.data[0]), burned: isBurnedCoreStub(info.value.data[0]), slot };
+    const decoded = decodeCoreAccount(info.value.data[0]);
+    return { decoded, burned: isBurnedCoreStub(info.value.data[0]), bytes: decoded?.kind === "asset" ? info.value.data[0] : undefined, slot };
   };
   // `fresh` bypasses the stale-on-error cache: a verification must never
   // confirm ownership or supply from a value kept alive by a failed refresh.
@@ -1567,7 +1570,7 @@ export async function getCoreAccountWithMeta(
       `account ${address} is owned by ${data.owner}, not Metaplex Core. ` +
         `v1 decodes Metaplex Core assets only (SPL/compressed NFTs: use get_asset, which reads Magic Eden instead).`,
     );
-  return { account: data.decoded, ...(data.group ? { group: data.group } : {}), ...(data.burned ? { burned: true as const } : {}), contextSlot: data.slot, stale: hit.stale, cachedAt: hit.cachedAt };
+  return { account: data.decoded, ...(data.group ? { group: data.group } : {}), ...(data.bytes ? { data: data.bytes } : {}), ...(data.burned ? { burned: true as const } : {}), contextSlot: data.slot, stale: hit.stale, cachedAt: hit.cachedAt };
 }
 
 export async function getCoreAccount(
@@ -3700,7 +3703,7 @@ export interface ProgramAccounts {
  * request. A row that is not the program's own refuses the whole answer, for
  * the reason decodeCoreCensus gives.
  */
-export async function programAccounts(program: string, filters: { offset: number; bytes: string }[], size: number, opts: { signal?: AbortSignal } = {}): Promise<ProgramAccounts> {
+export async function programAccounts(program: string, filters: { offset: number; bytes: string }[], size: number, opts: { signal?: AbortSignal; maxBytes?: number } = {}): Promise<ProgramAccounts> {
   const hit = await cached(
     `accounts:${program}:${size}:${filters.map((f) => `${f.offset}=${f.bytes}`).join(",")}`,
     60_000,
@@ -3708,7 +3711,7 @@ export async function programAccounts(program: string, filters: { offset: number
       const rows = await rpc<unknown>(
         "getProgramAccounts",
         [program, { encoding: "base64", commitment: "confirmed", filters: [{ dataSize: size }, ...filters.map((memcmp) => ({ memcmp }))] }],
-        undefined,
+        opts.maxBytes ? { maxBytes: opts.maxBytes } : undefined,
         undefined,
         combineSignals(CENSUS_TIMEOUT_MS, producer),
       );
@@ -3727,7 +3730,7 @@ export async function programAccounts(program: string, filters: { offset: number
 
 /** About 275 bytes of reply per item: the largest take about 10 MB, and CENSUS_BODY_BYTES leaves room above that. */
 export const HOLDER_SCAN_MAX_ITEMS = 37_000;
-const CENSUS_BODY_BYTES = 12 * 1024 * 1024;
+export const CENSUS_BODY_BYTES = 12 * 1024 * 1024;
 
 export interface HolderScan {
   items: { id: string; owner: string }[];
