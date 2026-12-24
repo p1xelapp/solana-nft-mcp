@@ -87,6 +87,52 @@ check("where the royalty is the buyer's choice, that decides, and the answer say
   assert.match(out[0].chainListings.tensor.feeNote, /buyer's choice for this older kind/);
 });
 
+check("a royalty only some of the items owe is not added to every price", async () => {
+  // Tensor's 2.4 is 2.448 with its 2%, below OpenSea's 2.5, unless the 10% royalty is owed too.
+  for (const [kind, why] of [["mixed", /depends on the royalty, which has to be paid on some of its items and not on others/], ["newer", /depends on the royalty, which is owed only when the item's own token enforces it/]]) {
+    const { out } = await ask([["get_collection_stats", { collection: SYMBOL }], ["find_listings", { symbol: SYMBOL, nameContains: "Skenes" }]], { VENUES_KIND: kind });
+    assert.equal(out[0].reconciliation.cheapest, undefined, kind);
+    assert.match(out[0].reconciliation.verdict, why);
+    assert.doesNotMatch(out[0].summary, /costs a buyer least/, kind);
+    // Control: 201 SOL is dearer than 2.5 whatever the royalty.
+    assert.match(out[1].summary, /OpenSea costs a buyer least|OpenSea is the cheapest|cheapest.*OpenSea/, kind);
+  }
+});
+
+check("an item burned by its supply alone is not counted, listed or held", async () => {
+  const { out } = await ask([["get_collection_stats", { collection: SYMBOL }], ["verify_claim", { claim: "supply", subject: COLLECTION, value: 8 }]], { VENUES_KIND: "pnft" });
+  assert.equal(out[0].itemsInIndex, 8);
+  assert.equal(out[0].chainListings.tensor.listed, 1);
+  assert.doesNotMatch(JSON.stringify(out), /by its supply alone/);
+});
+
+check("a small collection does not wait for the look past the end", async () => {
+  const started = Date.now();
+  const { out } = await ask([["find_listings", { symbol: SYMBOL }]], { VENUES_KIND: "pnft", VENUES_PAST: "hang" });
+  assert.match(out[0].summary, /Tensor has 1 from 2\.4 SOL/);
+  assert.ok(Date.now() - started < 14_000, `${Date.now() - started} ms`);
+});
+
+check("a page the index served short is told, not taken for the end", async () => {
+  const { holdersByGroup } = await load("sources/das");
+  const { base58Encode } = await load("sources/solana");
+  const key = (s) => base58Encode(createHash("sha256").update(s).digest());
+  const size = { 1: 1000, 2: 990, 3: 1000, 4: 5 };
+  const before = globalThis.fetch;
+  globalThis.fetch = async (_url, init) => {
+    const { id, method, params } = JSON.parse(init.body);
+    const items = method !== "getAssetsByGroup" ? undefined : Array.from({ length: size[params.page] ?? 0 }, (_, n) => ({ id: key(`short ${params.page} ${n}`), interface: "ProgrammableNFT", content: { metadata: { name: "x" } }, grouping: [{ group_key: "collection", group_value: params.groupValue }], ownership: { owner: SELLER }, royalty: { basis_points: 500 } }));
+    return new Response(JSON.stringify({ jsonrpc: "2.0", id, result: items ? { items } : { id: params.id } }), { headers: { "content-type": "application/json" } });
+  };
+  try {
+    const held = await holdersByGroup(key("a collection with a short page"));
+    assert.equal(held.items.length, 2995);
+    assert.equal(held.ownerless, 10, "ten rows were dropped with nothing said");
+  } finally {
+    globalThis.fetch = before;
+  }
+});
+
 check("a collection too large to read costs two pages, and the answer names what is missing", async () => {
   const { out, pages } = await ask([["get_collection_stats", { collection: SYMBOL }]], { VENUES_KIND: "huge" });
   assert.deepEqual(pages.sort((a, b) => a - b), [1, 21]);

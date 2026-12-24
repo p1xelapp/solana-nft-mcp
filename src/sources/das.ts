@@ -1105,7 +1105,7 @@ export async function signaturesForAsset(id: string, pages: number, signal?: Abo
   const burns = new Set<string>();
   const mints = new Set<string>();
   for (let page = 1; page <= pages; page++) {
-    const { data } = await cached<[string, string][]>(
+    const read = await cached<[string, string][]>(
       `das:asset-sigs:${id}:${page}`,
       60_000,
       async (producer) => {
@@ -1114,7 +1114,13 @@ export async function signaturesForAsset(id: string, pages: number, signal?: Abo
         return (result.items as unknown[]).filter((r): r is [string, string] => Array.isArray(r) && typeof r[0] === "string" && /^[1-9A-HJ-NP-Za-km-z]{64,90}$/.test(r[0]) && typeof r[1] === "string");
       },
       { signal },
-    );
+    ).catch((e: unknown) => {
+      // The pages that came are used, and the list is said to go no further.
+      if (page > 1) return null;
+      throw e;
+    });
+    if (!read) break;
+    const { data } = read;
     for (const [signature, kind] of data) {
       all.push(signature);
       if (/^burn/i.test(kind)) burns.add(signature);
@@ -1132,12 +1138,12 @@ const HOLDERS_TTL_MS = 5 * 60_000;
 
 export interface GroupHolders {
   items: { id: string; owner: string }[];
-  /** Items the index lists without naming who holds them. */
+  /** Items the index lists without naming who holds them, and rows a page came short of with more pages after it. */
   ownerless: number;
   /** The creator royalty in percent, when every item read records the same one. */
   royaltyPct: number | null;
-  /** What kind of NFT the items are, when every one read is the same kind. */
-  standard: DasAsset["standard"] | null;
+  /** Every kind of NFT found among the items. */
+  standards: DasAsset["standard"][];
   stale: boolean;
   cachedAt: string;
 }
@@ -1151,7 +1157,9 @@ export async function holdersByGroup(collection: string, signal?: AbortSignal): 
   refuseIfWithdrawn(await capability({ signal }));
   const limit = 1000;
   type Page = { rows: number; items: { id: string; owner: string }[]; ownerless: number; royalties: (number | null)[]; standards: DasAsset["standard"][] };
-  const read = (page: number) =>
+  // The index marks some burned items only by a supply of none: 94 of Lifinity Flares' 1,347 were counted as existing (2026-12-24).
+  const gone = (r: RawAsset): boolean => r.token_info?.supply === 0;
+  const read = (page: number, until = signal) =>
     cached<Page>(
       `das:holders:${collection}:${page}`,
       HOLDERS_TTL_MS,
@@ -1163,47 +1171,59 @@ export async function holdersByGroup(collection: string, signal?: AbortSignal): 
         );
         const rows = objectRows<RawAsset>(SOURCE, "getAssetsByGroup items", result?.items);
         if (rows.length > limit) throw new Error(`${SOURCE} returned ${rows.length} items for a page of ${limit}, so the page was refused`);
-        const members = rows.filter((r) => typeof r.id === "string" && isBase58Address(r.id) && r.burnt !== true && (Array.isArray(r.grouping) ? r.grouping : []).some((g) => g?.group_key === "collection" && g.group_value === collection && g.verified !== false));
+        const members = rows.filter((r) => typeof r.id === "string" && isBase58Address(r.id) && r.burnt !== true && !gone(r) && (Array.isArray(r.grouping) ? r.grouping : []).some((g) => g?.group_key === "collection" && g.group_value === collection && g.verified !== false));
         if (rows.length > 0 && members.length === 0) throw new Error(`${SOURCE} returned ${rows.length} row(s) for getAssetsByGroup and none is an item of the collection asked for`);
         const items = members.flatMap((r) => (typeof r.ownership?.owner === "string" && isBase58Address(r.ownership.owner) ? [{ id: r.id!, owner: r.ownership.owner }] : []));
         const bps = (r: RawAsset) => (typeof r.royalty?.basis_points === "number" && r.royalty.basis_points >= 0 && r.royalty.basis_points <= 10_000 ? r.royalty.basis_points : null);
         const kind = (r: RawAsset) => standardOf(typeof r.interface === "string" ? r.interface : "", r.compression?.compressed === true, r.token_info, Boolean(r.content?.metadata?.name));
         return { rows: rows.length, items, ownerless: members.length - items.length, royalties: [...new Set(members.map(bps))], standards: [...new Set(members.map(kind))] };
       },
-      { signal },
+      { signal: until },
     );
   // The free index drops a page now and then; the pages that came are kept.
-  const page = (n: number) =>
-    read(n).catch((e: unknown) => {
-      if (signal?.aborted || budgetLeftMs() <= 0 || e instanceof DasUnsupported) throw e;
-      return read(n);
+  const page = (n: number, until = signal) =>
+    read(n, until).catch((e: unknown) => {
+      if (until?.aborted || budgetLeftMs() <= 0 || e instanceof DasUnsupported) throw e;
+      return read(n, until);
     });
-  // One look past the end beside the first page, so a collection of millions costs two requests.
-  const [first, past] = await Promise.allSettled([page(1), page(HOLDERS_MAX_ITEMS / limit + 1)]);
-  if (first.status === "rejected") throw first.reason;
-  const got = [first.value];
-  if (first.value.data.rows === limit) {
-    if (past.status === "rejected") throw past.reason;
-    if (past.value.data.rows > 0) return { tooLarge: true, items: first.value.data.items };
+  // One look past the end beside the first page, so a collection of millions
+  // costs two requests. A first page that is not full needs no such look.
+  const look = new AbortController();
+  const beyond = page(HOLDERS_MAX_ITEMS / limit + 1, signal ? AbortSignal.any([signal, look.signal]) : look.signal);
+  beyond.catch(() => undefined);
+  const first = await page(1).catch((e: unknown) => {
+    look.abort();
+    throw e;
+  });
+  const got = [first];
+  let short = 0;
+  if (first.data.rows < limit) look.abort();
+  else {
+    if ((await beyond).data.rows > 0) return { tooLarge: true, items: first.data.items };
     let next = 2;
-    let ended = false;
+    const rows = new Map([[1, limit]]);
+    /** The end is a page that is not full with nothing after it. One with more after it has rows missing. */
+    const after = (n: number): boolean => [...rows].some(([m, count]) => m > n && count > 0);
+    const ended = (): boolean => [...rows].some(([n, count]) => count < limit && !after(n));
     await Promise.all(
       Array.from({ length: 3 }, async () => {
-        while (!ended && next <= HOLDERS_MAX_ITEMS / limit) {
-          const p = await page(next++);
+        while (!ended() && next <= HOLDERS_MAX_ITEMS / limit) {
+          const n = next++;
+          const p = await page(n);
           got.push(p);
-          if (p.data.rows < limit) ended = true;
+          rows.set(n, p.data.rows);
         }
       }),
     );
+    for (const [n, count] of rows) if (count < limit && after(n)) short += limit - count;
   }
   const royalties = [...new Set(got.flatMap((p) => p.data.royalties))];
   const standards = [...new Set(got.flatMap((p) => p.data.standards))];
   return {
     items: got.flatMap((p) => p.data.items),
-    ownerless: got.reduce((n, p) => n + p.data.ownerless, 0),
+    ownerless: short + got.reduce((n, p) => n + p.data.ownerless, 0),
     royaltyPct: royalties.length === 1 && royalties[0] !== null ? royalties[0]! / 100 : null,
-    standard: standards.length === 1 ? standards[0]! : null,
+    standards,
     stale: got.some((p) => p.stale),
     cachedAt: got.map((p) => p.cachedAt).sort()[0]!,
   };

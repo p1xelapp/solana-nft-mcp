@@ -117,7 +117,7 @@ export function elsewhereSentence(e: Elsewhere): string {
     const mine = e.rows.filter((r) => r.venue === v);
     const best = mine[0];
     const price = !best ? "" : best.price === null ? "" : ` from ${best.price} ${best.currency}${v === "opensea" ? " everything included" : ""}`;
-    return `${LISTING_VENUES[v].name} has ${mine.length || "none"}${price}`;
+    return `${LISTING_VENUES[v].name} has ${mine.length || (e.caveat ? "none that could be read" : "none")}${price}`;
   });
   return `${parts.join("; ")}.${e.undecided ? ` ${e.undecided} more there could not be checked against this search.` : ""}${e.caveat ? ` ${e.caveat}` : ""}${e.stale ? ` That is as of ${e.readAt}.` : ""}`;
 }

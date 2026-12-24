@@ -195,12 +195,13 @@ const venueAccount = (owner: string | null | undefined, mint: string): string | 
 
 const PAGES = 5;
 
-async function signaturesOf(mint: string, compressed: boolean): Promise<{ all: string[]; complete: boolean; burns?: Set<string>; mints?: Set<string> }> {
-  if (compressed) return das.signaturesForAsset(mint, PAGES);
+/** The list gets half of the time an answer has. When that runs out, what was listed so far is used and the rest is said to be missing. */
+async function signaturesOf(mint: string, compressed: boolean, limit: AbortSignal): Promise<{ all: string[]; complete: boolean; burns?: Set<string>; mints?: Set<string> }> {
+  if (compressed) return das.signaturesForAsset(mint, PAGES, limit);
   const all: string[] = [];
   let before: string | undefined;
   for (let page = 0; page < PAGES; page++) {
-    const batch = await sol.signaturePage(mint, before).catch((e: unknown) => {
+    const batch = await sol.signaturePage(mint, before, limit).catch((e: unknown) => {
       if (before) return null;
       throw e;
     });
@@ -256,9 +257,9 @@ export async function olderHistory(mint: string, depth: number, budgetMs = 30_00
       assertOneItem(mint, facts);
     }
   }
-  const { all, complete, burns, mints } = await signaturesOf(mint, compressed);
   // Magic Eden's prices for the sales it recorded, beside the chain's own trail.
-  const recorded = me.tokenSales(mint, { maxPages: 3 }).then((r) => new Map(r.sales.map((s) => [s.signature, s])), () => null);
+  const recorded = me.tokenSales(mint, { maxPages: 3, signal: AbortSignal.timeout(budgetMs / 3) }).then((r) => new Map(r.sales.map((s) => [s.signature, s])), () => null);
+  const { all, complete, burns, mints } = await signaturesOf(mint, compressed, AbortSignal.timeout(budgetMs / 2));
 
   const reads = new Map<number, Read | null>();
   let left = Math.max(1, depth);
@@ -508,7 +509,7 @@ export async function olderHistory(mint: string, depth: number, budgetMs = 30_00
     events,
     eventsReadFrom: compressed
       ? "Each row is read from the item's own transactions: a compressed NFT's program writes the new owner to the transaction's log. The asset index lists which transactions those are."
-      : "Each row is read from the item's own transactions, which record who held the token before and after. A marketplace on a row is the program that ran in it. magicEdenRecord is Magic Eden's own record of the same transaction.",
+      : `Each row is read from the item's own transactions, which record who held the token before and after. A marketplace on a row is the program that ran in it. magicEdenRecord is Magic Eden's own record of the same transaction.${sales ? "" : " That record could not be read just now, so its prices are missing."}`,
     transactionsThatDidNotMoveIt: stayed,
     skippedTransactions: skipped,
     unreadableTransactions: unreadable,

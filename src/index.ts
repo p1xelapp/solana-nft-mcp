@@ -4240,6 +4240,9 @@ registerTool(
       // Anybody can write a known collection's address into an item, so it counts only once proven.
       itemCollection !== null && registryByAddress(itemCollection) !== undefined && (inCollection !== null || (collectionProof ?? indexed?.collectionVerified) === true),
     );
+    // The item names a well-known collection, and that collection has not signed for it: "Mad Lads #786" stood at 77 SOL with only a nested field to say so.
+    const claimed = named && !named.verified ? registryByAddress(named.key) : named === null && indexed?.collectionVerified === false && indexed.collection ? registryByAddress(indexed.collection) : undefined;
+    const notAMember = claimed && !gone ? `This item names ${claimed.name} as its collection, and that collection has NOT verified it: treat it as a copy, whatever its name and picture say.` : undefined;
     const warnings = [copyWarning, bait].filter((w) => w !== undefined).map((w) => ` ${w}`).join("");
     // "Is it still for sale" is asked of this tool, and only a listed Core item
     // had the answer in the first line. What Magic Eden says is told as its word.
@@ -4263,9 +4266,9 @@ registerTool(
           ? `${itemLabel} is marked burned in the chain's asset index; nobody owns it now.`
           : `${itemLabel}: ${indexed?.owner ? `the chain's asset index names ${indexed.owner} as owner. ` : ""}${ownerAgreement ?? (indexed?.owner ? "" : "the source records below show what was available.")}`.trimEnd()) + saleNote + (listingNote ? ` ${listingNote}` : "");
     return ok({
-      summary: `${assetSummary}${warnings}`,
+      summary: `${notAMember ? `${notAMember} ` : ""}${assetSummary}${warnings}`,
       mint,
-      ...(copyWarning ? { authenticityWarning: copyWarning } : {}),
+      ...(copyWarning || notAMember ? { authenticityWarning: copyWarning ?? notAMember } : {}),
       ...(bait ? { baitWarning: bait } : {}),
       onchain:
         core?.kind === "asset"
@@ -6804,6 +6807,7 @@ async function busiestKnown() {
   return {
     window: "7d",
     checked: pool.length,
+    answered: rows.length,
     rows: rows.slice(0, 10),
     ...(notRead.length > 0 ? { notRead } : {}),
     note: "The well-known collections in this server's own list, by Magic Eden's 7-day volume for each, in SOL. Not a ranking of the market: a collection outside the list is not looked at, and sales on other marketplaces are not in it.",
@@ -6890,7 +6894,7 @@ registerTool(
             ? `Use the OpenSea ranking here instead: ${osRanked.rows.length} Solana collection(s) in its own trending order (rank only, no volume).`
             : `OpenSea's ranking ${openseaOk && osRanked && !("error" in osRanked) ? "came back empty too" : "was not read either"}. ` +
               (known && known.rows.length > 0
-                ? `Of ${known.checked} well-known collections read one by one instead, the busiest on Magic Eden over 7 days: ${known.rows.slice(0, 5).map((r) => `${r.name} ${Number(r.volume7dSol.toFixed(1))} SOL`).join(", ")}. That is not a ranking of the market.`
+                ? `${known.answered * 2 < known.checked ? `${known.checked} well-known collections were asked for one by one instead, and Magic Eden answered for only ${known.answered}, so busier ones may be missing. Those, by its 7-day volume` : `Of ${known.answered} well-known collections read one by one instead${known.answered < known.checked ? ` (${known.checked - known.answered} more did not answer)` : ""}, the busiest on Magic Eden over 7 days`}: ${known.rows.slice(0, 5).map((r) => `${r.name} ${Number(r.volume7dSol.toFixed(1))} SOL`).join(", ")}. That is not a ranking of the market.`
                 : "So nothing here says what is trending. get_collection_stats gives a named collection's floor and volume."))
         : `Magic Eden returned ${collections.length} trending collection(s) for ${timeRange}${read.stale ? " (cached)" : ""}` +
         (osRanked && !("error" in osRanked) ? `; OpenSea returned ${osRanked.rows.length} ranked Solana collection(s) (rank only, no volume).` : "; OpenSea trending was not read.") +

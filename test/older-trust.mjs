@@ -27,6 +27,9 @@ const [CLEAN, LOCKED, HOSTILE, PLAIN, FINAL, SMALL, KEPT, GONE, COIN, BARE] = ["
 // Token-2022 items that carry their own name, and compressed ones without a Core collection.
 const [PAUSED, PAUSABLE, HOOKED, STUCK, TAXED, UNTAXED, MEMBER, POINTED, SMALL_STUCK, SMALL_ALONE] = ["paused", "pausable", "hooked", "stuck", "taxed", "untaxed", "member", "pointed", "small stuck", "small alone"].map(id);
 const GROUP = address("a token-2022 group");
+// One that writes Mad Lads' address into itself, and one Mad Lads signed for.
+const MAD_LADS = "J1S9H3QjnRtBbbuD4HjPV6RpRhwuk4zKbxsnCHuTgh9w";
+const [COPY, MEMBER_OF] = ["copy", "member of"].map(id);
 
 const u16 = (n) => { const b = Buffer.alloc(2); b.writeUInt16LE(n); return b; };
 const u32 = (n) => { const b = Buffer.alloc(4); b.writeUInt32LE(n); return b; };
@@ -64,6 +67,8 @@ export const accounts = new Map([
   [GONE, [TOKEN, mint({ by: edition(GONE), supply: 0 })]],
   [COIN, [TOKEN, mint({ by: VILLAIN, supply: 5_000_000, decimals: 6 })]],
   [BARE, [TOKEN, mint({ by: edition(BARE) })]],
+  [COPY, [TOKEN, mint({ by: edition(COPY) })]], [metaAt(COPY), [META, metadata(COPY, { collection: MAD_LADS, verified: false })]],
+  [MEMBER_OF, [TOKEN, mint({ by: edition(MEMBER_OF) })]], [metaAt(MEMBER_OF), [META, metadata(MEMBER_OF, { collection: MAD_LADS })]],
   token2022(PAUSED, own(PAUSED), pause(true)),
   token2022(PAUSABLE, own(PAUSABLE), pause(false)),
   token2022(HOOKED, own(HOOKED), pointer(14, RULES)),
@@ -88,6 +93,7 @@ const records = new Map([
   [BARE, record(BARE)],
   [SMALL, record(SMALL, { ...small, grouping: grouped(HOME) })],
   [KEPT, record(KEPT, { ...small, grouping: grouped(CORE_HOME) })],
+  ...[COPY, MEMBER_OF].map((i) => [i, record(i)]),
   ...[PAUSED, PAUSABLE, HOOKED, STUCK, TAXED, UNTAXED, MEMBER, POINTED].map((i) => [i, record(i)]),
   [SMALL_STUCK, record(SMALL_STUCK, { ...small, grouping: grouped(HOME), ownership: { frozen: false, non_transferable: true, delegated: false, owner: HOLDER } })],
   [SMALL_ALONE, record(SMALL_ALONE, small)],
@@ -195,6 +201,16 @@ if (process.env.OLDER_TRUST_WORLD) {
     assert.match(plain.assurances.join(" "), /no rule of the collection reaches into the holder's wallet/);
     assert.equal(kept.ownerIsNotSoleController, true, "the collection's permanent transfer delegate was missed");
     assert.ok(kept.plugins.some((p) => p.type === "PermanentTransferDelegate" && p.inheritedFromCollection));
+  });
+
+  await check("an item that only names a well-known collection is called a copy in the first line of every answer", async () => {
+    const [copy, copyTrust, real] = await ask([["get_asset", { mint: COPY }], ["get_asset_trust", { mint: COPY }], ["get_asset", { mint: MEMBER_OF }]]);
+    assert.match(copy.summary, /^This item names Mad Lads as its collection, and that collection has NOT verified it: treat it as a copy/);
+    assert.match(copy.authenticityWarning, /treat it as a copy/);
+    assert.match(copyTrust.summary, /which has NOT verified it: treat it as a copy/);
+    // Control: the collection signed for this one.
+    assert.doesNotMatch(JSON.stringify(real), /treat it as a copy/);
+    assert.equal(real.authenticityWarning, undefined);
   });
 
   await check("a Token-2022 item that cannot be sold right now, or ever, is never called free", async () => {

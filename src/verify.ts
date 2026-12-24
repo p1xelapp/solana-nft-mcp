@@ -121,7 +121,7 @@ async function verifySupply(collectionAddress: string, claimed: number): Promise
     if (e instanceof WrongKindError) {
       const older = await das.getAsset(collectionAddress).then((r) => r.asset, () => null);
       if (older && !older.collection && older.name) {
-        const held = await das.holdersByGroup(collectionAddress).catch(() => null);
+        const held = await das.holdersByGroup(collectionAddress, AbortSignal.timeout(COUNT_LIMIT_MS)).catch(() => null);
         const listed = held === null ? null : "tooLarge" in held ? null : held.items.length + held.ownerless;
         const against = listed === null ? null : listed === claimed ? "exactly the number claimed" : listed < claimed ? `${claimed - listed} fewer than claimed, which items burned since would explain` : `${listed - claimed} more than claimed`;
         return { ...base, verdict: "unverifiable",
@@ -578,6 +578,9 @@ async function sellerThere(mint: string, wallet: string, known: { holder?: strin
   }
   return null;
 }
+
+/** For counting an older collection's items, so that one page that hangs does not hold the whole answer. */
+const COUNT_LIMIT_MS = 25_000;
 
 /** Verify a wallet currently holds a specific asset. */
 async function verifyOwnership(mint: string, wallet: string): Promise<Omit<VerificationResult, "receipt">> {

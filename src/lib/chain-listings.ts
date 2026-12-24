@@ -185,7 +185,7 @@ export interface CollectionBook {
   stale: boolean;
   readAt: string;
   /** Set when the items came from the asset index, with the royalty its records agree on. */
-  byIndex?: { collections: string[]; royaltyPct: number | null; standard: string | null };
+  byIndex?: { collections: string[]; royaltyPct: number | null; standard: string | null; standards: string[] };
 }
 
 /**
@@ -213,13 +213,13 @@ export async function olderCollectionBook(collections: readonly string[], signal
   const items = parts.flatMap((p) => p.items);
   if (items.length === 0) throw new NothingUnderIt("the asset index lists none of the collection's items");
   const royalties = [...new Set(parts.map((p) => p.royaltyPct))];
-  const standards = [...new Set(parts.map((p) => p.standard))];
+  const standards = [...new Set(parts.flatMap((p) => p.standards))];
   return {
     ...(await bookOf(items, signal)),
     notReturned: parts.reduce((n, p) => n + p.ownerless, 0),
     stale: parts.some((p) => p.stale),
     readAt: parts.map((p) => p.cachedAt).sort()[0]!,
-    byIndex: { collections: [...collections], royaltyPct: royalties.length === 1 ? royalties[0]! : null, standard: standards.length === 1 ? standards[0]! : null },
+    byIndex: { collections: [...collections], royaltyPct: royalties.length === 1 ? royalties[0]! : null, standard: standards.length === 1 ? standards[0]! : null, standards },
   };
 }
 
@@ -262,10 +262,19 @@ export async function readBook(addresses: readonly string[], signal?: AbortSigna
 
 class NothingUnderIt extends Error {}
 
-/** Programmable NFTs carry an enforced royalty; the plain kind leaves it to the buyer. */
+/**
+ * Programmable and compressed NFTs carry a royalty the buyer has to pay. The
+ * plain kind leaves it to the buyer, and a Token-2022 item owes it only when
+ * its own token enforces it. With several kinds in one collection, adding it
+ * to every price named the wrong marketplace as the cheapest.
+ */
 function olderRoyalty(book: CollectionBook): RoyaltyRead {
-  const { standard, royaltyPct } = book.byIndex!;
-  if (standard === "token-metadata") return { royaltyPct: royaltyPct === 0 ? 0 : null, royaltyWhy: "is the buyer's choice for this older kind of NFT" };
+  const { standards, royaltyPct } = book.byIndex!;
+  if (royaltyPct === 0) return { royaltyPct: 0 };
+  const owed = standards.filter((s) => s === "programmable-nft" || s === "compressed").length;
+  if (owed === 0 && standards.every((s) => s === "token-metadata")) return { royaltyPct: null, royaltyWhy: "is the buyer's choice for this older kind of NFT" };
+  if (owed === 0) return { royaltyPct: null, royaltyWhy: "is owed only when the item's own token enforces it, which was not read here" };
+  if (owed < standards.length) return { royaltyPct: null, royaltyWhy: "has to be paid on some of its items and not on others" };
   return royaltyPct === null ? { royaltyPct: null, royaltyWhy: "is not the same for all of its items" } : { royaltyPct };
 }
 
