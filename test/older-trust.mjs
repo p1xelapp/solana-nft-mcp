@@ -26,6 +26,8 @@ const id = (n) => address(`older trust ${n}`);
 const [CLEAN, LOCKED, HOSTILE, PLAIN, FINAL, SMALL, KEPT, GONE, COIN, BARE] = ["clean", "locked", "hostile", "plain", "final", "small", "kept", "gone", "coin", "bare"].map(id);
 // Token-2022 items that carry their own name, and compressed ones without a Core collection.
 const [PAUSED, PAUSABLE, HOOKED, STUCK, TAXED, UNTAXED, MEMBER, POINTED, SMALL_STUCK, SMALL_ALONE] = ["paused", "pausable", "hooked", "stuck", "taxed", "untaxed", "member", "pointed", "small stuck", "small alone"].map(id);
+// A fee that ended, one that is still to come, and a fee and a hook that somebody can turn on.
+const [TAX_OVER, TAX_COMING, CAN_TAX, CAN_HOOK] = ["tax over", "tax coming", "can tax", "can hook"].map(id);
 const GROUP = address("a token-2022 group");
 // One that writes Mad Lads' address into itself, and one Mad Lads signed for.
 const MAD_LADS = "J1S9H3QjnRtBbbuD4HjPV6RpRhwuk4zKbxsnCHuTgh9w";
@@ -56,6 +58,8 @@ const words = (s) => Buffer.concat([u32(Buffer.byteLength(s)), Buffer.from(s)]);
 const own = (item, by = PROJECT) => [19, Buffer.concat([by ? unbase58(by) : Buffer.alloc(32), unbase58(item), words("Newer #1"), words("NEW"), words("https://example.com/1.json"), u32(2), words("Background"), words("Blue"), words("royalty_basis_points"), words("500")])];
 const pause = (on) => [26, Buffer.concat([unbase58(PROJECT), Buffer.of(on ? 1 : 0)])];
 const fee = (bps, most) => [1, Buffer.concat([Buffer.alloc(72), ...[0, bps].map((rate) => Buffer.concat([u64(0), u64(most), u16(rate)]))])];
+/** A fee's two rates, each with the epoch it begins in, and who can change them. */
+const fees = (by, ...rates) => [1, Buffer.concat([by ? unbase58(by) : Buffer.alloc(32), Buffer.alloc(40), ...rates.map(([epoch, bps]) => Buffer.concat([u64(epoch), u64(1), u16(bps)]))])];
 const pointer = (kind, to) => [kind, Buffer.concat([unbase58(PROJECT), unbase58(to)])];
 const token2022 = (item, ...extensions) => [item, [TOKEN_2022, newer(mint({}), extensions)]];
 export const accounts = new Map([
@@ -75,6 +79,10 @@ export const accounts = new Map([
   token2022(STUCK, own(STUCK), [9, Buffer.alloc(0)]),
   token2022(TAXED, own(TAXED), fee(500, 1)),
   token2022(UNTAXED, own(UNTAXED, null), fee(0, 1)),
+  token2022(TAX_OVER, own(TAX_OVER), fees(null, [100, 500], [900, 0])),
+  token2022(TAX_COMING, own(TAX_COMING), fees(null, [100, 0], [1001, 500])),
+  token2022(CAN_TAX, own(CAN_TAX), fees(VILLAIN, [100, 0], [900, 0])),
+  token2022(CAN_HOOK, own(CAN_HOOK), [14, Buffer.concat([unbase58(VILLAIN), Buffer.alloc(32)])]),
   token2022(MEMBER, pointer(18, MEMBER), own(MEMBER), pointer(22, MEMBER), [23, Buffer.concat([unbase58(MEMBER), unbase58(GROUP), u64(1)])]),
   token2022(POINTED, pointer(18, RULES), pointer(22, HOME)),
   [HOME, [TOKEN, mint({ by: edition(HOME) })]],
@@ -94,7 +102,7 @@ const records = new Map([
   [SMALL, record(SMALL, { ...small, grouping: grouped(HOME) })],
   [KEPT, record(KEPT, { ...small, grouping: grouped(CORE_HOME) })],
   ...[COPY, MEMBER_OF].map((i) => [i, record(i)]),
-  ...[PAUSED, PAUSABLE, HOOKED, STUCK, TAXED, UNTAXED, MEMBER, POINTED].map((i) => [i, record(i)]),
+  ...[PAUSED, PAUSABLE, HOOKED, STUCK, TAXED, UNTAXED, TAX_OVER, TAX_COMING, CAN_TAX, CAN_HOOK, MEMBER, POINTED].map((i) => [i, record(i)]),
   [SMALL_STUCK, record(SMALL_STUCK, { ...small, grouping: grouped(HOME), ownership: { frozen: false, non_transferable: true, delegated: false, owner: HOLDER } })],
   [SMALL_ALONE, record(SMALL_ALONE, small)],
   [HOME, record(HOME, { content: { json_uri: "", metadata: { name: "Verified Collection" }, links: {} } })],
@@ -113,7 +121,7 @@ if (process.env.OLDER_TRUST_WORLD) {
     if (method === "getAccountInfo") {
       if (process.env.OLDER_TRUST_WORLD === "no-metadata" && params[0] === metaAt(CLEAN)) return broken;
       const a = accounts.get(params[0]);
-      return answer({ context: { slot: 100 }, value: a ? { data: [a[1].toString("base64"), "base64"], executable: false, lamports: 1, owner: a[0], rentEpoch: 0, space: a[1].length } : null });
+      return answer({ context: { slot: 1000 * 432_000 + 5 }, value: a ? { data: [a[1].toString("base64"), "base64"], executable: false, lamports: 1, owner: a[0], rentEpoch: 0, space: a[1].length } : null });
     }
     if (process.env.OLDER_TRUST_WORLD === "no-index") return broken;
     if (method === "getAsset") return records.has(params.id) ? answer(records.get(params.id)) : json({ jsonrpc: "2.0", id: n, error: { code: -32000, message: "RecordNotFound Error: Asset Not Found" } });
@@ -208,6 +216,7 @@ if (process.env.OLDER_TRUST_WORLD) {
     assert.match(copy.summary, /^This item names Mad Lads as its collection, and that collection has NOT verified it: treat it as a copy/);
     assert.match(copy.authenticityWarning, /treat it as a copy/);
     assert.match(copyTrust.summary, /which has NOT verified it: treat it as a copy/);
+    assert.doesNotMatch(JSON.stringify(copy), /does not make it a copy/, "two sentences of one answer disagreed");
     // Control: the collection signed for this one.
     assert.doesNotMatch(JSON.stringify(real), /treat it as a copy/);
     assert.equal(real.authenticityWarning, undefined);
@@ -231,6 +240,24 @@ if (process.env.OLDER_TRUST_WORLD) {
     assert.deepEqual([free.frozen, free.ownerIsNotSoleController, free.first], [false, false, undefined]);
     assert.match(free.summary, /Nobody but its holder.*It is not locked or frozen/);
     assert.match(free.assurances.join(" "), /can no longer be changed by anybody/);
+  });
+
+  await check("a fee that is over is no warning; one to come, and one somebody can turn on, are", async () => {
+    const [over, coming, canTax, canHook] = await ask(trust(TAX_OVER, TAX_COMING, CAN_TAX, CAN_HOOK));
+    assert.doesNotMatch(JSON.stringify(over), /transfer fee|takes a fee/);
+    assert.equal(over.ownerIsNotSoleController, false);
+    assert.match(coming.summary, /the fee can take the whole item/);
+    assert.equal(canTax.ownerIsNotSoleController, true);
+    assert.match(canTax.warnings.join(" "), new RegExp(`${VILLAIN} can turn on a transfer fee for it`));
+    assert.doesNotMatch(canTax.summary, /Do not buy it/);
+    assert.equal(canHook.ownerIsNotSoleController, true);
+    assert.match(canHook.warnings.join(" "), new RegExp(`${VILLAIN} can attach a program that every transfer has to pass`));
+  });
+
+  await check("Magic Eden's escrow pasted as an item leads to a tool that answers", async () => {
+    const [d] = await ask([["get_asset", { mint: sol.MAGIC_EDEN_ESCROW }]]);
+    assert.match(d.next, /find_listings shows what is for sale/);
+    assert.doesNotMatch(JSON.stringify(d), /get_wallet_holdings/);
   });
 
   await check("a Token-2022 item's own name, royalty and group are read, and what it keeps elsewhere is said", async () => {
@@ -263,6 +290,7 @@ if (process.env.OLDER_TRUST_WORLD) {
 
   await check("what could not be read is said, and never passes as nobody", async () => {
     const [[noMeta], [noIndex, compressed]] = [await ask(trust(CLEAN), "no-metadata"), await ask(trust(PLAIN, SMALL), "no-index")];
+    assert.match((await ask(trust(UNTAXED), "no-index"))[0].summary, /is a Token-2022 NFT/);
     assert.equal(noMeta.incomplete, true);
     assert.equal(noMeta.ownerIsNotSoleController, null);
     assert.match(noMeta.summary, /could not be fully read.*Not read: its metadata account/);

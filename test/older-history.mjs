@@ -205,7 +205,7 @@ check("in a purchase of several items, another item's seller and price are not t
   const all = moves(await olderHistory(w.SWEPT, 25)).at(-1);
   assert.deepEqual([all.seller, all.sellerReceivedSol], [ALICE, 1]);
   const two = moves(await olderHistory(w.TWO, 25)).at(-1);
-  assert.match(two.label, /received 7 SOL in this transaction, for all 2 items that moved in it together/);
+  assert.match(two.label, /received 7 SOL in this transaction, for the 2 items it gave in it/);
 });
 
 check("the seller of a listing made a moment ago still owns the item, with the index behind or down", async () => {
@@ -259,6 +259,94 @@ async function ask(calls, extra = {}) {
     await client.close();
   }
 }
+
+check("one seller's payment is not told as the price of everything in the transaction", async () => {
+  const h = await olderHistory(w.SWEPT_FROM_PEOPLE, 25);
+  const sale = moves(h).at(-1);
+  assert.equal(sale.itemsMoved, 4);
+  assert.equal(sale.sellerReceivedSol, 1);
+  assert.doesNotMatch(sale.label, /for (?:all|the) \d/, "Alice sold one item, and the 1 SOL is for it");
+  // Out of listings, the others' sellers are not known, and the words say so.
+  assert.match(moves(await olderHistory(w.SWEPT, 25)).at(-1).label, /may be for more than this one/);
+  // Two of hers together: the payment is for both.
+  assert.match(moves(await olderHistory(w.TWO, 25)).at(-1).label, /7 SOL in this transaction, for the 2 items it gave in it/);
+});
+
+check("a payment in dollars is told, whatever SOL came back beside it", async () => {
+  const sale = moves(await olderHistory(w.DOLLARS_AND_RENT, 25)).at(-1);
+  assert.deepEqual(sale.sellerReceivedTokens, { amount: 1800, currency: "USDC" });
+  assert.match(sale.label, /received 1800 USDC/);
+});
+
+check("a pool of one's own is no sale, going in or coming out", async () => {
+  const h = await olderHistory(w.POOLED, 25);
+  assert.ok(moves(h).every((e) => !e.maybeSale && !e.seller), JSON.stringify(h.events));
+  assert.match(moves(h).at(-1).label, /to the wallet that put it there: no sale/);
+  assert.doesNotMatch(olderHistorySummary(h), /may have been a sale/);
+  const still = await olderHistory(w.IN_POOL, 25);
+  assert.equal(still.heldFor, ALICE);
+  assert.doesNotMatch(olderHistorySummary(still), /may have been a sale/);
+});
+
+check("a wallet whose accounts were read as empty is not named as the holder", async () => {
+  const h = await olderHistory(w.SENT_ON, 25);
+  assert.equal(h.currentOwner, null);
+  assert.equal(h.historyComplete, false);
+  assert.match(h.currentOwnerNote, /no longer holds it.*not known yet/);
+  assert.doesNotMatch(olderHistorySummary(h), /holds it now\.|complete history/);
+});
+
+check("an index that hangs costs its name and nothing else", async () => {
+  w.world.index = "hangs";
+  try {
+    const started = Date.now();
+    const h = await olderHistory(w.UNNAMED, 25);
+    assert.ok(Date.now() - started < 20_000, `${Date.now() - started} ms`);
+    assert.equal(moves(h).at(-1).seller, ALICE);
+    assert.equal(h.currentOwner, BOB);
+  } finally {
+    w.world.index = "up";
+  }
+});
+
+check("never sold is checked against an older item's own history", async () => {
+  const never = (subject) => verifyClaim({ claim: "never-traded", subject });
+  const sold = await never(w.DOLLARS);
+  assert.equal(sold.verdict, "contradicted", sold.explanation);
+  assert.match(sold.explanation, /sold on OpenSea.*900 USDC/);
+  const kept = await never(w.UNMOVED);
+  assert.equal(kept.verdict, "confirmed", kept.explanation);
+  const pooled = await never(w.POOLED);
+  assert.equal(pooled.verdict, "unverifiable");
+  assert.match(pooled.explanation, /changed hands 2 time\(s\), and no payment/);
+  const holed = await never(w.HOLE);
+  assert.equal(holed.verdict, "unverifiable");
+  assert.match(holed.explanation, /Not all of its history was read \(2 of 3/);
+  assert.match((await never(w.LOAN)).explanation, /No sale is proven, and 1 move\(s\) of it may have been one/);
+  assert.match((await never(w.COIN)).explanation, /many wallets can hold/);
+  assert.match((await never(ALICE)).explanation, /There is no single item at/);
+});
+
+check("the index's old word does not contradict a lister while a read is missing", async () => {
+  // The index still names Alice, the item is in Magic Eden's escrow, and Alice's accounts cannot be read.
+  w.world.unreadable = ALICE;
+  try {
+    const claim = await verifyClaim({ claim: "ownership", subject: w.FRESH.escrow[0], wallet: BOB });
+    assert.equal(claim.verdict, "unverifiable", claim.explanation);
+    assert.match(claim.explanation, /in Magic Eden's escrow account/);
+  } finally {
+    w.world.unreadable = null;
+  }
+});
+
+check("a list that was cut off, and a holder in doubt, are said as that", async () => {
+  const cut = olderHistorySummary({ ...(await olderHistory(w.BUSY, 25)), totalIsAtLeast: true });
+  assert.match(cut, /of its at least \d+ transactions were read/);
+  const doubt = await olderHistory(w.SMALL_JUST_SOLD, 25);
+  assert.equal(doubt.currentOwner, null);
+  assert.match(olderHistorySummary(doubt), /every transaction in its list was read, and only who holds it now is not settled/);
+  assert.doesNotMatch(JSON.stringify([doubt.historyNote, olderHistorySummary(doubt)]), /its list does not show|unread_gap row marks/);
+});
 
 check("get_asset_provenance answers for all of them", async () => {
   const [story, small, coin] = await ask([{ mint: w.STORY }, { mint: w.SMALL }, { mint: w.COIN }]);

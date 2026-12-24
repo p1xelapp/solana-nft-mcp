@@ -216,7 +216,7 @@ export async function olderCollectionBook(collections: readonly string[], signal
   const standards = [...new Set(parts.flatMap((p) => p.standards))];
   return {
     ...(await bookOf(items, signal)),
-    notReturned: parts.reduce((n, p) => n + p.ownerless, 0),
+    notReturned: parts.reduce((n, p) => n + p.ownerless + p.missing, 0),
     stale: parts.some((p) => p.stale),
     readAt: parts.map((p) => p.cachedAt).sort()[0]!,
     byIndex: { collections: [...collections], royaltyPct: royalties.length === 1 ? royalties[0]! : null, standard: standards.length === 1 ? standards[0]! : null, standards },

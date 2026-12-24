@@ -118,16 +118,36 @@ check("a page the index served short is told, not taken for the end", async () =
   const { base58Encode } = await load("sources/solana");
   const key = (s) => base58Encode(createHash("sha256").update(s).digest());
   const size = { 1: 1000, 2: 990, 3: 1000, 4: 5 };
+  let wait = [];
+  let burned = null;
   const before = globalThis.fetch;
   globalThis.fetch = async (_url, init) => {
     const { id, method, params } = JSON.parse(init.body);
-    const items = method !== "getAssetsByGroup" ? undefined : Array.from({ length: size[params.page] ?? 0 }, (_, n) => ({ id: key(`short ${params.page} ${n}`), interface: "ProgrammableNFT", content: { metadata: { name: "x" } }, grouping: [{ group_key: "collection", group_value: params.groupValue }], ownership: { owner: SELLER }, royalty: { basis_points: 500 } }));
+    if (wait.includes(params.page)) await new Promise((r) => setTimeout(r, 400));
+    const items = method !== "getAssetsByGroup" ? undefined : Array.from({ length: size[params.page] ?? 0 }, (_, n) => ({ id: key(`short ${params.page} ${n}`), interface: "ProgrammableNFT", ...(params.page === burned ? { token_info: { supply: 0, decimals: 0 } } : {}), content: { metadata: { name: "x" } }, grouping: [{ group_key: "collection", group_value: params.groupValue }], ownership: { owner: SELLER }, royalty: { basis_points: 500 } }));
     return new Response(JSON.stringify({ jsonrpc: "2.0", id, result: items ? { items } : { id: params.id } }), { headers: { "content-type": "application/json" } });
   };
   try {
     const held = await holdersByGroup(key("a collection with a short page"));
     assert.equal(held.items.length, 2995);
-    assert.equal(held.ownerless, 10, "ten rows were dropped with nothing said");
+    assert.equal(held.missing, 10, "ten rows were dropped with nothing said");
+    // The first page may be the short one, and a short one may answer before the full ones after it.
+    for (const [name, pages, slow, total, missing] of [["first", { 1: 990, 2: 1000, 3: 300 }, [], 2290, 10], ["early", { 1: 1000, 2: 1000, 3: 1000, 4: 950, 5: 1000, 6: 1000, 7: 250 }, [2, 3], 6200, 50]]) {
+      for (const n of Object.keys(size)) delete size[n];
+      Object.assign(size, pages);
+      wait = slow;
+      const got = await holdersByGroup(key(`a collection with a short page, ${name}`));
+      assert.deepEqual([got.items.length, got.missing], [total, missing], name);
+    }
+    // Nothing but burned items on the last page, or on the only one.
+    for (const [name, pages, total] of [["last", { 1: 1000, 2: 3 }, 1000], ["only", { 1: 12 }, 0]]) {
+      for (const n of Object.keys(size)) delete size[n];
+      Object.assign(size, pages);
+      wait = [];
+      burned = Object.keys(pages).length;
+      const got = await holdersByGroup(key(`a collection with a burned page, ${name}`));
+      assert.deepEqual([got.items.length, got.missing], [total, 0], name);
+    }
   } finally {
     globalThis.fetch = before;
   }

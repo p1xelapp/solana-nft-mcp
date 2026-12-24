@@ -1663,7 +1663,7 @@ async function olderTrustAnswer(mint: string) {
   const heldListing = venue ? await readListing(venue, mint).catch(() => "unread" as const) : null;
   const holderNote = owner ? programHolderNote(owner, mint, heldListing) : undefined;
   let trust: ReturnType<typeof tokenTrust>;
-  let kind = record?.standard ?? "token-metadata";
+  let kind = record?.standard ?? (account?.owner === sol.TOKEN_2022_PROGRAM ? "token-2022" : "token-metadata");
   let plugins: ReturnType<typeof deriveTrust> | null = null;
   if (facts) {
     const metadata = await sol.tokenMetadata(mint).catch(() => "unread" as const);
@@ -3821,8 +3821,9 @@ registerTool(
       // reader round in circles. The account's owning program settles it.
       const venue = sol.knownVenueAccount(mint);
       if (venue) {
-        const m = `${mint} is ${venue}. It is not an asset: get_wallet_holdings lists what it holds, and get_asset_provenance on one of those items shows who handed it over.`;
-        throw new WrongKindError(m, { headline: `${mint} is ${venue}, not an item.`, next: "get_wallet_holdings lists what it holds, and get_asset_provenance on one of those items shows who handed it over." });
+        // That tool refuses the main escrow, which holds everybody's listings.
+        const next = `${mint === sol.MAGIC_EDEN_ESCROW ? "For a collection, find_listings shows what is for sale" : "For what it holds, use get_wallet_holdings"}. For one item, get_asset_provenance shows who handed it over.`;
+        throw new WrongKindError(`${mint} is ${venue}. It is not an asset. ${next}`, { headline: `${mint} is ${venue}, not an item.`, next });
       }
       const nature = await sol.accountNature(mint).catch(() => null);
       if (nature?.looksLikeAWallet === true) {
@@ -4256,7 +4257,9 @@ registerTool(
             ? `The item's own metadata account names another collection, ${named.key}${named.verified ? ", as a verified member" : ", without being verified as a member"}. Do not treat it as part of the collection the index lists.`
             : named.verified
               ? "The item's own metadata account marks it as a verified member of this collection, which only the collection's authority can do. It does not say who runs the collection: compare its address with the project's official one."
-              : "The item's own metadata account names this collection but is NOT verified as a member. Anyone can write that, so it proves nothing. Some genuine projects never verified their items either, so this alone does not make it a copy: check this exact address against the project's official page or marketplace collection.";
+              : registryByAddress(named.key)
+                ? "The item's own metadata account names this collection, and the collection has NOT verified it as a member. Anyone can write that, so it proves nothing: treat the item as a copy unless the project's official page lists this exact address."
+                : "The item's own metadata account names this collection but is NOT verified as a member. Anyone can write that, so it proves nothing. Some genuine projects never verified their items either, so this alone does not make it a copy: check this exact address against the project's official page or marketplace collection.";
     // Magic Eden also files items whose own record is not verified, so its word
     // counts only while no record of the item's own was read.
     const filedOnly = market?.collection === "collector_crypt" && !core && ownRecord === null && indexed?.collectionVerified !== true;
@@ -4297,7 +4300,7 @@ registerTool(
     );
     // The item names a well-known collection, and that collection has not signed for it: "Mad Lads #786" stood at 77 SOL with only a nested field to say so.
     const claimed = named && !named.verified ? registryByAddress(named.key) : named === null && indexed?.collectionVerified === false && indexed.collection ? registryByAddress(indexed.collection) : undefined;
-    const notAMember = claimed && !gone ? `This item names ${claimed.name} as its collection, and that collection has NOT verified it: treat it as a copy, whatever its name and picture say.` : undefined;
+    const notAMember = claimed && !gone ? `This item names ${claimed.name} as its collection, and that collection has NOT verified it: treat it as a copy, whatever its name and picture say, unless the project's official page lists this exact address.` : undefined;
     const warnings = [copyWarning, bait].filter((w) => w !== undefined).map((w) => ` ${w}`).join("");
     // "Is it still for sale" is asked of this tool, and only a listed Core item
     // had the answer in the first line. What Magic Eden says is told as its word.

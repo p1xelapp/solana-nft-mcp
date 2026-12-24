@@ -143,10 +143,39 @@ export const SWEPT = address("an older nft bought in a sweep");
 add(SWEPT, { to: ALICE });
 add(SWEPT, { from: ALICE, to: tensorAt(SWEPT), programs: [TENSOR] });
 for (let n = 0; n < 5; n++) add(SWEPT, { from: tensorAt(SWEPT), to: tensorAt(SWEPT), programs: [TENSOR] });
-add(SWEPT, { from: tensorAt(SWEPT), to: BOB, programs: [TENSOR], pays: [[ALICE, 1], [DAVE, 6]], beside: [[address("another item"), address("another listing"), BOB]] });
+add(SWEPT, { from: tensorAt(SWEPT), to: BOB, programs: [TENSOR], pays: [[ALICE, 1], [DAVE, 6]], beside: [[address("another item"), pick("another listing", false), BOB]] });
 export const TWO = address("an older nft sold with another");
 add(TWO, { to: ALICE });
 add(TWO, { from: ALICE, to: BOB, programs: [TENSOR], pays: [ALICE, 7], beside: [[address("its companion"), ALICE, BOB]] });
+/** Alice sold this one only, for 1 SOL; Dave and Carol sold the others. */
+export const SWEPT_FROM_PEOPLE = address("an older nft bought with others' ");
+add(SWEPT_FROM_PEOPLE, { to: ALICE });
+add(SWEPT_FROM_PEOPLE, { from: ALICE, to: BOB, programs: [TENSOR], pays: [[ALICE, 1], [DAVE, 6], [CAROL, 3]], beside: [[address("dave's one"), DAVE, BOB], [address("dave's other"), DAVE, BOB], [address("carol's one"), CAROL, BOB]] });
+/** Paid in USDC, with some SOL coming back beside it. */
+export const DOLLARS_AND_RENT = address("an older nft sold for dollars with rent");
+add(DOLLARS_AND_RENT, { to: ALICE });
+add(DOLLARS_AND_RENT, { from: ALICE, to: listingAddress("opensea", DOLLARS_AND_RENT), programs: [OPENSEA] });
+add(DOLLARS_AND_RENT, { from: listingAddress("opensea", DOLLARS_AND_RENT), to: BOB, programs: [OPENSEA], usdc: [[ALICE, 1800]], pays: [ALICE, 0.0121] });
+/** Into its owner's own pool and out again, and one that is still there. */
+const MMM = "mmm3XBJg5gk8XJxEKBvdgptZz6SgK4tXvn36sodowMc";
+export const POOLED = address("an older nft put in a pool and taken back");
+add(POOLED, { to: ALICE });
+add(POOLED, { from: ALICE, to: VAULT, programs: [MMM] });
+add(POOLED, { from: VAULT, to: ALICE, programs: [MMM] });
+export const IN_POOL = address("an older nft in a pool");
+add(IN_POOL, { to: ALICE });
+add(IN_POOL, { from: ALICE, to: VAULT, programs: [MMM] });
+/** Bob bought it and sent it on by a transfer that does not name it; the index still names Alice. Only Carol's account holds it. */
+export const SENT_ON = address("an older nft sent on after its sale");
+add(SENT_ON, { to: ALICE });
+add(SENT_ON, { from: ALICE, to: BOB, programs: [M2], pays: [ALICE, 5] });
+/** Minted, and never moved. */
+export const UNMOVED = address("an older nft that never moved");
+add(UNMOVED, { to: ALICE });
+/** Asked for while the index hangs. */
+export const UNNAMED = address("an older nft the index never answers for");
+add(UNNAMED, { to: ALICE });
+add(UNNAMED, { from: ALICE, to: BOB, programs: [M2], pays: [ALICE, 5] });
 // 7. A coin, and a wallet.
 export const COIN = address("a coin");
 
@@ -168,15 +197,17 @@ const holders = new Map([[STORY, VAULT], [QUIET, DAVE], [BUSY, listingAddress("t
 /** Whose token account holds an item, where that is not whom the index names. */
 const truth = new Map([[JUST_SOLD, BOB], ...["tensor", "opensea"].flatMap((v) => FRESH[v].map((m) => [m, listingAddress(v, m)])), ...FRESH.escrow.map((m) => [m, ESCROW]), ...FRESH.elsewhere.map((m) => [m, CAROL])]);
 for (const m of Object.values(FRESH).flat()) holders.set(m, ALICE);
+for (const [m, who] of [[SWEPT_FROM_PEOPLE, BOB], [DOLLARS_AND_RENT, BOB], [POOLED, ALICE], [IN_POOL, VAULT], [SENT_ON, ALICE], [UNNAMED, BOB], [UNMOVED, ALICE]]) holders.set(m, who);
+truth.set(SENT_ON, CAROL);
 const accounts = new Map([...[STORY, QUIET, BUSY, OLD, HOLE, JUST_SOLD, SHORT, DOLLARS, ELSEWHERE, ELSEWHERE_HELD, LOAN, SWEPT, TWO].map((m) => [m, [TOKEN, mintBytes(1)]]), [BURNED, [TOKEN, mintBytes(0)]], [COIN, [TOKEN, mintBytes(5_000_000, 6)]], [ALICE, ["11111111111111111111111111111111", Buffer.alloc(0)]]]);
-for (const m of Object.values(FRESH).flat()) accounts.set(m, [TOKEN, mintBytes(1)]);
+for (const m of [...Object.values(FRESH).flat(), SWEPT_FROM_PEOPLE, DOLLARS_AND_RENT, POOLED, IN_POOL, SENT_ON, UNNAMED, UNMOVED]) accounts.set(m, [TOKEN, mintBytes(1)]);
 for (const [v, program] of [["tensor", TENSOR], ["opensea", OPENSEA]]) for (const m of FRESH[v]) accounts.set(listingAddress(v, m), [program, listingBytes(v, m, ALICE)]);
 const compressed = new Set([SMALL, SMALL_BURNED, SMALL_JUST_SOLD, SMALL_SHORT, CHEAP]);
 const record = (id) => holders.has(id) ? { interface: "V1_NFT", id, content: { json_uri: "", metadata: { name: "Older #1", symbol: "", attributes: [] }, links: {} }, grouping: [], ownership: { frozen: false, delegated: false, owner: holders.get(id), ownership_model: "single" }, compression: { compressed: compressed.has(id) }, burnt: id === BURNED || id === SMALL_BURNED, creators: [], authorities: [], ...(compressed.has(id) ? {} : { token_info: { supply: id === BURNED ? 0 : 1, decimals: 0 } }) } : null;
 
 /** Every transaction the endpoint was asked for. */
 export const asked = [];
-export const world = { index: process.env.OLDER_INDEX ?? "up", accounts: "up" };
+export const world = { index: process.env.OLDER_INDEX ?? "up", accounts: "up", unreadable: null };
 dns.lookup = async () => [{ address: "93.184.216.34", family: 4 }];
 const json = (b, status = 200) => new Response(JSON.stringify(b), { status, headers: { "content-type": "application/json" } });
 globalThis.fetch = async (input, init) => {
@@ -190,6 +221,7 @@ globalThis.fetch = async (input, init) => {
       return answer({ context: { slot: 100 }, value: a ? { data: [(slice ? a[1].subarray(slice.offset, slice.offset + slice.length) : a[1]).toString("base64"), "base64"], executable: false, lamports: 1, owner: a[0], rentEpoch: 0, space: a[1].length } : null });
     }
     if (world.index === "down" && /Asset/.test(method)) return json({ jsonrpc: "2.0", id, error: { code: -32603, message: "internal error" } });
+    if (world.index === "hangs" && method === "getAsset") return new Promise((_, no) => init.signal?.addEventListener("abort", () => no(new DOMException("aborted", "AbortError")), { once: true }));
     if (method === "getAsset") { const a = record(params.id); return a ? answer(a) : json({ jsonrpc: "2.0", id, error: { code: -32000, message: "RecordNotFound Error: Asset Not Found" } }); }
     if (method === "getSignaturesForAsset") { const rows = lists.get(params.id) ?? []; return answer({ total: rows.length, limit: params.limit, page: params.page, items: rows.slice((params.page - 1) * params.limit, params.page * params.limit).map(([s, k]) => [s, k]) }); }
     if (method === "getSignaturesForAddress") {
@@ -197,6 +229,7 @@ globalThis.fetch = async (input, init) => {
       const at = params[1]?.before ? rows.findIndex(([s]) => s === params[1].before) + 1 : 0;
       return answer(rows.slice(at, at + (params[1]?.limit ?? 1000)).map(([s, , time]) => ({ signature: s, slot: 1, err: null, blockTime: time, memo: null })));
     }
+    if (method === "getTokenAccountsByOwner" && params[0] === world.unreadable) return json({ jsonrpc: "2.0", id, error: { code: -32603, message: "internal error" } });
     if (method === "getTokenAccountsByOwner" && world.accounts === "up") {
       const holds = !compressed.has(params[1].mint) && (truth.get(params[1].mint) ?? holders.get(params[1].mint)) === params[0];
       return answer({ context: { slot: 100 }, value: holds ? [{ pubkey: address(`${params[1].mint} account`), account: { data: [Buffer.from([1, 0, 0, 0, 0, 0, 0, 0]).toString("base64"), "base64"], executable: false, lamports: 1, owner: TOKEN, rentEpoch: 0, space: 165 } }] : [] });

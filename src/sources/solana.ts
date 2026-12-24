@@ -1742,6 +1742,8 @@ export interface MintFacts {
   paused: boolean;
   /** A transfer fee above zero is set, for now or from a coming epoch. The program rounds a fee up, so on a single unit it is the whole unit. */
   takesFee: boolean;
+  /** Who can turn on a transfer fee, or a program every transfer has to pass, where none is set now. */
+  canTurnOn: { fee: string | null; hook: string | null };
   /** The name, updater and royalty a Token-2022 mint carries itself. */
   own: { name: string; updateAuthority: string | null; royaltyBps: number | null } | null;
   /** The group (collection) it was made a member of, which that group's authority has to sign. */
@@ -1774,13 +1776,16 @@ function ownMetadata(b: Buffer): MintFacts["own"] {
   return { name, updateAuthority: b.subarray(0, 32).some((x) => x !== 0) ? base58Encode(b.subarray(0, 32)) : null, royaltyBps };
 }
 
+/** Mainnet's epochs have been this long since its first slot. */
+const SLOTS_PER_EPOCH = 432_000;
+
 /** A token's mint account, or null for a token program's account of another kind. */
-export function mintFacts(account: { data: string; owner: string }): MintFacts | null {
+export function mintFacts(account: { data: string; owner: string; slot?: number | null }): MintFacts | null {
   const b = Buffer.from(account.data, "base64");
   if (!isSplTokenProgram(account.owner) || (b.length !== 82 && (b.length < 170 || b[165] !== 1)) || b[45] !== 1) return null;
   const authority = (at: number): string | null => (b.readUInt32LE(at) === 1 ? base58Encode(b.subarray(at + 4, at + 36)) : null);
   const extensions = new Map<number, string | null>();
-  const facts: Pick<MintFacts, "paused" | "takesFee" | "own" | "group" | "pointsTo"> = { paused: false, takesFee: false, own: null, group: null, pointsTo: { metadata: null, membership: null } };
+  const facts: Pick<MintFacts, "paused" | "takesFee" | "canTurnOn" | "own" | "group" | "pointsTo"> = { paused: false, takesFee: false, canTurnOn: { fee: null, hook: null }, own: null, group: null, pointsTo: { metadata: null, membership: null } };
   // Each extension: its number, its length, its data. A permanent delegate and
   // a pause authority are the address itself; a transfer hook is its
   // authority, then its program, and so is a pointer to another account.
@@ -1792,9 +1797,16 @@ export function mintFacts(account: { data: string; owner: string }): MintFacts |
     const who = key?.some((x) => x !== 0) ? base58Encode(key) : null;
     if (key === null || who !== null) extensions.set(kind, who);
     const data = b.subarray(o + 4, o + 4 + length);
+    const authorityOf = data.length >= 32 && data.subarray(0, 32).some((x) => x !== 0) ? base58Encode(data.subarray(0, 32)) : null;
     if (kind === 26 && data[32] === 1) facts.paused = true;
     // Two authorities, what was withheld, then the present fee and the coming one: epoch, most it takes, rate.
-    if (kind === 1 && data.length >= 108) facts.takesFee = [72, 90].some((n) => data.readBigUInt64LE(n + 8) > 0n && data.readUInt16LE(n + 16) > 0);
+    if (kind === 1 && data.length >= 108) {
+      // Once the coming fee's epoch has begun, the one before it is over.
+      const over = account.slot != null && BigInt(Math.floor(account.slot / SLOTS_PER_EPOCH)) >= data.readBigUInt64LE(90);
+      facts.takesFee = (over ? [90] : [72, 90]).some((n) => data.readBigUInt64LE(n + 8) > 0n && data.readUInt16LE(n + 16) > 0);
+      if (!facts.takesFee) facts.canTurnOn.fee = authorityOf;
+    }
+    if (kind === 14 && who === null) facts.canTurnOn.hook = authorityOf;
     if (kind === 18) facts.pointsTo.metadata = who;
     if (kind === 19) facts.own = ownMetadata(data);
     if (kind === 22) facts.pointsTo.membership = who;
@@ -2086,7 +2098,8 @@ export async function readAssetOwners(addresses: string[], opts: { fresh?: boole
 }
 
 /** The classic SPL Token program and Token-2022: the only owners a token account can have. */
-const SPL_TOKEN_PROGRAMS = new Set(["TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA", "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"]);
+export const TOKEN_2022_PROGRAM = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb";
+const SPL_TOKEN_PROGRAMS = new Set(["TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA", TOKEN_2022_PROGRAM]);
 
 export type ListedTokenAccountRead =
   /** The token account exists, belongs to the mint, and holds `amount` units for `owner`, with its delegate (if any) and frozen state. */

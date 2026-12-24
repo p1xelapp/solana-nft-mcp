@@ -86,12 +86,21 @@ export function tokenTrust(
     out.ownerIsNotSoleController = true;
     out.warnings.push(`Every transfer also runs the program ${hook}, which can refuse it. Collections that enforce a royalty work this way, and so can one that means to block sales.`);
   }
+  const { fee: feeSetter, hook: hookSetter } = facts.canTurnOn;
+  if (feeSetter) {
+    out.ownerIsNotSoleController = true;
+    out.warnings.push(`${who(feeSetter)} can turn on a transfer fee for it. None is set now. On a single item any fee is the whole item, so look again right before buying.`);
+  }
+  if (hookSetter) {
+    out.ownerIsNotSoleController = true;
+    out.warnings.push(`${who(hookSetter)} can attach a program that every transfer has to pass, which could then block sales. None is attached now.`);
+  }
   const pauser = facts.extensions.get(EXTENSION.pausable);
   if (pauser) {
     out.ownerIsNotSoleController = true;
     out.warnings.push(`${who(pauser)} can pause all transfers of it at any time.`);
   }
-  if (!forever && !hook && !pauser && !facts.takesFee && facts.mintAuthority === edition && facts.freezeAuthority === edition)
+  if (!forever && !hook && !pauser && !facts.takesFee && !feeSetter && !hookSetter && facts.mintAuthority === edition && facts.freezeAuthority === edition)
     out.assurances.push("Nobody can make another one of this token or freeze it on their own: both rights belong to the item's own edition account, which acts only by the Token Metadata program's rules.");
 
   if (programmable) {

@@ -1138,8 +1138,10 @@ const HOLDERS_TTL_MS = 5 * 60_000;
 
 export interface GroupHolders {
   items: { id: string; owner: string }[];
-  /** Items the index lists without naming who holds them, and rows a page came short of with more pages after it. */
+  /** Items the index lists without naming who holds them. */
   ownerless: number;
+  /** Rows a page came short of with more pages after it: items the index has and did not give. */
+  missing: number;
   /** The creator royalty in percent, when every item read records the same one. */
   royaltyPct: number | null;
   /** Every kind of NFT found among the items. */
@@ -1171,8 +1173,10 @@ export async function holdersByGroup(collection: string, signal?: AbortSignal): 
         );
         const rows = objectRows<RawAsset>(SOURCE, "getAssetsByGroup items", result?.items);
         if (rows.length > limit) throw new Error(`${SOURCE} returned ${rows.length} items for a page of ${limit}, so the page was refused`);
-        const members = rows.filter((r) => typeof r.id === "string" && isBase58Address(r.id) && r.burnt !== true && !gone(r) && (Array.isArray(r.grouping) ? r.grouping : []).some((g) => g?.group_key === "collection" && g.group_value === collection && g.verified !== false));
-        if (rows.length > 0 && members.length === 0) throw new Error(`${SOURCE} returned ${rows.length} row(s) for getAssetsByGroup and none is an item of the collection asked for`);
+        const listed = rows.filter((r) => typeof r.id === "string" && isBase58Address(r.id) && (Array.isArray(r.grouping) ? r.grouping : []).some((g) => g?.group_key === "collection" && g.group_value === collection && g.verified !== false));
+        // A page of nothing but burned items is a good answer, and was refused as somebody else's.
+        const members = listed.filter((r) => r.burnt !== true && !gone(r));
+        if (rows.length > 0 && listed.length === 0) throw new Error(`${SOURCE} returned ${rows.length} row(s) for getAssetsByGroup and none is an item of the collection asked for`);
         const items = members.flatMap((r) => (typeof r.ownership?.owner === "string" && isBase58Address(r.ownership.owner) ? [{ id: r.id!, owner: r.ownership.owner }] : []));
         const bps = (r: RawAsset) => (typeof r.royalty?.basis_points === "number" && r.royalty.basis_points >= 0 && r.royalty.basis_points <= 10_000 ? r.royalty.basis_points : null);
         const kind = (r: RawAsset) => standardOf(typeof r.interface === "string" ? r.interface : "", r.compression?.compressed === true, r.token_info, Boolean(r.content?.metadata?.name));
@@ -1187,7 +1191,7 @@ export async function holdersByGroup(collection: string, signal?: AbortSignal): 
       return read(n, until);
     });
   // One look past the end beside the first page, so a collection of millions
-  // costs two requests. A first page that is not full needs no such look.
+  // costs two requests.
   const look = new AbortController();
   const beyond = page(HOLDERS_MAX_ITEMS / limit + 1, signal ? AbortSignal.any([signal, look.signal]) : look.signal);
   beyond.catch(() => undefined);
@@ -1197,14 +1201,21 @@ export async function holdersByGroup(collection: string, signal?: AbortSignal): 
   });
   const got = [first];
   let short = 0;
-  if (first.data.rows < limit) look.abort();
+  let next = 2;
+  const rows = new Map([[1, first.data.rows]]);
+  // A page that is not full is not yet the end: the index can leave rows out of
+  // one, and a count that stopped there was short by thousands with no word of
+  // it. The end is a page with nothing on it.
+  if (first.data.rows > 0 && first.data.rows < limit) {
+    const second = await page(next++);
+    if (second.data.rows > 0) got.push(second);
+    rows.set(2, second.data.rows);
+  }
+  if (rows.get(next - 1) === 0) look.abort();
   else {
     if ((await beyond).data.rows > 0) return { tooLarge: true, items: first.data.items };
-    let next = 2;
-    const rows = new Map([[1, limit]]);
-    /** The end is a page that is not full with nothing after it. One with more after it has rows missing. */
     const after = (n: number): boolean => [...rows].some(([m, count]) => m > n && count > 0);
-    const ended = (): boolean => [...rows].some(([n, count]) => count < limit && !after(n));
+    const ended = (): boolean => [...rows].some(([n, count]) => count === 0 && !after(n));
     await Promise.all(
       Array.from({ length: 3 }, async () => {
         while (!ended() && next <= HOLDERS_MAX_ITEMS / limit) {
@@ -1221,7 +1232,8 @@ export async function holdersByGroup(collection: string, signal?: AbortSignal): 
   const standards = [...new Set(got.flatMap((p) => p.data.standards))];
   return {
     items: got.flatMap((p) => p.data.items),
-    ownerless: short + got.reduce((n, p) => n + p.data.ownerless, 0),
+    ownerless: got.reduce((n, p) => n + p.data.ownerless, 0),
+    missing: short,
     royaltyPct: royalties.length === 1 && royalties[0] !== null ? royalties[0]! / 100 : null,
     standards,
     stale: got.some((p) => p.stale),
