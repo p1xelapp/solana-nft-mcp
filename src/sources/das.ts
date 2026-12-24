@@ -159,7 +159,7 @@ async function call<T>(method: string, params: Record<string, unknown>, signal?:
       if (limit.aborted && !signal?.aborted) {
         if (!noteNoReply(ep.url, ms, 20_000) && budgetLeftMs() <= 0) throw outOfTime("the asset index", "was cut off");
       }
-      else if (noConnection(e)) noteReach(ep.url, "no-connection");
+      else if (noConnection(e) && ep.url !== PUBLIC_DAS_ALIAS) noteReach(ep.url, "no-connection");
       if (e instanceof TypeError && (e.cause as { code?: unknown } | undefined)?.code !== undefined) tryOtherName(ep);
       // `JSON.parse` puts a slice of the offending body into its own message,
       // so this text is partly written by the endpoint. It travels into the
