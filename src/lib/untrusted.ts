@@ -45,8 +45,10 @@ const INVISIBLE_SUPPLEMENTARY = /[\u{E0000}-\u{E0FFF}\u{13430}-\u{1343F}\u{1BCA0
 
 // Match a complete Unicode emoji before considering its joiner on its own.
 const JOINED_EMOJI_OR_CONTROL = new RegExp(`\\p{RGI_Emoji_ZWJ_Sequence}|${INVISIBLE.source}|${INVISIBLE_SUPPLEMENTARY.source}`, "gv");
+/** The text without the characters that show as nothing. */
+export const withoutInvisible = (text: string): string => text.replace(INVISIBLE, "").replace(INVISIBLE_SUPPLEMENTARY, "");
 function displayText(text: string): string {
-  if (!text.includes("\u200D")) return text.replace(INVISIBLE, "").replace(INVISIBLE_SUPPLEMENTARY, "");
+  if (!text.includes("\u200D")) return withoutInvisible(text);
   return text.replace(JOINED_EMOJI_OR_CONTROL, (s) => s.length > 1 && s.includes("\u200D") ? s : "");
 }
 /**

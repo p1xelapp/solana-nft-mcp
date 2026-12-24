@@ -33,6 +33,7 @@
 export type MechanicsCategory = "standard" | "plugin" | "external-plugin" | "venue" | "question";
 
 import { clean } from "./lib/untrusted.js";
+import { routesFor } from "./lib/question-routes.js";
 
 export interface MechanicsEntry {
   /** Stable slug. Safe to reference from other tools' output. */
@@ -280,7 +281,7 @@ export const MECHANICS: MechanicsEntry[] = [
     pitfall:
       "A low number says when an inscription was made. It is not a rarity rank. This server does not read inscriptions, so it cannot give an item's number.",
     documented:
-      "Metaplex: up to 10 MB can be stored, at about 0.0033 SOL for the accounts and 0.000007 SOL a byte.",
+      "Metaplex: up to 10 MB can be stored. The cost is rent, which grows with the size, and Metaplex's own command-line tool works it out for a set of files before anything is written.",
     verified: true,
     source: "https://www.metaplex.com/docs/smart-contracts/inscription",
     sourceRead: "2026-12-24",
@@ -1261,7 +1262,7 @@ export const MECHANICS: MechanicsEntry[] = [
     pitfall:
       "'Increase by' raises the price of each further NFT listed together, so leave it at zero for one price. While it is listed, a Metaplex Core item sits in Tensor's listing account, and a wallet app may stop showing it.",
     documented:
-      "Tensor's pages on listing, on closing an order, and on fees and royalties.",
+      "Tensor's page on listing, cited here. Cancelling is on its page \"Closing an Order\" (closing-an-order.md beside it), and the costs are on its page on fees and royalties.",
     verified: true,
     source: "https://docs.tensor.trade/trade/get-started-with-tensors-amm/sell-or-list.md",
     sourceRead: "2026-12-24",
@@ -1394,9 +1395,9 @@ export const MECHANICS: MechanicsEntry[] = [
     plain:
       "A sale pays into your wallet, in the currency the listing used, usually SOL and sometimes a dollar token such as USDC. From there, send it to an exchange that takes that token on the Solana network, sell it for your own currency there, and withdraw to your bank. Keep a little SOL back for the network fee.",
     pitfall:
-      "Send a small amount first. The wrong network, or a token the exchange does not take, can lose the money for good. On Magic Eden and Tensor a seller gets the price asked; on OpenSea the fee and the royalty come out of the price shown. verify_claim reads what a sale really paid.",
+      "Send a small amount first, and if the exchange shows a memo or tag beside its address, copy that too. The wrong network, or a token the exchange does not take, can lose the money for good. On Magic Eden and Tensor a seller gets the price asked; on OpenSea the fee and the royalty come out of the price shown. verify_claim reads what a sale really paid.",
     documented:
-      "Phantom's guide goes through an exchange with a linked bank account. In the US, New York excepted, its own Cash account can also pay out to a bank once your identity is checked.",
+      "Phantom's guide goes through an exchange with a linked bank account. Its page on bank withdrawals says its own Cash account can also pay out to a US bank, except in New York.",
     verified: true,
     source: "https://help.phantom.com/articles/cash-out-crypto-from-phantom-using-an-exchange-28469415977491",
     sourceRead: "2026-12-24",
@@ -1440,9 +1441,9 @@ export const MECHANICS: MechanicsEntry[] = [
     title: "When did Candy move to Solana, and what about items nobody asked to move?",
     venue: "candy",
     plain:
-      "Candy announced the move on 22 April 2026. In November its chief executive said that all items of current customers had been minted on Solana. Before that they were on Palm, with a move to The Root Network planned and begun in 2025. Items of customers who have not asked for the move are not on Solana, so no tool that reads the chain can show them.",
+      "Candy announced the move on 22 April 2026. Items of active customers, meaning people who had signed in by 20 May 2026, were moved without asking and without a fee, and in November Candy said all of those were on Solana. Items of anybody else move only when their owner asks. Until then no tool that reads the chain can show them. Before Solana they were on Palm, with a move to The Root Network begun in 2025.",
     pitfall:
-      "Candy has said that a move can be asked for up until 31 December 2026, for a fee, on its new site. After that date, read what Candy says now. Sales and supply from before the move are on another chain and are not counted here.",
+      "For those who have to ask, Candy has said it can be done up until 31 December 2026, for a fee, on its new site, and that items not moved stay visible on candy.io at least until then. After that date, read what Candy says now. Sales and supply from before the move are on another chain and are not counted here.",
     documented:
       "Candy's post of 29 April 2026 gives the date and says a technical services fee applies. Its post of 16 July 2025 describes the move from Palm to The Root Network. On 17 November 2026 it said 1.3 million of over 5 million items had been reactivated.",
     verified: true,
@@ -1500,7 +1501,7 @@ export const MECHANICS: MechanicsEntry[] = [
     category: "question",
     title: "What is a wallet, and what if I lose the phone it is on?",
     plain:
-      "A wallet is a key that can move what an address holds; the items are on the chain and not in the phone. Lose the phone and you can restore the wallet on another device with its recovery phrase, its private key, or the Google or Apple account it was made with. With none of those, the items stay visible and nobody can move them.",
+      "A wallet is a key that can move what an address holds; the items are on the chain and not in the phone. Lose the phone and you can restore the wallet on another device with its recovery phrase, its private key, or the Google or Apple account it was made with, which may also ask for the wallet's PIN. With none of those, the items stay visible and nobody can move them.",
     pitfall:
       "Write the phrase on paper and give it to nobody, here included: whoever has it has the wallet. If somebody else has the phone, move the items to a new wallet as soon as the old one is restored.",
     documented:
@@ -2124,7 +2125,10 @@ export function explainMechanics(topic: string): MechanicsEntry[] {
   const exactIds = new Set<string>();
   for (const entry of MECHANICS) {
     const pluginType = entry.pluginType?.toLowerCase();
-    if ((pluginType && asked.has(pluginType)) || asked.has(entry.id.toLowerCase())) {
+    // "it says burn delegate" names that plugin as surely as the name on its own.
+    const inWords = entry.pluginType ? wordsOf(entry.pluginType) : "";
+    const named = inWords.trim().includes(" ") && wordsOf(phrase).includes(inWords) && !MECHANICS.some((o) => o !== entry && o.pluginType && wordsOf(o.pluginType).length > inWords.length && wordsOf(o.pluginType).includes(inWords) && wordsOf(phrase).includes(wordsOf(o.pluginType)));
+    if ((pluginType && asked.has(pluginType)) || asked.has(entry.id.toLowerCase()) || named) {
       exact.push(entry);
       exactIds.add(entry.id);
     }
@@ -2151,14 +2155,18 @@ export function explainMechanics(topic: string): MechanicsEntry[] {
   }
   // Entries far behind the best one share a word with the question, not its subject.
   const best = Math.max(0, ...scored.map((s) => s.score));
+  // What the question is about, by the words people use for it, before what it shares words with.
+  const routed = exact.length > 0 ? [] : routesFor(topic).flatMap((id) => MECHANICS.filter((e) => e.id === id));
   return [
     ...exact.sort((a, b) => a.id.localeCompare(b.id)),
-    ...scored.filter((s) => s.score >= best * 0.35).sort((a, b) => b.score - a.score || a.entry.id.localeCompare(b.entry.id)).map((s) => s.entry),
+    ...routed,
+    ...scored.filter((s) => s.score >= best * 0.35 && !routed.includes(s.entry)).sort((a, b) => b.score - a.score || a.entry.id.localeCompare(b.entry.id)).map((s) => s.entry),
   ];
 }
 
 /** The words of a topic that no entry has anywhere: what the entries found are not about. */
 export function unknownWords(topic: string): string[] {
+  if (routesFor(topic).length > 0) return [];
   const { phrase } = terms(topic);
   return phrase
     .split(" ")

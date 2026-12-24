@@ -15,6 +15,7 @@
 import { createPrivateKey, createPublicKey } from "node:crypto";
 import { TypedError } from "./errors.js";
 import { RECOVERY_WORDS } from "./recovery-words.js";
+import { withoutInvisible } from "./untrusted.js";
 
 export type PastedSecret = "private-key" | "hex-key" | "recovery-phrase" | "api-key";
 
@@ -55,6 +56,9 @@ function isSecretKey(bytes: Buffer): boolean {
  */
 function holdsRecoveryPhrase(text: string): boolean {
   const words = text.normalize("NFKC").toLowerCase().match(/\p{L}+/gu) ?? [];
+  if (words.some(isJoinedPhrase) || (words.length < 12 && isJoinedPhrase(words.join("")))) return true;
+  // One word short, with nothing else in the text, is a phrase with a word left out.
+  if (words.length === 11 && words.every((w) => RECOVERY_WORDS.has(w))) return true;
   if (words.length < 12) return false;
   let run = 0;
   let known = 0;
@@ -64,7 +68,23 @@ function holdsRecoveryPhrase(text: string): boolean {
       if (++run === 12) return true;
     } else run = 0;
   }
-  return words.length % 3 === 0 && words.length <= 24 && known >= words.length - 2;
+  if (words.length % 3 !== 0 || words.length > 24) return false;
+  // Each word is told from the others by its first four letters, so some people write only those.
+  return known >= words.length - 2 || words.every((w) => RECOVERY_WORDS.has(w) || (w.length === 4 && FIRST_FOUR.has(w)));
+}
+const FIRST_FOUR: ReadonlySet<string> = new Set([...RECOVERY_WORDS].map((w) => w.slice(0, 4)));
+
+/** Letters that are nothing but 12 to 24 of the words run together: "legalwinnerthank..." went to a marketplace as a symbol. */
+function isJoinedPhrase(letters: string): boolean {
+  if (letters.length < 36 || letters.length > 192) return false;
+  /** How many words can end at each letter, one bit for each count. */
+  const at: number[] = new Array<number>(letters.length + 1).fill(0);
+  at[0] = 1;
+  for (let i = 0; i < letters.length; i++) {
+    if (!at[i]) continue;
+    for (let n = 3; n <= 8 && i + n <= letters.length; n++) if (RECOVERY_WORDS.has(letters.slice(i, i + n))) at[i + n]! |= (at[i]! << 1) & 0x1ffffff;
+  }
+  return [12, 15, 18, 21, 24].some((n) => (at[letters.length]! >> n) & 1);
 }
 
 const B58_RUN = /[1-9A-HJ-NP-Za-km-z]+/g;
@@ -114,7 +134,8 @@ function holdsApiKey(t: string, isSymbol: (s: string) => boolean): boolean {
 /** What secret this text carries, or null. A key is certain where it can be derived; the rest is judged by shape. */
 export function walletSecretIn(text: string, isSymbol: (s: string) => boolean = () => false): PastedSecret | null {
   // Nothing a person pastes on purpose is longer, and the scan stays linear.
-  const t = text.slice(0, 20_000);
+  // An invisible character inside a key hid it here, and the answer then showed the key without it.
+  const t = withoutInvisible(text.slice(0, 20_000));
   for (const [token] of t.matchAll(/(?<![1-9A-HJ-NP-Za-km-z])[1-9A-HJ-NP-Za-km-z]{64,90}(?![1-9A-HJ-NP-Za-km-z])/g)) {
     const bytes = base58Bytes(token);
     if (bytes && isSecretKey(bytes)) return "private-key";

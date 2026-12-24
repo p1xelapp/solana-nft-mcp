@@ -1,0 +1,119 @@
+// A pasted link means the collection written in it, a name means the collection
+// called that, and a nickname says what it was taken for. "marketplace/sac" was
+// answered with Stoned Ape Crew's price, 10 SOL for a collection at 0.034.
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { SOMEBODY_ELSES } from "./helpers/names-preload.mjs";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const build = path.resolve(process.argv[2] || path.join(here, ".."));
+const preload = pathToFileURL(path.join(here, "helpers", "names-preload.mjs")).href;
+const home = fs.mkdtempSync(path.join(os.tmpdir(), "solana-nft-mcp-names-"));
+const env = { HOME: home, USERPROFILE: home, NAMES_LOG: path.join(home, "asked.log"), SOLANA_NFT_MCP_NO_AUTO_KEYS: "1", SOLANA_NFT_MCP_NO_UPDATE_CHECK: "1" };
+for (const k of ["PATH", "Path", "SystemRoot", "SYSTEMROOT", "TEMP", "TMP"]) if (process.env[k]) env[k] = process.env[k];
+const client = new Client({ name: "names-test", version: "1" }, { capabilities: {} });
+await client.connect(new StdioClientTransport({ command: process.execPath, args: ["--import", preload, path.join(build, "dist", "index.js")], env, stderr: "ignore" }));
+
+let passed = 0;
+let failed = 0;
+async function check(name, fn) {
+  try {
+    await fn();
+    passed++;
+    console.log(`PASS  ${name}`);
+  } catch (e) {
+    failed++;
+    console.error(`FAIL  ${name}: ${e instanceof Error ? e.message.slice(0, 700) : String(e)}`);
+  }
+}
+async function call(name, args) {
+  const r = await client.callTool({ name, arguments: args }, undefined, { timeout: 60_000 });
+  return { ...r.structuredContent, isError: r.isError === true, all: JSON.stringify(r) };
+}
+const identify = (query) => call("identify", { query });
+const floor = async (q) => (await call("get_floor_prices", { symbols: [q] })).floors?.[0] ?? {};
+const link = (symbol) => `https://magiceden.io/marketplace/${symbol}`;
+
+for (const [symbol, [name, price]] of Object.entries(SOMEBODY_ELSES)) {
+  await check(`a link to ${symbol} is read as ${name}, by every tool that takes a link`, async () => {
+    const f = await floor(link(symbol));
+    assert.equal(f.symbol, symbol);
+    assert.equal(f.floor ?? f.floorSol, price);
+    const s = await call("get_collection_stats", { collection: link(symbol) });
+    assert.equal(s.market?.floorPriceSol, price, s.summary);
+    const i = await identify(link(symbol));
+    assert.equal(i.identifiers.meSymbol, symbol, i.summary);
+    const v = await call("verify_claim", { claim: "floor", subject: link(symbol), expected: price });
+    assert.ok(!/Stoned Ape|Solana Monkey|Degenerate Ape/.test(v.all), v.explanation);
+  });
+}
+
+await check("a nickname that is another collection's symbol says what it was read as", async () => {
+  for (const [typed, name, other] of [["sac", "Stoned Ape Crew", "Solana Alien Club"], ["monkes", "Solana Monkey Business", "Calvary Monkes"], ["solgods", "SolGods", "Gods"]]) {
+    const s = await call("get_collection_stats", { collection: typed });
+    assert.ok(s.readAs?.includes(name) && s.readAs.includes(other), `${typed}: ${s.readAs}`);
+    assert.ok(s.summary.startsWith(s.readAs), "it comes first");
+    assert.ok((await identify(typed)).summary.includes(other), typed);
+  }
+  assert.equal((await call("get_collection_stats", { collection: "mad_lads" })).readAs, undefined, "a symbol typed whole needs no note");
+});
+
+await check("one word that is a symbol and another collection's name gives both", async () => {
+  const f = await floor("heroes");
+  assert.match(f.readAs ?? "", /symbol of Just Heroes.*marvelousdegen/);
+  const i = await identify("heroes");
+  assert.equal(i.identifiers.meSymbol, "marvelousdegen");
+  assert.match(i.summary, /also the symbol of another collection, Just Heroes/);
+});
+
+await check("a name in Magic Eden's directory is not answered with a better known one that shares a word", async () => {
+  for (const [name, symbol] of [["The Bull Club", "the_bull_club"], ["Fearless Bulls", "fearless_bull"], ["Magic Mint", "magic_mint"], ["The Capital", "the_capital"], ["Solana Bulls Club", "solana_bulls_club"], ["The Portals", "theportals"], ["Mad Scientists", "mad_scientists_"], ["SolGods", "solgods_"], ["Genesis Genopets", "genopets"]]) {
+    const i = await identify(name);
+    assert.equal(i.identifiers.meSymbol, symbol, `${name}: ${i.summary}`);
+  }
+  for (const word of ["penguins", "degens"]) assert.equal((await identify(word)).kind, "ambiguous", word);
+  assert.equal((await identify("Portals")).identifiers.meSymbol, "portals");
+});
+
+await check("a collection of Solana is not said to belong to another chain", async () => {
+  const i = await identify("Kanpai Pandas");
+  assert.equal(i.identifiers.meSymbol, "kanpaipandas");
+  assert.ok(!/reads Solana only|Ethereum/.test(i.summary), i.summary);
+  assert.match((await identify("Pudgy Penguins")).summary, /an Ethereum collection/);
+});
+
+await check("a link is read however it was pasted", async () => {
+  for (const text of [`<${link("sac")}>`, `"${link("sac")}"`, `is this one ok? ${link("sac")}).`, "look at magiceden.io/marketplace/sac please", `${link("sac")}?activeTab=items`, `${link("sac")}/activity`]) assert.equal((await identify(text)).identifiers.meSymbol, "sac", text);
+  for (const text of ["https://opensea.io/collection/mad-lads/overview", "https://magiceden.io/collections/solana/mad_lads"]) {
+    const i = await identify(text);
+    assert.ok(/mad.lads/i.test(JSON.stringify(i.identifiers)), `${text}: ${i.summary}`);
+  }
+  assert.equal((await identify("\"Mad Lads\"")).identifiers.meSymbol, "mad_lads");
+});
+
+await check("a link to another chain is refused by name, and nothing is asked", async () => {
+  fs.writeFileSync(env.NAMES_LOG, "");
+  for (const [url, chain] of [["https://magiceden.io/collections/ethereum/degods", "Ethereum"], ["https://opensea.io/assets/ethereum/0xbc4ca0eda7647a8ab7c2061c2e118a18a936f13d/1", "Ethereum"], ["https://magiceden.io/ordinals/marketplace/nodemonkes", "Bitcoin"], ["https://magiceden.io/runes/DOG", "Bitcoin"], ["https://opensea.io/item/base/0xbc4ca0eda7647a8ab7c2061c2e118a18a936f13d/1", null]]) {
+    const i = await identify(url);
+    assert.deepEqual(i.identifiers, {}, url);
+    assert.match(i.summary, /reads Solana only/, url);
+    if (chain) assert.ok(i.summary.includes(chain), `${url}: ${i.summary}`);
+  }
+  assert.equal(fs.readFileSync(env.NAMES_LOG, "utf8"), "");
+});
+
+await check("a link in a sentence to a site not known here is still refused", async () => {
+  const i = await identify("is https://magiceden-claim.example/marketplace/mad_lads safe?");
+  assert.deepEqual(i.identifiers, {});
+  assert.match(i.summary, /Do not connect a wallet/);
+});
+
+await client.close();
+fs.rmSync(home, { recursive: true, force: true });
+console.log(`\n${passed} passed, ${failed} failed`);
+process.exit(failed ? 1 : 0);

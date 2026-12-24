@@ -38,7 +38,13 @@ Items and addresses
   sending to all holders, time zones, two tools naming two owners, what happens
   when a company closes, and when Candy moved to Solana. A name from another
   chain or app, such as VeVe or Bored Ape, is said to be one.
+- `explain_mechanics` understands a worried question. "Someone hacked me and
+  took everything" was answered with Magic Eden's order book; it now leads with
+  what to do when a wallet is being emptied. When a longer question gets no safety
+  entry, the answer says which two topics to ask for if money is at risk.
 - `get_asset` says in its first line whether Magic Eden shows the item for sale.
+- `get_asset` says first when an item only names a collection that has not
+  verified it, which is how a copy looks.
 - `get_trending` reads 32 well-known collections one by one when neither
   marketplace gives a ranking, and says that it is not one.
 - 70 well-known collections that Magic Eden's own directory leaves out, because
@@ -50,6 +56,14 @@ Items and addresses
 - `get_floor_prices`, `find_listings`, `get_collection_sales`,
   `get_top_traders` and floor claims take a collection's plain name, not only
   its symbol. A name two collections share is refused with both listed.
+- A pasted link means the collection written in it. The link to `sac` was
+  answered with Stoned Ape Crew, whose nickname that is, and the same happened with
+  `fenix`, `monkes` and `degen_apes`. A nickname typed by hand now says what it was
+  read as, and so does one word that is a symbol of one collection and the name of
+  another. A link can stand in brackets, in quotes or in a sentence, and one to
+  another chain is refused by that chain's name.
+- A name in Magic Eden's directory is no longer answered with a better known
+  collection that shares a word: "The Bull Club" was read as Fearless Bulls Club.
 - A well-known collection of another chain, such as Pudgy Penguins or
   Moonbirds, is said to be one before the Solana collections that borrow its
   name. Pokemon, One Piece and Yu-Gi-Oh cards lead to Collector Crypt.
@@ -96,6 +110,19 @@ Items and addresses
   search, stats, sales and listings. It was read as a single item, or refused.
 - "Absolute Batman (2024) #1" in `search_collections` finds that issue in the
   bundled list, which files it as "(2024-) #1", and not its Ashcan edition.
+
+Older NFTs
+
+- The holder in a history comes from the wallets' own token accounts. When the
+  newest transaction and the chain disagree, nobody is named instead of the wrong
+  wallet. A move for a price, a private sale and a failed read are told apart.
+- A Token-2022 item that is paused, taxed, tied to a program or fixed to one wallet
+  says so first in `get_asset_trust`.
+- Items burned down to a supply of none are left out of counts, holders and
+  listings. A royalty is added to a price only when every item owes it, and
+  the answer says why when it is not.
+- A slow or broken-off list of transactions gives what was read, with the gap
+  named, within the time a client waits.
 
 Holders and wallets
 
@@ -164,6 +191,14 @@ Listings
   so any page under 33 came back empty. A whole page is now always read, and
   when a first page comes back empty every listing search reads the next one and
   says the cheapest rows were left out.
+
+Pasted secrets
+
+- A private key, a recovery phrase or an API key pasted into any tool is refused
+  before anything is looked up, is not repeated, and comes with what to do next.
+  That holds for a key split over lines, in hexadecimal or with an invisible
+  character in it, and for a phrase run together, shortened to four letters a word,
+  or one word short.
 
 Busy sources
 

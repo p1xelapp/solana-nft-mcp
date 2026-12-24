@@ -1,0 +1,404 @@
+/**
+ * What a plain question is about, in the words people really use.
+ *
+ * The entries of explain_mechanics are found by counting shared words, and a
+ * worried sentence shares few. "someone hacked me and took everything" was
+ * answered with Magic Eden's order book, because "me" is also short for Magic
+ * Eden, and "my wallet is sending out money by itself" with a plugin that
+ * freezes what an item may spend (2026-12-24). These rules are asked first, and
+ * the word count fills in behind them.
+ *
+ * The order is the point: a rule nearer the top is about something that costs
+ * more to answer late. Each names the entries to show, best first.
+ */
+interface Route {
+  /** Ids of entries in mechanics.ts. */
+  show: readonly string[];
+  when: RegExp;
+  unless?: RegExp;
+}
+
+const SECRET = "(?:(?:seed|recovery|secret|backup|pass) ?(?:phrase|phrases|words?|frase|code)|private keys?|priv key|(?:12|24|twelve|twenty four) (?:secret |magic |recovery |seed )?words?|secret (?:words?|key|recovery)|(?:my|the|her|his|your) (?:special |secret )?words)";
+const DEVICE = "(?:phone|iphone|android|samsung|cell|cellphone|mobile|laptop|computer|pc|ipad|tablet|device)";
+const FAMILY = "(?:son|daughter|kid|kids|child|children|grandson|granddaughter|nephew|niece|teenager|brother|sister|wife|husband|boy|girl)";
+
+const ROUTES: readonly Route[] = [
+  {
+    show: ["q-taxes"],
+    when: /\b(?:tax|taxes|taxed|taxable|1099\w*|irs|hmrc|cra|cost basis|capital gains?|accountant|cpa|turbotax|write (?:it |them |this |that )?off|deduct\w*|owe (?:the )?(?:government|irs)|what do (?:i|they|we) owe|report (?:my |the |any )?(?:nft |crypto |card )?(?:loss|losses|gains?|income|profits?))\b/,
+  },
+  // A phone that is gone comes before "stolen": the wallet on it may be fine.
+  {
+    show: ["q-lost-phone"],
+    when: new RegExp(`\\b(?:lost|lose|losing|broke|broken|spil+ed|spilt|water|crashed|cracked|drop+ed|smashed|died|dead|new|stolen|stole|changed|replaced|reset|wiped|fell|left)\\b(?: \\w+){0,5} ${DEVICE}\\b|\\b${DEVICE}\\b(?: \\w+){0,4} (?:lost|broke|broken|died|dead|stolen|gone|cracked|smashed|reset|wiped)\\b`),
+    unless: /\b(?:saga|seeker|genesis token)\b/,
+  },
+  {
+    show: ["q-lost-phone"],
+    when: new RegExp(`\\b(?:lost|lose|losing|forgot|forget|forgotten|cant find|cannot find|dont have|never wrote|didnt write|misplaced|threw away|dont remember|cant remember)\\b(?: \\w+){0,4} (?:password|passcode|pin|${SECRET})\\b|\\b(?:locked out|log(?:ged)? (?:me )?(?:back )?(?:in|out|into)|sign(?:ed)? (?:me )?(?:back )?(?:in|out)|cant (?:get|log) (?:back )?(?:in|into)|cant (?:open|access) (?:my )?(?:wallet|phantom|solflare|backpack)|(?:wallet|phantom)(?: \\w+){0,3} cant (?:open|access|get (?:in|into)|use)(?: anymore)?)\\b|\\bback ?(?:ing )?up\\b(?: \\w+){0,3} (?:wallet|phantom|phrase)\\b|\\b(?:deleted|uninstalled|removed)\\b(?: \\w+){0,3} (?:app|phantom|solflare|backpack|wallet)\\b|\\brestore\\b(?: \\w+){0,3} (?:wallet|phantom)\\b`),
+  },
+  {
+    show: ["q-lost-phone", "q-send-to-someone"],
+    when: /\b(?:died|dies|passed away|passed on|deceased|inherit\w*|widow\w*|estate|heirs?|if i die|when i die|late (?:husband|wife|father|mother|dad|mom|mum|brother|uncle))\b/,
+  },
+  {
+    show: ["q-wallet-drained", "q-is-this-a-scam"],
+    when: new RegExp(
+      [
+        // Said as something that happened.
+        "\\b(?:hacked|hacker|hackers|got hack|drained|drainer|draining|emptied|robbed|phished|compromised|stole|stolen|stealed|stealing|theft|thief|thieves|rugged|rug ?pull\\w*)\\b",
+        "\\b(?:hack|hacks|hacking|robbing|scam) (?:me|us|my)\\b",
+        "\\bsc[ae]m+(?:e?d|ered)\\b",
+        "\\b(?:took|taking|takes|cleaned out|wiped out)\\b(?: \\w+){0,3} (?:everything|all|nfts?|cards?|sol|money|wallet|funds|collection)\\b",
+        "\\beverything (?:i (?:had|own|owned) )?(?:is |was |has |just |got )*(?:gone|missing|disappeared|taken|vanished)\\b",
+        "\\b(?:wallet|account|balance|sol)\\b(?: \\w+){0,3} (?:empty|emptied|empties|emptying|at zero|is zero|is 0|drops? to|going down|goes down)\\b",
+        "\\b(?:wallet|money|sol|funds|nfts?|cards?|coins?|tokens?|stuff)\\b(?: \\w+){0,6} (?:by itself|by themselves|on its own|on their own|without (?:me|my|asking)|i didnt (?:do|make|send|approve)|i did not (?:do|make|send|approve))\\b",
+        // Gave the secret away.
+        `\\b(?:gave|given|typed|entered|put|shared|sent|told|posted|pasted|showed|wrote|submitted|uploaded|leaked|exposed|replied|i read|read out|said)\\b(?: \\w+){0,8} ${SECRET}\\b`,
+        `\\b${SECRET}\\b(?: \\w+){0,5} (?:leaked|exposed|got out|was seen|has been seen)\\b`,
+        // Went somewhere unasked, or somebody else can move it.
+        "\\b(?:went|goes|going|go|sent|moved) (?:out|to (?:some|an?|another)(?: \\w+){0,2} (?:address|wallet|account))\\b(?: \\w+){0,8} (?:never|second|every time|as soon|not me|dont know)\\b",
+        "\\b(?:unknown|strange|weird|random)\\b(?: \\w+){0,3} (?:approval|permission|delegate|account can|wallet can|wallet shows)\\b|\\b(?:delegate|approval)\\b(?: \\w+){0,6} (?:i never|i didnt|never set)\\b",
+        "\\b(?:sold|listed|moved)\\b(?: \\w+){0,8} (?:i didnt|i never|i did not|not by me)\\b",
+        // Approved something.
+        "\\b(?:signed|approved|accepted|authorized|confirmed)\\b(?: \\w+){0,5} (?:weird|strange|something|wrong|suspicious|bad|fake|transaction|popup|pop up|request|contract|without reading|by mistake)\\b",
+        "\\b(?:clicked|opened|connected|linked)\\b(?: \\w+){0,9} (?:link|site|website|page|wallet|popup|dapp)\\b",
+        "\\b(?:the )?police\\b|\\breport (?:a |the |this |my |him |her )?(?:theft|scam\\w*|fraud|crime|thief)\\b|\\b(?:someone|somebody|they|he|she) (?:has|have|is in|got into|got in|have access to) (?:access to )?my (?:wallet|phantom|account|nfts?)\\b",
+      ].join("|"),
+    ),
+    unless: /\b(?:son|daughter|kid|child|grandson|granddaughter|nephew|niece|teenager|brother|sister|wife|husband)\b(?: \w+){0,3} (?:bought|spent|purchased|ordered)\b|\bcandy\b.*\bsolana\b.*\bby themselves\b|\b(?:can|could|will|would|going to|gonna)\b(?: \w+){0,3} (?:be stolen|get stolen|get hacked|be hacked|get drained)\b/,
+  },
+  {
+    show: ["venue-candy-sealed-item"],
+    when: /\bsealed items?\b|\bcandy\b.*\b(?:blank|no) (?:name|stats|details|traits)\b/,
+  },
+  {
+    show: ["q-wash-trading"],
+    when: /\b(?:back and forth|(?:buy|buys|buying|bought|sell|sells|selling) (?:it |them )?(?:from|to) (?:themsel\w+|himself|herself|(?:his|her|their) own)|same (?:guys?|people|wallets?|person|two) (?:\w+ )?(?:buying|trading|selling)|wash ?trad\w*|(?:fake|faked|inflated) (?:sales?|volume)|sales?(?: \w+){0,5} look(?:s)? fake|selling (?:it |them )?to (?:himself|themselves|itself))\b/,
+  },
+  {
+    show: ["q-is-it-genuine"],
+    when: /\b(?:counterfeit\w*|genuine|authentic\w*|replica|knock ?offs?|one letter|(?:same|copied) (?:art|picture|name|image)s?|the real (?:one|deal|collection)|looks? fake|(?:is|are|if) (?:it|this|mine|that|these|they|my \w+)(?: \w+){0,4} (?:fake|real|original|copy))\b/,
+    unless: /\b(?:compressed|cnfts?|message|email|site|website|link|offer|person|support|giveaway)\b/,
+  },
+  {
+    show: ["q-is-this-a-scam", "q-hide-spam"],
+    when: /\b(?:random|unknown|strange|weird|mystery|mysterious|unexpected|unsolicited|surprise)\b(?: \w+){0,4} (?:nfts?|tokens?|coins?|items?|cards?|airdrops?|things?|pictures?|collectibles?|drops?)\b|\b(?:nfts?|tokens?|coins?|items?|cards?|airdrop|something|things?|stuff)\b(?: \w+){0,6} (?:i (?:never|didnt|did not|dont|do not) (?:buy|bought|buyed|ask\w*|order\w*|know|recogni[sz]e|remember|want\w*)|out of nowhere|showed up|appeared|just popped)\b|\b(?:stranger|someone|somebody|random (?:person|guy|wallet)|nobody i know)\b(?: \w+){0,2} (?:sent|airdropped|dropped|gave) me\b/,
+    unless: /\b(?:tax|metadata|token.?2022|standard)\b|\b(?:address|wallet) i (?:dont|do not) (?:know|recogni[sz]e)\b/,
+  },
+  {
+    show: ["q-is-this-a-scam"],
+    when: new RegExp(
+      [
+        "\\b(?:legit|legitimate|scams?|scam+(?:er|ers|ing|y)|phish\\w*|fraud\\w*|suspicious|sus|sketchy|shady|fishy|trustworthy|bait|trap|trick|too good to be true|guaranteed|10x|100x|screen ?shar\\w*|anydesk|teamviewer|remote access)\\b",
+        "\\b(?:ask|asks|asked|asking|told|tells|telling|wants|wanted|pushing|pressuring|begging) (?:me|us|my \\w+) (?:to|for|that)\\b",
+        `\\b${SECRET}\\b`,
+        "\\b(?:validate|validation|verify|verification|sync|synchroni[sz]e|upgrade|activate|reactivate|unlock|confirm|rectify|migrate)\\b(?: \\w+){0,2} (?:wallet|phantom|account)\\b",
+        "\\b(?:won|winner|prize|giveaway|give away|lottery|claim (?:your|my|a|the|this|it|free|reward\\w*|now)|free (?:nfts?|sol|airdrop|usdc|money|crypto|coins?|tokens?)|double (?:my|your) (?:sol|money|crypto))\\b",
+        "\\b(?:dm|dms|dmed|dmd|dming|messaged|messaging|emailed|texted|contacted|wrote me|calling me|called me|writes me)\\b",
+        "\\b(?:guy|someone|somebody|person|people|admin|mod|moderator|support|agent|stranger|friend|girl|dude|man|woman)\\b(?: \\w+){0,4} (?:on|from|in) (?:discord|telegram|twitter|whatsapp|instagram|facebook|reddit|x|phantom|magic eden|opensea|candy|support)\\b",
+        "\\b(?:phantom|magic eden|opensea|candy|solana|wallet|customer|tech) (?:support|help ?desk|team|admin|staff|employee|agent)\\b",
+        "\\b(?:got|received|recieved|get|getting) (?:an? |this |some )?(?:email|e mail|text|sms|message|msg|letter|dm|call)\\b|\\b(?:email|message|text|popup|pop up) (?:says|said|saying)\\b|\\b(?:email|message|text|popup|pop up|site|website|link|page) (?:asks|asked|asking|wants|telling|tells|told)\\b",
+        "\\b(?:safe|ok|okay|alright|dangerous|risky|bad|smart)\\b(?: \\w+){0,2} to (?:connect|open|click|sign|share|give|accept|trade|swap|use|link|approve|scan|enter|show|post|tell|touch|download|install|join|paste|type)\\b|\\bshould i (?:open|click|sign|accept|connect|scan|approve|answer|reply|trust)\\b",
+        "\\bis (?:this|that|it|he|she|the site|this site|this link|this website|this person) (?:\\w+ )?(?:safe|real|trusted)\\b|\\bcan i trust\\b",
+        "\\b(?:server|app|tool|bot|program|you|u)\\b(?: \\w+){0,3} (?:steal|need my (?:wallet|key|phrase|seed|password)|take my (?:nfts?|sol|money))\\b",
+        "\\b(?:steal|hack|drain|take)\\b(?: \\w+){0,5} (?:my|with my|from my|just my|knowing my|have my|has my|know my) (?:wallet )?address\\b|\\b(?:know|knows|share|sharing|give|giving|have|has|got|post|posting|show|public) (?:out )?(?:my |your )?(?:public )?(?:wallet )?address\\b",
+        "\\b(?:send|pay)\\b(?: \\w+){0,4} (?:first|upfront|up front|deposit)\\b|\\b(?:unlock|release|gas|processing|verification) fee\\b|\\bqr code\\b",
+      ].join("|"),
+    ),
+    unless: /\bwhat (?:is|are) (?:a |an )?(?:compressed|cnfts?|programmable|pnfts?|delegates?)\b|\bcollectors? address\b|\bverify (?:a|the|this) (?:claim|collection|owner|sale)\b/,
+  },
+  {
+    show: ["venue-candy-auctions-are-off-chain-until-settled"],
+    when: /\bcandy\b.*\bauctions?\b|\bauctions?\b.*\bcandy\b/,
+  },
+  {
+    show: ["venue-candy-wallet-migration-october-2026", "q-candy-moved-to-solana"],
+    when: /\bcandy\b.*\b(?:different|new|another|other|changed) (?:wallet|address)\b|\bcandy wallet\b(?: \w+){0,4} (?:chang\w*|mov\w*|claim\w*)\b/,
+  },
+  {
+    show: ["q-candy-moved-to-solana"],
+    when: /\bpalm\b|\broot network\b|\bcandy\b.*\b(?:migrat\w*|mov(?:e|ed|es|ing)|transfer\w*|switch\w*|old|forgot\w*|deadline|reactivat\w*|solana|202[0-5]|where (?:did|are|is))\b|\b(?:migrat\w*|mov(?:e|ed|ing)|old|deadline|where (?:did|are|is))\b.*\bcandy\b/,
+    unless: /\b(?:floor|cheapest|sales?|price|royalt\w*|sealed|buy ?back|auction|burn\w*|wallet claim\w*|sell|selling|sold|delegate|escrow|stale listing)\b/,
+  },
+  {
+    show: ["q-list-on-tensor"],
+    when: /\b(?:delist|unlist|cancel (?:my |the |a )?listings?|list|sell|take (?:it |this |my \w+ )?(?:down|off))\b(?: \w+){0,6} tensor\b/,
+    unless: /\bcheapest|listed\b/,
+  },
+  {
+    show: ["venue-opensea-solana"],
+    when: /\b(?:delist|unlist|cancel (?:my |the |a )?listings?|list|sell|take down)\b(?: \w+){0,6} opensea\b|\bopensea\b(?: \w+){0,4} (?:support|work|works|have|has|use|with|for|on)(?: \w+){0,3} solana\b/,
+    unless: /\b(?:cheapest|ethereum)\b/,
+  },
+  {
+    show: ["venue-magiceden-order-book"],
+    when: /\b(?:delist\w*|unlist\w*|cancel (?:my |the |a )?listings?|take (?:it|this|my \w+) off (?:the )?(?:market|sale)|how (?:do i|can i|to) (?:list|sell)(?: \w+){0,5} (?:on )?magic eden)\b/,
+    unless: /\b(?:tensor|opensea)\b/,
+  },
+  {
+    show: ["q-refund-or-undo"],
+    when: new RegExp(
+      [
+        "\\b(?:refund\\w*|undo|charge ?back|money back|give it back|send (?:it|them) back|return (?:it|my|this|the)|by (?:mistake|accident)|accident|accidentally|accidently|accidentaly|mistakenly|overpaid|over paid|regret|changed my mind|buyers remorse|fat finger\\w*|misclick\\w*|typo|(?:way )?too cheap|be cancell?ed|(?:bought|buy|paid|charged)(?: \\w+){0,3} twice|got two)\\b",
+        "\\b(?:burn(?:ed|t)?|delet(?:ed|e)|destroyed)\\b(?: \\w+){0,8} (?:real one|wrong|get it back|didnt mean|by mistake|thinking)\\b",
+        "\\b(?:wrong|incorrect|bad|different) (?:address|adress|addres|adres|wallet|one|nfts?|items?|cards?|person|account|collection|price|amount)\\b",
+        "\\b(?:paid|payed|sold|listed|bought|spent|sent)\\b(?: \\w+){0,6} (?:instead of|when i meant|but i meant|by an extra)\\b",
+        `\\b${FAMILY}\\b(?: \\w+){0,4} (?:bought|buyed|spent|purchased|charged|paid|used my|ordered)\\b`,
+        "\\b(?:cancel|reverse|stop|take back)\\b(?: \\w+){0,3} (?:purchase|order|transaction|payment|transfer|sale|trade)\\b",
+        "\\bmy (?:credit|debit) card\\b|\\bwant my money\\b|\\bripped off\\b|\\brip ?off\\b",
+      ].join("|"),
+    ),
+    unless: /\b(?:mint|price wrong|wrong price shown|tax\w*)\b/,
+  },
+  {
+    show: ["q-closed-marketplaces"],
+    when: /\b(?:exchange ?art|hyperspace|form ?function|solanart|coral ?cube|digital ?eyes|solsea)\b|\b(?:marketplaces?|markets?|platforms?|sites?)\b(?: \w+){0,4} (?:closed|shut|gone|died|dead|offline|no longer (?:works?|exists?))\b/,
+    unless: /\bstak\w*\b/,
+  },
+  {
+    show: ["q-stale-listing-after-move"],
+    when: /\bstill (?:\w+ )?(?:listed|for sale|on sale)\b|\bstill (?:says|shows?|showing|appears?)(?: \w+){0,4} (?:listed|for sale|on sale|listing)\b/,
+  },
+  {
+    show: ["q-owner-differs"],
+    when: /\bdifferent (?:people|persons?|owners?|holders?)\b|\b(?:owner|owners|owned by|owns)\b(?: \w+){0,5} (?:differ\w*|wrong|stale|out of date|not me|old owner)\b|\bwrong owner\b/,
+  },
+  {
+    show: ["q-floor-differs"],
+    when: /\b(?:floor|floors|price|prices|cheapest|lowest)\b(?: \w+){0,8} (?:dont match|doesnt match|not match\w*|differ|differs|different|not the same|disagree)\b|\bdifferent (?:floors?|prices?)\b/,
+  },
+  {
+    show: ["q-collection-looks-quiet"],
+    when: /\b(?:nothing (?:has |have |is |was )?(?:sold|selling|sells)|no sales|no one (?:is )?(?:buying|sells)|nobody (?:is )?(?:buying|buys)|hasnt sold|havent sold|(?:collection|it)(?: \w+){0,2} (?:dead|quiet))\b/,
+    unless: /\bnfts? dead\b/,
+  },
+  {
+    show: ["venue-magiceden-royalties", "q-who-gets-paid"],
+    when: /\b(?:skip|avoid|bypass|dodge|not pay\w*|dont pay|without paying|optional|enforced|have to pay|forced)\b(?: \w+){0,5} royalt\w*|\broyalt\w*(?: \w+){0,5} (?:optional|enforced|mandatory|forced|skip|avoid)\b/,
+    unless: /\b(?:tensor|opensea|plugin|core|rule ?set)\b/,
+  },
+  {
+    show: ["q-company-closes"],
+    when: /\b(?:bankrupt\w*|ftx|out of (?:business|buisness)|shut(?:s|ting|ing)? (?:it )?down|shutdown|closes (?:down|shop)?|closing down|close down|goes (?:under|away|bust)|go (?:under|bust|away)|stops? existing|servers? (?:go|goes) (?:down|off)|disappears|folds)\b/,
+  },
+  {
+    show: ["q-staking"],
+    when: /\b(?:stak(?:e|ed|es|ing)|unstak\w*)\b/,
+  },
+  {
+    show: ["q-loan"],
+    when: /\b(?:borrow\w*|loans?|lend\w*|lent|collateral|repay\w*|sharky|citrus|liquidat\w*|defaulted)\b/,
+  },
+  {
+    show: ["q-phone-token"],
+    when: /\b(?:saga|seeker)\b/,
+  },
+  {
+    show: ["q-sol-domain"],
+    when: /\bsol (?:domain|name|address name|handle)s?\b|\b\w+\.sol\b| \.sol\b|\b(?:sns|bonfida)\b/,
+  },
+  {
+    show: ["q-copyright"],
+    when: /\b(?:copyright\w*|trademark\w*|t ?shirts?|tshirts?|hoodies?|mugs?|stickers?|posters?|logo|merch\w*|commercial(?:ly)?|own the (?:art\w*|image|picture|rights|character)|rights to|profile pic\w*|pfp of|print (?:it|my|the|this|and|out|copies)|use (?:my|the|it|this)(?: \w+){0,5} (?:for|on|in|as) (?:my |a |our )?(?:business|book|video|youtube|website|brand|company|store|shop|wall|cards?))\b/,
+  },
+  {
+    show: ["venue-collector-crypt"],
+    when: /\b(?:physical|redeem\w*|slabs?|shipp?(?:ed|ing|s)?|mail(?:ed)? (?:it|me|the)|deliver\w*|graded cards?|real card|actual card|vaulted|in hand)\b/,
+    unless: /\b(?:candy|comics?|worth|price|floor|cheapest|genuine|fake|verify)\b/,
+  },
+  {
+    show: ["q-prices-not-converted-to-dollars"],
+    when: /\b(?:prices?|floor|value|show\w*|see it|display\w*)\b(?: \w+){0,4} (?:in|to|into) (?:us |my )?(?:dollars|usd|euros?|pounds|gbp|eur|cad|aud|yen|local currency|own currency)\b/,
+  },
+  {
+    show: ["venue-collector-crypt-insured-value"],
+    when: /\binsur\w*\b/,
+  },
+  {
+    show: ["q-cash-out"],
+    when: /\b(?:cash(?:ing)? (?:it |them |this |my \w+ )?out|cashout|off ?ramp|bank|paypal|venmo|zelle|revolut|cash ?app|(?:into|in|to|for) (?:real |actual |us )?(?:dollars|usd|cash|money|euros?|pounds|fiat)|real (?:money|cash|dollars)|money out|where(?:s| is| did)(?: \w+){0,2} money|(?:to|on|in|into) (?:coinbase|kraken|binance|robinhood|an exchange)|get paid|got (?:paid in )?usdc|withdraw (?:my |the )?(?:money|sol|usdc|funds|cash)|sol (?:in)?to (?:dollars|usd|cash|money|bank))\b/,
+    unless: /\b(?:floor|convert\w* the (?:floor|price)|prices? in (?:dollars|usd)|show\w*(?: \w+){0,3} (?:dollars|usd)|buy (?:it |one |nfts? )?with)\b/,
+  },
+  {
+    show: ["q-picture-missing"],
+    when: /\b(?:video|animation|picture|pictures|image|images|art|artwork|photo|pic|pics|preview|thumbnail)\b(?: \w+){0,5} (?:missing|gone|blank|broken|loading|load|loads|grey|gray|black|white|empty|play|playing|not show\w*|dont show|doesnt show|wont show|disappeared|changed)\b|\b(?:gr[ae]y|blank|black|white|empty|broken) (?:box|square|image|picture|screen)\b|\b(?:cant see|no|lost (?:its|the|their)) (?:the |my |any )?(?:picture|image|art|artwork|photo)\b/,
+  },
+  {
+    show: ["q-which-marketplaces"],
+    when: /\b(?:(?:which|what) (?:sites?|marketplaces?|markets?|places?|apps?)|where (?:can|do|should) (?:i|you|we|people) (?:\w+ )?(?:sell|list|buy|trade))\b/,
+  },
+  {
+    show: ["q-cancel-approval"],
+    when: /\bpermissions?\b|\b(?:sites?|apps?|websites?|programs?)\b(?: \w+){0,4} (?:touch|access|control|connected to|see|move|spend)\b(?: \w+){0,3} (?:my|wallet|nfts?)\b|\b(?:remove|revoke|disconnect|unlink|undo|cancel|delete|withdraw)\b(?: \w+){0,4} (?:permissions?|approvals?|access|sites?|websites?|apps?|dapps?|connections?|delegates?)\b/,
+  },
+  {
+    show: ["q-burn-rent"],
+    when: /\bburn\w*\b(?: \w+){0,8} (?:sol|money|something|rent) back\b|\bget (?:some |the |my )?(?:sol|rent) back\b/,
+  },
+  {
+    show: ["q-hide-spam", "q-burn-rent"],
+    when: /\b(?:spam|junk|garbage|trash|get rid of|unwanted|clean (?:up |out )?(?:my )?wallet|declutter|too many (?:random )?nfts)\b/,
+    unless: /\btrash pandas?\b/,
+  },
+  {
+    show: ["standard-tm-frozen", "standard-pnft"],
+    when: /\b(?:frozen|freezed|locked)\b/,
+    unless: /\b(?:sell|sale|list|listing|transfer|send|move|trade|locked out|delegate|permanent)\b/,
+  },
+  {
+    show: ["q-can-i-list-this"],
+    when: /\b(?:cant|cannot|wont let me|unable to|not able to|not letting me|doesnt let me|failed to|fails to|why cant i|impossible to|error (?:when|trying))\b(?: \w+){0,4} (?:sell|list|transfer|send|move|trade)\b|\b(?:says|its|is|shows?) (?:frozen|locked|not transferable|untransferable)\b|\b(?:sell|sale|list|listing)\b(?: \w+){0,6} (?:error|fails?|failed|doesnt work|not work\w*)\b|\berror\b(?: \w+){0,6} (?:sell|list|listing|sale)\b/,
+  },
+  {
+    show: ["q-not-showing-in-my-wallet", "q-moved-to-unknown-wallet"],
+    when: /\b(?:not|dont|doesnt|cant|cannot|wont|didnt|isnt|arent|never|havent|hasnt|no longer|stopped) (?:\w+ )?(?:see|seeing|show|showing|showed|shows|appear|appeared|appearing|find|arrive|arrived|come|came|receive|received|get|got|there|in my wallet|visible)\b|\b(?:disap+ear\w*|dis+ap+ear\w*|vanish\w*|went missing|goes missing|is missing|are missing|missing from|(?:is|are|was|were|all|just|nfts?|cards?|its) gone|shows? (?:nothing|no nfts?|empty|zero|0)|gone from|gone missing|where (?:did|are|is|has)(?: \w+){0,4} (?:nfts?|cards?|items?|comics?|collection|go|gone|went))\b/,
+    unless: /\b(?:floor|cheapest|site is gone|sales?|sell|sold|dont get (?:it|how|why|what)|not getting (?:it|how))\b/,
+  },
+  {
+    show: ["q-moved-to-unknown-wallet"],
+    when: /\b(?:moved|sent|went|sitting|sits|is|owned|held)\b(?: \w+){0,4} (?:unknown|another|different|strange|random|someone elses|somebody elses|wallet i (?:dont|do not)|address i (?:dont|do not))\b(?: \w+){0,2}(?: (?:wallet|address|account|know|recogni[sz]e))?/,
+    unless: /\bcollection\b|\btoken i\b/,
+  },
+  {
+    show: ["venue-collector-crypt-gacha"],
+    when: /\bgachas?\b/,
+    unless: /\bbuy ?back\b/,
+  },
+  {
+    show: ["q-standard-migration"],
+    when: /\b(?:upgrad\w*|migrat\w*|convert\w*|switch\w*)\b(?: \w+){0,4} (?:to|into) (?:metaplex )?(?:core|pnfts?|programmable|compressed)\b/,
+  },
+  {
+    show: ["q-airdrop-to-holders"],
+    when: /\b(?:snapshot|air ?drop (?:to|something to|a|my)|send (?:something |tokens? |nfts? )?to (?:all )?(?:my |our |the )?holders|list of (?:my |our |all )?holders)\b/,
+  },
+  {
+    show: ["q-mint-my-own"],
+    when: /\b(?:how (?:do|can|to|much)(?: \w+){0,4} mint\w*|make (?:my|our|an?|some) (?:own )?(?:nfts?|collection)|creat(?:e|ing) (?:my|our|an?|some) (?:own )?(?:nfts?|collection)|launch (?:my|our|an?) (?:own )?(?:nft|collection)|turn my (?:art|photos?|drawings?|pictures?|music)|cost to mint|mint (?:my|our|\d+))\b/,
+  },
+  {
+    show: ["q-bridge"],
+    when: /\b(?:bridg(?:e|ed|ing)|wormhole|cross ?chain|(?:to|on|onto|into|over to) (?:ethereum|eth|polygon|base|bitcoin|another (?:chain|blockchain)|other (?:chain|blockchain)|a different (?:chain|blockchain)))\b/,
+    unless: /\b(?:floor|price|swap to eth)\b/,
+  },
+  {
+    show: ["q-make-an-offer"],
+    when: /\b(?:offers?|bids?|bidding|low ?ball\w*|haggle|negotiate|counter ?offer|(?:anyone|anybody|someone|somebody|who) (?:wants?|willing) to buy)\b/,
+  },
+  {
+    show: ["q-send-to-someone"],
+    when: /\b(?:gift\w*|give|giving|send|sending|transfer\w*|move|moving|christmas|birthday|present)\b(?: \w+){0,7} (?:brother|sister|friend|friends|dad|father|mom|mum|mother|wife|husband|son|daughter|kid|kids|grandson|granddaughter|nephew|niece|cousin|uncle|aunt|girlfriend|boyfriend|partner|family|someone|somebody|ledger|trezor|another wallet|other wallet|new wallet|different wallet|second wallet|cold wallet|hardware wallet|christmas|birthday)\b/,
+  },
+  {
+    show: ["q-who-gets-paid"],
+    when: /\b(?:artists?|creators?)\b(?: \w+){0,4} (?:get|gets|paid|cut|share|earn|earns|receive)\b|\bwho (?:gets|receives|keeps|earns|takes)\b(?: \w+){0,6}(?: (?:money|royalt\w*|fee|fees|cut|paid|sol|percent))?\b/,
+  },
+  {
+    show: ["q-cost-to-buy-or-sell"],
+    when: /\b(?:fees?|gas|commission|checkout|how much (?:extra|more)|(?:marketplace|magic edens?|opensea|openseas|tensors?|their) cut|what (?:does|will|do) (?:it|they|tensor|opensea|magic eden) (?:cost|charge|take)|how much (?:does it cost|do they take|do they charge|will i get)|hidden costs?|extra costs?|paid more than|charged more|costs? more than|more than the (?:price|listing))\b/,
+    unless: /\b(?:royalt\w*|mint\w*|transfer fee|pools?|hybrid|network fee paid by|swap fee)\b/,
+  },
+  {
+    show: ["q-rarity"],
+    when: /\b(?:rare|rarer|rarity|rarest|rank|ranked|ranking|low (?:serial|number)|serial (?:number )?worth|how many have|how common|uncommon|what (?:do|does)(?: \w+){0,3} (?:\d+ )?\d+ mean|numbered)\b/,
+  },
+  {
+    show: ["q-worth-buying"],
+    when: /\b(?:invest\w*|worth (?:buying|it|anything|something|keeping|holding)|go(?:ing)? up|gain value|lose value|too? late|good (?:time|deal|buy|idea)|best time|right time|make money|profit\w*|flip|flipping|should i (?:buy|sell|hold|wait)|will (?:it|they|this|my \w+)(?: \w+){0,3} (?:value|worth|price|moon)|when moon|bubble|dead now|are nfts dead)\b/,
+    unless: /\bdead ?fellaz\b/,
+  },
+  {
+    show: ["q-lost-phone", "q-worth-buying"],
+    when: /\bwhat(?:s| is| are) (?:a |an |my )?(?:crypto |solana )?wallets?\b|\bneed (?:a |an )?wallet\b|\b(?:how do i|how to|where do i) (?:start|begin|get started|get into)\b/,
+  },
+];
+
+/** The text as the rules read it: lower case, no accents, no apostrophes, single spaces. */
+const plain = (s: string): string =>
+  s
+    .slice(0, 300)
+    .normalize("NFKD")
+    .replace(/\p{M}+/gu, "")
+    .toLowerCase()
+    .replace(/['\u2019`]/g, "")
+    .replace(/(\w)\.sol\b/g, "$1 .sol")
+    .replace(/[^a-z0-9. ]+/g, " ")
+    .replace(/\.(?!sol\b)/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+/**
+ * Signs of trouble, one kind to a line. A person who is being robbed, or about
+ * to be, seldom says so: they say what they pressed, who told them to, and what
+ * is missing. No list of sentences covers that, so two kinds together are
+ * enough to show a safety entry among the first three, and it comes first when
+ * somebody else and something done or lost are both in it.
+ */
+const SIGNS: Readonly<Record<"other" | "done" | "lost" | "asked" | "secret" | "night", RegExp>> = {
+  other:
+    /\b(?:man|woman|person|boyfriend|girlfriend|friend|account manager|guy|stranger|helper|support|agent|admin|mod|moderator|friend online|online friend|girlfriend online|influencer|youtuber|streamer|recruiter|investor|buyer|seller|collector|trader|he|she|they|someone|somebody|website|site|link|popup|pop up|window|message|email|text|dm|dms|call|video|youtube|tiktok|discord|telegram|whatsapp|twitter|instagram|facebook|extension|form|page|bot|qr|app|zoom|ad|advert|google result|airdrop|mint)\b/,
+  done:
+    /\bi (?:\w+ )?(?:let|read|replied|answered|downloaded|opened|tried|clicked|pressed|tapped|hit|signed|approved|accepted|agreed|connected|linked|typed|entered|filled|pasted|put|gave|sent|shared|showed|told|installed|downloaded|scanned|allowed|confirmed|did|paid|logged|said yes|minted|followed)\b|\b(?:already|just|accidentally) (?:clicked|pressed|signed|approved|connected|did|sent|typed|entered|paid)\b/,
+  lost:
+    /\b(?:elsewhere|weird stuff|went to|goes out|0 000|stopped (?:answering|replying)|blocked me|gone|missing|emptied|empty|emptying|empties|vanish\w*|disap+ear\w*|dis+ap+ear\w*|zero|nothing left|lost|left my (?:wallet|account)|leaving my|went out|going out|moved out|taken|took|drops? to|cleaned)\b/,
+  asked:
+    /\b(?:voucher|connection|connect|react|says (?:move|send|connect|pay)|asks?|asked|asking|wants?|wanted|needs? me|told me|tells me|telling me|says? (?:i|my|to|that|you)|said (?:i|my|to|that|you)|offer(?:s|ed|ing)? (?:me|to)|promis\w*|have to|must|first|deposit|fee|urgent\w*|expires?|within|hours|immediately|right now|before)\b/,
+  secret: /\b(?:phrase|words?|keys?|password|code|codes|backup|remote|screen|login|2fa|passcode|json|file)\b/,
+  night: /\b(?:asleep|sleeping|woke up|overnight|at \d+ ?am|didnt do|did not do|didnt touch|wasnt me|not me|i never (?:sent|sold|moved|approved|signed|listed))\b/,
+};
+const OWN = /\b(?:wallet|phantom|solflare|backpack|account|sol|money|funds|balance|nfts?|cards?|things|stuff|coins?|tokens?|collection)\b/;
+
+/** Which safety entry a troubled question needs, and whether before all others; null when nothing in it says trouble. */
+function trouble(q: string): { id: string; first: boolean } | null {
+  const has = Object.fromEntries(Object.entries(SIGNS).map(([k, re]) => [k, re.test(q)])) as Record<keyof typeof SIGNS, boolean>;
+  if ((!OWN.test(q) && !has.secret) || /\bbuy ?backs?\b/.test(q)) return null;
+  if (/\bi sent (?:him |her |them )?(?:everything|all)\b/.test(q)) return { id: "q-wallet-drained", first: true };
+  const n = Object.values(has).filter(Boolean).length;
+  const happened = has.done || has.lost || has.night;
+  if (has.night && (has.lost || OWN.test(q))) return { id: "q-wallet-drained", first: true };
+  if (has.other && has.done && (has.lost || has.secret || has.asked)) return { id: "q-wallet-drained", first: true };
+  if (has.other && has.asked && (has.secret || n >= 3)) return { id: happened && has.lost ? "q-wallet-drained" : "q-is-this-a-scam", first: true };
+  if (n >= 2 && has.other) return { id: has.done || has.lost ? "q-wallet-drained" : "q-is-this-a-scam", first: false };
+  return null;
+}
+
+/** How many entries the rules may put in front. */
+const MOST = 3;
+
+/** Ids of the entries a question is about, best first; empty when no rule knows it. A term on its own ("escrow") is left to the word count. */
+export function routesFor(topic: string): string[] {
+  const q = plain(topic);
+  if (!q.includes(" ")) return [];
+  const ids: string[] = [];
+  for (const r of ROUTES) {
+    if (!r.when.test(q) || r.unless?.test(q)) continue;
+    // The best of each rule first, then what stands behind it.
+    if (!ids.includes(r.show[0]!)) ids.push(r.show[0]!);
+    if (ids.length >= MOST) break;
+  }
+  for (const r of ROUTES) {
+    if (ids.length >= MOST) break;
+    if (r.show[0] === ids[0] && r.show[1] && !ids.includes(r.show[1]) && r.when.test(q) && !r.unless?.test(q)) ids.push(r.show[1]);
+  }
+  const sign = trouble(q);
+  // Something already done outranks "is this a scam", unless only the second is asked.
+  if (sign?.first && !ids.includes(sign.id) && !(ids.includes("q-wallet-drained") && sign.id === "q-is-this-a-scam")) ids.unshift(sign.id);
+  else if (sign && !ids.some((id) => SAFETY.has(id))) ids.splice(Math.min(ids.length, MOST - 1), 0, sign.id);
+  return ids.slice(0, MOST);
+}
+const SAFETY: ReadonlySet<string> = new Set(["q-wallet-drained", "q-is-this-a-scam"]);
+
+/**
+ * Said under an answer to a plain question when no safety entry is among those
+ * shown. Rules cannot foresee every way to describe a theft; the person, or the
+ * assistant reading this for them, can tell.
+ */
+export function safetyPointer(topic: string, shown: readonly string[]): string | null {
+  const q = plain(topic);
+  if ((q.split(" ").length < 5 && !SIGNS.lost.test(q)) || shown.some((id) => SAFETY.has(id))) return null;
+  return "If something left the wallet that its owner did not send, or a recovery phrase or key was given to anyone, ask for the topic q-wallet-drained first. If somebody is asking for something, or a gift or message came unasked, ask for q-is-this-a-scam.";
+}
+
+/** For the test that every id here is an entry. */
+export const ROUTED_IDS: readonly string[] = [...new Set(ROUTES.flatMap((r) => r.show))];

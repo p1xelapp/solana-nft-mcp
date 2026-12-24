@@ -62,6 +62,20 @@ export interface RegistryEntry {
   notes?: string;
 }
 
+/**
+ * Nicknames used here that are also the Magic Eden symbol, and one the name, of
+ * somebody else's collection (all 131 spellings asked for on 2026-12-24). By
+ * the nickname's key.
+ */
+export const ANOTHERS_SYMBOL: ReadonlyMap<string, { symbol: string; name: string }> = new Map([
+  ["sac", { symbol: "sac", name: "Solana Alien Club" }],
+  ["fenix", { symbol: "fenix", name: "Fenix Genesis" }],
+  ["monkes", { symbol: "monkes", name: "Calvary Monkes" }],
+  ["degen apes", { symbol: "degen_apes", name: "Degen Apes" }],
+  ["solgods", { symbol: "solgods", name: "Gods" }],
+  ["genopets", { symbol: "all_genopets", name: "Genopets" }],
+]);
+
 export const REGISTRY: RegistryEntry[] = [
   // Listed items or activities matched these Core collections on 2026-11-08.
   // Their symbols are newer than the bundled Magic Eden directory snapshot.
@@ -490,7 +504,7 @@ function loadKnownCollections(): RegistryEntry[] {
   for (const r of rows) {
     if (typeof r?.s !== "string" || typeof r.n !== "string" || !r.n.trim() || symbols.has(r.s) || (r.m && addresses.has(r.m))) continue;
     if (r.m !== undefined && !/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(r.m)) continue;
-    const id = r.s.replace(/_/g, "-");
+    const id = r.s.replace(/_/g, "-").replace(/-+$/, "");
     if (ids.has(id)) continue;
     ids.add(id);
     const aliases = (r.a ?? []).filter((a) => typeof a === "string" && a.trim() !== "");

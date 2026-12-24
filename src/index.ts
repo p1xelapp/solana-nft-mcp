@@ -23,7 +23,7 @@ import { z } from "zod";
 import * as me from "./sources/magiceden.js";
 import * as os from "./sources/opensea.js";
 import * as sol from "./sources/solana.js";
-import { REGISTRY, copiedNameWarning, searchRegistry, registryByAddress, isOpenSeaGroupSlug } from "./registry.js";
+import { ANOTHERS_SYMBOL, REGISTRY, copiedNameWarning, searchRegistry, registryByAddress, isOpenSeaGroupSlug } from "./registry.js";
 import { reconcileFloors, withUnrankedQuote, pricesNotCurrent, buyerCostSentence, mePayment, type FloorQuote } from "./lib/reconcile.js";
 import { elsewhereQuotes, elsewhereSentence, notSearched, searchElsewhere, type Elsewhere, type ElsewhereRow } from "./lib/elsewhere.js";
 import { foldName } from "./lib/item-name.js";
@@ -31,6 +31,7 @@ import { BOOK_TOO_LARGE, floorOf, LISTING_VENUES, listingFeeNote, listingSentenc
 import { GLOSSARY, PRESENTATION_RULES } from "./glossary.js";
 import { entryText, identify, questionSubject, readLink, INSIDE_A_SET, wordsMissingFrom, wrongShape, wrongShapeUnlessCollection, base58ByteLength, fungibleToken, tokenWording, isLoader, findOnChainByName } from "./identify.js";
 import { knownElsewhere, notOnSolana, originalElsewhere } from "./lib/elsewhere-names.js";
+import { safetyPointer } from "./lib/question-routes.js";
 import { roleOf, knownIssuer, namedWallet, describeIssuerKey, collectionIssuerLive } from "./issuers.js";
 import { RECIPES, RECIPE_GOALS, SOURCE_TERMS } from "./recipes.js";
 import { verifyClaim } from "./verify.js";
@@ -44,7 +45,7 @@ import * as das from "./sources/das.js";
 import { explorerLinks } from "./sources/catalog.js";
 import { sourceStatus } from "./status.js";
 import { summarizeSales, bestDeals, dedupeEvents, breakdownByName, parseSerial, applyNameFilter, nameMatchDetail, matchesName, checkTraitFilters, countSameFills } from "./market.js";
-import { resolveName, symbolForCollectionName, collectionNameKey, nameForSymbol, directorySpelling, numbersNotFound } from "./names.js";
+import { resolveName, symbolForCollectionName, symbolsForCollectionName, collectionNameKey, entryForSymbol, nameForSymbol, directorySpelling, numbersNotFound, otherOfThisWord, readAsNote } from "./names.js";
 import { baitWarning, classifyAirdrop, summariseAirdrops } from "./spam.js";
 import { refuseWalletSecrets, WalletSecretError } from "./lib/private-key.js";
 import { addressForSymbol, checkSymbolMatchesCollection, symbolForCoreCollection } from "./symbol-check.js";
@@ -946,15 +947,21 @@ const collectionOrLink = (longest: number) => z.string().trim().min(1).max(300).
  * under words of their own, which can be another collection's symbol on Magic
  * Eden, so those go to identify, which checks.
  */
-function fromLink(raw: string): string {
+interface Pasted {
+  text: string;
+  /** True when the text can only be a Magic Eden symbol, so it is compared with no name and no nickname. */
+  symbolOnly: boolean;
+}
+function fromLink(raw: string): Pasted {
   const link = readLink(raw);
-  if (!link) return raw;
+  // Typed exactly, a symbol is that symbol, whatever nickname it is spelled like.
+  if (!link) return { text: raw, symbolOnly: raw.includes("_") && [...ANOTHERS_SYMBOL.values()].some((o) => o.symbol === raw.trim()) };
   if (!link.ok) throw new BadInputError(link.wording.headline, link.wording);
-  if (link.usedAs === "address") return link.part;
+  if (link.usedAs === "address") return { text: link.part, symbolOnly: false };
   if (link.usedAs === "symbol or slug") {
-    if (/^magiceden\./.test(link.host)) return link.part;
+    if (/^magiceden\./.test(link.host)) return { text: link.part, symbolOnly: true };
     const known = REGISTRY.filter((e) => /^opensea\./.test(link.host) && e.openseaSlug === link.part);
-    if (known.length === 1) return known[0]!.id;
+    if (known.length === 1) return { text: known[0]!.id, symbolOnly: false };
   }
   throw new BadInputError(`That ${link.host} link does not name a collection here.`, {
     headline: link.usedAs === "transaction-signature" ? `That ${link.host} link is one transaction's page, not a collection's.` : `That ${link.host} page is filed under the site's own name for the collection, "${clean(link.part).slice(0, 80)}", which is not always its name elsewhere, so it was not used here.`,
@@ -1072,23 +1079,29 @@ function resolveSymbolInput(raw: string): string {
  * counts only when it belongs to one collection.
  */
 async function symbolOf(typed: string): Promise<{ symbol: string; readAs?: string }> {
-  const raw = fromLink(typed);
+  const { text: raw, symbolOnly } = fromLink(typed);
+  if (symbolOnly) return { symbol: directorySpelling(raw) };
   const key = collectionNameKey(raw);
   const small = raw.toLowerCase();
   const isSymbol = symbolSchema.safeParse(raw).success;
   const known = isSymbol && (nameForSymbol(raw) !== null || nameForSymbol(small) !== null || REGISTRY.some((e) => e.meSymbol === small || e.meSymbol === raw));
   const bundled = key !== "" && REGISTRY.some((e) => e.id === raw || [e.name, ...(e.aliases ?? [])].some((n) => collectionNameKey(n) === key));
-  if (known || sol.isBase58Address(raw) || (isSymbol && !bundled)) return { symbol: await symbolInput(raw) };
+  if (known || sol.isBase58Address(raw) || (isSymbol && !bundled)) {
+    const symbol = await symbolInput(raw);
+    const entry = known ? REGISTRY.find((e) => e.meSymbol === symbol) : undefined;
+    const note = known ? ((entry ? readAsNote(raw, entry) : null) ?? otherOfThisWord(raw, symbol)) : null;
+    return { symbol, ...(note ? { readAs: note } : {}) };
+  }
   const nothing = {
     headline: `No one collection called "${clean(raw).slice(0, 80)}" was found, so nothing was read. That is not proof there is none.`,
     next: "search_collections lists the close names. Pass the symbol of the one you mean.",
   };
   if (key === "") throw new BadInputError(nothing.headline, nothing);
-  const from = (symbol: string, name: string | null, sure: boolean) => ({
+  const from = (symbol: string, name: string | null, sure: boolean, note: string | null = null) => ({
     symbol,
-    ...(sure && name !== null && collectionNameKey(name) === key ? {} : { readAs: readAsNote(symbol, name, sure) }),
+    ...(note ? { readAs: note } : sure && name !== null && collectionNameKey(name) === key ? {} : { readAs: said(symbol, name, sure) }),
   });
-  const readAsNote = (symbol: string, name: string | null, sure: boolean): string =>
+  const said = (symbol: string, name: string | null, sure: boolean): string =>
     `"${clean(raw).slice(0, 80)}" was read as ${name ?? "the collection"} (${symbol} on Magic Eden).${sure ? "" : " That is a match by name, not a checked one, so say which collection these figures are about."}`;
   let entry: ReturnType<typeof resolve> | null = null;
   try {
@@ -1096,7 +1109,7 @@ async function symbolOf(typed: string): Promise<{ symbol: string; readAs?: strin
   } catch (e) {
     if (!(e instanceof BadInputError) || e.wording) throw e;
   }
-  if (entry?.meSymbol) return from(entry.meSymbol, entry.name ?? nameForSymbol(entry.meSymbol), entry.symbolNote === undefined);
+  if (entry?.meSymbol) return from(entry.meSymbol, entry.name ?? nameForSymbol(entry.meSymbol), entry.symbolNote === undefined, entry.readAs ?? null);
   if (entry?.coreCollection) return from(await symbolInput(entry.coreCollection), entry.name ?? null, true);
   const direct = await findSymbolByName(raw, { signal: ambientSignal() });
   if (direct.found && !direct.provisional) return from(direct.symbol, direct.venueName, false);
@@ -1256,6 +1269,22 @@ async function refuseUnknownSymbol(symbol: string): Promise<ToolResult | null> {
   });
 }
 
+/**
+ * The same for what fromLink read. A link's symbol whose entry was found by the
+ * directory's name for it is checked against the chain first: the page the
+ * person pasted decides, not the name.
+ */
+async function resolvePasted(p: Pasted): Promise<ReturnType<typeof resolve>> {
+  if (!p.symbolOnly) return resolve(p.text);
+  const symbol = directorySpelling(p.text.trim());
+  const entry = entryForSymbol(symbol);
+  if (!entry) return { meSymbol: symbol };
+  if (entry.meSymbol) return entry;
+  const note = symbolForCollectionName(entry.name)?.note;
+  if (!entry.coreCollection || (await checkSymbolMatchesCollection(symbol, entry.coreCollection)).verdict === "different") return { meSymbol: symbol };
+  return { ...entry, meSymbol: symbol, ...(note ? { symbolNote: note } : {}) };
+}
+
 /** Resolve a user-supplied id: registry id -> entry, else raw symbol/address. */
 function resolve(idOrSymbolOrAddress: string): {
   id?: string;
@@ -1267,6 +1296,8 @@ function resolve(idOrSymbolOrAddress: string): {
   openseaSlug?: string;
   /** Set when the venue symbol came from the directory by name rather than from a hand-verified entry. */
   symbolNote?: string;
+  /** Set when a nickname, or something close to a symbol, was taken for this collection. */
+  readAs?: string;
 } {
   const q = idOrSymbolOrAddress.trim();
   // The same key both sides, so "Absolute Batman (2024) #1" reaches the entry
@@ -1300,7 +1331,9 @@ function resolve(idOrSymbolOrAddress: string): {
     REGISTRY.find((e) => e.meSymbol === q && e.coreCollection) ??
     (sol.isBase58Address(q) ? registryByAddress(q) : undefined);
   if (entry) {
-    if (entry.meSymbol) return entry;
+    const readAs = sol.isBase58Address(q) ? null : readAsNote(q, entry);
+    const told = readAs ? { readAs } : {};
+    if (entry.meSymbol) return { ...entry, ...told };
     // Only a chain address on the entry: the market half of every answer is
     // missing until the venue symbol is found, and the directory holds it
     // under the collection's own name.
@@ -1309,9 +1342,9 @@ function resolve(idOrSymbolOrAddress: string): {
     // sometimes the alias rather than the title.
     for (const candidate of [entry.name, ...(entry.aliases ?? [])]) {
       const found = symbolForCollectionName(candidate);
-      if (found) return { ...entry, meSymbol: found.symbol, symbolNote: found.note };
+      if (found) return { ...entry, meSymbol: found.symbol, symbolNote: found.note, ...told };
     }
-    return entry;
+    return { ...entry, ...told };
   }
   if (sol.isBase58Address(q)) return { coreCollection: q };
   const asSymbol = symbolSchema.safeParse(q);
@@ -1321,6 +1354,10 @@ function resolve(idOrSymbolOrAddress: string): {
     // same "matched, not verified" note as every other name lookup.
     const found = symbolForCollectionName(q);
     if (found) return { meSymbol: found.symbol, symbolNote: found.note };
+    // Several there have exactly this name. A bundled one that only shares its
+    // words is not the answer: "Solana Punks" was read as Solpunks.
+    const filed = symbolsForCollectionName(q);
+    if (filed.length > 1) throw new AmbiguousError(`Magic Eden has ${filed.length} collections called "${clean(q)}": ${filed.slice(0, 6).join(", ")}${filed.length > 6 ? ", and more" : ""}. Pass the symbol of the one you mean, or paste its page.`);
     // "gold series" is part of one entry's name and of no other's.
     const near = searchRegistry(q).filter((e) => wordsMissingFrom(q, `${e.name} ${e.id} ${(e.aliases ?? []).join(" ")}`).length === 0);
     if (near.length === 1) return resolve(near[0]!.id);
@@ -1329,7 +1366,9 @@ function resolve(idOrSymbolOrAddress: string): {
     }
     throw new BadInputError("Collection must be a registry id or name, a Solana address, or a Magic Eden symbol. Use identify to search for another name.");
   }
-  return { meSymbol: directorySpelling(asSymbol.data) };
+  const meSymbol = directorySpelling(asSymbol.data);
+  const other = otherOfThisWord(q, meSymbol);
+  return { meSymbol, ...(other ? { readAs: other } : {}) };
 }
 
 // ------------------------------------------------------------------ tools
@@ -1499,12 +1538,15 @@ registerTool(
     if (args.value !== undefined && (args.claim === "ownership" || args.claim === "never-traded")) throw new BadInputError("This claim does not check a price or count. Leave out value and try again.");
     if (args.value === 0 && args.claim !== "supply") throw new BadInputError("A claimed price must be above zero.");
     let subject = args.subject;
-    subject = fromLink(subject);
-    if (args.claim === "floor") subject = (await symbolOf(subject)).symbol;
+    const pasted = fromLink(subject);
+    subject = pasted.text;
+    let readAs: string | undefined;
+    if (args.claim === "floor") ({ symbol: subject, readAs } = await symbolOf(args.subject));
     else if (args.claim === "supply" && !sol.isBase58Address(subject)) {
       // The floor claim takes a symbol, so people try one here too. Sent to
       // the chain as it was, it came back as an endpoint error to retry.
-      const entry = resolve(subject);
+      const entry = await resolvePasted(pasted);
+      readAs = entry.readAs;
       const known = entry.coreCollection ?? entry.collectionMint ?? (entry.meSymbol ? (await addressForSymbol(entry.meSymbol).catch(() => null))?.address : null);
       if (!known) {
         throw new BadInputError(`${clean(subject)} is a marketplace symbol, not an address`, {
@@ -1523,7 +1565,7 @@ registerTool(
       });
     }
     const { explanation, ...receipt } = await verifyClaim({ ...args, subject });
-    return ok({ explanation, ...receipt });
+    return ok({ explanation: readAs ? `${readAs} ${explanation}` : explanation, ...receipt });
   }),
 );
 
@@ -2100,7 +2142,7 @@ registerTool(
         ].filter(Boolean);
         const late = notReadInTime.length ? ` ${notReadInTime.join(" and ")} could not be read in time.` : "";
         const aside = knownElsewhere(query);
-        const borrowed = originalElsewhere(query) ? "What was found on Solana only borrows the name or a word of it. " : "";
+        const borrowed = originalElsewhere(query) ? "What was found on Solana shares the name or a word of it: take it for a separate collection unless the project itself says otherwise. " : "";
         if (nothing) return `${aside ? `${aside} ` : ""}No collection matched this search in the places listed below.${late} That is what was searched, not proof that no such collection exists. ${INSIDE_A_SET}`;
         // The one asked for, found only on chain, is a drop newer than the
         // bundled list. "1 among the collections the chain lists" hid it.
@@ -2159,9 +2201,9 @@ registerTool(
             venueConfirmed: {
               ...venueConfirmed,
               readThis:
-                `This is the collection Magic Eden itself names "${venueConfirmed.name}". The directory entries below share ` +
-                `words with it and are a different thing: spin-offs, tributes and imitations all sit next to a well known name. ` +
-                `Use this symbol unless you specifically wanted one of those.`,
+                `Magic Eden files a collection under this symbol, and its items call themselves "${venueConfirmed.name}". ` +
+                `Anybody can choose a name, so the name alone does not show who made it: compare its address with the one the project itself gives. ` +
+                `The directory entries below only share words with it.`,
             },
           }
         : {}),
@@ -2219,9 +2261,10 @@ registerTool(
     },
   },
   guard(async ({ collection: typed, openseaSlug }) => {
-    const collection = fromLink(typed);
-    let r = resolve(collection);
-    const out: Record<string, unknown> = { requested: clean(collection) };
+    const pasted = fromLink(typed);
+    const collection = pasted.text;
+    let r = await resolvePasted(pasted);
+    const out: Record<string, unknown> = { requested: clean(collection), ...(r.readAs ? { readAs: r.readAs } : {}) };
     if (r.name) out.registry = { id: r.id, name: r.name };
     // Say where a symbol nobody typed came from, every time it is used. A
     // floor printed under a collection's name is a claim about that
@@ -2943,7 +2986,7 @@ registerTool(
     const totals = (out.reconciliation as { floors?: FloorQuote[]; cheapest?: FloorQuote; sameLowest?: FloorQuote[] } | undefined) ?? {};
     // Said only where a fee makes the order of the prices printed misleading.
     const best = (totals.cheapest ?? totals.sameLowest?.[0])?.buyerPays !== undefined ? buyerCostSentence(totals) : "";
-    out.summary = `${copyWarning ? `${copyWarning} ` : ""}${colLabel}: ${summaryParts.join("; ")}.${best} ${[...(meGap && meEmpty ? [meGap] : []), ...notRead, ...(bookGap ? [bookGap] : []), ...(quotes.length > 1 ? notNow : [])].map((s) => `${s} `).join("")}Floors are asking prices; use get_recent_sales for paid prices.`;
+    out.summary = `${r.readAs ? `${r.readAs} ` : ""}${copyWarning ? `${copyWarning} ` : ""}${colLabel}: ${summaryParts.join("; ")}.${best} ${[...(meGap && meEmpty ? [meGap] : []), ...notRead, ...(bookGap ? [bookGap] : []), ...(quotes.length > 1 ? notNow : [])].map((s) => `${s} `).join("")}Floors are asking prices; use get_recent_sales for paid prices.`;
     return ok(out);
   }),
 );
@@ -3458,8 +3501,9 @@ function newestSale(feeds: { on: string; rows: readonly unknown[] }[]): NewestSa
   return best && { ...(sale as Omit<NewestSale, "later">), later: unsettled.filter((t) => t > at).length };
 }
 
-async function withChainScan(enabled: boolean | undefined, collection: string, answer: () => Promise<ToolResult>): Promise<ToolResult> {
+async function withChainScan(enabled: boolean | undefined, pasted: Pasted, answer: () => Promise<ToolResult>): Promise<ToolResult> {
   if (!enabled) return answer();
+  const collection = pasted.text;
   let body: Record<string, unknown>;
   try {
     body = (await answer()).structuredContent as Record<string, unknown>;
@@ -3471,7 +3515,7 @@ async function withChainScan(enabled: boolean | undefined, collection: string, a
     const why = plainReason(e);
     body = { requested: clean(collection), marketplaceFeeds: `not read: ${why.sentence}`, ...(why.code ? { marketplaceFeedsCode: why.code } : {}) };
   }
-  const r = resolve(collection);
+  const r = await resolvePasted(pasted);
   // Collector Crypt's entry has a Magic Eden symbol and no Core address; its
   // own marketplace is scanned for either of its two collections.
   const core = "coreCollection" in r && typeof r.coreCollection === "string" ? r.coreCollection : r.meSymbol === "collector_crypt" ? CC_COLLECTION_LEGACY : null;
@@ -3535,9 +3579,13 @@ registerTool(
     },
   },
   guard(async ({ collection: typed, limit = 10, openseaSlug, chainScan }) => {
-    const collection = fromLink(typed);
-    return withChainScan(chainScan, collection, async () => {
-    let r = resolve(collection);
+    const pasted = fromLink(typed);
+    const collection = pasted.text;
+    return withChainScan(chainScan, pasted, async () => {
+    let r = await resolvePasted(pasted);
+    /** First in the answer when a nickname, or something close to a symbol, was taken for this collection. */
+    const told = r.readAs ? { readAs: r.readAs } : {};
+    const first = r.readAs ? `${r.readAs} ` : "";
     if (!r.meSymbol && r.coreCollection) {
       const f = await symbolForCoreCollection(r.coreCollection, {}, AbortSignal.timeout(SYMBOL_LOOKUP_BUDGET_MS)).catch(() => null);
       if (f?.symbol) r = { ...r, meSymbol: f.symbol, symbolNote: f.note };
@@ -3662,7 +3710,8 @@ registerTool(
         const hint = chainScanHint(core, chainScan, null, openseaPart);
         const osChecked = openSeaSolUnchecked(openseaPart, "this collection has no Magic Eden symbol, so no Magic Eden row of the same fill was read");
         return ok(compactRecentSalesPayload({
-          summary: recentSalesSummary(r.name ?? clean(collection), null, osChecked, 0, "No Magic Eden symbol is on record for this collection."),
+          summary: `${first}${recentSalesSummary(r.name ?? clean(collection), null, osChecked, 0, "No Magic Eden symbol is on record for this collection.")}`,
+          ...told,
           requested: clean(collection),
           opensea: osChecked,
           ...(hint ? { chainScanHint: hint } : {}),
@@ -3690,7 +3739,8 @@ registerTool(
         ...(linked && osProven && linked.opensea.stale !== true && Array.isArray(linked.opensea.sales) ? [{ on: "OpenSea", rows: linked.opensea.sales as unknown[] }] : []),
       ]);
       return ok(compactRecentSalesPayload({
-        summary: recentSalesSummary(r.name ?? r.meSymbol, magiceden.sales.length, linked?.opensea, sameCount, undefined, newest),
+        summary: `${first}${recentSalesSummary(r.name ?? r.meSymbol, magiceden.sales.length, linked?.opensea, sameCount, undefined, newest)}`,
+        ...told,
         ...(linked ? { ...magiceden, sales: linked.magicedenSales, symbolKnown: true, opensea: linked.opensea } : { ...magiceden, symbolKnown: true, ...openseaNotRead }),
         ...(hint ? { chainScanHint: hint } : {}),
       }));
@@ -3700,7 +3750,8 @@ registerTool(
         const osChecked = openSeaSolUnchecked(openseaPart, "Magic Eden's rows, which would show what each of its fills was paid in, could not be read just now");
         const hint = chainScanHint(core, chainScan, null, osChecked, why.sentence);
         return ok(compactRecentSalesPayload({
-          summary: recentSalesSummary(r.name ?? clean(collection), null, osChecked, 0, `Magic Eden failed (${why.sentence}).`),
+          summary: `${first}${recentSalesSummary(r.name ?? clean(collection), null, osChecked, 0, `Magic Eden failed (${why.sentence}).`)}`,
+          ...told,
           requested: clean(collection),
           readAt: new Date().toISOString(),
           sourceErrors: { magiceden: why.sentence },
@@ -4798,7 +4849,8 @@ registerTool(
     },
   },
   guard(async ({ collection: typed, trait, value, namePrefix, max = 2000 }) => {
-    const asked = fromLink(typed);
+    const pasted = fromLink(typed);
+    const asked = pasted.text;
     const lower = foldName;
     const wantTrait = trait ? lower(trait) : null;
     const wantValue = value ? lower(value) : null;
@@ -4821,7 +4873,7 @@ registerTool(
     let collection = asked;
     let namedAs: { name: string; address: string; note: string } | null = null;
     if (!sol.isBase58Address(asked) || base58ByteLength(asked) !== 32) {
-      const r = resolve(asked);
+      const r = await resolvePasted(pasted);
       const found = r.coreCollection
         ? { address: r.coreCollection, detail: "The address is this collection's entry in the curated registry." }
         : r.collectionMint
@@ -4838,7 +4890,7 @@ registerTool(
         });
       }
       collection = found.address;
-      namedAs = { name, address: found.address, note: found.detail };
+      namedAs = { name, address: found.address, note: r.readAs ? `${r.readAs} ${found.detail}` : found.detail };
     }
 
     // The collection account names its update authority: the issuer's own
@@ -5943,7 +5995,7 @@ registerTool(
     },
   },
   guard(async ({ symbol: asked, traits, nameContains, limit = 20, lowestSerials = false, openseaSlug }) => {
-    const rawSymbol = fromLink(asked);
+    const rawSymbol = fromLink(asked).text;
     const { symbol, readAs } = await symbolOf(asked);
     // Before the book: an unknown symbol returns an empty page, which reads as
     // "nothing is for sale" rather than "no such collection".
@@ -6927,13 +6979,14 @@ registerTool(
       "Explain Solana NFT mechanics and glossary terms: escrow, freeze, permanent delegates, royalties, floors, and migrations. " +
       "Covers Metaplex Core plugins, Token Metadata/pNFTs, Token-2022, compressed NFTs, Candy migration and Sealed Items, " +
       "stale listings, duplicate serials, DAS lag, AMM/mmm pools, USDC vs SOL fills, USD conversion limits, chainScan, " +
-      "clawback, wash trades, fees, scams and drained wallets, refunds, cashing out, taxes, a lost phone, offers, rarity, copyright, getting a physical card, and Magic Eden, Tensor, OpenSea, Candy Digital, and Collector Crypt behaviour. Pass topic " +
-      "'glossary' for all definitions and presentation rules.",
+      "clawback, wash trades, fees, scams and drained wallets, refunds, cashing out, taxes, a lost phone, offers, rarity, copyright, getting a physical card, and Magic Eden, Tensor, OpenSea, Candy Digital, and Collector Crypt behaviour. For somebody who may be losing money, pass 'q-wallet-drained' (something left the wallet, " +
+      "or a secret was given away) or 'q-is-this-a-scam' (a strange request, gift or message). Pass 'glossary' for all definitions and presentation rules.",
     annotations: READ_ONLY_LOCAL,
     inputSchema: { topic: z.string().trim().min(2).max(200).describe("A question or a term: 'escrow', 'royalties on Tensor', 'permanent transfer delegate'") },
   },
   guard(async ({ topic }) => {
     const entries = explainMechanics(topic);
+    const pointer = safetyPointer(topic, entries.slice(0, 3).map((e) => e.id));
     const unknown = unknownWords(topic);
     const elsewhere = notOnSolana(topic);
     const SHOWN = 3;
@@ -6962,6 +7015,7 @@ registerTool(
             ? `Matched ${vocabulary.length} glossary ${vocabulary.length === 1 ? "term" : "terms"} in vocabulary below (no mechanics entry matched).`
             : `${!elsewhere && unknown.length && !(entries[0] && mentions(`${entries[0].title} ${entries[0].keywords.join(" ")}`, q)) ? `Nothing here mentions ${unknown.map((w) => `"${w}"`).join(" or ")}; what follows matched the other words. ` : entries[0] ? `${entries[0].title}${/[?!.]$/.test(entries[0].title) ? "" : ":"} ${firstSentences(entries[0].plain)} ` : ""}Matched ${entries.length} mechanics ${entries.length === 1 ? "entry" : "entries"}${entries.length > SHOWN ? `, showing the first ${SHOWN}` : ""} and ${vocabulary.length} glossary ${vocabulary.length === 1 ? "term" : "terms"}.`),
         entries: entries.slice(0, SHOWN),
+        ...(pointer ? { ifMoneyIsAtRisk: pointer } : {}),
         count: entries.length,
         // count is every match; entries holds the first few, and a reader
         // comparing the two saw rows missing with nothing to say why.

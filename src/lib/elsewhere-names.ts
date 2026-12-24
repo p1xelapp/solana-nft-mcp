@@ -21,7 +21,7 @@ const ELSEWHERE: readonly [RegExp, string][] = [
  * Chains read on 2026-12-24.
  */
 const ORIGINALS: readonly [string, string, readonly string[]][] = [
-  ["an Ethereum collection", "Ethereum", ["Pudgy Penguins", "Lil Pudgys", "Moonbirds", "Doodles", "Azuki", "Azuki Elementals", "Beanz", "CloneX", "Clone X", "Meebits", "Cool Cats", "World of Women", "Milady", "Milady Maker", "CyberKongz", "Otherdeed", "Otherside", "VeeFriends", "Invisible Friends", "DeadFellaz", "Hashmasks", "Nakamigos", "Autoglyphs", "Fidenza", "Chromie Squiggle", "Mocaverse", "Good Vibes Club", "Sappy Seals", "Opepen", "The Captainz", "Captainz", "Kanpai Pandas"]],
+  ["an Ethereum collection", "Ethereum", ["Pudgy Penguins", "Lil Pudgys", "Moonbirds", "Doodles", "Azuki", "Azuki Elementals", "Beanz", "CloneX", "Clone X", "Meebits", "Cool Cats", "World of Women", "Milady", "Milady Maker", "CyberKongz", "Otherdeed", "Otherside", "VeeFriends", "Invisible Friends", "DeadFellaz", "Hashmasks", "Nakamigos", "Autoglyphs", "Fidenza", "Chromie Squiggle", "Mocaverse", "Good Vibes Club", "Sappy Seals", "Opepen", "The Captainz", "Captainz"]],
   ["a Bitcoin collection", "Bitcoin", ["NodeMonkes", "Ordinal Maxi Biz", "OMB", "Quantum Cats", "Taproot Wizards", "Bitcoin Puppets", "Runestone"]],
   ["a collection on the Ronin chain", "Ronin", ["Axie", "Axie Infinity"]],
   ["a card game on Immutable's own chain", "Immutable", ["Gods Unchained"]],
@@ -69,7 +69,7 @@ export function knownElsewhere(query: string): string | null {
 }
 
 /** Printed card games whose graded cards were found for sale on Collector Crypt on 2026-12-24. */
-const PRINTED_GAMES = /^(?:pok[eé]mon|one ?piece|yu-?gi-?oh!?)(?: (?:tcg|cards?|card game|slabs?|graded(?: cards?)?|nfts?))*$/i;
+const PRINTED_GAMES = /^(?:pok[eé]mon|one ?piece|yu-?gi-?oh!?)(?: (?:tcg|cards?|card game|slabs?|graded|nfts?))*$/i;
 const SORARE =
   "Sorare announced in October 2025 that it was moving its cards to Solana. They trade on Sorare's own marketplace, which is not read here, and the Sorare collections Magic Eden files had nothing for sale on 24 December 2026.";
 

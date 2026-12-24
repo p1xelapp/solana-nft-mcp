@@ -22,7 +22,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import * as me from "./sources/magiceden.js";
 import { findByName, type NameMatch } from "./market.js";
-import { REGISTRY, searchRegistry } from "./registry.js";
+import { ANOTHERS_SYMBOL, REGISTRY, searchRegistry, type RegistryEntry } from "./registry.js";
 import { clean } from "./lib/untrusted.js";
 import { collectionNameKey, isCollectionSymbol } from "./lib/shapes.js";
 import { runDetached } from "./lib/context.js";
@@ -509,6 +509,53 @@ export function symbolForCollectionName(name: string): SymbolFromDirectory | nul
   };
 }
 
+
+/**
+ * The bundled entry whose Magic Eden symbol this is: written on the entry, or
+ * the directory's own for that name. A nickname that happens to be spelled the
+ * same does not count: "sac" is Solana Alien Club's symbol, and was answered
+ * with Stoned Ape Crew's price.
+ */
+export function entryForSymbol(symbol: string): RegistryEntry | undefined {
+  const own = REGISTRY.filter((e) => e.meSymbol === symbol);
+  if (own.length > 0) return own.find((e) => e.coreCollection) ?? own[0];
+  const name = nameForSymbol(symbol);
+  if (name === null || symbolForCollectionName(name)?.symbol !== symbol) return undefined;
+  const key = nameKey(name);
+  const so = REGISTRY.filter((e) => !e.meSymbol && [e.name, ...(e.aliases ?? [])].some((n) => nameKey(n) === key));
+  return so.length === 1 ? so[0] : undefined;
+}
+
+/**
+ * What to say when a nickname, or a spelling that is not quite the symbol, was
+ * taken for a bundled entry: a copy can pick "mad_lads_". Null when what was
+ * typed is the entry's own name, id, symbol or slug.
+ */
+export function readAsNote(typed: string, entry: Pick<RegistryEntry, "id" | "name" | "meSymbol" | "openseaSlug">): string | null {
+  const t = typed.trim();
+  const other = ANOTHERS_SYMBOL.get(nameKey(t));
+  if ((!other || other.symbol === entry.meSymbol) && ([entry.id, entry.meSymbol, entry.openseaSlug].includes(t) || nameForSymbol(t) !== null)) return null;
+  const named = `${entry.name}${entry.meSymbol ? ` (${entry.meSymbol} on Magic Eden)` : ""}`;
+  const said = nameKey(t) === nameKey(entry.name) ? `This is ${named}.` : `"${clean(t).slice(0, 80)}" was read as ${named}.`;
+  if (other && other.symbol !== entry.meSymbol) return `${said} Another collection there, ${other.name}, has the symbol "${other.symbol}": for that one, paste https://magiceden.io/marketplace/${other.symbol} as the collection.`;
+  return /^[A-Za-z0-9.-]*_[A-Za-z0-9_.-]*$/.test(t) ? `${said} If you mean a collection whose symbol is exactly "${t}", paste its Magic Eden page.` : null;
+}
+
+/**
+ * One word can be one collection's symbol and another's name: "heroes" is the
+ * symbol of Just Heroes, and a collection called Heroes has another. The price
+ * tools read the symbol and identify the name, so each names the other one.
+ */
+export function otherOfThisWord(typed: string, used: string | null): string | null {
+  const t = typed.trim();
+  const symbol = nameForSymbol(t) !== null ? t : t.toLowerCase();
+  const owner = nameForSymbol(symbol);
+  if (used === null || owner === null || nameKey(owner) === nameKey(t)) return null;
+  if (used !== symbol) return `"${symbol}" is also the symbol of another collection, ${owner}: for that one, paste https://magiceden.io/marketplace/${symbol} as the collection.`;
+  const named = symbolsForCollectionName(t).filter((s) => s !== symbol);
+  if (named.length === 0) return null;
+  return `"${symbol}" was read as the symbol of ${owner}. ${named.length === 1 ? "Another collection is" : `${named.length} other collections are`} called exactly that (${named.slice(0, 3).join(", ")}${named.length > 3 ? ", and more" : ""}): pass ${named.length === 1 ? "that symbol if that is the one meant" : "the symbol of the one meant"}.`;
+}
 
 const toMatches = (hits: NameMatch[], layer: "snapshot" | "live") =>
   hits.map((h) => ({ symbol: h.symbol, name: h.name || null, badged: h.isBadged, score: h.score, reason: h.why, layer }));

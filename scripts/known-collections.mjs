@@ -12,6 +12,11 @@
  * collection. A symbol with nothing listed keeps the address it had. `w` is the
  * SOL traded on Magic Eden in the 7 days before the reading, so that the busiest
  * can be asked first.
+ *
+ * A row's name, or one of its other names, must be what Magic Eden calls the
+ * items listed. Where it is not, and that is known to be the same project, the
+ * row carries Magic Eden's words in `v`. "SolGods" stood here for a collection called "Gods", beside the
+ * real SolGods in the directory (2026-12-24).
  */
 import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -67,7 +72,10 @@ for (const row of rows.values()) {
   const say = `${row.s} (${row.n})`;
   if (!now.trading) problems.push(`${say}: Magic Eden shows nothing listed`);
   if (now.address && row.m && now.address !== row.m) problems.push(`${say}: its items are now in ${now.address}, the file says ${row.m}`);
-  if (!now.address && now.listed > 0) problems.push(`${say}: ${now.listed} listed items, and no one verified collection among them`);
+  // Many older collections have no verified collection on chain; it is news only where there was one.
+  if (!now.address && now.listed > 0 && row.m) problems.push(`${say}: ${now.listed} listed items, and no one verified collection among them`);
+  const same = (t) => t.toLowerCase().replace(/^the /, "").replace(/[^a-z0-9]/g, "").replace(/s$/, "");
+  if (now.names.length > 0 && !now.names.some((n) => [row.n, ...(row.a ?? []), row.v ?? ""].some((k) => same(k) === same(n)))) problems.push(`${say}: Magic Eden calls its items' collection ${now.names.map((n) => JSON.stringify(n)).join(" / ")}`);
   if (now.address && args[0] !== "--check") {
     row.m = now.address;
     if (now.core) row.core = true;
@@ -78,7 +86,7 @@ for (const row of rows.values()) {
 }
 for (const p of problems) console.error(`CHECK ${p}`);
 if (args[0] === "--check") process.exit(problems.length ? 1 : 0);
-const out = [...rows.values()].sort((a, b) => a.s.localeCompare(b.s)).map(({ s, n, m, core, a, o, w }) => ({ s, n, ...(m ? { m } : {}), ...(core ? { core } : {}), ...(a?.length ? { a } : {}), ...(o ? { o } : {}), ...(w > 0 ? { w } : {}) }));
+const out = [...rows.values()].sort((a, b) => a.s.localeCompare(b.s)).map(({ s, n, m, core, a, o, v, w }) => ({ s, n, ...(m ? { m } : {}), ...(core ? { core } : {}), ...(a?.length ? { a } : {}), ...(o ? { o } : {}), ...(v ? { v } : {}), ...(w > 0 ? { w } : {}) }));
 const head = { readAt: new Date().toISOString().slice(0, 10), collections: out };
 writeFileSync(file, `${JSON.stringify(head, null, 1).replace(/\n {3,}/g, " ").replace(/\n {2}\}/g, " }")}\n`);
 console.log(`${out.length} rows written`);

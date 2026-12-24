@@ -26,12 +26,12 @@ import * as os from "./sources/opensea.js";
 import * as sol from "./sources/solana.js";
 import * as das from "./sources/das.js";
 import { splMintAuthority } from "./lib/coreplugins.js";
-import { REGISTRY, searchRegistry, hasWordLike, type RegistryEntry, copiedNameWarning, registryByAddress } from "./registry.js";
+import { ANOTHERS_SYMBOL, REGISTRY, searchRegistry, hasWordLike, type RegistryEntry, copiedNameWarning, registryByAddress } from "./registry.js";
 import { collectionIssuer, collectionIssuerLive, currentIssuerKeys, describeIssuerKey, knownIssuer, namedWallet, tableCollectionsOf, type CollectionIssuer } from "./issuers.js";
 import { WalletSecretError, walletSecretIn } from "./lib/private-key.js";
 import { baitWarning } from "./spam.js";
-import { resolveName, symbolForCollectionName, symbolsForCollectionName, collectionNameKey, findLookalikes, nameForSymbol, LOOKALIKE_WARNING, type Lookalike } from "./names.js";
-import { findSymbolByName, type DirectConflict } from "./direct-symbol.js";
+import { entryForSymbol, otherOfThisWord, readAsNote, resolveName, symbolForCollectionName, symbolsForCollectionName, collectionNameKey, findLookalikes, nameForSymbol, LOOKALIKE_WARNING, type Lookalike } from "./names.js";
+import { findSymbolByName, venueNameFor, type DirectConflict } from "./direct-symbol.js";
 import { combineSignals, HttpError } from "./lib/http.js";
 import { borrowedName, strangeSite } from "./lib/site.js";
 import { knownElsewhere, marketplaceNamed, originalElsewhere } from "./lib/elsewhere-names.js";
@@ -464,8 +464,45 @@ function bareLink(q: string): boolean {
   return m[2] !== undefined || LINK_HOSTS.includes(host) || (borrowedName(host) !== null && nameForSymbol(q) === null && symbolForCollectionName(q) === null);
 }
 
+/** The word in front of an identifier in a path of these sites. After those in CHAIN_FIRST comes the chain, when the link names one. */
+const BEFORE_ID = new Set(["marketplace", "collection", "collections", "launchpad", "trade", "item", "items", "item-details", "asset", "assets", "nft", "token", "address", "account", "tx", "transaction", "u"]);
+const CHAIN_FIRST = new Set(["collections", "launchpad", "item", "item-details", "assets", "nft"]);
+const OTHER_CHAIN = /^(abstract|ape-?chain|arbitrum|avalanche|base|bera-?chain|bitcoin|blast|bsc|ethereum|hyperevm|klaytn|monad|optimism|ordinals|polygon|ronin|runes|sei|zora)$/i;
+/** Views of one page. After an identifier they are not another one. */
+const PAGE_VIEW = /^(activity|analytics|bids|holders|items|listings|metadata|offers|overview|traits)$/i;
+
+/**
+ * The part of a path that says what the page is about. "opensea.io/collection/
+ * mad-lads/overview" was read as a collection called "overview", and
+ * "magiceden.io/collections/ethereum/degods" as Solana's DeGods.
+ */
+function namedInPath(segments: readonly string[]): { id: string } | { chain: string } {
+  if (segments.some((s) => EVM_ADDRESS.test(s))) return { chain: "Ethereum or a chain like it" };
+  const at = segments.findIndex((s) => BEFORE_ID.has(s.toLowerCase()));
+  const front = at < 0 ? segments.slice(0, -1) : segments.slice(0, at);
+  const chain = front.find((s) => OTHER_CHAIN.test(s));
+  if (chain !== undefined) return { chain };
+  if (at < 0) return { id: segments[segments.length - 1] ?? "" };
+  const [first = "", second] = segments.slice(at + 1);
+  if (!CHAIN_FIRST.has(segments[at]!.toLowerCase()) || second === undefined || sol.isBase58Address(first) || PAGE_VIEW.test(second)) return { id: first };
+  return /^solana$/i.test(first) ? { id: second } : { chain: first };
+}
+
+/** A link to one of the sites read here, or any other with its https, inside a text. */
+const LINK_IN_TEXT = new RegExp(`(?:https?://|(?:www\\.)?(?:${LINK_HOSTS.map((h) => h.replaceAll(".", "\\.")).join("|")})/)[^\\s<>"']+`, "gi");
+/** The one link in a sentence, without what stood around it ("<https://...>", "is this it? https://...)."). The text itself when there is none, or more than one. */
+function theLinkIn(text: string): string {
+  const bare = text.trim().replace(/^[<("'[]+/, "").replace(/[>)"'\].,;!?]+$/, "");
+  if (!/\s/.test(bare)) return bare === "" ? text : bare;
+  const links = [...new Set((bare.match(LINK_IN_TEXT) ?? []).map((l) => l.replace(/[)\].,;!?]+$/, "")))];
+  return links.length === 1 ? links[0]! : text;
+}
+
 /** Null when the query is not a link at all. */
-export function readLink(q: string): LinkReading | null {
+export function readLink(pastedText: string): LinkReading | null {
+  const inside = theLinkIn(pastedText);
+  // Quotes and brackets around a name are left to the name search.
+  const q = inside !== pastedText && !/[/]/.test(inside) ? pastedText : inside;
   const bare = !/^[a-z][a-z0-9+.-]*:\/\//i.test(q);
   if (bare && !/^www\./i.test(q) && !bareLink(q)) return null;
   let u: URL;
@@ -496,7 +533,17 @@ export function readLink(q: string): LinkReading | null {
         return s;
       }
     });
-  const last = segments[segments.length - 1] ?? "";
+  const named = namedInPath(segments);
+  if ("chain" in named) {
+    return {
+      ok: false,
+      wording: {
+        headline: `That ${shownHost} link is for something on ${/^(?:ordinals|runes)$/i.test(named.chain) ? "Bitcoin" : /^[a-z0-9 -]{1,40}$/i.test(named.chain) ? named.chain.replace(/^[a-z]/, (c) => c.toUpperCase()) : "another chain"}, and this server reads Solana only. Nothing was opened or looked up.`,
+        next: "Some projects are on Solana too: search_collections, asked by name, shows whether this one is, and which collection there is the real one.",
+      },
+    };
+  }
+  const last = named.id;
   const cluster = u.searchParams.get("cluster");
   const devnetNote = cluster && cluster !== "mainnet" && cluster !== "mainnet-beta" ? `The link names the ${clean(cluster).slice(0, 20)} cluster; every read here is Solana mainnet, where the same address is a different account.` : undefined;
   const base = { ok: true as const, host: shownHost, part: last, ...(devnetNote ? { devnetNote } : {}) };
@@ -707,7 +754,7 @@ export async function identify(query: string): Promise<Identification> {
     const found = q === folded ? read : { ...read, query: clean(folded) };
     if (!link?.ok) return found;
     const note =
-      `Read from ${/^[aeiou]/.test(link.host) ? "an" : "a"} ${link.host} link: the last part of its path, "${link.part}", was used as ${link.usedAs === "address" ? "an address" : link.usedAs === "transaction-signature" ? "a transaction signature" : "a marketplace symbol or slug"}. The link itself was not opened.` +
+      `Read from ${/^[aeiou]/.test(link.host) ? "an" : "a"} ${link.host} link: "${link.part}" in its path was used as ${link.usedAs === "address" ? "an address" : link.usedAs === "transaction-signature" ? "a transaction signature" : "a marketplace symbol or slug"}. The link itself was not opened.` +
       (link.devnetNote ? ` ${link.devnetNote}` : "");
     return { ...found, summary: `${note} ${found.summary}`, link: { host: link.host, partUsed: link.part, usedAs: link.usedAs, note } };
   } finally {
@@ -776,12 +823,16 @@ async function runIdentify(q: string, signal: AbortSignal, timedOut: () => boole
   const byName = namedSo.filter((e) => !(otherSymbol && e.meSymbol && e.meSymbol !== q));
   /** The bundled collection such a symbol reads like. It is named beside the answer, because a copy can pick a symbol for that. */
   const readsLike = namedSo.find((e) => !byName.includes(e));
-  const exact =
-    REGISTRY.find((e) => e.id === q) ??
-    (byName.length === 1 ? byName[0] : undefined) ??
-    REGISTRY.find((e) => e.meSymbol === q);
-  const sharedName = !exact && byName.length > 1 ? byName : null;
-  const fuzzy = exact ? [exact] : searchRegistry(q);
+  // The end of a Magic Eden link is a symbol and nothing else, so it is never
+  // compared with names: a nickname here can be somebody else's symbol.
+  const anotherSymbol = symbolLink || [...ANOTHERS_SYMBOL.values()].some((o) => o.symbol === q && q.includes("_"));
+  const exact = anotherSymbol
+    ? entryForSymbol(q)
+    : (REGISTRY.find((e) => e.id === q) ??
+      (byName.length === 1 ? byName[0] : undefined) ??
+      REGISTRY.find((e) => e.meSymbol === q));
+  const sharedName = !anotherSymbol && !exact && byName.length > 1 ? byName : null;
+  const fuzzy = exact ? [exact] : anotherSymbol ? [] : searchRegistry(q);
   // A fuzzy hit is only an identification when it is the only one. "candy"
   // matches several Candy Digital drops and must come back as candidates,
   // never as whichever entry sorted first. One exception, because it is a
@@ -794,9 +845,18 @@ async function runIdentify(q: string, signal: AbortSignal, timedOut: () => boole
   // directory guess that landed on an Ashcan special edition.
   const whole = (hay: string) => ` ${hay} `.includes(` ${nq} `);
   const named = fuzzy.filter((e) => whole(norm(e.name)) || (e.aliases ?? []).some((a) => whole(norm(a))));
-  const curated: RegistryEntry | undefined = sharedName
+  const picked: RegistryEntry | undefined = sharedName
     ? undefined
     : exact ?? (fuzzy.length === 1 ? fuzzy[0] : named.length === 1 ? named[0] : undefined);
+  // A well-known collection reached through some of its words is not the answer
+  // when Magic Eden's directory has the very name asked for ("The Bull Club" was
+  // answered with Fearless Bulls Club, "The Portals" with Portals), nor for one
+  // word that several others carry too ("penguins").
+  const partly = picked !== undefined && picked !== exact && picked.wellKnown === true && !looksLikeAddress(q) ? picked : undefined;
+  const filedSo = partly ? symbolsForCollectionName(q).filter((s) => s !== partly.meSymbol) : [];
+  const oneOfMany = partly !== undefined && filedSo.length === 0 && nq.split(" ").length === 1 && resolveName(q).matches.filter((m) => m.score >= 70 && m.symbol !== partly.meSymbol).length >= 2;
+  const outranked = filedSo.length > 0 || oneOfMany ? partly : undefined;
+  const curated = outranked ? undefined : picked;
   // A single loose entry that lacks a telling word of the question is only a
   // guess, and an exact name found anywhere outranks it. On chain, where a new
   // drop can differ by an everyday word ("... Gacha"), any word it lacks counts.
@@ -809,7 +869,9 @@ async function runIdentify(q: string, signal: AbortSignal, timedOut: () => boole
     source: "registry",
     looked_for: "a hand-verified entry matching this id or name",
     result: curated ? (guess ? "ambiguous" : "found") : sharedName || fuzzy.length > 1 ? "ambiguous" : "not_found",
-    detail: sharedName
+    detail: outranked
+      ? `${outranked.id} - ${outranked.name} shares words with it, and Magic Eden's directory has ${filedSo.length > 0 ? `this very name: ${filedSo.slice(0, 5).join(", ")}` : "several others that do"}`
+      : sharedName
       ? `${sharedName.length} different collections are filed under that exact name, each with its own chain address: ` +
         `${sharedName.map((e) => `${e.id} (${e.coreCollection ?? "no address"})`).join("; ")}. Pass one of these ids.`
       : curated
@@ -837,7 +899,7 @@ async function runIdentify(q: string, signal: AbortSignal, timedOut: () => boole
   let chainNamesake: ChainFoundCollection | undefined;
   /** Several collections on the chain's list with exactly this name: one can be a copy planted beside a real drop. */
   let chainShared: ChainFoundCollection[] = [];
-  if ((!curated || loose) && !sharedName && !looksLikeAddress(q) && !wrongShape(q)) {
+  if ((!curated || loose) && !anotherSymbol && !sharedName && !looksLikeAddress(q) && !wrongShape(q)) {
     const onChain = await findOnChainByName(q, { exact: true, signal: curated ? combineSignals(lacksAny ? CHAIN_LIST_WAIT_MS : CHAIN_LIST_GLANCE_MS, signal) : signal });
     chainListUnread = onChain.failed.length > 0 || onChain.stale.length > 0 || onChain.setAside > 0;
     if (onChain.matches.length > 1) chainShared = onChain.matches;
@@ -886,12 +948,12 @@ async function runIdentify(q: string, signal: AbortSignal, timedOut: () => boole
   // a symbol only when the collection is called that: "friends" is the symbol of
   // one named "STEVE", and "nomads" of one that is not the badged "Nomads". Nor
   // is a word of the one bundled name that has it: "gen3" is SMB Gen3.
-  const symbolName = chainFound || exact || sharedName ? null : nameForSymbol(q);
+  const symbolName = chainFound || exact || sharedName ? null : (nameForSymbol(q) ?? (anotherSymbol ? await venueNameFor(q, { signal }).catch(() => null) : null));
   const squash = (s: string) => collectionNameKey(s).replace(/ /g, "").replace(/s$/, "");
   const ordinaryWord = /^([a-z]+|\d+)$/i.test(q);
   const calledThat = symbolName !== null && squash(symbolName) === squash(q) && symbolsForCollectionName(q).every((s) => collectionNameKey(nameForSymbol(s) ?? "") === collectionNameKey(symbolName));
-  const typedSymbol = symbolName !== null && (symbolLink || calledThat || (!ordinaryWord && !(curated && !/[_-]/.test(q) && named.includes(curated))));
-  const listedByName = typedSymbol ? [q] : guess && !chainFound ? symbolsForCollectionName(q) : [];
+  const typedSymbol = (anotherSymbol && !exact) || (symbolName !== null && (calledThat || (!ordinaryWord && !(curated && !/[_-]/.test(q) && named.includes(curated)))));
+  const listedByName = typedSymbol ? [q] : filedSo.length > 0 && !chainFound ? filedSo : guess && !chainFound ? symbolsForCollectionName(q) : [];
   // Magic Eden refuses to list its catalogue past 30,000 collections, and some
   // busy ones are beyond that. A bundled entry that lacks a word of the question
   // hid them: "Transdimensional Fox Federation" was answered with Famous Fox
@@ -902,9 +964,9 @@ async function runIdentify(q: string, signal: AbortSignal, timedOut: () => boole
   let renamed: DirectConflict | null = askedFirst && !askedFirst.found ? (askedFirst.conflict ?? null) : null;
   const entry = chainFound || listedByName.length > 0 || venueHasIt ? undefined : curated;
   /** Other collections Magic Eden files under the name of the symbol that was typed. */
-  const namesakes = typedSymbol ? symbolsForCollectionName(symbolName).filter((s) => s !== q) : [];
+  const namesakes = typedSymbol && symbolName !== null ? symbolsForCollectionName(symbolName).filter((s) => s !== q) : [];
   /** The bundled entry an exact name outranked, named beside the answer when it is really alike. */
-  const similar = curated && !entry && (chainFound || named.includes(curated) || wordsMissingFrom(curated.name, q).length === 0) ? curated : entry ? undefined : readsLike;
+  const similar = curated && !entry && (chainFound || named.includes(curated) || wordsMissingFrom(curated.name, q).length === 0) ? curated : entry ? undefined : (outranked ?? readsLike);
 
   // A registry hit supplies identifiers but is not the final answer - the live
   // probes below still run, because the registry records what we knew when it
@@ -1109,10 +1171,11 @@ async function runIdentify(q: string, signal: AbortSignal, timedOut: () => boole
   let lookalikes: Lookalike[] = [];
   if (typedSymbol) {
     nameCandidates = [q];
-    candidateNames = [`${symbolName} ${q.replace(/_/g, " ")}`];
-    candidateLabel = symbolName;
+    candidateNames = [`${symbolName ?? ""} ${q.replace(/_/g, " ")}`];
+    candidateLabel = symbolName ?? q;
     candidateIsNamed = true;
-    checked.push({ source: "collection-directory", looked_for: `a Magic Eden collection with the symbol "${shown}"`, result: "found", detail: `${q} (${symbolName}), matched by its exact symbol` });
+    if (nameForSymbol(q) !== null) checked.push({ source: "collection-directory", looked_for: `a Magic Eden collection with the symbol "${shown}"`, result: "found", detail: `${q} (${symbolName}), matched by its exact symbol` });
+    else checked.push({ source: "collection-directory", looked_for: `a Magic Eden collection with the symbol "${shown}"`, result: "not_found", detail: `not in the bundled directory, which is not the whole marketplace, so Magic Eden was asked for the symbol itself${symbolName ? `. An item listed under it names the collection "${symbolName}"` : ""}` });
   } else if (!entry && !looksLikeAddress(q)) {
     const resolved = resolveName(q);
     // A weak fuzzy hit ("matched 1 of 3 words") is a suggestion, not an
@@ -1751,7 +1814,7 @@ async function runIdentify(q: string, signal: AbortSignal, timedOut: () => boole
       : `This may not be the one you mean: its name does not contain ${quoted(lacks)}. ${NEAR_MISS}${unread} The nearest is: ${summary}`;
   }
 
-  // First, and as another collection: what was found only borrows the name.
+  // First, and as another collection: what was found here shares the name.
   const original = kind === "unknown" || looksLikeAddress(q) ? null : originalElsewhere(q);
   if (original) {
     confidence = "low";
@@ -1773,6 +1836,8 @@ async function runIdentify(q: string, signal: AbortSignal, timedOut: () => boole
   if (namesakes.length > 0 && kind !== "unknown") {
     summary += ` Magic Eden files ${namesakes.length === 1 ? "another collection" : `${namesakes.length} other collections`} under the same name (${namesakes.slice(0, 5).join(", ")}), so confirm that "${shown}" is the one meant.`;
   }
+  const readAs = anotherSymbol || kind !== "marketplace-collection" ? null : ((entry ? readAsNote(q, entry) : null) ?? otherOfThisWord(q, identifiers.meSymbol ?? null));
+  if (readAs) summary = `${summary} ${readAs}`;
   if (similar) summary += ` The bundled list has a similar name, which is a different collection: "${similar.name}" (id: ${similar.id}).`;
 
   // "Mad Lads" typed with a Cyrillic a reached the real collection at high

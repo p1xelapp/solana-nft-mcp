@@ -83,6 +83,11 @@ await check("a key that was split, encoded or written in hexadecimal is still a 
       assert.equal(walletSecretIn(text), "private-key", text.replaceAll(/\S{12,}/g, "…"));
     }
     const seed = key.subarray(0, 32).toString("hex");
+    for (const hidden of ["\u200b", "\u00ad", "\u2060", "\ufeff"]) {
+      const whole = base58(key);
+      assert.equal(walletSecretIn(whole.slice(0, 40) + hidden + whole.slice(40)), "private-key", "an invisible character inside");
+      assert.equal(walletSecretIn(seed.slice(0, 20) + hidden + seed.slice(20)), "hex-key");
+    }
     for (const text of [seed, `0x${seed}`, seed.toUpperCase(), `is ${seed} mine?`]) assert.equal(walletSecretIn(text), "hex-key");
     // Two addresses side by side, and two signatures, are not a key in pieces.
     assert.equal(walletSecretIn(`${base58(randomBytes(32))} ${base58(randomBytes(32))}`), null);
@@ -125,6 +130,13 @@ await check("a recovery phrase is recognised, and ordinary questions are not one
     "underscores": words.join("_"),
     "commas": words.join(","),
     "one word mistyped": PHRASE.replace("marble", "marbel"),
+    "no spaces": words.join(""),
+    "no spaces, capitals": words.map(title).join(""),
+    "in a link": `https://magiceden.io/marketplace/${words.join("")}`,
+    "some spaces missing": `${words.slice(0, 5).join("")} ${words.slice(5).join(" ")}`,
+    "one word left out": words.slice(1).join(" "),
+    "the first four letters of each": words.map((w) => w.slice(0, 4)).join(" "),
+    "an invisible character in a word": PHRASE.replace("marble", "mar\u200bble"),
     "words an ordinary question also has": "any candy more price there they then owner zebra canyon velvet marble",
   })) assert.equal(walletSecretIn(text), "recovery-phrase", how);
   for (const q of [
@@ -138,6 +150,8 @@ await check("a recovery phrase is recognised, and ordinary questions are not one
     "superman batman flash aquaman cyborg robin nightwing joker catwoman bane riddler penguin",
     "quiero saber cuanto vale una carta digital mlb candy shohei ohtani numero uno",
     "how many people hold more than five first edition cards from this release",
+    "degenerateapeacademybutnotreallyacollectionname",
+    "what will that this then from they have been with some more",
   ]) assert.equal(walletSecretIn(q), null, q);
   const from = Date.now();
   walletSecretIn("1,".repeat(200_000));

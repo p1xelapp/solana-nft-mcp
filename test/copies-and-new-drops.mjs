@@ -76,8 +76,10 @@ await check("a copy of a well-known project is named with the real address, howe
     "Collector Crypt": ["CollectorCrypt", "Coilector Crypt", "Co11ector Crypt", "Collector Crypts"],
   })) for (const n of names) assert.ok((copiedNameWarning(stranger, n) ?? "").includes(`${real}, at `), n);
   for (const n of ["Mad Scientists", "Okay", "Gods", "Collector", "SMB", "Monke", "Lads"]) assert.equal(copiedNameWarning(stranger, n), undefined, n);
-  // Every entry has an address to be told apart by; the one that is a view over many collections says so.
-  assert.deepEqual(REGISTRY.filter((e) => !e.coreCollection && !e.collectionMint).map((e) => e.id), ["candy-mlb-opensea"]);
+  // Every entry checked by hand has an address to be told apart by; the one that is a view over many collections says so.
+  // The well-known list also holds older collections that have no collection account on chain, so nothing can be compared.
+  assert.deepEqual(REGISTRY.filter((e) => !e.coreCollection && !e.collectionMint && !e.wellKnown).map((e) => e.id), ["candy-mlb-opensea"]);
+  assert.ok(REGISTRY.filter((e) => e.wellKnown && e.collectionMint).length > 30);
   // Two genuine addresses of one project: neither is a copy.
   for (const mine of ["HF6SFg5RkWNQrEhmnXV7H8EmLPxg3jDaggEni1SMVAi6", "DSwfRF1jhhu6HpSuzaig1G19kzP73PfLZBPLofkw6fLD"]) assert.equal(copiedNameWarning(mine, "Degenerate Ape Academy"), undefined);
 });

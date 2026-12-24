@@ -133,6 +133,28 @@ const conflictNote = (name: string, c: DirectConflict): string =>
  */
 const PROBE_BUDGET_MS = 6_000;
 
+/**
+ * The name a listing gives the collection filed under a symbol, or null with
+ * nothing listed. Marketplace text, so it is cleaned here.
+ */
+export async function venueNameFor(symbol: string, opts: { signal?: AbortSignal } = {}): Promise<string | null> {
+  const listings = await me.collectionListings(symbol, { limit: 1, ...(opts.signal ? { signal: opts.signal } : {}) });
+  const token = (listings.listings?.[0] ?? listings.nextRows?.[0])?.token;
+  // Both of these are marketplace-authored text, and both end up quoted
+  // inside a note this server returns. Neutralised here, at the boundary,
+  // because a later equality test constrains WHICH string is emitted and
+  // not which characters it may contain.
+  const rawNamed = typeof token?.collectionName === "string" && token.collectionName.trim() ? token.collectionName : null;
+  const named = rawNamed ? clean(rawNamed).slice(0, 120) : null;
+  // "DeGods #1234" -> "DeGods". Trailing serials, and nothing else.
+  // Cleaned and capped BEFORE the serial is cut off. The pattern below has
+  // optional runs of spaces on both sides of the digits, and on a raw name
+  // of 4,000 spaces it ran for 29 seconds with nothing else being served.
+  const item = typeof token?.name === "string" ? clean(token.name) : "";
+  const fromItem = item.replace(/\s*[#(]?\s*\d+\s*(?:\/\s*\d+)?\s*\)?\s*$/, "").trim().slice(0, 120);
+  return named ?? (fromItem || null);
+}
+
 export async function findSymbolByName(name: string, opts: { signal?: AbortSignal } = {}): Promise<DirectSymbolOutcome> {
   const deadline = Date.now() + PROBE_BUDGET_MS;
   const outOfTime = () => Date.now() > deadline;
@@ -189,21 +211,7 @@ export async function findSymbolByName(name: string, opts: { signal?: AbortSigna
     // name with a serial on the end.
     let venueName: string | null = null;
     try {
-      const listings = await me.collectionListings(symbol, { limit: 1 });
-      const token = (listings.listings?.[0] ?? listings.nextRows?.[0])?.token;
-      // Both of these are marketplace-authored text, and both end up quoted
-      // inside a note this server returns. Neutralised here, at the boundary,
-      // because a later equality test constrains WHICH string is emitted and
-      // not which characters it may contain.
-      const rawNamed = typeof token?.collectionName === "string" && token.collectionName.trim() ? token.collectionName : null;
-      const named = rawNamed ? clean(rawNamed).slice(0, 120) : null;
-      // "DeGods #1234" -> "DeGods". Trailing serials, and nothing else.
-      // Cleaned and capped BEFORE the serial is cut off. The pattern below has
-      // optional runs of spaces on both sides of the digits, and on a raw name
-      // of 4,000 spaces it ran for 29 seconds with nothing else being served.
-      const item = typeof token?.name === "string" ? clean(token.name) : "";
-      const fromItem = item.replace(/\s*[#(]?\s*\d+\s*(?:\/\s*\d+)?\s*\)?\s*$/, "").trim().slice(0, 120);
-      venueName = named ?? (fromItem || null);
+      venueName = await venueNameFor(symbol);
     } catch (e) {
       unreadable.push(`${symbol} listings (${upstreamText(e)})`);
       continue;
