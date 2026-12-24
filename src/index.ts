@@ -23,7 +23,7 @@ import { z } from "zod";
 import * as me from "./sources/magiceden.js";
 import * as os from "./sources/opensea.js";
 import * as sol from "./sources/solana.js";
-import { REGISTRY, searchRegistry, registryByAddress, isOpenSeaGroupSlug } from "./registry.js";
+import { REGISTRY, copiedNameWarning, searchRegistry, registryByAddress, isOpenSeaGroupSlug } from "./registry.js";
 import { reconcileFloors, withUnrankedQuote, mePayment, type FloorQuote } from "./lib/reconcile.js";
 import { collectionBook, floorOf, LISTING_VENUES, listingFeeNote, listingSentence, listingsBy, listingVenueOf, openToAll, readListing, unreadSentence, VENUE_KEYS, withBookQuotes, type ChainListing, type ListingVenue } from "./lib/chain-listings.js";
 import { GLOSSARY, PRESENTATION_RULES } from "./glossary.js";
@@ -40,7 +40,8 @@ import { explorerLinks } from "./sources/catalog.js";
 import { sourceStatus } from "./status.js";
 import { summarizeSales, bestDeals, dedupeEvents, breakdownByName, parseSerial, applyNameFilter, nameMatchDetail, matchesName, checkTraitFilters, countSameFills } from "./market.js";
 import { resolveName, symbolForCollectionName, collectionNameKey, nameForSymbol, numbersNotFound } from "./names.js";
-import { classifyAirdrop, summariseAirdrops } from "./spam.js";
+import { baitWarning, classifyAirdrop, summariseAirdrops } from "./spam.js";
+import { refuseWalletSecrets } from "./lib/private-key.js";
 import { checkSymbolMatchesCollection } from "./symbol-check.js";
 import { explainMechanics, mechanicsForTrust, mentions } from "./mechanics.js";
 import { PROMPT_TEXTS, PROMPT_LIST } from "./prompts.js";
@@ -654,6 +655,7 @@ const guard =
     };
     return runMeasured(extra?.signal, uses, async () => {
       try {
+        refuseWalletSecrets(args[0]);
         const result = await fn(...args);
         const errKind = result.structuredContent?.error;
         logCall(tool, args[0], Math.round(performance.now() - started), result.isError ? { ok: false, kind: typeof errKind === "string" ? errKind : "error" } : { ok: true });
@@ -1391,13 +1393,17 @@ registerTool(
     let collectionPlugins: ReturnType<typeof decodeCoreAccountPlugins> | null = null;
     let collectionNote: string | undefined;
     let updateAuthority: string | null = null;
+    let copyWarning: string | undefined;
     if (acct.collection) {
       try {
         const craw = await sol.getCoreAccountRaw(acct.collection);
         if (craw) {
           collectionPlugins = decodeCoreAccountPlugins(craw);
           const c = sol.decodeCoreAccount(craw);
-          if (c?.kind === "collection") updateAuthority = c.updateAuthority;
+          if (c?.kind === "collection") {
+            updateAuthority = c.updateAuthority;
+            copyWarning = copiedNameWarning(acct.collection, c.name);
+          }
         } else collectionNote = "collection account not found; collection-level plugins unknown";
       } catch (e) {
         collectionNote = `collection account unreadable (${e instanceof Error ? e.message : String(e)}); collection-level plugins unknown`;
@@ -1429,6 +1435,7 @@ registerTool(
     const trustSummary =
       `${acct.name ? `"${acct.name}"` : "This Core item"} is owned by ${acct.owner} on chain` +
       (trustFlags.length ? `; ${trustFlags.join("; ")}.` : "; no freeze, oracle block or control by anyone besides the owner was found on the decoded plugins.") +
+      (copyWarning ? ` ${copyWarning}` : "") +
       " Check the plugins and oracle readings below before acting.";
     return ok({
       summary: trustSummary,
@@ -1439,6 +1446,7 @@ registerTool(
       owner: acct.owner,
       collection: acct.collection,
       collectionNote,
+      ...(copyWarning ? { authenticityWarning: copyWarning } : {}),
       ...trust,
       whatItMeans: {
         consequences: living.consequences,
@@ -2435,7 +2443,9 @@ registerTool(
     }
     if (ccBlock) summaryParts.push(ccBlock === "unread" ? "the listings on Collector Crypt's own marketplace could not be read just now" : ccBlock.summary);
     const missing = book && book !== "unread" ? unreadSentence(book) : null;
-    out.summary = `${colLabel}: ${summaryParts.join("; ")}. ${missing ? `${missing} ` : ""}Floors are asking prices; use get_recent_sales for paid prices.`;
+    const copyWarning = copiedNameWarning(r.coreCollection, (out.onchain as { name?: string } | undefined)?.name);
+    if (copyWarning) out.authenticityWarning = copyWarning;
+    out.summary = `${copyWarning ? `${copyWarning} ` : ""}${colLabel}: ${summaryParts.join("; ")}. ${missing ? `${missing} ` : ""}Floors are asking prices; use get_recent_sales for paid prices.`;
     return ok(out);
   }),
 );
@@ -3554,12 +3564,16 @@ registerTool(
     // Collector Crypt's sealed packs leave the issuer's freeze to their collection.
     const ownFreeze = core ? coreFreeze(coreRead?.data) : null;
     const askCollectionFreeze = ccAsked !== null && core?.kind === "asset" && core.collection && ownFreeze !== null && !ownFreeze.permanent ? core.collection : null;
-    const [ccListing, collectionFreeze, ownRecord, lockRecord] = await Promise.all([
+    const inCollection = core?.kind === "asset" ? core.collection : null;
+    const [ccListing, collectionFreeze, ownRecord, lockRecord, collectionName] = await Promise.all([
       ccAsked,
       askCollectionFreeze ? sol.getAccountRaw(askCollectionFreeze, extraReads).then((a) => (a?.owner === sol.CORE_PROGRAM ? coreFreeze(a.data) : null), () => null) : null,
       settleCollection && !(itemUnread && (noIndex || indexed?.standard === "metaplex-core")) ? sol.tokenMetadataCollection(mint, extraReads).then((names) => ({ names }), () => null) : null,
       live && pnft && indexed.frozen === true && indexed.owner ? sol.tokenRecord(mint, indexed.owner, extraReads).catch(() => "unread" as const) : null,
+      // A collection the registry does not know is read for its name, which may be borrowed from one it does.
+      inCollection && !registryByAddress(inCollection) ? sol.getCoreAccount(inCollection, { signal: extraReads }).then((c) => (c?.kind === "collection" ? c.name : null), () => null) : null,
     ]);
+    const copyWarning = copiedNameWarning(inCollection, collectionName);
     const openAt = listingReads.flatMap((l) => (l.read !== null && l.read !== "unread" ? [l.read] : []));
     // An open listing is no use when the item cannot move. A programmable NFT's
     // flag says nothing, so its token record is asked instead.
@@ -3665,6 +3679,12 @@ registerTool(
     const card = cleanedCard && burnedBySupply
       ? { ...cleanedCard, vault: null, status: null, burnedNote: "The token has zero supply, so vault and status are left out: the traits that remain describe the card as last written, not where it is now." }
       : cleanedCard;
+    const itemCollection = inCollection ?? shownCollection ?? null;
+    const bait = baitWarning(
+      { name: itemLabel === mint ? null : itemLabel, description: indexed?.description ?? null, compressed: indexed?.compressed ?? null, collection: itemCollection, collectionVerified: inCollection !== null || (collectionProof ?? indexed?.collectionVerified) === true },
+      itemCollection !== null && registryByAddress(itemCollection) !== undefined,
+    );
+    const warnings = [copyWarning, bait].filter((w) => w !== undefined).map((w) => ` ${w}`).join("");
     const assetSummary = burnedBySupply
       ? `${itemLabel}: the chain's asset index, read just now, reports zero supply, so no one holds this token now${isCollectorCrypt || indexClaimsCollectorCrypt ? `. ${isCollectorCrypt ? "It is a Collector Crypt token" : "The asset index lists it under Collector Crypt's collection (that listing could not be verified once the token was burned)"}, and on Collector Crypt zero supply is how a redemption looks (burning the token is how a holder asks for the physical card), but other burns are not told apart here; get_asset_provenance or the burn transaction says which` : ""}.`
       : (core?.kind === "asset"
@@ -3675,8 +3695,10 @@ registerTool(
           ? `${itemLabel} is marked burned in the chain's asset index; nobody owns it now.`
           : `${itemLabel}: ${ownerAgreement ?? (indexed?.owner ? `the chain's asset index names ${indexed.owner} as owner.` : "the source records below show what was available.")}`) + (listingNote ? ` ${listingNote}` : "");
     return ok({
-      summary: assetSummary,
+      summary: `${assetSummary}${warnings}`,
       mint,
+      ...(copyWarning ? { authenticityWarning: copyWarning } : {}),
+      ...(bait ? { baitWarning: bait } : {}),
       onchain:
         core?.kind === "asset"
           ? {

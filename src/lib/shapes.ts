@@ -96,6 +96,17 @@ export const finiteNumber = (v: unknown): number | null =>
  * Candy Digital" in the venue directory. Punctuation and the issuer's name
  * carry no information here, so both come off before anything is compared.
  */
+/** Letters of other alphabets that are drawn like Latin ones, for comparing names the way an eye does. */
+const DRAWN_LIKE: Record<string, string> = { а: "a", е: "e", о: "o", р: "p", с: "c", у: "y", х: "x", і: "i", ѕ: "s", ј: "j", к: "k", м: "m", т: "t", н: "h", в: "b", α: "a", ο: "o", ρ: "p", ν: "v", ι: "i", κ: "k", τ: "t", υ: "u", ε: "e" };
+const COPY_WORDS = /\b(?:official|originals?|verified|nfts?|collections?|the|real|genuine|v2)\b/g;
+
+/** A collection's name as a copy would borrow it: lookalike letters, spacing and words like "official" make no difference. */
+export const borrowedNameKey = (s: string): string =>
+  collectionNameKey([...s.normalize("NFKC").toLowerCase()].map((c) => DRAWN_LIKE[c] ?? c).join("").replace(/[\u200B-\u200F\u2060\uFEFF\u00AD]/g, ""))
+    .replace(COPY_WORDS, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
 export const collectionNameKey = (s: string): string =>
   s
     .toLowerCase()

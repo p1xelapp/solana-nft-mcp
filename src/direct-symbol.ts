@@ -46,6 +46,8 @@ export function symbolCandidates(name: string): string[] {
     .toLowerCase()
     .trim();
   const words = base.split(/[^a-z0-9]+/).filter(Boolean);
+  // A mail address is not one either, and it is somebody's.
+  if (/[^\s@]@[^\s@]+\.[^\s@]/.test(name)) return [];
   // A sentence is not a collection name. Probing one spends requests on a
   // question the venue was never going to answer.
   if (words.length === 0 || words.length > 4 || base.length > 60) return [];

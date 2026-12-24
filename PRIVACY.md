@@ -21,7 +21,11 @@ Each of those services sees your IP address and HTTP request headers. Marketplac
 reads, asset-index (DAS) reads, metadata gateway reads and the update check name this package
 and its version in the user-agent; raw Solana RPC reads and key issuance use the runtime's user-agent. What they keep is covered by their own policies. Your
 questions, the assistant's answers and your chat never go to any of them: only the addresses
-and names a tool call needs.
+and names a tool call needs. A short search text may be sent to Magic Eden as a guessed
+collection symbol ("mad lads" as `mad_lads`); a mail address never is.
+
+A wallet's private key or recovery phrase pasted by mistake is refused before any request is
+made. A key as 32 bytes alone looks exactly like an address, so that form cannot be told apart.
 
 Nothing is sent to the author of this package.
 

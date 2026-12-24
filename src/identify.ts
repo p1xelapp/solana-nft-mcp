@@ -26,8 +26,10 @@ import * as os from "./sources/opensea.js";
 import * as sol from "./sources/solana.js";
 import * as das from "./sources/das.js";
 import { splMintAuthority } from "./lib/coreplugins.js";
-import { REGISTRY, searchRegistry, type RegistryEntry } from "./registry.js";
+import { REGISTRY, searchRegistry, type RegistryEntry, copiedNameWarning, registryByAddress } from "./registry.js";
 import { collectionIssuer, currentIssuerKeys, describeIssuerKey, knownIssuer, tableCollectionsOf, type CollectionIssuer } from "./issuers.js";
+import { WalletSecretError, walletSecretIn } from "./lib/private-key.js";
+import { baitWarning } from "./spam.js";
 import { resolveName, symbolForCollectionName, symbolsForCollectionName, collectionNameKey, findLookalikes, nameForSymbol, LOOKALIKE_WARNING, type Lookalike } from "./names.js";
 import { findSymbolByName } from "./direct-symbol.js";
 import { combineSignals, HttpError } from "./lib/http.js";
@@ -200,6 +202,8 @@ export interface Identification {
   spellingWarning?: string;
   /** Set when a Core item in no collection names a known issuer's key: who made it is unverified. */
   authenticityWarning?: string;
+  /** The item's own text reads like the bait sent to strangers' wallets. */
+  baitWarning?: string;
   /** Identifiers other tools accept, so the agent can chain without guessing. */
   identifiers: Record<string, string>;
   /** For a Core collection: who issued it, and why that is or is not a verdict. */
@@ -271,7 +275,7 @@ export function base58ByteLength(s: string): number | null {
 }
 
 export interface WrongShape {
-  kind: "name-service-name" | "other-chain-address" | "transaction-signature" | "invalid-address";
+  kind: "name-service-name" | "other-chain-address" | "transaction-signature" | "invalid-address" | "wallet-secret";
   wording: Wording;
 }
 
@@ -292,6 +296,10 @@ export function wrongShape(raw: string): WrongShape | null {
       },
     };
   }
+  // Before the signature: a private key has the same shape, and telling its
+  // owner that it is public is the one thing that must never happen.
+  const secret = q.length >= 47 ? walletSecretIn(q) : null;
+  if (secret) return { kind: "wallet-secret", wording: new WalletSecretError(secret).wording! };
   if (isSignatureShape(q)) {
     return {
       kind: "transaction-signature",
@@ -352,7 +360,7 @@ export function wrongShape(raw: string): WrongShape | null {
 export function wrongShapeUnlessCollection(raw: string): WrongShape | null {
   const shape = wrongShape(raw);
   const q = raw.trim();
-  if (!shape || shape.kind === "transaction-signature" || EVM_ADDRESS.test(q)) return shape;
+  if (!shape || shape.kind === "transaction-signature" || shape.kind === "wallet-secret" || EVM_ADDRESS.test(q)) return shape;
   return nameForSymbol(q) !== null || nameForSymbol(q.toLowerCase()) !== null || symbolForCollectionName(q) !== null ? null : shape;
 }
 
@@ -847,6 +855,7 @@ async function runIdentify(q: string, signal: AbortSignal, timedOut: () => boole
   // its name; every other .sol is a name service name.
   const shape = entry ? null : wrongShapeUnlessCollection(q);
   if (shape) {
+    if (shape.kind === "wallet-secret") throw new WalletSecretError(walletSecretIn(q) ?? "private-key");
     return settledByShape(q, shape.kind, shape.wording, checked);
   }
 
@@ -1295,6 +1304,20 @@ async function runIdentify(q: string, signal: AbortSignal, timedOut: () => boole
         `So nothing here shows ${claimed.issuer} made it: unverified, and it may be a copy of a ${claimed.issuer} item under the same name.`;
       summary += ` ${authenticityWarning}`;
     }
+    const inside = coreAssetAccount?.collection ?? null;
+    if (inside) {
+      identifiers.collection = inside;
+      const known = registryByAddress(inside);
+      if (known) summary += ` It belongs to ${known.name} (${inside}), which the bundled registry lists.`;
+      else {
+        // One read that only adds to a ready answer.
+        const c = await sol.getCoreAccount(inside, { signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(5_000)]) : AbortSignal.timeout(5_000) }).catch(() => null);
+        const collectionName = c?.kind === "collection" ? c.name : null;
+        summary += ` It belongs to ${collectionName ? `a collection called "${collectionName}"` : "a collection"} at ${inside}, which is not in the bundled registry.`;
+        authenticityWarning = copiedNameWarning(inside, collectionName);
+        if (authenticityWarning) summary += ` ${authenticityWarning}`;
+      }
+    }
     next.push("get_asset_provenance", "get_asset");
   } else if (coreKind === "collection") {
     kind = "core-collection";
@@ -1307,6 +1330,8 @@ async function runIdentify(q: string, signal: AbortSignal, timedOut: () => boole
       issuer = collectionIssuer(identifiers.coreCollection, coreCollectionAccount.updateAuthority, coreCollectionAccount.numMinted);
       summary += ` ${issuer.note}`;
     }
+    authenticityWarning = copiedNameWarning(identifiers.coreCollection, coreName);
+    if (authenticityWarning) summary += ` ${authenticityWarning}`;
     // A collection that names an issuer's key without being in the registry
     // is exactly what a planted copy looks like: anybody can name the key.
     confidence = chainFound || issuer?.verdict === "not-in-registry" ? "low" : "high";
@@ -1586,6 +1611,15 @@ async function runIdentify(q: string, signal: AbortSignal, timedOut: () => boole
   // confidence. The match is kept, because the person may well mean it, but a
   // name spelled the way a copy spells it is never a confident answer.
   let spellingWarning: string | undefined;
+  let bait: string | undefined;
+  if (kind === "core-asset" || kind === "indexed-asset") {
+    const inside = identifiers.collection ?? null;
+    bait = baitWarning(
+      { name: coreAssetAccount?.name ?? indexed?.name ?? null, description: indexed?.description ?? null, compressed: indexed?.compressed ?? null, collection: inside, collectionVerified: coreAssetAccount ? coreAssetAccount.collection !== null : (indexed?.collectionVerified ?? null) },
+      inside !== null && registryByAddress(inside) !== undefined,
+    );
+    if (bait) summary += ` ${bait}`;
+  }
   if (kind !== "unknown" && (hadDisguised || (!looksLikeAddress(q) && disguisedSpelling(shown)))) {
     spellingWarning = SPELLING_WARNING;
     confidence = "low";
@@ -1599,6 +1633,7 @@ async function runIdentify(q: string, signal: AbortSignal, timedOut: () => boole
     ...(followUpQuestion ? { followUpQuestion } : {}),
     ...(spellingWarning ? { spellingWarning } : {}),
     ...(authenticityWarning ? { authenticityWarning } : {}),
+    ...(bait ? { baitWarning: bait } : {}),
     ...(untrustedTextWarning ? { untrustedTextWarning } : {}),
     ...(lookalikes.length ? { lookalikes, lookalikeWarning: LOOKALIKE_WARNING } : {}),
     identifiers,

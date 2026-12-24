@@ -9,7 +9,7 @@
  */
 
 import { createRequire } from "node:module";
-import { collectionNameKey } from "./lib/shapes.js";
+import { borrowedNameKey, collectionNameKey } from "./lib/shapes.js";
 
 export interface RegistryEntry {
   id: string;
@@ -435,6 +435,25 @@ export function isOpenSeaGroupSlug(slug: string): boolean {
 /** The entry whose collection address this is, of either standard. */
 export function registryByAddress(address: string): RegistryEntry | undefined {
   return REGISTRY.find((e) => e.coreCollection === address || e.collectionMint === address);
+}
+
+/**
+ * What to say when a collection at an address the registry does not know goes
+ * by the name of one it does. A copy of a Candy collection under its exact
+ * name, run by a stranger's key, was described at high confidence with nothing
+ * said, while the registry held the real address all along.
+ */
+export function copiedNameWarning(address: string | null | undefined, name: string | null | undefined): string | undefined {
+  if (!address || !name || registryByAddress(address)) return undefined;
+  const key = borrowedNameKey(name);
+  if (key.length < 3) return undefined;
+  const same = REGISTRY.filter((e) => (e.coreCollection ?? e.collectionMint) && [e.name, ...(e.aliases ?? [])].some((n) => borrowedNameKey(n) === key));
+  if (same.length === 0) return undefined;
+  const real = same[0]!;
+  return (
+    `This collection goes by the name of one the bundled registry lists at a different address: ${real.name}, at ${real.coreCollection ?? real.collectionMint}${same.length > 1 ? ` (and ${same.length - 1} more of that name)` : ""}. This is not that one. ` +
+    "Anybody can give a new collection any name, so it may be a copy. Check the address with the issuer before buying."
+  );
 }
 
 /** Simple scored search over names/keywords/ids. */

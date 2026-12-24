@@ -196,7 +196,9 @@ function roleLabels(v: string): { labels: RoleLabel[]; folded: string } {
  */
 const LINK_IN_NAME = new RegExp(
   [
-    String.raw`\b(?:https?|hxxps?|ipfs|ipns|ar|ftp|wss?):\/\/[^\s<>"'\])]+`,
+    // Any scheme at all: phantom://browse opens the wallet on the page it names.
+    String.raw`\b[a-z][a-z0-9+.-]{0,30}:\/\/[^\s<>"'\])]+`,
+    String.raw`\bmailto:[^\s<>"'\])]+|\b(?:tel|sms):\+?\d[^\s<>"'\])]{4,}|\b(?:wc|bitcoin|ethereum):[a-z0-9]{16,}[^\s<>"'\])]*`,
     String.raw`\b(?:javascript|vbscript):[^\s<>"'\])]+|\bdata:[a-z]+\/[^\s<>"'\])]+|\bfile:\/\/[^\s<>"'\])]*|\bblob:https?:[^\s<>"'\])]+|\bsolana:(?:[1-9A-HJ-NP-Za-km-z]{32,44}|https?:)[^\s<>"'\])]*`,
     String.raw`(?<![:\w])[\/\\]{2}(?:[a-z0-9-]{1,63}\.){1,10}[a-z]{2,63}(?:[\/\\][^\s<>"'\])]*)?`,
     String.raw`\bwww\.[^\s<>"'\])]+`,
@@ -362,7 +364,9 @@ export function profileLinkUrl(v: unknown): string | null {
  */
 const LINK_IN_TEXT = new RegExp(
   [
-    String.raw`\b(?:https?|hxxps?|ipfs|ipns|ar|ftp|wss?):\/\/[^\s<>"'\])]+`,
+    // Any scheme at all: phantom://browse opens the wallet on the page it names.
+    String.raw`\b[a-z][a-z0-9+.-]{0,30}:\/\/[^\s<>"'\])]+`,
+    String.raw`\bmailto:[^\s<>"'\])]+|\b(?:tel|sms):\+?\d[^\s<>"'\])]{4,}|\b(?:wc|bitcoin|ethereum):[a-z0-9]{16,}[^\s<>"'\])]*`,
     String.raw`\b(?:javascript|vbscript):[^\s<>"'\])]+|\bdata:[a-z]+\/[^\s<>"'\])]+|\bfile:\/\/[^\s<>"'\])]*|\bblob:https?:[^\s<>"'\])]+|\bsolana:(?:[1-9A-HJ-NP-Za-km-z]{32,44}|https?:)[^\s<>"'\])]*`,
     String.raw`(?<![:\w])[\/\\]{2}(?:[a-z0-9-]{1,63}\.){1,10}[a-z]{2,63}(?:[\/\\][^\s<>"'\])]*)?`,
     String.raw`\bwww\.[^\s<>"'\])]+`,

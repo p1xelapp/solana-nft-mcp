@@ -1342,6 +1342,9 @@ export function isBase58Address(s: string): boolean {
  *
  * Use this at every boundary where an address arrives from somebody else.
  */
+const SIGNATURE_SHAPE = /^[1-9A-HJ-NP-Za-km-z]{64,88}$/;
+export const venueSignature = (v: unknown): string | null => (typeof v === "string" && SIGNATURE_SHAPE.test(v) ? v : null);
+
 export function venueAddress(v: unknown): string | null {
   return typeof v === "string" && isBase58Address(v) ? v : null;
 }
@@ -2368,7 +2371,7 @@ export async function getProvenance(
           if (e instanceof CursorUnknownError && before) { cursorGap = true; break; }
           throw e;
         }
-        if (!Array.isArray(batch)) throw new Error("Solana RPC returned an unexpected signature list");
+        if (!Array.isArray(batch) || !batch.every((b) => typeof b?.signature === "string" && SIGNATURE_SHAPE.test(b.signature))) throw new Error("Solana RPC returned an unexpected signature list");
         all.push(...batch);
         if (batch.length < 1000) { complete = true; break; }
         before = batch[batch.length - 1]!.signature;

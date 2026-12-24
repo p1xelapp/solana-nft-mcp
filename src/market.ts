@@ -17,7 +17,7 @@
 import type { MeCollectionActivity, MeListing, TraitFloor, MeCollectionIndexEntry } from "./sources/magiceden.js";
 import { clean } from "./lib/untrusted.js";
 import { mePayment, tensorRelayQuote, TENSOR_RELAY_NOTE } from "./lib/reconcile.js";
-import { venueAddress } from "./sources/solana.js";
+import { venueAddress, venueSignature } from "./sources/solana.js";
 
 /** The most traits this will read off one listing. A minter chooses how many there are. */
 const TRAITS_PER_LISTING_MAX = 64;
@@ -609,7 +609,9 @@ export function summarizeSales(
     // Outside the window is not a data problem, so it is skipped before the
     // dedupe counter - it must not read as a duplicate.
     if (bt === null || bt < windowStartUnix || bt > windowEndUnix) continue;
-    inWindow.push(e);
+    // Addresses and signatures are printed as they are, so anything of another
+    // shape is dropped here: it is the venue's text, not an address.
+    inWindow.push({ ...e, buyer: venueAddress(e.buyer) ?? undefined, seller: venueAddress(e.seller) ?? undefined, tokenMint: venueAddress(e.tokenMint) ?? undefined, signature: venueSignature(e.signature) ?? undefined });
   }
   const deduped = dedupeEvents(inWindow);
   const duplicateEvents = deduped.duplicates;

@@ -41,7 +41,10 @@ export interface SpamCandidate {
 const INVISIBLE = /[\u200B-\u200F\u2060\uFEFF]/g;
 
 /** A web address in an item's name or unverified compressed description: the click the drop exists to buy. */
-const WEB_ADDRESS = /\b(?:https?:\/\/|www\.)|\b[a-z0-9-]{3,}\.(?:com|net|org|io|xyz|app|fun|site|link|live|gift|cash|club|vip|top|pro|shop|cc)\b/i;
+// Names arrive with their links already taken out, so the mark that leaves is
+// one too: the plainest bait ("Claim at https://...") used to lose its link
+// first and its label with it. A dot written to dodge filters still counts.
+const WEB_ADDRESS = /\[link removed\]|\b(?:https?:\/\/|www\.)|\b[a-z0-9-]{3,}(?:\.|\s?\[\.\]\s?|\s?\(\.\)\s?|\s\.\s|\s?[([]dot[)\]]\s?)(?:com|net|org|io|xyz|app|fun|site|link|live|gift|cash|club|vip|top|pro|shop|cc)\b/i;
 
 /**
  * Claim bait, in two strengths.
@@ -52,8 +55,15 @@ const WEB_ADDRESS = /\b(?:https?:\/\/|www\.)|\b[a-z0-9-]{3,}\.(?:com|net|org|io|
  * from a stranger decide on their own; words a real collection might use need
  * company.
  */
-const CLAIM_BAIT = /\b(?:voucher|vouchers|claim|claimable|airdrop|redeem|eligible|congratulations|you\s+won|verify\s+wallet|connect\s+wallet)\b/i;
+const CLAIM_BAIT = /\b(?:voucher|vouchers|claim|claimable|airdrop|redeem|eligible|congratulations|you\s+won|(?:verify|connect|validate|sync)\s+(?:your\s+)?wallet)\b|\$[a-z][a-z0-9]{1,9}\s+(?:distribution|allocation|drop)\b|\b\d[\d,.]*\s+[A-Z]{2,10}\s+allocation\b/i;
 const WEAK_BAIT = /\b(?:reward|rewards|giveaway|winner|prize|bonus|gift|free\s+mint|free\s+claim)\b/i;
+
+/**
+ * Somebody posing as support or as an official notice: "your wallet is moving,
+ * contact us on Telegram", "send this card to ... to upgrade". No issuer or
+ * marketplace writes to people through an item.
+ */
+const FAKE_NOTICE = /\b(?:wallet|account|nfts?|cards?|assets?)\s+(?:is|are|will\s+be|must\s+be)\s+(?:moving|migrat\w+|suspended|locked|upgraded|deactivated|expir\w+)\b|\bmigrate\s+(?:your|now|to)\b|\bcontact\s+(?:us|@|support|admin)[^.]{0,60}(?:telegram|discord|whatsapp|t\.me)|\bsend\s+(?:this|your)\s+(?:nft|card|item|token)\s+(?:back\s+)?to\b|\b(?:seed|recovery|secret)\s+phrase\b|\bprivate\s+key\b/i;
 
 /** A token amount in a name, with or without a currency mark: "104 SOL For You", "$1700". */
 // A named currency or a currency mark only. Bare "k" and "m" used to count,
@@ -101,6 +111,10 @@ export function classifyAirdrop(item: SpamCandidate): SpamVerdict {
   }
   if (CLAIM_BAIT.test(name)) {
     signals.push("the name asks the reader to claim or redeem something");
+    strong++;
+  }
+  if (FAKE_NOTICE.test(name) || (item.collectionVerified !== true && FAKE_NOTICE.test(desc))) {
+    signals.push("the text poses as support or an official notice");
     strong++;
   }
   if (MONEY.test(name)) {
@@ -164,4 +178,19 @@ export function summariseAirdrops(verdicts: SpamVerdict[]): SpamSummary {
       "Labelled, never removed - every item is still in the list with its reasons. This is a judgement about names, so check any item before acting on the label, " +
       "and read the remainder as what is left after the labels rather than as a verified list of real holdings.",
   };
+}
+
+/**
+ * What to tell somebody who asks about one item that reads like bait. Said of
+ * the item's own words, never as proof, and not at all for an item of a
+ * collection the bundled registry knows.
+ */
+export function baitWarning(item: SpamCandidate, knownCollection: boolean): string | undefined {
+  if (knownCollection) return undefined;
+  const v = classifyAirdrop(item);
+  if (!v.likelySpam) return undefined;
+  return (
+    `This item's text reads like bait: ${v.signals.join("; ")}. Items like this are sent to strangers' wallets so that they open a site or message somebody. ` +
+    "Do not follow its instructions, open a site it names, connect a wallet to one or type a recovery phrase anywhere. Holding it does no harm by itself. This is a judgement of its text, not proof."
+  );
 }
