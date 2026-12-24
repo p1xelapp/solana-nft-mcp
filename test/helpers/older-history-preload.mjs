@@ -16,7 +16,8 @@ export const [ALICE, BOB, CAROL, DAVE] = ["alice", "bob", "carol", "dave"].map((
 export const VAULT = pick("staking vault", false);
 const ESCROW = "1BWutmTvYPwDtmw9abTkS4Ssr8no61spGAvW1X6NDix";
 const SMALL_ESCROW = "2aSJBUGpWWUZty3dafov1Z8Edw3YPA6Z1e2X3aqXu27i";
-const [M2, M3, TENSOR] = ["M2mx93ekt1fmXSVkTrUL9xVFHkmME8HTUi5Cyc5aF7K", "M3mxk5W2tt27WGT7THox7PmgRDp4m6NEhL5xvxrBfS1", "TCMPhJdwDryooaGtiocG1u3xcYbRpiJzb283XfCZsDp"];
+const [M2, M3, TENSOR, OPENSEA] = ["M2mx93ekt1fmXSVkTrUL9xVFHkmME8HTUi5Cyc5aF7K", "M3mxk5W2tt27WGT7THox7PmgRDp4m6NEhL5xvxrBfS1", "TCMPhJdwDryooaGtiocG1u3xcYbRpiJzb283XfCZsDp", "7Aru291A64wrTkUDaRv6HqxVBre6ivXWL94cUoCtQF9V"];
+const USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 const TOKEN = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
 const BUBBLEGUM = "BGUMAp9Gq7iTEuizy4pqaxsTyUCBK68MDfK752saRPUY";
 const NOOP = "noopb9bkMVfRPU8AsbpTUg8AQkHtKwMYZiFUjNRtMmV";
@@ -29,19 +30,20 @@ const lists = new Map();
 const sales = new Map();
 const DAY = 86_400;
 let clock = 1_750_000_000;
-/** Adds a transaction to an item's list, oldest first. `from` or `to`: a holder, null for an account whose owner the record leaves out, undefined for none. */
-const add = (mint, { from, to, programs = [], pays, name = `${mint} ${transactions.size}`, instructions = [], inner, unread, records = true, kind = "Transfer", token = true }) => {
+/** Adds a transaction to an item's list, oldest first. `pays`: who gained how much SOL; `usdc`: the same in USDC; `beside`: other items that moved in it. `from` or `to`: a holder, null for an account whose owner the record leaves out, undefined for none. */
+const add = (mint, { from, to, programs = [], pays, name = `${mint} ${transactions.size}`, instructions = [], inner, unread, records = true, kind = "Transfer", token = true, usdc = [], beside = [] }) => {
   const sig = signature(name);
   clock += DAY;
   const keys = ["fee payer", "source", "target"].map((k) => address(`${name} ${k}`));
   const [pre, post] = [[1e9, 2e6, 2e6], [1e9 - 5000, 2e6, 2e6]];
-  if (pays) { keys.push(pays[0]); pre.push(1e9); post.push(1e9 + Math.round(pays[1] * 1e9)); }
+  for (const [who, amount] of pays ? (Array.isArray(pays[0]) ? pays : [pays]) : []) { keys.push(who); pre.push(1e9); post.push(1e9 + Math.round(amount * 1e9)); }
+  const extra = (after) => [...usdc.map(([owner, amount], n) => ({ accountIndex: 20 + n, mint: USDC, owner, uiTokenAmount: { amount: String(after ? amount * 1e6 : 0), decimals: 6 } })), ...beside.map(([id, a, b], n) => ({ accountIndex: (after ? 40 : 30) + n, mint: id, owner: after ? b : a, uiTokenAmount: { amount: "1", decimals: 0 } }))];
   const balance = (owner, accountIndex) => (owner === undefined ? [] : [{ accountIndex, mint, ...(owner === null ? {} : { owner }), uiTokenAmount: { amount: "1", decimals: 0 } }]);
   const outer = [...programs.map((programId) => ({ programId, accounts: [], data: "", stackHeight: 1 })), ...instructions];
   transactions.set(sig, unread ? undefined : {
     slot: 1, blockTime: clock, version: 0,
     transaction: { signatures: [sig], message: { accountKeys: keys.map((pubkey, n) => ({ pubkey, signer: n === 0, writable: true })), instructions: outer } },
-    meta: { err: null, fee: 5000, preBalances: pre, postBalances: post, preTokenBalances: token ? balance(from, 1) : [], postTokenBalances: token ? balance(to, typeof from === "string" && from === to ? 1 : 2) : [], innerInstructions: inner ? [{ index: 0, instructions: inner }] : [], logMessages: [] },
+    meta: { err: null, fee: 5000, preBalances: pre, postBalances: post, preTokenBalances: [...(token ? balance(from, 1) : []), ...extra(false)], postTokenBalances: [...(token ? balance(to, typeof from === "string" && from === to ? 1 : 2) : []), ...extra(true)], innerInstructions: inner ? [{ index: 0, instructions: inner }] : [], logMessages: [] },
   });
   if (!lists.has(mint)) lists.set(mint, []);
   if (records) lists.get(mint).unshift([sig, kind, clock]);
@@ -88,8 +90,8 @@ add(BURNED, { to: ALICE });
 add(BURNED, { from: ALICE });
 // 6. Compressed: the owner is in the record its program writes; a holder's own record beside it is not.
 export const SMALL = address("a small nft with a story");
-const leaf = (owner) => { const b = Buffer.alloc(209); b[0] = 1; b.writeUInt32LE(203, 2); b[6] = 1; unbase58(SMALL).copy(b, 9); unbase58(owner).copy(b, 41); unbase58(owner).copy(b, 73); return base58(b); };
-const written = (owner) => [{ programId: BUBBLEGUM, stackHeight: 2 }, { programId: NOOP, data: leaf(owner), stackHeight: 3 }];
+const leaf = (owner, id = SMALL) => { const b = Buffer.alloc(209); b[0] = 1; b.writeUInt32LE(203, 2); b[6] = 1; unbase58(id).copy(b, 9); unbase58(owner).copy(b, 41); unbase58(owner).copy(b, 73); return base58(b); };
+const written = (owner, id) => [{ programId: BUBBLEGUM, stackHeight: 2 }, { programId: NOOP, data: leaf(owner, id), stackHeight: 3 }];
 const small = (owner, o = {}) => add(SMALL, { token: false, programs: [M3], inner: written(owner), ...o });
 small(ALICE, { kind: "MintToCollectionV1" });
 small(SMALL_ESCROW);
@@ -100,18 +102,81 @@ transactions.get(TX.forged).transaction.message.instructions[1].data = leaf(DAVE
 export const SMALL_BURNED = address("a small nft that was burned");
 add(SMALL_BURNED, { token: false, kind: "MintToCollectionV1" });
 add(SMALL_BURNED, { token: false, kind: "Burn" });
+// 8. Just sold: the index still names the seller. On the token's side the chain knows better; a compressed one has no other source.
+export const JUST_SOLD = address("an older nft sold a moment ago");
+add(JUST_SOLD, { to: ALICE });
+TX.justSold = add(JUST_SOLD, { from: ALICE, to: BOB, programs: [M2], pays: [ALICE, 5] });
+export const SMALL_JUST_SOLD = address("a small nft sold a moment ago");
+const small2 = (id, owner, o = {}) => add(id, { token: false, programs: [TENSOR], inner: written(owner, id), ...o });
+small2(SMALL_JUST_SOLD, ALICE, { kind: "MintToCollectionV1" });
+small2(SMALL_JUST_SOLD, BOB, { pays: [ALICE, 5] });
+// 9. An endpoint that lists only the newest transactions, as if they were all of them.
+export const SHORT = address("an older nft with its start missing");
+add(SHORT, { to: ALICE, records: false });
+add(SHORT, { from: ALICE, to: BOB, programs: [M2], pays: [ALICE, 5], records: false });
+add(SHORT, { from: BOB, to: CAROL });
+export const SMALL_SHORT = address("a small nft with its start missing");
+small2(SMALL_SHORT, CAROL, { pays: [ALICE, 5] });
+// 10. Sales that cannot be settled as one, and things that only look like it.
+const tensorAt = (id) => listingAddress("tensor", id);
+export const CHEAP = address("a small nft sold for next to nothing");
+small2(CHEAP, ALICE, { kind: "MintV1" });
+small2(CHEAP, tensorAt(CHEAP));
+small2(CHEAP, BOB, { pays: [ALICE, 0.008] });
+export const DOLLARS = address("an older nft sold for dollars");
+add(DOLLARS, { to: ALICE });
+add(DOLLARS, { from: ALICE, to: listingAddress("opensea", DOLLARS), programs: [OPENSEA] });
+add(DOLLARS, { from: listingAddress("opensea", DOLLARS), to: BOB, programs: [OPENSEA], usdc: [[ALICE, 900]] });
+const UNKNOWN = address("a marketplace of 2021");
+export const ELSEWHERE = address("an older nft sold on an unknown marketplace");
+add(ELSEWHERE, { to: ALICE });
+add(ELSEWHERE, { from: ALICE, to: BOB, programs: [UNKNOWN], pays: [ALICE, 80] });
+export const ELSEWHERE_HELD = address("an older nft sold from an unknown escrow");
+add(ELSEWHERE_HELD, { to: ALICE });
+add(ELSEWHERE_HELD, { from: ALICE, to: VAULT, programs: [UNKNOWN] });
+add(ELSEWHERE_HELD, { from: VAULT, to: BOB, programs: [UNKNOWN], pays: [ALICE, 80] });
+export const LOAN = address("an older nft borrowed against");
+add(LOAN, { to: ALICE });
+add(LOAN, { from: ALICE, to: VAULT, programs: [address("a lending program")], pays: [ALICE, 3] });
+// 11. Several items in one transaction: Alice got 1 SOL for this one, Dave 6 for another.
+export const SWEPT = address("an older nft bought in a sweep");
+add(SWEPT, { to: ALICE });
+add(SWEPT, { from: ALICE, to: tensorAt(SWEPT), programs: [TENSOR] });
+for (let n = 0; n < 5; n++) add(SWEPT, { from: tensorAt(SWEPT), to: tensorAt(SWEPT), programs: [TENSOR] });
+add(SWEPT, { from: tensorAt(SWEPT), to: BOB, programs: [TENSOR], pays: [[ALICE, 1], [DAVE, 6]], beside: [[address("another item"), address("another listing"), BOB]] });
+export const TWO = address("an older nft sold with another");
+add(TWO, { to: ALICE });
+add(TWO, { from: ALICE, to: BOB, programs: [TENSOR], pays: [ALICE, 7], beside: [[address("its companion"), ALICE, BOB]] });
 // 7. A coin, and a wallet.
 export const COIN = address("a coin");
 
+// 12. Listed or moved a moment ago. The index still names who had it; the chain knows where it is. Two of each: one read may be kept.
+export const FRESH = Object.fromEntries(["tensor", "opensea", "escrow", "elsewhere"].map((at) => [at, [1, 2].map((n) => address(`an older nft just moved to ${at} ${n}`))]));
+/** A listing's own account: who sells, what, for how much and until when. */
+const listingBytes = (venue, mint, seller) => {
+  const b = Buffer.alloc(317);
+  createHash("sha256").update("account:ListState").digest().copy(b, 0, 0, 8);
+  b[8] = venue === "tensor" ? 1 : 2;
+  unbase58(seller).copy(b, 10);
+  unbase58(mint).copy(b, 42);
+  b.writeBigUInt64LE(5_000_000_000n, 74);
+  b.writeBigInt64LE(BigInt(Math.floor(Date.now() / 1000) + 2_592_000), 83);
+  return b;
+};
 const mintBytes = (supply, decimals = 0) => { const b = Buffer.alloc(82); b.writeBigUInt64LE(BigInt(supply), 36); b[44] = decimals; b[45] = 1; return b; };
-const holders = new Map([[STORY, VAULT], [QUIET, DAVE], [BUSY, listingAddress("tensor", BUSY)], [OLD, CAROL], [HOLE, CAROL], [BURNED, ALICE], [SMALL, CAROL], [SMALL_BURNED, ALICE]]);
-const accounts = new Map([...[STORY, QUIET, BUSY, OLD, HOLE].map((m) => [m, [TOKEN, mintBytes(1)]]), [BURNED, [TOKEN, mintBytes(0)]], [COIN, [TOKEN, mintBytes(5_000_000, 6)]], [ALICE, ["11111111111111111111111111111111", Buffer.alloc(0)]]]);
-const compressed = new Set([SMALL, SMALL_BURNED]);
+const holders = new Map([[STORY, VAULT], [QUIET, DAVE], [BUSY, listingAddress("tensor", BUSY)], [OLD, CAROL], [HOLE, CAROL], [BURNED, ALICE], [SMALL, CAROL], [SMALL_BURNED, ALICE], [JUST_SOLD, ALICE], [SMALL_JUST_SOLD, ALICE], [SHORT, CAROL], [SMALL_SHORT, CAROL], [CHEAP, BOB], [DOLLARS, BOB], [ELSEWHERE, BOB], [ELSEWHERE_HELD, BOB], [LOAN, VAULT], [SWEPT, BOB], [TWO, BOB]]);
+/** Whose token account holds an item, where that is not whom the index names. */
+const truth = new Map([[JUST_SOLD, BOB], ...["tensor", "opensea"].flatMap((v) => FRESH[v].map((m) => [m, listingAddress(v, m)])), ...FRESH.escrow.map((m) => [m, ESCROW]), ...FRESH.elsewhere.map((m) => [m, CAROL])]);
+for (const m of Object.values(FRESH).flat()) holders.set(m, ALICE);
+const accounts = new Map([...[STORY, QUIET, BUSY, OLD, HOLE, JUST_SOLD, SHORT, DOLLARS, ELSEWHERE, ELSEWHERE_HELD, LOAN, SWEPT, TWO].map((m) => [m, [TOKEN, mintBytes(1)]]), [BURNED, [TOKEN, mintBytes(0)]], [COIN, [TOKEN, mintBytes(5_000_000, 6)]], [ALICE, ["11111111111111111111111111111111", Buffer.alloc(0)]]]);
+for (const m of Object.values(FRESH).flat()) accounts.set(m, [TOKEN, mintBytes(1)]);
+for (const [v, program] of [["tensor", TENSOR], ["opensea", OPENSEA]]) for (const m of FRESH[v]) accounts.set(listingAddress(v, m), [program, listingBytes(v, m, ALICE)]);
+const compressed = new Set([SMALL, SMALL_BURNED, SMALL_JUST_SOLD, SMALL_SHORT, CHEAP]);
 const record = (id) => holders.has(id) ? { interface: "V1_NFT", id, content: { json_uri: "", metadata: { name: "Older #1", symbol: "", attributes: [] }, links: {} }, grouping: [], ownership: { frozen: false, delegated: false, owner: holders.get(id), ownership_model: "single" }, compression: { compressed: compressed.has(id) }, burnt: id === BURNED || id === SMALL_BURNED, creators: [], authorities: [], ...(compressed.has(id) ? {} : { token_info: { supply: id === BURNED ? 0 : 1, decimals: 0 } }) } : null;
 
 /** Every transaction the endpoint was asked for. */
 export const asked = [];
-export const world = { index: process.env.OLDER_INDEX ?? "up" };
+export const world = { index: process.env.OLDER_INDEX ?? "up", accounts: "up" };
 dns.lookup = async () => [{ address: "93.184.216.34", family: 4 }];
 const json = (b, status = 200) => new Response(JSON.stringify(b), { status, headers: { "content-type": "application/json" } });
 globalThis.fetch = async (input, init) => {
@@ -131,6 +196,10 @@ globalThis.fetch = async (input, init) => {
       const rows = compressed.has(params[0]) ? [] : (lists.get(params[0]) ?? []);
       const at = params[1]?.before ? rows.findIndex(([s]) => s === params[1].before) + 1 : 0;
       return answer(rows.slice(at, at + (params[1]?.limit ?? 1000)).map(([s, , time]) => ({ signature: s, slot: 1, err: null, blockTime: time, memo: null })));
+    }
+    if (method === "getTokenAccountsByOwner" && world.accounts === "up") {
+      const holds = !compressed.has(params[1].mint) && (truth.get(params[1].mint) ?? holders.get(params[1].mint)) === params[0];
+      return answer({ context: { slot: 100 }, value: holds ? [{ pubkey: address(`${params[1].mint} account`), account: { data: [Buffer.from([1, 0, 0, 0, 0, 0, 0, 0]).toString("base64"), "base64"], executable: false, lamports: 1, owner: TOKEN, rentEpoch: 0, space: 165 } }] : [] });
     }
     if (method === "getTransaction") { asked.push(params[0]); return answer(transactions.get(params[0]) ?? null); }
     return json({ jsonrpc: "2.0", id, error: { code: -32601, message: "Method not found" } });

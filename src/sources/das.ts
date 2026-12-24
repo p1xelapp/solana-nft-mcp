@@ -329,7 +329,7 @@ interface RawAsset {
   // collection) and `group_value` can be null; only a "collection" key with
   // an address is read as a collection below.
   grouping?: { group_key?: string; group_value?: string | null; verified?: boolean }[];
-  ownership?: { owner?: string; frozen?: boolean; delegated?: boolean; delegate?: string | null; ownership_model?: string };
+  ownership?: { owner?: string; frozen?: boolean; non_transferable?: boolean; delegated?: boolean; delegate?: string | null; ownership_model?: string };
   royalty?: { percent?: number; basis_points?: number; basis_points_raw?: number | null; inherited?: boolean | null; primary_sale_happened?: boolean; locked?: boolean };
   compression?: { compressed?: boolean; tree?: string; leaf_id?: number };
   plugins?: Record<string, unknown>;
@@ -378,6 +378,8 @@ export interface DasAsset {
   frozen: boolean | null;
   delegated: boolean | null;
   delegate: string | null;
+  /** Only on an item made so that it can never change wallets. */
+  neverTransferable?: true;
   royaltyPct: number | null;
   /** Whether its metadata can still be changed, where the index says. */
   mutable?: boolean;
@@ -646,6 +648,7 @@ function normalise(a: RawAsset, endpoint: string, readAt: string): DasAsset {
     owner: iface === "MplCoreGroup" || zeroSupply ? null : addr(a.ownership?.owner),
     frozen: typeof a.ownership?.frozen === "boolean" ? a.ownership.frozen : null,
     delegated: typeof a.ownership?.delegated === "boolean" ? a.ownership.delegated : null,
+    ...(a.ownership?.non_transferable === true ? { neverTransferable: true as const } : {}),
     delegate: addr(a.ownership?.delegate),
     royaltyPct: pct !== null && Number.isFinite(pct) ? Math.round(pct * 100) / 100 : null,
     ...(typeof a.mutable === "boolean" ? { mutable: a.mutable } : {}),
@@ -752,7 +755,7 @@ export interface DasAssetRead {
  * Ownership from a stale index entry is the previous owner, so `stale` travels
  * with the data rather than being dropped at this boundary.
  */
-export async function getAsset(id: string, opts: { signal?: AbortSignal } = {}): Promise<DasAssetRead> {
+export async function getAsset(id: string, opts: { signal?: AbortSignal; fresh?: boolean } = {}): Promise<DasAssetRead> {
   refuseIfWithdrawn(await capability({ signal: opts.signal }));
   const { data, stale, cachedAt } = await cached<{ raw: RawAsset; endpoint: string } | null>(`das:asset:${id}`, 60_000, async (producer) => {
     try {
@@ -778,7 +781,7 @@ export async function getAsset(id: string, opts: { signal?: AbortSignal } = {}):
       if (e instanceof AssetMissingError) return null;
       throw e;
     }
-  }, { signal: opts.signal });
+  }, { signal: opts.signal, fresh: opts.fresh });
   if (stale && data === null) {
     throw new Error(`The asset index could not refresh its missing record for ${id} from ${cachedAt}.`);
   }
@@ -1095,11 +1098,12 @@ export interface NamedAsset {
  * The transactions of a compressed NFT, newest first. It has no account whose
  * transactions could be listed, so the index's list is the only one there is.
  */
-export async function signaturesForAsset(id: string, pages: number, signal?: AbortSignal): Promise<{ all: string[]; complete: boolean; burns: Set<string> }> {
+export async function signaturesForAsset(id: string, pages: number, signal?: AbortSignal): Promise<{ all: string[]; complete: boolean; burns: Set<string>; mints: Set<string> }> {
   refuseIfWithdrawn(await capability({ signal }));
   const limit = 1000;
   const all: string[] = [];
   const burns = new Set<string>();
+  const mints = new Set<string>();
   for (let page = 1; page <= pages; page++) {
     const { data } = await cached<[string, string][]>(
       `das:asset-sigs:${id}:${page}`,
@@ -1114,10 +1118,11 @@ export async function signaturesForAsset(id: string, pages: number, signal?: Abo
     for (const [signature, kind] of data) {
       all.push(signature);
       if (/^burn/i.test(kind)) burns.add(signature);
+      if (/^mint/i.test(kind)) mints.add(signature);
     }
-    if (data.length < limit) return { all, complete: true, burns };
+    if (data.length < limit) return { all, complete: true, burns, mints };
   }
-  return { all, complete: false, burns };
+  return { all, complete: false, burns, mints };
 }
 
 /** Most items of one collection whose holders are read to find its listings. */

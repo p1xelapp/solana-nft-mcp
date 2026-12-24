@@ -37,7 +37,7 @@ export const VENUE_KEYS = Object.keys(LISTING_VENUES) as ListingVenue[];
 const LIST_STATE = Buffer.from([78, 242, 89, 138, 161, 221, 176, 75]);
 const LIST_STATE_SIZE = 317;
 const NOBODY = "11111111111111111111111111111111";
-const CURRENCIES: Record<string, { name: string; decimals: number }> = {
+export const CURRENCIES: Record<string, { name: string; decimals: number }> = {
   EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v: { name: "USDC", decimals: 6 },
   Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB: { name: "USDT", decimals: 6 },
   So11111111111111111111111111111111111111112: { name: "wrapped SOL", decimals: 9 },

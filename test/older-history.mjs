@@ -14,6 +14,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const build = path.resolve(process.argv[2] || path.join(here, ".."));
 const w = await import("./helpers/older-history-preload.mjs");
 const { olderHistory, olderHistorySummary } = await import(pathToFileURL(path.join(build, "dist", "lib", "older-history.js")).href).catch(() => ({}));
+const { verifyClaim } = await import(pathToFileURL(path.join(build, "dist", "verify.js")).href);
 const { ALICE, BOB, CAROL, DAVE, VAULT, TX } = w;
 
 let passed = 0;
@@ -123,6 +124,117 @@ check("a burned compressed NFT", async () => {
   const h = await olderHistory(w.SMALL_BURNED, 25);
   assert.equal(moves(h).at(-1).event, "burned");
   assert.equal(h.currentOwner, null);
+});
+
+check("right after a sale the buyer is named, not the seller the index still has", async () => {
+  const h = await olderHistory(w.JUST_SOLD, 25);
+  assert.equal(h.currentOwner, BOB);
+  assert.deepEqual(moves(h).map((e) => e.signature === undefined), [false, false], "a move back was made up");
+  assert.equal(h.previousWallet.wallet, ALICE);
+  assert.equal(h.historyComplete, true);
+  assert.match(h.currentOwnerNote, new RegExp(`${BOB} holds it now\\. The asset index still names ${ALICE}`));
+  // Nothing but the index and the newest transaction to go by: neither is called the owner.
+  const small = await olderHistory(w.SMALL_JUST_SOLD, 25);
+  assert.equal(small.currentOwner, null);
+  assert.equal(moves(small).length, 2);
+  assert.match(small.currentOwnerNote, new RegExp(`not settled.*left it with ${BOB}, and the asset index names ${ALICE}`));
+  assert.equal(small.previousWallet, null);
+});
+
+check("with the token accounts unread, two sources that differ settle nothing", async () => {
+  w.world.accounts = "down";
+  try {
+    const h = await olderHistory(w.JUST_SOLD, 25);
+    assert.equal(h.currentOwner, null);
+    assert.match(h.currentOwnerNote, /not settled/);
+    assert.equal(h.historyComplete, false);
+  } finally {
+    w.world.accounts = "up";
+  }
+});
+
+check("a list that starts after the mint is never the complete history", async () => {
+  const h = await olderHistory(w.SHORT, 25);
+  assert.equal(h.mintObserved, false);
+  assert.equal(h.historyComplete, false);
+  assert.match(olderHistorySummary(h), /Not complete: the list of its transactions starts after it was minted/);
+  const small = await olderHistory(w.SMALL_SHORT, 25);
+  assert.equal(moves(small)[0].event, "transferred", "a transfer was told as the mint");
+  assert.equal(small.historyComplete, false);
+  assert.doesNotMatch(olderHistorySummary(small), /Minted/);
+});
+
+check("a sale in USDC is a sale, with what the seller received", async () => {
+  const h = await olderHistory(w.DOLLARS, 25);
+  const sale = moves(h).at(-1);
+  assert.equal(sale.seller, ALICE);
+  assert.deepEqual(sale.sellerReceivedTokens, { amount: 900, currency: "USDC" });
+  assert.match(olderHistorySummary(h), /1 of them sales\. .*sold on OpenSea: .* received 900 USDC/);
+});
+
+check("what may have been a sale is counted as that, and never as a listing taken back", async () => {
+  for (const [id, said] of [[w.CHEAP, /another wallet than the one that listed it, which is what a sale looks like/], [w.ELSEWHERE, /received 80 SOL.*may have been a sale on another one/], [w.ELSEWHERE_HELD, /left a program's account, for another wallet.*received 80 SOL.*may have been a sale/]]) {
+    const h = await olderHistory(id, 25);
+    const last = moves(h).at(-1);
+    assert.equal(last.maybeSale, true, last.label);
+    assert.match(last.label, said);
+    assert.doesNotMatch(last.label, /taken back/);
+    assert.match(olderHistorySummary(h), /0 of them sales, and 1 more that may have been a sale\. .*Its newest that may have been one/);
+  }
+  // Control: the story has a listing that was taken back, and staking. Neither may be a sale.
+  const story = await olderHistory(w.STORY, 25);
+  assert.equal(moves(story).filter((e) => e.maybeSale).length, 0);
+});
+
+check("an item borrowed against may still be its holder's", async () => {
+  const h = await olderHistory(w.LOAN, 25);
+  assert.match(moves(h).at(-1).label, new RegExp(`only a program can sign for, and ${ALICE} received 3 SOL.*A loan against the item looks like this`));
+  assert.equal(h.heldFor, ALICE);
+  assert.match(h.currentOwnerNote, new RegExp(`${ALICE} put it there, and may still be its owner`));
+});
+
+check("in a purchase of several items, another item's seller and price are not this one's", async () => {
+  // Its listing is among what was not read.
+  const h = await olderHistory(w.SWEPT, 2);
+  const last = moves(h).at(-1);
+  assert.equal(last.seller, undefined);
+  assert.equal(last.itemsMoved, 2);
+  assert.match(last.label, /2 items moved in it, so who sold this one, and for how much, was not worked out/);
+  assert.ok(!JSON.stringify(h).includes(DAVE));
+  // Control: with the listing read, its own seller and payment are told.
+  const all = moves(await olderHistory(w.SWEPT, 25)).at(-1);
+  assert.deepEqual([all.seller, all.sellerReceivedSol], [ALICE, 1]);
+  const two = moves(await olderHistory(w.TWO, 25)).at(-1);
+  assert.match(two.label, /received 7 SOL in this transaction, for all 2 items that moved in it together/);
+});
+
+check("the seller of a listing made a moment ago still owns the item, with the index behind or down", async () => {
+  const own = (subject, wallet) => verifyClaim({ claim: "ownership", subject, wallet });
+  for (const [n, index] of [[0, "up"], [1, "down"]]) {
+    w.world.index = index;
+    try {
+      for (const [venue, name] of [["tensor", "Tensor"], ["opensea", "OpenSea"]]) {
+        const mine = await own(w.FRESH[venue][n], ALICE);
+        assert.equal(mine.verdict, "confirmed", `${name}, index ${index}: ${mine.explanation}`);
+        assert.match(mine.explanation, new RegExp(`seller of the ${name} listing`));
+        assert.equal((await own(w.FRESH[venue][n], BOB)).verdict, "contradicted", "somebody else's claim");
+      }
+      // Magic Eden's escrow does not say whose it is, so it is neither.
+      const escrow = await own(w.FRESH.escrow[n], ALICE);
+      assert.equal(escrow.verdict, "unverifiable");
+      assert.match(escrow.explanation, /in Magic Eden's escrow account.*does not name the seller/);
+      // Gone from the wallet, and nobody shown to have it: said as that, with no verdict on the claim.
+      const gone = await own(w.FRESH.elsewhere[n], ALICE);
+      assert.equal(gone.verdict, "unverifiable", gone.explanation);
+      assert.match(gone.explanation, /it is not in that wallet/);
+      assert.equal((await own(w.FRESH.elsewhere[n], CAROL)).verdict, index === "up" ? "confirmed" : "unverifiable");
+    } finally {
+      w.world.index = "up";
+    }
+  }
+  // Control: another wallet's token account holds it, so the claim is wrong.
+  assert.equal((await own(w.QUIET, ALICE)).verdict, "contradicted");
+  assert.equal((await own(w.QUIET, DAVE)).verdict, "confirmed");
 });
 
 check("a coin is refused, and a wallet or an unknown address is not an item", async () => {

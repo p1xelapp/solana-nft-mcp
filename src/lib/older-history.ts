@@ -18,7 +18,7 @@ import * as das from "../sources/das.js";
 import * as me from "../sources/magiceden.js";
 import * as sol from "../sources/solana.js";
 import { ambientSignal, runWithSignal } from "./context.js";
-import { listingVenueOf, LISTING_VENUES } from "./chain-listings.js";
+import { CURRENCIES, listingVenueOf, LISTING_VENUES } from "./chain-listings.js";
 import { provenanceDecode, readTransaction } from "./chain-sales.js";
 import { assertOneItem } from "./older-trust.js";
 import { isoFromBlockTime } from "./time.js";
@@ -42,6 +42,12 @@ export interface OlderEvent {
   sellerInferred?: true;
   /** What the wallet that gave the item up gained in the same transaction, by its own SOL balance. */
   sellerReceivedSol?: number;
+  /** The same in USDC, USDT or wrapped SOL, from its token balance. */
+  sellerReceivedTokens?: { amount: number; currency: string };
+  /** How many items moved in this transaction, when more than one: what was paid is then for all of them. */
+  itemsMoved?: number;
+  /** It looks like a sale and could not be settled as one, so it is counted apart from the sales. */
+  maybeSale?: true;
   /** Magic Eden's own record of this same transaction. */
   magicEdenRecord?: { price: number; currency: string | null };
   sale?: sol.ProvenanceSale;
@@ -61,7 +67,7 @@ interface Read {
   after: string | null | undefined;
   tx: Tx;
 }
-interface Balance { mint?: string; owner?: string; accountIndex?: number; uiTokenAmount?: { amount?: string } }
+interface Balance { mint?: string; owner?: string; accountIndex?: number; uiTokenAmount?: { amount?: string; decimals?: number } }
 interface Instruction { programId?: string; data?: string; accounts?: string[]; stackHeight?: number | null; parsed?: { info?: { account?: unknown; owner?: unknown; wallet?: unknown } } | string }
 interface Tx {
   blockTime?: number | null;
@@ -88,8 +94,10 @@ function holderIn(tx: Tx, list: Balance[] | undefined, mint: string): { owner: s
 
 const NOOP = new Set(["noopb9bkMVfRPU8AsbpTUg8AQkHtKwMYZiFUjNRtMmV", "mnoopTCrg4p8ry25e4bcWA9XZjbNjMTfgYVGGEdRsf3"]);
 const BUBBLEGUM = "BGUMAp9Gq7iTEuizy4pqaxsTyUCBK68MDfK752saRPUY";
+/** The first byte of Metaplex Core's TransferV1 instruction, whose first account is the item. */
+const CORE_TRANSFER = 14;
 /**
- * The owner a compressed NFT's transaction leaves it with. Each change writes
+ * The owner each compressed NFT in a transaction is left with. Each change writes
  * a leaf record: an event byte, a version, the leaf's own version, then the
  * item's id, its owner and its delegate, 32 bytes each.
  *
@@ -97,10 +105,8 @@ const BUBBLEGUM = "BGUMAp9Gq7iTEuizy4pqaxsTyUCBK68MDfK752saRPUY";
  * their own beside a real transfer. Only one written from inside a Bubblegum
  * call counts.
  */
-function leafOwner(tx: Tx, id: string): string | undefined {
-  const key = sol.base58Decode32(id);
-  if (!key) return undefined;
-  let owner: string | undefined;
+function leafOwners(tx: Tx): Map<string, string> {
+  const owners = new Map<string, string>();
   for (const group of tx.meta?.innerInstructions ?? []) {
     const outer = tx.transaction?.message?.instructions?.[group.index ?? -1]?.programId;
     const callers: (string | undefined)[] = [undefined, outer];
@@ -111,11 +117,19 @@ function leafOwner(tx: Tx, id: string): string | undefined {
       if (caller !== BUBBLEGUM || !i.programId || !NOOP.has(i.programId) || typeof i.data !== "string" || i.data.length > 2_000) continue;
       const b = sol.base58DecodeBytes(i.data);
       // Application data (1, 0), its length, then the leaf event: type 1, a version, the leaf's version.
-      if (!b || b.length < 9 + 96 || b[0] !== 1 || b[6] !== 1 || !b.subarray(9, 41).equals(key)) continue;
-      owner = sol.base58Encode(b.subarray(41, 73));
+      if (!b || b.length < 9 + 96 || b[0] !== 1 || b[6] !== 1) continue;
+      owners.set(sol.base58Encode(b.subarray(9, 41)), sol.base58Encode(b.subarray(41, 73)));
     }
   }
-  return owner;
+  return owners;
+}
+
+/** How many items changed hands in a transaction: a sweep pays several sellers at once. */
+function itemsMoved(tx: Tx): number {
+  const units = (list: Balance[] | undefined) => new Map((list ?? []).filter((b) => b.uiTokenAmount?.amount === "1" && b.uiTokenAmount.decimals === 0).map((b) => [b.mint, b.owner ?? b.accountIndex]));
+  const [was, is] = [units(tx.meta?.preTokenBalances), units(tx.meta?.postTokenBalances)];
+  const core = new Set(instructionsOf(tx).flatMap((i) => (i.programId === sol.CORE_PROGRAM && typeof i.data === "string" && i.data.length < 200 && sol.base58DecodeBytes(i.data)?.[0] === CORE_TRANSFER ? [i.accounts?.[0]] : [])));
+  return [...is].filter(([mint, holder]) => was.get(mint) !== holder).length + leafOwners(tx).size + core.size;
 }
 
 function readOf(raw: unknown, mint: string, compressed: boolean): Read | null {
@@ -123,7 +137,7 @@ function readOf(raw: unknown, mint: string, compressed: boolean): Read | null {
   if (!tx?.meta || !tx.transaction?.message) return null;
   const time = isoFromBlockTime(tx.blockTime);
   if (compressed) {
-    const after = leafOwner(tx, mint);
+    const after = leafOwners(tx).get(mint);
     return { time, moved: after === undefined ? null : true, before: null, after, tx };
   }
   const before = holderIn(tx, tx.meta.preTokenBalances, mint);
@@ -142,6 +156,16 @@ function gainedSol(tx: Tx, wallet: string): number | null {
   const gained = post - pre + (at === 0 ? (tx.meta?.fee ?? 0) : 0);
   // A closed account hands back about 0.002 SOL of rent, which is not a payment.
   return gained > 10_000_000 ? gained / 1e9 : null;
+}
+
+/** What a wallet gained in a token that prices are set in. */
+function gainedTokens(tx: Tx, wallet: string): { amount: number; currency: string } | null {
+  const total = (list: Balance[] | undefined, mint: string): bigint => (list ?? []).filter((b) => b.owner === wallet && b.mint === mint && /^\d+$/.test(b.uiTokenAmount?.amount ?? "")).reduce((n, b) => n + BigInt(b.uiTokenAmount!.amount!), 0n);
+  for (const [mint, { name, decimals }] of Object.entries(CURRENCIES)) {
+    const gained = total(tx.meta?.postTokenBalances, mint) - total(tx.meta?.preTokenBalances, mint);
+    if (gained > 0n) return { amount: Number(gained) / 10 ** decimals, currency: name };
+  }
+  return null;
 }
 
 /** The one person most of a transaction's SOL went to, which in a sale is the seller: fees and royalties are the smaller shares. */
@@ -171,7 +195,7 @@ const venueAccount = (owner: string | null | undefined, mint: string): string | 
 
 const PAGES = 5;
 
-async function signaturesOf(mint: string, compressed: boolean): Promise<{ all: string[]; complete: boolean; burns?: Set<string> }> {
+async function signaturesOf(mint: string, compressed: boolean): Promise<{ all: string[]; complete: boolean; burns?: Set<string>; mints?: Set<string> }> {
   if (compressed) return das.signaturesForAsset(mint, PAGES);
   const all: string[] = [];
   let before: string | undefined;
@@ -186,6 +210,30 @@ async function signaturesOf(mint: string, compressed: boolean): Promise<{ all: s
     before = batch[batch.length - 1]!.signature;
   }
   return { all, complete: false };
+}
+
+/**
+ * Who holds the item now. The asset index is minutes behind at times, and its
+ * record was believed over a sale that had just been read: the seller was
+ * named as the owner, with a move back to them that never happened. When the
+ * index and the newest transaction differ, or the newest was not read, the
+ * wallets' own token accounts settle it. A compressed NFT has none, so there
+ * the index is asked again, and if they still differ nobody is named.
+ */
+async function holderNowOf(mint: string, compressed: boolean, index: string | null, seen: string | null, seenIsNewest: boolean): Promise<{ now: string | null; indexBehind: string | null; doubt: string | null }> {
+  const newest = seenIsNewest ? seen : null;
+  if (index !== null && index === newest) return { now: index, indexBehind: null, doubt: null };
+  const wallets = [...new Set([newest, index, seen].filter((w): w is string => w !== null))];
+  const signal = AbortSignal.timeout(6_000);
+  const holds = compressed ? [] : await Promise.all(wallets.map((w) => sol.walletHoldsMint(w, mint, { signal })));
+  const proven = wallets.find((_, n) => holds[n] === true);
+  if (proven) return { now: proven, indexBehind: index !== null && index !== proven ? index : null, doubt: null };
+  const denied = (w: string) => holds[wallets.indexOf(w)] === false;
+  if (index !== null && newest === null) return denied(index) ? { now: null, indexBehind: null, doubt: `The asset index names ${index} as its holder, and that wallet no longer holds it. Who does was not in what was read.` } : { now: index, indexBehind: null, doubt: null };
+  if (index === null) return { now: newest !== null && !denied(newest) ? newest : null, indexBehind: null, doubt: null };
+  const again = await das.getAsset(mint, { fresh: true, signal: AbortSignal.timeout(5_000) }).catch(() => null);
+  if (again?.asset?.owner && again.asset.owner === newest) return { now: newest, indexBehind: null, doubt: null };
+  return { now: null, indexBehind: null, doubt: `Who holds it now is not settled: its newest transaction left it with ${newest}, and the asset index names ${again?.asset?.owner ?? index}. One of the two is behind. Ask again in a few minutes.` };
 }
 
 /** Null when the address is not an item of an older kind either, so the caller's own refusal stands. */
@@ -208,7 +256,7 @@ export async function olderHistory(mint: string, depth: number, budgetMs = 30_00
       assertOneItem(mint, facts);
     }
   }
-  const { all, complete, burns } = await signaturesOf(mint, compressed);
+  const { all, complete, burns, mints } = await signaturesOf(mint, compressed);
   // Magic Eden's prices for the sales it recorded, beside the chain's own trail.
   const recorded = me.tokenSales(mint, { maxPages: 3 }).then((r) => new Map(r.sales.map((s) => [s.signature, s])), () => null);
 
@@ -341,8 +389,8 @@ export async function olderHistory(mint: string, depth: number, budgetMs = 30_00
       heldSince = r.time;
       continue;
     }
-    // No account held it before: this is where the token began. A compressed one begins with its first transaction.
-    const minted = compressed ? i === last && complete : giver === undefined;
+    // No account held it before: this is where the token began. A compressed one's list says which transaction minted it.
+    const minted = compressed ? mints?.has(all[i]!) === true : giver === undefined;
     const burned = r.after === undefined && gone;
     const venues = [...new Set(instructionsOf(r.tx).flatMap((x) => (x.programId ? [sol.marketplaceProgram(x.programId)] : [])).filter((v): v is string => v !== null))];
     const into = venueAccount(r.after, mint);
@@ -361,32 +409,48 @@ export async function olderHistory(mint: string, depth: number, budgetMs = 30_00
       const d = compressed ? null : provenanceDecode(r.tx, mint, all[i]!);
       const record = sales?.get(all[i]!);
       const held = outOf !== null || program(giver);
-      const payee: { wallet: string; sol: number } | null = outOf && !record && !from ? mostlyPaid(r.tx, r.after) : null;
+      const items = itemsMoved(r.tx);
+      if (items > 1) e.itemsMoved = items;
+      // With several items in one transaction, the largest payment may be for another one.
+      const payee: { wallet: string; sol: number } | null = outOf && !record && !from && items <= 1 ? mostlyPaid(r.tx, r.after) : null;
       const seller: string | null = record?.seller ?? payee?.wallet ?? (held ? from : (giver ?? null));
       const gained: number | null = payee ? payee.sol : seller && seller !== r.after ? gainedSol(r.tx, seller) : null;
+      const tokens = gained === null && seller && seller !== r.after ? gainedTokens(r.tx, seller) : null;
       const where = outOf ?? venues[0] ?? null;
+      const got = gained !== null ? `${gained} SOL` : tokens ? `${tokens.amount} ${tokens.currency}` : null;
+      const forAll = items > 1 ? `, for all ${items} items that moved in it together` : "";
       if (outOf) e.listing = "out_of";
       if (record && record.price !== null) e.magicEdenRecord = { price: record.price, currency: record.currency };
       if (gained !== null) e.sellerReceivedSol = gained;
+      if (tokens) e.sellerReceivedTokens = tokens;
       if (d?.status === "sale") {
         e.sale = { venue: d.venue, instruction: d.instruction, layout: d.layout, price: d.price ?? null, currency: d.currency ?? null, sellerReceived: d.sellerReceived ?? null, seller: d.seller, buyer: d.buyer };
       }
-      const paid = [record && record.price !== null ? `Magic Eden's record says ${record.price} ${record.currency ?? "in another token"}` : null, payee ? `most of the payment, ${payee.sol} SOL, went to ${payee.wallet}, who is most likely the seller` : gained !== null ? `${seller} received ${gained} SOL in this transaction` : null].filter(Boolean).join("; ");
+      const paid = [record && record.price !== null ? `Magic Eden's record says ${record.price} ${record.currency ?? "in another token"}` : null, payee ? `most of the payment, ${payee.sol} SOL, went to ${payee.wallet}, who is most likely the seller` : got ? `${seller} received ${got} in this transaction${forAll}` : null].filter(Boolean).join("; ");
       if (e.sale) e.label = `sale on ${e.sale.venue}`;
-      else if (seller !== r.after && (record || (gained !== null && where))) {
+      else if (seller !== r.after && (record || (got && where))) {
         e.label = `sold on ${where ?? "Magic Eden"}: ${paid}`;
         if (seller) e.seller = seller;
         if (payee) e.sellerInferred = true;
         if (r.after) e.buyer = r.after;
       } else if (outOf && from && r.after === from) e.label = `taken back from ${outOf} by the wallet that listed it: no sale`;
-      else if (outOf && !couldHavePaid(r.tx, mint)) e.label = `left ${outOf}'s account with no payment above 0.01 SOL in the transaction, which is how a listing is taken back`;
-      else if (where) e.label = `changed hands in a transaction that ran ${where}'s program. Whether it was paid for, and how much, was not decoded`;
+      else if (outOf && from) {
+        e.label = `left ${outOf}'s account for another wallet than the one that listed it, which is what a sale looks like. No payment of more than 0.01 SOL to ${from} was seen in it`;
+        e.maybeSale = true;
+      } else if (outOf && !couldHavePaid(r.tx, mint)) e.label = `left ${outOf}'s account with no payment above 0.01 SOL in the transaction: a listing that was taken back, or a sale for less than that`;
+      else if (where) {
+        e.label = `changed hands in a transaction that ran ${where}'s program. ${items > 1 ? `${items} items moved in it, so who sold this one, and for how much, was not worked out` : "Whether it was paid for, and how much, was not decoded"}`;
+        e.maybeSale = true;
+      }
       else if (program(giver) && from && r.after === from) e.label = "came back from a program's account to the wallet that put it there: no sale";
-      else if (program(giver)) e.label = `left a program's account${from ? ", for another wallet than the one that put it there" : ""}. Which program it was, and why, was not decoded`;
-      else if (gained !== null) e.label = `moved between two wallets, and ${paid}. No marketplace this server knows ran in it`;
+      else if (program(giver)) e.label = `left a program's account${from ? ", for another wallet than the one that put it there" : ""}. Which program it was, and why, was not decoded${got ? `. ${paid}, so it may have been a sale` : ""}`;
+      else if (got) e.label = `moved between two wallets, and ${paid}. No marketplace this server knows ran in it, so it may have been a sale on another one`;
+      if (got && !e.label?.startsWith("sold") && !e.sale && r.after !== seller) e.maybeSale = true;
       if (program(r.after)) {
-        if (gained === null && !record && !e.sale) e.label = "moved into an address only a program can sign for, as when an item is staked, borrowed against or put up for sale somewhere this server does not know. The wallet before it may still be its owner";
-        behind = gained === null && !record && !e.sale ? (from ?? giver ?? null) : null;
+        const kept = !record && !e.sale && !e.seller;
+        if (kept && got) e.label = `moved into an address only a program can sign for, and ${paid}. A loan against the item looks like this, and so does a sale into another marketplace's pool. The wallet before it may still be its owner`;
+        else if (kept) e.label = "moved into an address only a program can sign for, as when an item is staked, borrowed against or put up for sale somewhere this server does not know. The wallet before it may still be its owner";
+        behind = kept ? (from ?? giver ?? null) : null;
       }
     }
     events.push(e);
@@ -394,9 +458,9 @@ export async function olderHistory(mint: string, depth: number, budgetMs = 30_00
     heldSince = r.time;
   }
 
-  const now = item && !record!.stale && !gone ? item.owner : null;
   hidden += order.length > 0 ? Math.min(...order) : 0;
   const beforeEnd = holder;
+  const { now, indexBehind, doubt } = gone ? { now: null, indexBehind: null, doubt: null } : await holderNowOf(mint, compressed, item && !record!.stale ? item.owner : null, typeof holder === "string" ? holder : null, hidden === 0);
   closeRun(now);
   if (now && typeof beforeEnd === "string" && beforeEnd !== now && events[events.length - 1]?.event !== "unread_gap") {
     unlisted++;
@@ -405,14 +469,16 @@ export async function olderHistory(mint: string, depth: number, budgetMs = 30_00
   }
   const gaps = events.filter((e) => e.event === "unread_gap");
   const skipped = all.length - reads.size;
-  const historyComplete = complete && all.length > 0 && gaps.length === 0 && unlisted === 0;
-  const holderNow = gone ? null : (now ?? (typeof beforeEnd === "string" ? beforeEnd : null));
+  const mintObserved = events.some((e) => e.event === "minted");
+  // An endpoint that keeps a short history lists an item's newest transactions as if they were all of them.
+  const historyComplete = complete && all.length > 0 && gaps.length === 0 && unlisted === 0 && mintObserved && doubt === null;
+  const holderNow = now;
   const atVenue = venueAccount(holderNow, mint);
   const heldFor = atVenue || program(holderNow) ? behind : null;
   // "Who had it before?" means a person, not the marketplace's account in between.
   const person = heldFor ?? holderNow;
   let previousWallet: { wallet: string; until: string | null; certain: boolean } | null = null;
-  for (let n = events.length - 1, unsure = false; n >= 0 && !previousWallet; n--) {
+  for (let n = events.length - 1, unsure = false; n >= 0 && !previousWallet && !doubt; n--) {
     const e = events[n]!;
     if (e.event === "unread_gap") unsure = true;
     const wallet = e.seller ?? e.previousOwner;
@@ -429,13 +495,15 @@ export async function olderHistory(mint: string, depth: number, budgetMs = 30_00
     ...(heldFor ? { heldFor } : {}),
     currentOwnerNote: gone
       ? "The item was burned, so nobody holds it now."
-      : holderNow === null
+      : doubt
+        ? doubt
+        : holderNow === null
         ? "Who holds it now could not be read."
         : atVenue
           ? `${holderNow} is ${atVenue}'s own account: the item is listed there, and still belongs to the wallet that listed it until it sells${heldFor ? ` (${heldFor})` : ""}.`
           : program(holderNow)
             ? `${holderNow} is an address only a program can sign for: a staking or lending program, a marketplace, or a shared wallet.${heldFor ? ` ${heldFor} put it there, and may still be its owner.` : ""}`
-            : `${holderNow} holds it now.`,
+            : `${holderNow} holds it now.${indexBehind ? ` The asset index still names ${indexBehind}: it has not caught up with the newest transaction.` : ""}`,
     previousWallet,
     events,
     eventsReadFrom: compressed
@@ -446,8 +514,8 @@ export async function olderHistory(mint: string, depth: number, budgetMs = 30_00
     unreadableTransactions: unreadable,
     totalSignatures: all.length,
     historyComplete,
-    mintObserved: events.some((e) => e.event === "minted"),
-    ...(historyComplete ? {} : { historyNote: `${reads.size} of ${complete ? "" : "at least "}${all.length} transactions were read${skipped > 0 ? "; a higher depth reads more" : ""}. Each unread_gap row marks where something is missing${unlisted > 0 ? ", and a row without a signature is a move no listed transaction shows" : ""}.` }),
+    mintObserved,
+    ...(historyComplete ? {} : { historyNote: `${reads.size} of ${complete ? "" : "at least "}${all.length} transactions were read${skipped > 0 ? "; a higher depth reads more" : ""}. Each unread_gap row marks where something is missing${unlisted > 0 ? ", and a row without a signature is a move no listed transaction shows" : ""}.${mintObserved ? "" : " The transaction that minted it was not seen, so anything before the first row is missing."}` }),
   };
 }
 
@@ -456,14 +524,18 @@ export function olderHistorySummary(h: NonNullable<Awaited<ReturnType<typeof old
   const moves = h.events.filter((e) => e.event !== "unread_gap");
   const isSale = (e: OlderEvent) => e.seller !== undefined || e.sale !== undefined;
   const sales = moves.filter(isSale);
+  const maybe = moves.filter((e) => e.maybeSale);
   const day = (t: string | null) => (t ? `on ${t.slice(0, 10)}` : "on an unknown date");
   const lastSale = sales[sales.length - 1];
+  const lastMaybe = maybe[maybe.length - 1];
   const mint = moves.find((e) => e.event === "minted");
+  const read = h.totalSignatures - h.skippedTransactions - h.unreadableTransactions;
   return [
-    `${h.name ? `"${h.name}"` : h.mint}: ${moves.length} move(s) read, ${sales.length} of them sales. ${h.historyComplete ? "This is its complete history." : `Not complete: ${h.totalSignatures - h.skippedTransactions - h.unreadableTransactions} of its ${h.totalSignatures} transactions were read.`}`,
+    `${h.name ? `"${h.name}"` : h.mint}: ${moves.length} move(s) read, ${sales.length} of them sales${maybe.length ? `, and ${maybe.length} more that may have been a sale` : ""}. ${h.historyComplete ? "This is its complete history." : `Not complete: ${read < h.totalSignatures ? `${read} of its ${h.totalSignatures} transactions were read` : h.mintObserved ? "it changed hands at least once in a transaction its list does not show" : "the list of its transactions starts after it was minted"}.`}`,
     h.currentOwnerNote,
     h.previousWallet ? `${h.previousWallet.certain ? "Before that it was held by" : "The last other wallet seen holding it is"} ${h.previousWallet.wallet}, until ${h.previousWallet.until ? h.previousWallet.until.slice(0, 10) : "an unknown date"}${h.previousWallet.certain ? "" : "; another may have held it in between"}.` : null,
-    lastSale ? `${h.historyComplete ? "Last sale" : "Last sale seen"}, ${day(lastSale.time)}: ${lastSale.label}.` : null,
+    lastMaybe && (!lastSale || moves.indexOf(lastMaybe) > moves.indexOf(lastSale)) ? `Its newest that may have been one, ${day(lastMaybe.time)}: ${lastMaybe.label}.` : null,
+    lastSale ? `${h.historyComplete && maybe.length === 0 ? "Last sale" : "Last sale seen"}, ${day(lastSale.time)}: ${lastSale.label}.` : null,
     mint ? `Minted ${day(mint.time)}${mint.newOwner ? ` to ${mint.newOwner}` : ""}.` : null,
   ].filter(Boolean).join(" ");
 }

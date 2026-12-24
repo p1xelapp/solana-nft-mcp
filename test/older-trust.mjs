@@ -24,6 +24,9 @@ const HOME = address("a verified collection");
 const CORE_HOME = address("a core collection that keeps control");
 const id = (n) => address(`older trust ${n}`);
 const [CLEAN, LOCKED, HOSTILE, PLAIN, FINAL, SMALL, KEPT, GONE, COIN, BARE] = ["clean", "locked", "hostile", "plain", "final", "small", "kept", "gone", "coin", "bare"].map(id);
+// Token-2022 items that carry their own name, and compressed ones without a Core collection.
+const [PAUSED, PAUSABLE, HOOKED, STUCK, TAXED, UNTAXED, MEMBER, POINTED, SMALL_STUCK, SMALL_ALONE] = ["paused", "pausable", "hooked", "stuck", "taxed", "untaxed", "member", "pointed", "small stuck", "small alone"].map(id);
+const GROUP = address("a token-2022 group");
 
 const u16 = (n) => { const b = Buffer.alloc(2); b.writeUInt16LE(n); return b; };
 const u32 = (n) => { const b = Buffer.alloc(4); b.writeUInt32LE(n); return b; };
@@ -46,6 +49,12 @@ const keeper = () => {
 };
 const lock = (state) => Buffer.concat([Buffer.of(11, 255, state, 0, 1), unbase58(VILLAIN), Buffer.of(1, 3), Buffer.alloc(33)]);
 const edition = (item) => sol.editionAddress(item);
+const words = (s) => Buffer.concat([u32(Buffer.byteLength(s)), Buffer.from(s)]);
+const own = (item, by = PROJECT) => [19, Buffer.concat([by ? unbase58(by) : Buffer.alloc(32), unbase58(item), words("Newer #1"), words("NEW"), words("https://example.com/1.json"), u32(2), words("Background"), words("Blue"), words("royalty_basis_points"), words("500")])];
+const pause = (on) => [26, Buffer.concat([unbase58(PROJECT), Buffer.of(on ? 1 : 0)])];
+const fee = (bps, most) => [1, Buffer.concat([Buffer.alloc(72), ...[0, bps].map((rate) => Buffer.concat([u64(0), u64(most), u16(rate)]))])];
+const pointer = (kind, to) => [kind, Buffer.concat([unbase58(PROJECT), unbase58(to)])];
+const token2022 = (item, ...extensions) => [item, [TOKEN_2022, newer(mint({}), extensions)]];
 export const accounts = new Map([
   [CLEAN, [TOKEN, mint({ by: edition(CLEAN) })]], [metaAt(CLEAN), [META, metadata(CLEAN, { standard: 4, collection: HOME, rules: RULES })]], [sol.tokenRecordAddress(CLEAN, HOLDER), [META, Buffer.concat([Buffer.of(11, 255, 0, 0, 0, 0), Buffer.alloc(40)])]],
   [LOCKED, [TOKEN, mint({ by: edition(LOCKED) })]], [metaAt(LOCKED), [META, metadata(LOCKED, { standard: 4, collection: HOME, rules: RULES })]], [sol.tokenRecordAddress(LOCKED, HOLDER), [META, lock(1)]],
@@ -55,6 +64,14 @@ export const accounts = new Map([
   [GONE, [TOKEN, mint({ by: edition(GONE), supply: 0 })]],
   [COIN, [TOKEN, mint({ by: VILLAIN, supply: 5_000_000, decimals: 6 })]],
   [BARE, [TOKEN, mint({ by: edition(BARE) })]],
+  token2022(PAUSED, own(PAUSED), pause(true)),
+  token2022(PAUSABLE, own(PAUSABLE), pause(false)),
+  token2022(HOOKED, own(HOOKED), pointer(14, RULES)),
+  token2022(STUCK, own(STUCK), [9, Buffer.alloc(0)]),
+  token2022(TAXED, own(TAXED), fee(500, 1)),
+  token2022(UNTAXED, own(UNTAXED, null), fee(0, 1)),
+  token2022(MEMBER, pointer(18, MEMBER), own(MEMBER), pointer(22, MEMBER), [23, Buffer.concat([unbase58(MEMBER), unbase58(GROUP), u64(1)])]),
+  token2022(POINTED, pointer(18, RULES), pointer(22, HOME)),
   [HOME, [TOKEN, mint({ by: edition(HOME) })]],
   [CORE_HOME, [CORE, keeper()]],
   [HOLDER, ["11111111111111111111111111111111", Buffer.alloc(0)]],
@@ -71,6 +88,9 @@ const records = new Map([
   [BARE, record(BARE)],
   [SMALL, record(SMALL, { ...small, grouping: grouped(HOME) })],
   [KEPT, record(KEPT, { ...small, grouping: grouped(CORE_HOME) })],
+  ...[PAUSED, PAUSABLE, HOOKED, STUCK, TAXED, UNTAXED, MEMBER, POINTED].map((i) => [i, record(i)]),
+  [SMALL_STUCK, record(SMALL_STUCK, { ...small, grouping: grouped(HOME), ownership: { frozen: false, non_transferable: true, delegated: false, owner: HOLDER } })],
+  [SMALL_ALONE, record(SMALL_ALONE, small)],
   [HOME, record(HOME, { content: { json_uri: "", metadata: { name: "Verified Collection" }, links: {} } })],
 ]);
 
@@ -175,6 +195,46 @@ if (process.env.OLDER_TRUST_WORLD) {
     assert.match(plain.assurances.join(" "), /no rule of the collection reaches into the holder's wallet/);
     assert.equal(kept.ownerIsNotSoleController, true, "the collection's permanent transfer delegate was missed");
     assert.ok(kept.plugins.some((p) => p.type === "PermanentTransferDelegate" && p.inheritedFromCollection));
+  });
+
+  await check("a Token-2022 item that cannot be sold right now, or ever, is never called free", async () => {
+    const [paused, pausable, hooked, stuck, taxed, free] = await ask(trust(PAUSED, PAUSABLE, HOOKED, STUCK, TAXED, UNTAXED));
+    assert.equal(paused.frozen, true);
+    assert.match(paused.summary, /It is locked or frozen right now, so it cannot be sold or moved/);
+    assert.match(paused.warnings[0], /All transfers of it are paused right now/);
+    assert.deepEqual([pausable.frozen, pausable.ownerIsNotSoleController], [false, true]);
+    assert.match(pausable.warnings.join(" "), new RegExp(`${PROJECT} can pause all transfers`));
+    assert.equal(hooked.ownerIsNotSoleController, true);
+    assert.match(hooked.warnings.join(" "), new RegExp(`runs the program ${RULES}, which can refuse it`));
+    assert.equal(stuck.neverTransferable, true);
+    assert.match(stuck.summary, /can freeze or burn it\. It was made so that it can never change wallets/);
+    assert.doesNotMatch(stuck.summary, /not locked or frozen/);
+    assert.match(taxed.summary, /the fee can take the whole item/);
+    for (const d of [paused, pausable, hooked, stuck]) assert.doesNotMatch(JSON.stringify(d), /takes a fee/);
+    // Control: nothing attached, and a fee set to zero.
+    assert.deepEqual([free.frozen, free.ownerIsNotSoleController, free.first], [false, false, undefined]);
+    assert.match(free.summary, /Nobody but its holder.*It is not locked or frozen/);
+    assert.match(free.assurances.join(" "), /can no longer be changed by anybody/);
+  });
+
+  await check("a Token-2022 item's own name, royalty and group are read, and what it keeps elsewhere is said", async () => {
+    const [member, pointed] = await ask(trust(MEMBER, POINTED));
+    assert.deepEqual(member.collection, { address: GROUP, verified: true });
+    assert.deepEqual(member.metadata, { updateAuthority: PROJECT, canStillChange: true, royaltyPct: 5, ruleSet: null });
+    assert.match(member.summary, new RegExp(`Its collection is ${GROUP}, which has verified it`));
+    assert.doesNotMatch(JSON.stringify(member), /no metadata account|belongs to no collection/);
+    assert.equal(pointed.incomplete, true);
+    assert.match(pointed.summary, new RegExp(`Not read: its name, its royalty.*${RULES}.*which collection it belongs to.*${HOME}`));
+    assert.doesNotMatch(pointed.summary, /belongs to no collection on chain/);
+  });
+
+  await check("a compressed NFT made never to move, and one with no collection", async () => {
+    const [stuck, alone] = await ask(trust(SMALL_STUCK, SMALL_ALONE));
+    assert.equal(stuck.neverTransferable, true);
+    assert.match(stuck.summary, /can never change wallets, so it cannot be sold/);
+    assert.doesNotMatch(stuck.assurances.join(" "), /can move or burn/);
+    assert.match(alone.assurances.join(" "), /With no collection, no collection's rules reach/);
+    assert.doesNotMatch(JSON.stringify(alone), /Its collection is not a Metaplex Core one/);
   });
 
   await check("a burned one, one with no metadata, a coin, and a wallet", async () => {

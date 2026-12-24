@@ -1645,12 +1645,13 @@ async function olderTrustAnswer(mint: string) {
     }
   }
   const known = trust.collection ? registryByAddress(trust.collection.address) : undefined;
-  const others = trust.ownerIsNotSoleController === true ? "Somebody besides its holder can act on it: see the warnings." : trust.ownerIsNotSoleController === false ? "Nobody but its holder, or somebody the holder approves, can move, freeze or burn it." : "Whether somebody besides its holder can act on it could not be fully read.";
+  const others = trust.ownerIsNotSoleController === true ? "Somebody besides its holder can act on it: see the warnings." : trust.ownerIsNotSoleController === false ? `Nobody but its holder, or somebody the holder approves, can ${trust.neverTransferable ? "" : "move, "}freeze or burn it.` : "Whether somebody besides its holder can act on it could not be fully read.";
   return ok({
     summary: [
       `${called} is ${KIND_WORDS[kind] ?? "an NFT"}${owner ? ` held by ${owner}` : ""}. ${others}`,
-      trust.frozen === true ? "It is locked or frozen right now, so it cannot be sold or moved." : trust.frozen === false ? "It is not locked or frozen." : null,
-      trust.collection ? `Its collection is ${known ? `${known.name} (${trust.collection.address})` : trust.collection.address}${trust.collection.verified === true ? ", which has verified it" : trust.collection.verified === false ? ", which has NOT verified it: treat it as a copy" : ""}.` : trust.notRead.some((n) => n.startsWith("its metadata")) ? null : "It belongs to no collection on chain.",
+      ...(trust.first ?? []),
+      trust.neverTransferable ? "It was made so that it can never change wallets, so it cannot be sold." : trust.frozen === true ? "It is locked or frozen right now, so it cannot be sold or moved." : trust.frozen === false ? "It is not locked or frozen." : null,
+      trust.collection ? `Its collection is ${known ? `${known.name} (${trust.collection.address})` : trust.collection.address}${trust.collection.verified === true ? ", which has verified it" : trust.collection.verified === false ? ", which has NOT verified it: treat it as a copy" : ""}.` : trust.notRead.some((n) => /^(its metadata|which collection)/.test(n)) ? null : "It belongs to no collection on chain.",
       trust.notRead.length ? `Not read: ${trust.notRead.join("; ")}.` : null,
       holderNote ?? null,
     ].filter(Boolean).join(" "),

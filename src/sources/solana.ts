@@ -1738,6 +1738,40 @@ export interface MintFacts {
   freezeAuthority: string | null;
   /** Token-2022 only: each extension's number, with the address that acts through it where one does. */
   extensions: Map<number, string | null>;
+  /** All transfers of it are stopped at this moment. */
+  paused: boolean;
+  /** A transfer fee above zero is set, for now or from a coming epoch. The program rounds a fee up, so on a single unit it is the whole unit. */
+  takesFee: boolean;
+  /** The name, updater and royalty a Token-2022 mint carries itself. */
+  own: { name: string; updateAuthority: string | null; royaltyBps: number | null } | null;
+  /** The group (collection) it was made a member of, which that group's authority has to sign. */
+  group: string | null;
+  /** The accounts it says hold its metadata and its membership, which can be itself or another program's. */
+  pointsTo: { metadata: string | null; membership: string | null };
+}
+
+/** The metadata a Token-2022 mint carries: updater, mint, name, symbol, uri, then pairs of text. Null when it does not read as that. */
+function ownMetadata(b: Buffer): MintFacts["own"] {
+  let o = 64;
+  const text = (): string | null => {
+    if (o + 4 > b.length) return null;
+    const n = b.readUInt32LE(o);
+    if (o + 4 + n > b.length) return null;
+    o += 4 + n;
+    return b.toString("utf8", o - n, o);
+  };
+  const name = text();
+  if (name === null || text() === null || text() === null || o + 4 > b.length) return null;
+  const pairs = b.readUInt32LE(o);
+  o += 4;
+  let royaltyBps: number | null = null;
+  for (let n = 0; n < Math.min(pairs, 200); n++) {
+    const [key, value] = [text(), text()];
+    if (key === null || value === null) return null;
+    // The Wen New Standard writes the royalty under this name.
+    if (key === "royalty_basis_points" && /^\d{1,5}$/.test(value) && Number(value) <= 10_000) royaltyBps = Number(value);
+  }
+  return { name, updateAuthority: b.subarray(0, 32).some((x) => x !== 0) ? base58Encode(b.subarray(0, 32)) : null, royaltyBps };
 }
 
 /** A token's mint account, or null for a token program's account of another kind. */
@@ -1746,17 +1780,28 @@ export function mintFacts(account: { data: string; owner: string }): MintFacts |
   if (!isSplTokenProgram(account.owner) || (b.length !== 82 && (b.length < 170 || b[165] !== 1)) || b[45] !== 1) return null;
   const authority = (at: number): string | null => (b.readUInt32LE(at) === 1 ? base58Encode(b.subarray(at + 4, at + 36)) : null);
   const extensions = new Map<number, string | null>();
-  // Each extension: its number, its length, its data. A permanent delegate is
-  // the address itself; a transfer hook is its authority, then its program.
+  const facts: Pick<MintFacts, "paused" | "takesFee" | "own" | "group" | "pointsTo"> = { paused: false, takesFee: false, own: null, group: null, pointsTo: { metadata: null, membership: null } };
+  // Each extension: its number, its length, its data. A permanent delegate and
+  // a pause authority are the address itself; a transfer hook is its
+  // authority, then its program, and so is a pointer to another account.
   for (let o = 166; o + 4 <= b.length; ) {
     const [kind, length] = [b.readUInt16LE(o), b.readUInt16LE(o + 2)];
     if (kind === 0) break;
-    const at = kind === 12 ? o + 4 : kind === 14 ? o + 36 : null;
+    const at = kind === 12 || kind === 26 ? o + 4 : kind === 14 || kind === 18 || kind === 22 || kind === 23 ? o + 36 : null;
     const key = at !== null && at + 32 <= b.length ? b.subarray(at, at + 32) : null;
-    if (key === null || key.some((x) => x !== 0)) extensions.set(kind, key ? base58Encode(key) : null);
+    const who = key?.some((x) => x !== 0) ? base58Encode(key) : null;
+    if (key === null || who !== null) extensions.set(kind, who);
+    const data = b.subarray(o + 4, o + 4 + length);
+    if (kind === 26 && data[32] === 1) facts.paused = true;
+    // Two authorities, what was withheld, then the present fee and the coming one: epoch, most it takes, rate.
+    if (kind === 1 && data.length >= 108) facts.takesFee = [72, 90].some((n) => data.readBigUInt64LE(n + 8) > 0n && data.readUInt16LE(n + 16) > 0);
+    if (kind === 18) facts.pointsTo.metadata = who;
+    if (kind === 19) facts.own = ownMetadata(data);
+    if (kind === 22) facts.pointsTo.membership = who;
+    if (kind === 23) facts.group = who;
     o += 4 + length;
   }
-  return { supply: b.readBigUInt64LE(36), decimals: b[44]!, mintAuthority: authority(0), freezeAuthority: authority(46), extensions };
+  return { supply: b.readBigUInt64LE(36), decimals: b[44]!, mintAuthority: authority(0), freezeAuthority: authority(46), extensions, ...facts };
 }
 
 const TOKEN_PROGRAM_ID = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";

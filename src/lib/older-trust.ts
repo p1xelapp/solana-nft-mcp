@@ -15,8 +15,8 @@ import * as sol from "../sources/solana.js";
 import type { DecodedAccount } from "./coreplugins.js";
 import { WrongKindError } from "./errors.js";
 
-/** Rights the newer token program can attach to a mint, by number, and what each lets somebody do. */
-const EXTENSION = { defaultState: 6, nonTransferable: 9, permanentDelegate: 12, transferHook: 14, pausable: 26 } as const;
+/** Rights the newer token program can attach to a mint, by number. */
+const EXTENSION = { nonTransferable: 9, permanentDelegate: 12, transferHook: 14, pausable: 26 } as const;
 
 export interface OlderTrust {
   frozen: boolean | null;
@@ -26,7 +26,11 @@ export interface OlderTrust {
   warnings: string[];
   assurances: string[];
   notRead: string[];
-  metadata?: { updateAuthority: string; canStillChange: boolean; royaltyPct: number; ruleSet: string | null };
+  /** Made so that it can never change wallets, which no unlocking ends. */
+  neverTransferable?: true;
+  /** What the first line has to say, because a buyer who misses it loses the item. */
+  first?: string[];
+  metadata?: { updateAuthority: string | null; canStillChange: boolean; royaltyPct: number | null; ruleSet: string | null };
   collection: { address: string; verified: boolean | null } | null;
 }
 
@@ -69,11 +73,25 @@ export function tokenTrust(
     out.warnings.push(`${who(facts.freezeAuthority)} can freeze this item in its holder's wallet at any time, so that it cannot be sold or moved: it is the token's freeze authority, and not the item's own edition account.`);
   }
   if (facts.mintAuthority && facts.mintAuthority !== edition) out.warnings.push(`${who(facts.mintAuthority)} can still make more of this token, so nothing on chain keeps it the only one.`);
-  if (facts.extensions.has(EXTENSION.nonTransferable)) out.warnings.push("This token was made so that it can never be transferred. A holder can only burn it.");
+  if (facts.extensions.has(EXTENSION.nonTransferable)) {
+    out.neverTransferable = true;
+    out.warnings.push("This token was made so that it can never be transferred. A holder can only burn it.");
+  }
+  if (facts.takesFee) {
+    (out.first ??= []).push("Do not buy it before reading its transfer fee: the fee can take the whole item.");
+    out.warnings.push("Every transfer of it takes a fee, and the token program rounds a fee up. There is only one unit of this item, so the fee is that unit: whoever buys or receives it could end up with nothing.");
+  }
   const hook = facts.extensions.get(EXTENSION.transferHook);
-  if (hook) out.warnings.push(`Every transfer also runs the program ${hook}, which can refuse it.`);
-  if (facts.extensions.has(EXTENSION.pausable)) out.warnings.push("Whoever controls this token can pause all transfers of it.");
-  if (!forever && !hook && facts.mintAuthority === edition && facts.freezeAuthority === edition)
+  if (hook) {
+    out.ownerIsNotSoleController = true;
+    out.warnings.push(`Every transfer also runs the program ${hook}, which can refuse it. Collections that enforce a royalty work this way, and so can one that means to block sales.`);
+  }
+  const pauser = facts.extensions.get(EXTENSION.pausable);
+  if (pauser) {
+    out.ownerIsNotSoleController = true;
+    out.warnings.push(`${who(pauser)} can pause all transfers of it at any time.`);
+  }
+  if (!forever && !hook && !pauser && !facts.takesFee && facts.mintAuthority === edition && facts.freezeAuthority === edition)
     out.assurances.push("Nobody can make another one of this token or freeze it on their own: both rights belong to the item's own edition account, which acts only by the Token Metadata program's rules.");
 
   if (programmable) {
@@ -99,8 +117,32 @@ export function tokenTrust(
     }
   }
 
+  if (facts.paused) {
+    out.frozen = true;
+    out.warnings.unshift("All transfers of it are paused right now, so nobody can sell or move it.");
+  }
+
+  const elsewhere = (address: string | null): string | null => (address !== null && address !== mint ? address : null);
   if (metadata === "unread") unread("its metadata account: who can change it, its royalty, and whether its collection vouches for it");
-  else if (metadata === null) out.warnings.push("It has no metadata account, so nothing on chain names it, sets a royalty, or ties it to a collection.");
+  else if (metadata === null && (facts.own || elsewhere(facts.pointsTo.metadata) || elsewhere(facts.pointsTo.membership) || facts.group)) {
+    // A Token-2022 item can carry its name, its royalty and its collection itself.
+    const own = facts.own;
+    if (own) {
+      out.metadata = { updateAuthority: own.updateAuthority, canStillChange: own.updateAuthority !== null, royaltyPct: own.royaltyBps === null ? null : own.royaltyBps / 100, ruleSet: null };
+      if (own.updateAuthority) out.warnings.push(`${who(own.updateAuthority)} can still change its name, picture, traits and royalty. That is usual for a live project, and it is power over how the item looks, not over who holds it.`);
+      else out.assurances.push("Its name, picture address and royalty can no longer be changed by anybody.");
+      if (own.royaltyBps !== null) out.assurances.push(`Its own metadata asks for a royalty of ${own.royaltyBps / 100}%. ${hook ? "Whether a sale has to pay it is up to the program every transfer runs." : "That is a request: each marketplace decides whether to pay it."}`);
+    } else unread(`its name, its royalty and who can change them${elsewhere(facts.pointsTo.metadata) ? `, which it keeps in another account (${facts.pointsTo.metadata})` : ""}`);
+    const kept = elsewhere(facts.pointsTo.membership);
+    if (facts.group) {
+      out.collection = { address: facts.group, verified: true };
+      out.assurances.push(`It is a member of the group ${facts.group}, which only that group's own authority can make it. That it is the project you mean is a second question: compare the address with the one the project publishes.`);
+    } else if (record?.collection) {
+      out.collection = { address: record.collection, verified: null };
+      out.notRead.push(`whether that collection has verified it${kept ? `, which is kept in another account (${kept})` : ""}`);
+    } else if (kept) unread(`which collection it belongs to, which is kept in another account (${kept})`);
+    else out.warnings.push("It belongs to no collection on chain. Whatever its name says, no project's own key vouches for it here.");
+  } else if (metadata === null) out.warnings.push("It has no metadata account, so nothing on chain names it, sets a royalty, or ties it to a collection.");
   else {
     out.metadata = { updateAuthority: metadata.updateAuthority, canStillChange: metadata.mutable, royaltyPct: metadata.royaltyBps / 100, ruleSet: metadata.ruleSet };
     out.collection = metadata.collection ? { address: metadata.collection.key, verified: metadata.collection.verified } : null;
@@ -125,6 +167,10 @@ export function compressedTrust(record: DasAsset, inCore: boolean | null): Older
     out.ownerIsNotSoleController = true;
     out.warnings.push(`Its holder has approved ${record.delegate} to move it. A transfer ends that approval.`);
   }
+  if (record.neverTransferable) {
+    out.neverTransferable = true;
+    out.warnings.push("It was made so that it can never be transferred. A holder can only burn it.");
+  }
   if (!record.collection) out.warnings.push("The asset index names no collection for it. Whatever its name says, no project's own key vouches for it there.");
   if (record.mutable === true) out.warnings.push("Its name, picture and traits can still be changed by whoever controls its metadata. That is usual for a live project.");
   if (record.mutable === false) out.assurances.push("Its name, picture address and royalty can no longer be changed by anybody.");
@@ -132,7 +178,7 @@ export function compressedTrust(record: DasAsset, inCore: boolean | null): Older
     out.notRead.push("its collection's account, whose rules can apply to it");
     out.incomplete = true;
     if (!out.ownerIsNotSoleController) out.ownerIsNotSoleController = null;
-  } else if (!inCore) out.assurances.push("Its collection is not a Metaplex Core one, so no rule of the collection reaches into the holder's wallet: only the holder, or somebody the holder approves, can move or burn it.");
+  } else if (!inCore) out.assurances.push(`${record.collection ? "Its collection is not a Metaplex Core one, so no rule of the collection reaches into the holder's wallet" : "With no collection, no collection's rules reach into the holder's wallet"}: only the holder, or somebody the holder approves, can ${record.neverTransferable ? "" : "move or "}burn it.`);
   return out;
 }
 
