@@ -792,6 +792,23 @@ const addressSchema = z
   .refine((s) => sol.isBase58Address(s) && base58ByteLength(s) === 32, { error: (i) => addressRefusal(i.input) });
 
 /**
+ * An address, or the page of one on a site this server knows. People paste the
+ * page they are looking at, and "is this one safe" with a link to the item was
+ * refused. The link is read for the address in it and never opened; a site
+ * that is not known is refused as before.
+ */
+const addressInput = z
+  .string()
+  .trim()
+  .min(32, { error: (i) => addressRefusal(i.input), abort: true })
+  .max(300, { error: (i) => addressRefusal(i.input), abort: true })
+  .overwrite((s) => {
+    const link = readLink(s);
+    return link?.ok && link.usedAs === "address" ? link.part : s;
+  })
+  .refine((s) => sol.isBase58Address(s) && base58ByteLength(s) === 32, { error: (i) => addressRefusal(i.input) });
+
+/**
  * One sentence, on every tool that returns prices or market figures.
  *
  * Nothing in the protocol surface said it, so "should I buy" got a
@@ -898,6 +915,39 @@ const symbolSchema = z
   .max(80)
   .regex(/^[A-Za-z0-9_\-.]+$/, "must be a Magic Eden collection symbol (letters, digits, _ - .)")
   .refine((s) => !/^\.+$/.test(s), "must be a Magic Eden collection symbol, not only dots");
+
+/** A symbol, or the address of a collection's page on a marketplace. */
+const symbolOrLink = z
+  .string()
+  .trim()
+  .min(1)
+  .max(300)
+  .refine((s) => symbolSchema.safeParse(s).success || readLink(s) !== null, "must be a Magic Eden collection symbol (letters, digits, _ - .) or a link to its page there");
+
+/** A collection however people name it, or its page. Only a link may be longer than `longest`. */
+const collectionOrLink = (longest: number) => z.string().trim().min(1).max(300).refine((s) => s.length <= longest || readLink(s) !== null, `longer than any collection's name or symbol (${longest} characters at most, unless it is a link)`);
+
+/**
+ * What a pasted page's link names. Magic Eden's links end in its own symbol,
+ * and any site's can end in an address. The other sites file a collection
+ * under words of their own, which can be another collection's symbol on Magic
+ * Eden, so those go to identify, which checks.
+ */
+function fromLink(raw: string): string {
+  const link = readLink(raw);
+  if (!link) return raw;
+  if (!link.ok) throw new BadInputError(link.wording.headline, link.wording);
+  if (link.usedAs === "address") return link.part;
+  if (link.usedAs === "symbol or slug") {
+    if (/^magiceden\./.test(link.host)) return link.part;
+    const known = REGISTRY.filter((e) => /^opensea\./.test(link.host) && e.openseaSlug === link.part);
+    if (known.length === 1) return known[0]!.id;
+  }
+  throw new BadInputError(`That ${link.host} link does not name a collection here.`, {
+    headline: link.usedAs === "transaction-signature" ? `That ${link.host} link is one transaction's page, not a collection's.` : `That ${link.host} page is filed under the site's own name for the collection, "${clean(link.part).slice(0, 80)}", which is not always its name elsewhere, so it was not used here.`,
+    next: link.usedAs === "transaction-signature" ? "verify_claim with claim sale reads a transaction. For the collection, paste its page or its address." : "Pass the link to identify: it finds the collection and checks it, and gives the symbol or address to use here.",
+  });
+}
 
 /** One wallet's listings on one marketplace: how many are shown, and how many have their item looked up. */
 const VENUE_ROWS_SHOWN = 20;
@@ -1340,12 +1390,17 @@ registerTool(
         .string()
         .trim()
         .min(1)
-        .max(120)
+        .max(300)
+        // An address or a signature is taken out of a known site's link.
+        .overwrite((s) => {
+          const link = readLink(s);
+          return link?.ok && link.usedAs !== "symbol or slug" ? link.part : s;
+        })
         // No i flag here or below: the published JSON Schema keeps the pattern
         // and drops the flag, so a strict client refused what the server took.
         // A signature is 64 bytes, which base58 writes in 64 to 88 characters:
         // one with leading zero bytes is shorter than the usual 87 or 88.
-        .regex(/^[1-9A-HJ-NP-Za-km-z]{32,44}$|^[1-9A-HJ-NP-Za-km-z]{64,88}$|^[A-Za-z0-9_.-]{1,80}$/, {
+        .regex(/^[1-9A-HJ-NP-Za-km-z]{32,44}$|^[1-9A-HJ-NP-Za-km-z]{64,88}$|^[A-Za-z0-9_.-]{1,80}$|^https:\/\/\S{1,290}$/, {
           error: (i) => (typeof i.input === "string" && wrongShape(i.input) ? addressRefusal(i.input) : "an address for supply, never-traded and ownership, a marketplace symbol for floor, or a transaction signature for sale"),
           abort: true,
         })
@@ -1364,8 +1419,8 @@ registerTool(
         .max(1e12)
         .optional()
         .describe("The claimed number - required for supply (count) and floor (SOL); optional for sale (the price, in currency, SOL when currency is not given)"),
-      wallet: addressSchema.optional().describe("The wallet said to own it - required for ownership claims"),
-      item: addressSchema.optional().describe("The item said to be sold - required for sale claims"),
+      wallet: addressInput.optional().describe("The wallet said to own it - required for ownership claims"),
+      item: addressInput.optional().describe("The item said to be sold - required for sale claims"),
       currency: z
         .string()
         .trim()
@@ -1392,15 +1447,16 @@ registerTool(
     if (args.value !== undefined && (args.claim === "ownership" || args.claim === "never-traded")) throw new BadInputError("This claim does not check a price or count. Leave out value and try again.");
     if (args.value === 0 && args.claim !== "supply") throw new BadInputError("A claimed price must be above zero.");
     let subject = args.subject;
-    if (args.claim === "floor") subject = await symbolInput(symbolSchema.parse(args.subject));
+    subject = fromLink(subject);
+    if (args.claim === "floor") subject = await symbolInput(symbolSchema.parse(subject));
     else if (args.claim === "supply" && !sol.isBase58Address(subject)) {
       // The floor claim takes a symbol, so people try one here too. Sent to
       // the chain as it was, it came back as an endpoint error to retry.
       const entry = resolve(subject);
-      const known = entry.coreCollection ?? entry.collectionMint;
+      const known = entry.coreCollection ?? entry.collectionMint ?? (entry.meSymbol ? (await addressForSymbol(entry.meSymbol).catch(() => null))?.address : null);
       if (!known) {
         throw new BadInputError(`${clean(subject)} is a marketplace symbol, not an address`, {
-          headline: `"${clean(subject)}" is a marketplace symbol, and a supply claim is checked in the collection's own account, whose address this server does not have for it.`,
+          headline: `"${clean(subject)}" is a marketplace symbol, and a supply claim is checked in the collection's own account, whose address could not be worked out from it just now.`,
           next: "Pass the collection's address: get_asset on any of its items gives it.",
         });
       }
@@ -1573,7 +1629,7 @@ registerTool(
       "and whether an oracle blocks transfers or burns right now. Use before buying, when a listing cannot transfer, or " +
       "to check pack burn-on-open rules. Read-only, no indexer.",
     annotations: READ_ONLY,
-    inputSchema: { mint: addressSchema.describe("The item's mint or asset address") },
+    inputSchema: { mint: addressInput.describe("The item's mint or asset address, or the link to its page") },
   },
   guard(async ({ mint }) => {
     const raw = await sol.getCoreAccountRaw(mint).catch(async (e: unknown) => {
@@ -2089,7 +2145,7 @@ registerTool(
       "holder census including unlisted items, use get_collection_holders.",
     annotations: READ_ONLY,
     inputSchema: {
-      collection: z.string().trim().min(1).max(80).describe("Registry id, ME symbol, or Core collection address"),
+      collection: collectionOrLink(80).describe("Registry id, ME symbol, collection address, or the link to its marketplace page"),
       openseaSlug: z
         .string()
         .trim()
@@ -2099,7 +2155,8 @@ registerTool(
         .describe("Optional OpenSea slug for a cross-marketplace view. OpenSea is read with the key the server issues itself, or OPENSEA_API_KEY if set. The slug's collection is checked against this one before floors are ranked."),
     },
   },
-  guard(async ({ collection, openseaSlug }) => {
+  guard(async ({ collection: typed, openseaSlug }) => {
+    const collection = fromLink(typed);
     let r = resolve(collection);
     const out: Record<string, unknown> = { requested: clean(collection) };
     if (r.name) out.registry = { id: r.id, name: r.name };
@@ -2839,7 +2896,7 @@ registerTool(
       "for the first 5 symbols. Does not read OpenSea or other currencies; use get_collection_stats for a " +
       "cross-marketplace floor comparison and search_collections to resolve a human name.",
     annotations: READ_ONLY,
-    inputSchema: { symbols: z.array(symbolSchema).min(1).max(10).describe("Magic Eden collection symbols") },
+    inputSchema: { symbols: z.array(symbolOrLink).min(1).max(10).describe("Magic Eden collection symbols, or links to the collections' pages there") },
   },
   guard(async ({ symbols }) => {
     // Sequential on purpose: one shared rate gate protects the keyless API.
@@ -2849,7 +2906,7 @@ registerTool(
     // point a client stops waiting.
     const resolvedSymbols = await Promise.all(symbols.map(async (raw) => {
       try {
-        return { ok: true as const, symbol: await symbolInput(raw), raw };
+        return { ok: true as const, symbol: await symbolInput(fromLink(raw)), raw };
       } catch (e) {
         if (symbols.length === 1) throw e;
         const msg = e instanceof TypedError && e.wording ? e.wording.headline : e instanceof Error ? e.message : String(e);
@@ -3402,7 +3459,7 @@ registerTool(
       "its own marketplace or one of its cards; up to about 20 s, bounded coverage).",
     annotations: READ_ONLY,
     inputSchema: {
-      collection: z.string().trim().min(1).max(80),
+      collection: collectionOrLink(80),
       limit: z.number().int().finite().min(1).max(50).optional().describe("How many sales to return. Default 10."),
       openseaSlug: z
         .string()
@@ -3413,7 +3470,9 @@ registerTool(
       chainScan: z.boolean().optional().describe("Also decode the collection's newest transactions from the chain for sales the marketplace rows miss (Tensor, OpenSea's own; for Collector Crypt, its own marketplace instead). Off by default: slow."),
     },
   },
-  guard(async ({ collection, limit = 10, openseaSlug, chainScan }) => withChainScan(chainScan, collection, async () => {
+  guard(async ({ collection: typed, limit = 10, openseaSlug, chainScan }) => {
+    const collection = fromLink(typed);
+    return withChainScan(chainScan, collection, async () => {
     let r = resolve(collection);
     if (!r.meSymbol && r.coreCollection) {
       const f = await symbolForCoreCollection(r.coreCollection, {}, AbortSignal.timeout(SYMBOL_LOOKUP_BUDGET_MS)).catch(() => null);
@@ -3588,7 +3647,8 @@ registerTool(
       }
       throw e;
     }
-  })),
+    });
+  }),
 );
 
 registerTool(
@@ -3602,7 +3662,7 @@ registerTool(
       "only when both were read live. Also reads the item's fixed-price Tensor, OpenSea or Collector Crypt listing from the chain, with no key, and surfaces " +
       "burned stubs, escrow custody, and marketplace metadata mismatches.",
     annotations: READ_ONLY,
-    inputSchema: { mint: addressSchema.describe("Asset mint address") },
+    inputSchema: { mint: addressInput.describe("Asset mint address, or the link to its page") },
   },
   guard(async ({ mint }) => {
     // Each source can fail on its own; a marketplace outage must not hide
@@ -4245,7 +4305,7 @@ registerTool(
       "for indexed traits or get_asset_trust for the on-chain Attributes plugin.",
     annotations: READ_ONLY,
     inputSchema: {
-      mint: addressSchema.describe("The item's mint or asset address"),
+      mint: addressInput.describe("The item's mint or asset address, or the link to its page"),
       depth: z
         .number()
         .int()
@@ -4292,7 +4352,7 @@ registerTool(
       "this wallet' and 'does this address own anything'. Read-only; never asks for keys.",
     annotations: READ_ONLY,
     inputSchema: {
-      wallet: addressSchema.describe("Wallet address"),
+      wallet: addressInput.describe("Wallet address, or the link to its page"),
       limit: z.number().int().finite().min(1).max(100).optional().describe("How many items to read from the marketplace index. Default 50."),
     },
   },
@@ -4650,14 +4710,15 @@ registerTool(
       "mint to trace who handed it over.",
     annotations: READ_ONLY,
     inputSchema: {
-      collection: z.string().trim().min(1).max(200).describe("Collection address, or its registry id, name or Magic Eden symbol"),
+      collection: collectionOrLink(200).describe("Collection address, or its registry id, name, Magic Eden symbol or marketplace link"),
       trait: z.string().trim().min(1).max(64).optional().describe("Trait name to filter on, e.g. 'Item Type'. Case-insensitive. Needs `value` too."),
       value: z.string().trim().min(1).max(128).optional().describe("Trait value to keep, e.g. 'Pack'. Case-insensitive."),
       namePrefix: z.string().trim().min(1).max(120).optional().describe("Keep only assets whose name starts with this, e.g. 'Gold Series - Aces'. Case-insensitive."),
       max: z.number().int().finite().min(1).max(5000).optional().describe("Most assets to read when the asset index is used. Default 2000. A chain read is always whole."),
     },
   },
-  guard(async ({ collection: asked, trait, value, namePrefix, max = 2000 }) => {
+  guard(async ({ collection: typed, trait, value, namePrefix, max = 2000 }) => {
+    const asked = fromLink(typed);
     const lower = foldName;
     const wantTrait = trait ? lower(trait) : null;
     const wantValue = value ? lower(value) : null;
@@ -5118,7 +5179,7 @@ registerTool(
       "do they collect', 'how big a holder are they', 'is this a fresh wallet', and 'what is it worth at floor'. Read-only.",
     annotations: READ_ONLY,
     inputSchema: {
-      wallet: addressSchema.describe("Wallet address"),
+      wallet: addressInput.describe("Wallet address, or the link to its page"),
       maxItems: z.number().int().finite().min(50).max(3000).optional().describe("Cap on items fetched (500 per request). Default 1000."),
       priceTop: z
         .number()
@@ -5343,7 +5404,7 @@ registerTool(
       "includes plain transfers to check whether items were airdropped, gifted, or bought. Read-only.",
     annotations: READ_ONLY,
     inputSchema: {
-      wallet: addressSchema.describe("Wallet address"),
+      wallet: addressInput.describe("Wallet address, or the link to its page"),
       pages: z.number().int().finite().min(1).max(5).optional().describe("Magic Eden activity pages of 100 events, newest first. Default 3."),
       includeOpenSea: z.boolean().optional().describe("Add OpenSea sales and transfers when OpenSea can be read (self-issued key or OPENSEA_API_KEY). Default true."),
     },
@@ -5595,14 +5656,14 @@ registerTool(
       "get_recent_sales with chainScan: true.",
     annotations: READ_ONLY,
     inputSchema: {
-      symbol: symbolSchema.describe("Magic Eden collection symbol (search_collections resolves a name to one)"),
+      symbol: symbolOrLink.describe("Magic Eden collection symbol (search_collections resolves a name to one), or the link to its page"),
       days: z.number().int().finite().min(1).max(90).optional().describe("Window ending now. Default 7."),
       nameContains: z.string().trim().max(80).optional().describe("Keep only sales whose item name contains this text, e.g. 'Ohtani' or 'Batman'; names come from the chain's asset index"),
       maxPages: z.number().int().finite().min(1).max(20).optional().describe("Pages of 500 events to read; busy collections need more to cover long windows. Default 6."),
     },
   },
-  guard(async ({ symbol: rawSymbol, days = 7, maxPages = 6, nameContains }) => {
-    const symbol = await symbolInput(rawSymbol);
+  guard(async ({ symbol: asked, days = 7, maxPages = 6, nameContains }) => {
+    const symbol = await symbolInput(fromLink(asked));
     // Before the feed: an unknown symbol reads an empty feed and reports
     // "0 sales", which is a fact about a collection that does not exist.
     const unknown = await refuseUnknownSymbol(symbol);
@@ -5784,7 +5845,7 @@ registerTool(
       "adds OpenSea trait floors when a slug matches. deals are Magic Eden's and otherMarketplaces the rest. Prices are asks; use get_collection_sales for paid prices.",
     annotations: READ_ONLY,
     inputSchema: {
-      symbol: symbolSchema.describe("Magic Eden collection symbol"),
+      symbol: symbolOrLink.describe("Magic Eden collection symbol, or the link to its page"),
       traits: z.array(traitSchema).max(6).optional().describe("Trait filters, combined with AND"),
       nameContains: z.string().trim().max(80).optional().describe("Keep only listings whose name contains this text, e.g. '#1390' or 'Judge'"),
       limit: z.number().int().finite().min(1).max(100).optional().describe("How many listings to return. Default 20."),
@@ -5799,7 +5860,8 @@ registerTool(
         .describe("OpenSea collection slug; adds OpenSea's per-trait floor next to Magic Eden's on every deal. Registry entries that carry one are used automatically."),
     },
   },
-  guard(async ({ symbol: rawSymbol, traits, nameContains, limit = 20, lowestSerials = false, openseaSlug }) => {
+  guard(async ({ symbol: asked, traits, nameContains, limit = 20, lowestSerials = false, openseaSlug }) => {
+    const rawSymbol = fromLink(asked);
     const symbol = await symbolInput(rawSymbol);
     // Before the book: an unknown symbol returns an empty page, which reads as
     // "nothing is for sale" rather than "no such collection".
@@ -6616,12 +6678,12 @@ registerTool(
       "buy/sell pattern, which is evidence to weigh, not a verdict on intent.",
     annotations: READ_ONLY,
     inputSchema: {
-      symbol: symbolSchema.describe("Magic Eden collection symbol"),
+      symbol: symbolOrLink.describe("Magic Eden collection symbol, or the link to its page"),
       limit: z.number().int().finite().min(1).max(50).optional().describe("How many traders to return. Default 10."),
     },
   },
-  guard(async ({ symbol: rawSymbol, limit = 10 }) => {
-    const symbol = await symbolInput(rawSymbol);
+  guard(async ({ symbol: asked, limit = 10 }) => {
+    const symbol = await symbolInput(fromLink(asked));
     // Before the leaderboard: an unknown symbol returns an empty trader list,
     // which reads as "nobody trades this" rather than "no such collection".
     const unknown = await refuseUnknownSymbol(symbol);

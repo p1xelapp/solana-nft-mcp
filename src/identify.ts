@@ -26,7 +26,7 @@ import * as os from "./sources/opensea.js";
 import * as sol from "./sources/solana.js";
 import * as das from "./sources/das.js";
 import { splMintAuthority } from "./lib/coreplugins.js";
-import { REGISTRY, searchRegistry, type RegistryEntry, copiedNameWarning, registryByAddress } from "./registry.js";
+import { REGISTRY, searchRegistry, hasWordLike, type RegistryEntry, copiedNameWarning, registryByAddress } from "./registry.js";
 import { collectionIssuer, collectionIssuerLive, currentIssuerKeys, describeIssuerKey, knownIssuer, namedWallet, tableCollectionsOf, type CollectionIssuer } from "./issuers.js";
 import { WalletSecretError, walletSecretIn } from "./lib/private-key.js";
 import { baitWarning } from "./spam.js";
@@ -34,7 +34,7 @@ import { resolveName, symbolForCollectionName, symbolsForCollectionName, collect
 import { findSymbolByName } from "./direct-symbol.js";
 import { combineSignals, HttpError } from "./lib/http.js";
 import { borrowedName, strangeSite } from "./lib/site.js";
-import { knownElsewhere } from "./lib/elsewhere-names.js";
+import { knownElsewhere, marketplaceNamed } from "./lib/elsewhere-names.js";
 import { LISTING_VENUES, listingAddress } from "./lib/chain-listings.js";
 import { BadInputError, NotFoundError, WrongKindError, type Wording } from "./lib/errors.js";
 import { clean, inspectUntrusted } from "./lib/untrusted.js";
@@ -103,7 +103,7 @@ export async function findOnChainByName(
       if (registered.has(c.address)) continue;
       const have = collectionNameKey(c.name);
       // A short token ("6", "2") has to be a whole word, or it matches inside every year.
-      const hit = opts.exact ? have === want : words.every((w) => (w.length >= 3 ? have.includes(w) : ` ${have} `.includes(` ${w} `)));
+      const hit = opts.exact ? have === want : words.every((w) => (w.length >= 3 ? hasWordLike(have, w) : ` ${have} `.includes(` ${w} `)));
       if (!hit) continue;
       // Anybody can name a collection under any key, so its name is
       // somebody else's text. It was inspected raw when the list was read;
@@ -707,7 +707,7 @@ export async function identify(query: string): Promise<Identification> {
     const found = q === folded ? read : { ...read, query: clean(folded) };
     if (!link?.ok) return found;
     const note =
-      `Read from a ${link.host} link: the last part of its path, "${link.part}", was used as ${link.usedAs === "address" ? "an address" : link.usedAs === "transaction-signature" ? "a transaction signature" : "a marketplace symbol or slug"}. The link itself was not opened.` +
+      `Read from ${/^[aeiou]/.test(link.host) ? "an" : "a"} ${link.host} link: the last part of its path, "${link.part}", was used as ${link.usedAs === "address" ? "an address" : link.usedAs === "transaction-signature" ? "a transaction signature" : "a marketplace symbol or slug"}. The link itself was not opened.` +
       (link.devnetNote ? ` ${link.devnetNote}` : "");
     return { ...found, summary: `${note} ${found.summary}`, link: { host: link.host, partUsed: link.part, usedAs: link.usedAs, note } };
   } finally {
@@ -1592,7 +1592,7 @@ async function runIdentify(q: string, signal: AbortSignal, timedOut: () => boole
     // Named by what was found, never by what was typed: "Mad Lads #4321" is
     // not a collection.
     const label = entry?.name ?? (nameCandidates.length === 1 ? candidateLabel : null) ?? shown;
-    summary = `"${label}"${norm(label) !== nq && identifiers.meSymbol ? ` (${identifiers.meSymbol})` : ""} is a collection listed on ${tradesOn.join(" and ")}. ${identifiers.coreCollection ? "Its account on chain could not be read just now, so its supply is not known here" : "No Core collection account was resolved, so on-chain supply is unavailable"} but market data is.`;
+    summary = `"${label}"${norm(label) !== nq && identifiers.meSymbol ? ` (${identifiers.meSymbol})` : ""} is a collection listed on ${tradesOn.join(" and ")}. ${identifiers.coreCollection ? "Its account on chain could not be read just now, so its supply is not known here, but market data is." : identifiers.collection ? "It is an older kind of collection, which keeps no count of its items on chain; get_collection_stats counts them from the asset index and has its market." : "No collection account on chain was found for it, so its supply is not known here, but market data is."}`;
     // One word that is a symbol here and a slug there is not one collection until something shows it.
     const samePlace = tradesOn.length > 1 && !entry?.openseaSlug;
     if (samePlace) summary += " Both use that name; that they are the same collection was not checked.";
@@ -1711,7 +1711,11 @@ async function runIdentify(q: string, signal: AbortSignal, timedOut: () => boole
   if (authenticityWarning || (kind === "core-collection" && issuer?.verdict !== "issued" && (chainFound || issuer?.verdict === "not-in-registry"))) confidence = "low";
 
   const elsewhere = looksLikeAddress(q) ? null : knownElsewhere(q);
-  if (elsewhere) summary = kind === "unknown" ? `${elsewhere} ${summary}` : `${summary} ${elsewhere}`;
+  const market = marketplaceNamed(q);
+  if (market) {
+    if (kind === "unknown") summary = `${market} No collection of that name was found.`;
+    next.unshift("explain_mechanics");
+  } else if (elsewhere) summary = kind === "unknown" ? `${elsewhere} ${summary}` : `${summary} ${elsewhere}`;
 
   // One loose match is still a guess: "2025 World Series ICONs" was answered as
   // the Tokyo Series set with nothing said about the word it lacks.
@@ -1761,6 +1765,7 @@ async function runIdentify(q: string, signal: AbortSignal, timedOut: () => boole
     );
     if (bait) summary += ` ${bait}`;
   }
+  if (market && kind !== "unknown") summary = `${market} If a collection was meant: ${summary}`;
   if (kind !== "unknown" && (hadDisguised || (!looksLikeAddress(q) && disguisedSpelling(shown)))) {
     spellingWarning = SPELLING_WARNING;
     confidence = "low";

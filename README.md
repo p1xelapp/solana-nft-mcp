@@ -193,7 +193,7 @@ in [PRIVACY.md](https://github.com/p1xelapp/solana-nft-mcp/blob/main/PRIVACY.md)
 
 If you just connected the server and want to try it right away, start with any of these five questions:
 
-1. **Identify something you pasted:** "What is this address or link?" (paste any Solana wallet, mint, collection address, transaction signature, or marketplace URL).
+1. **Identify something you pasted:** "What is this address or link?" (paste any Solana wallet, mint, collection address, transaction signature, or marketplace URL). The other tools take the link to an item's, wallet's or collection's page too.
 2. **Check a collection's market and supply:** "What is the current floor, listed count, and on-chain supply for Absolute Batman (2024) #1?"
 3. **Check recent paid sales, not just asks:** "What have 2022 Leadoff ICONs actually sold for recently, and what currency were they paid in?"
 4. **Inspect what a wallet holds:** "What collectibles are in this wallet, and does it usually flip or hold?" (paste any public Solana wallet address).

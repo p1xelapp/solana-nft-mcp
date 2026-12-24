@@ -26,6 +26,21 @@ Items and addresses
   whether its royalty can be enforced, and whether its collection has verified
   it. A compressed item in a Metaplex Core collection gets that collection's
   rules.
+- Every tool takes the link to an item's, a wallet's or a collection's page where
+  it took an address or a symbol, from Magic Eden, OpenSea, Tensor and the
+  usual explorers. The address is read out of the link and the page is never
+  opened. A site that only looks like one of them is refused. Where another
+  marketplace files a collection under a name of its own, the answer says to
+  let `identify` check it first.
+- `explain_mechanics` has twelve more answers: which marketplaces are read and
+  where else an item can be sold, marketplaces that have closed (Exchange Art,
+  Hyperspace, Formfunction), listing on Tensor, staking, loans, hiding spam,
+  what a burn pays back, cancelling an approval, a picture that does not load,
+  bridging to another chain, hybrid collections and inscriptions.
+- `identify` knows a marketplace's name for one. "Exchange art" was answered
+  with a baseball set, on the "art" in "Starting": a word of up to four
+  letters now has to begin a word of the name.
+- The first name search after a start takes about half the work it did.
 - A supply claim about an older collection says how many items the asset index
   lists and how that compares, instead of only that it cannot be settled.
 - An older collection's address works in `get_collection_stats` even when

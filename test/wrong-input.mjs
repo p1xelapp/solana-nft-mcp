@@ -198,16 +198,76 @@ await check("control: a wallet is still a wallet", async () => {
 });
 
 // --------------------------------------------- compressed NFTs, by the index
-for (const tool of ["get_asset_trust", "get_asset_provenance"]) {
-  await check(`${tool} names a compressed NFT and points at get_asset`, async () => {
-    const r = await call(tool, { mint: F.CNFT });
-    assert.equal(r.isError, true);
-    assert.equal(r.data.error, "wrong-kind");
-    assert.match(r.text, /compressed NFT/);
-    assert.match(r.data.next, /get_asset/);
-    assert.doesNotMatch(r.text, /burned|Double-check/);
+// Both tools refused every compressed NFT until 2026-12-24.
+await check("get_asset_trust answers for a compressed NFT", async () => {
+  const r = await call("get_asset_trust", { mint: F.CNFT });
+  assert.equal(r.isError, false, r.text.slice(0, 300));
+  assert.equal(r.data.standard, "compressed");
+});
+await check("get_asset_provenance never tells a compressed NFT it does not exist", async () => {
+  const r = await call("get_asset_provenance", { mint: F.CNFT });
+  assert.notEqual(r.data.error, "wrong-kind");
+  assert.notEqual(r.data.error, "not-found");
+  assert.doesNotMatch(r.text, /burned|Double-check/);
+});
+
+// ------------------------------------------------ a collection's page pasted
+// "The floor of https://magiceden.io/marketplace/mad_lads" was refused as a
+// malformed symbol by every tool that takes a collection (2026-12-24).
+await check("a Magic Eden page works where its symbol does", async () => {
+  const r = await call("get_floor_prices", { symbols: ["https://magiceden.io/marketplace/mad_lads"] });
+  const plain = await call("get_floor_prices", { symbols: ["mad_lads"] });
+  assert.equal(r.data.floors?.[0]?.symbol ?? r.data.error, plain.data.floors?.[0]?.symbol ?? plain.data.error);
+  assert.doesNotMatch(r.text, /must be a Magic Eden collection symbol/);
+});
+for (const [tool, key] of [["get_collection_stats", "collection"], ["get_recent_sales", "collection"], ["get_collection_holders", "collection"], ["get_collection_sales", "symbol"], ["find_listings", "symbol"], ["get_top_traders", "symbol"]]) {
+  await check(`${tool}: another site's name for a collection is not taken for a symbol, and a transaction's page is named one`, async () => {
+    const before = fetched().length;
+    const tensor = await call(tool, { [key]: "https://www.tensor.trade/trade/madlads" });
+    assert.equal(tensor.data.error, "bad-input", tensor.text.slice(0, 200));
+    assert.match(tensor.data.message, /site's own name for the collection/);
+    assert.match(tensor.data.next, /identify/);
+    const tx = await call(tool, { [key]: `https://solscan.io/tx/${F.SALE_SIG ?? "5".repeat(87)}` });
+    assert.equal(tx.data.error, "bad-input");
+    assert.match(tx.data.message, /one transaction's page/);
+    const strange = await call(tool, { [key]: "https://magiceden.io.example.com/marketplace/mad_lads" });
+    assert.equal(strange.isError, true, "a site that borrows the name is not read");
+    const long = await call(tool, { [key]: "a".repeat(250) });
+    assert.equal(long.isError, true, "only a link may be that long");
+    assert.equal(fetched().length, before, "none of them needs a read");
   });
 }
+await check("an item's or a wallet's page works where its address does, and is never opened", async () => {
+  for (const page of ["https://magiceden.io/item-details/", "https://magiceden.us/item-details/", "https://solscan.io/token/", "https://explorer.solana.com/address/", "https://www.tensor.trade/item/"]) {
+    const before = fetched().length;
+    const r = await call("get_asset", { mint: `${page}${F.ASSET}` });
+    assert.equal(r.isError, false, `${page} ${r.text.slice(0, 200)}`);
+    assert.equal(r.data.mint ?? r.data.asset?.address ?? F.ASSET, F.ASSET);
+    assert.ok(!fetched().slice(before).some((u) => u.startsWith(page)), "the page was opened");
+  }
+  for (const tool of ["get_wallet_profile", "get_wallet_holdings", "get_wallet_activity"]) {
+    const r = await call(tool, { wallet: `https://solscan.io/account/${F.WALLET}` });
+    assert.notEqual(r.data.error, "bad-input", r.text.slice(0, 200));
+    assert.doesNotMatch(r.text, /must be a base58/);
+  }
+  const owned = await call("verify_claim", { claim: "ownership", subject: `https://magiceden.io/item-details/${F.ASSET}`, wallet: `https://solscan.io/account/${F.WALLET}` });
+  assert.ok(["confirmed", "contradicted", "unverifiable"].includes(owned.data.verdict), owned.text.slice(0, 200));
+});
+await check("a page of a site nobody vouched for gives no address away", async () => {
+  const before = fetched().length;
+  for (const page of [`https://magiceden.io.evil.example/item-details/${F.ASSET}`, `https://magiceden.io@evil.example/${F.ASSET}`, `http://magiceden.io/item-details/${F.ASSET}`, `https://magic-eden.example/${F.ASSET}`]) {
+    const r = await call("get_asset", { mint: page });
+    assert.equal(r.isError, true, page);
+    assert.doesNotMatch(r.text, /Absolute Batman/);
+  }
+  assert.equal(fetched().length, before, "nothing was read for them");
+});
+await check("a marketplace's name is told as one, with no collection put in its place", async () => {
+  const r = await call("identify", { query: "Hyperspace" });
+  assert.match(r.data.summary, /^Hyperspace is a marketplace that closed on Solana on 17 September 2024/);
+  assert.doesNotMatch(r.data.summary, /not proof it does not exist/);
+  assert.equal(r.data.suggestedNextTools[0], "explain_mechanics");
+});
 await check("control: an address nobody knows is still not found in get_asset_trust", async () => {
   const r = await call("get_asset_trust", { mint: F.MISSING });
   assert.equal(r.data.error, "not-found");
@@ -269,10 +329,16 @@ await check("a card or a wallet given where a collection belongs is named for wh
   assert.match(wallet.data.message, /is a wallet, not a collection/, wallet.text.slice(0, 300));
 });
 await check("a supply claim about a symbol says to pass the address, and never that an endpoint failed", async () => {
-  const r = await call("verify_claim", { claim: "supply", subject: "mad_lads", value: 10000 });
+  const r = await call("verify_claim", { claim: "supply", subject: "no_such_symbol", value: 10000 });
   assert.equal(r.isError, true);
-  assert.match(r.data.message, /"mad_lads" is a marketplace symbol/);
+  assert.match(r.data.message, /"no_such_symbol" is a marketplace symbol/);
   assert.doesNotMatch(r.text, /endpoint|-32602|Retry the same/);
+  // One whose collection is known is checked there, by its symbol or its page.
+  for (const subject of ["mad_lads", "https://magiceden.io/marketplace/mad_lads"]) {
+    const known = await call("verify_claim", { claim: "supply", subject, value: 10000 });
+    assert.equal(known.data.verdict, "unverifiable", known.text.slice(0, 200));
+    assert.doesNotMatch(known.text, /is a marketplace symbol/);
+  }
 });
 await check("a shortened address and two addresses at once are named as such, with nothing looked up", async () => {
   const before = fetched().length;

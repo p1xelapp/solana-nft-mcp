@@ -494,6 +494,19 @@ export function copiedNameWarning(address: string | null | undefined, name: stri
 }
 
 /** Simple scored search over names/keywords/ids. */
+/**
+ * Whether a text has a word. A short one has to begin a word there: "exchange
+ * art" matched every "Starting 9" set on the "art" in "Starting".
+ */
+export function hasWordLike(text: string, word: string): boolean {
+  if (word.length > 4 || !/^[a-z]+$/.test(word)) return text.includes(word);
+  for (let at = text.indexOf(word); at >= 0; at = text.indexOf(word, at + 1)) if (at === 0 || !/[a-z0-9]/.test(text[at - 1]!)) return true;
+  return false;
+}
+
+/** "DeGods" is also "De Gods", so the second half of a joined name begins a word. */
+const parted = (s: string) => (/[a-z][A-Z]/.test(s) ? `${s} ${s.replace(/([a-z])([A-Z])/g, "$1 $2")}` : s);
+
 export function searchRegistry(query: string): RegistryEntry[] {
   // "Gen 2" and "Gen2" are one token, and a one-character token that is a
   // number is kept: dropping it ranked SMB Gen3 first for "SMB Gen 2".
@@ -522,8 +535,8 @@ export function searchRegistry(query: string): RegistryEntry[] {
   const naming = terms.filter((t) => unsold.includes(t));
   const key = collectionNameKey(query);
   const scored = REGISTRY.map((e) => {
-    const hay = norm([e.id, e.name, ...e.keywords, ...(e.aliases ?? [])].join(" "));
-    const matched = terms.filter((t) => hay.includes(t)).length;
+    const hay = norm([e.id, parted(e.name), ...e.keywords, ...(e.aliases ?? []).map(parted)].join(" "));
+    const matched = terms.filter((t) => hasWordLike(hay, t)).length;
     // An exact name or alias comes before a name that merely contains the query:
     // "Solana Monkey Business" is SMB Gen2's alias and a substring of Gen3's,
     // and the shorter-name tiebreak was handing the query to Gen3.
@@ -532,7 +545,7 @@ export function searchRegistry(query: string): RegistryEntry[] {
     // typed "Absolute Batman (2024) #1".
     const exact = key !== "" && [e.name, ...(e.aliases ?? [])].some((n) => collectionNameKey(n) === key);
     return { e, hay, matched, exact, score: matched + (hay.includes(q) ? 2 : 0) };
-  }).filter((x) => x.exact || (x.matched >= needed && (naming.length === 0 || naming.some((t) => x.hay.includes(t)))));
+  }).filter((x) => x.exact || (x.matched >= needed && (naming.length === 0 || naming.some((t) => hasWordLike(x.hay, t)))));
   if (scored.length === 0) return [];
   // The exact name first. The best of the rest stay behind it: somebody who
   // types a comic's name should still see that it has six issues.

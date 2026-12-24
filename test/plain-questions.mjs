@@ -32,6 +32,18 @@ const WANT = {
   "q-can-i-list-this": ["my NFT is frozen"],
   "plugin-royalties": ["royalties", "how do I enforce royalties", "are royalties always enforced"],
   "plugin-burn-delegate": ["burn"],
+  "q-which-marketplaces": ["what marketplaces do you cover", "which marketplaces do you support?", "where can I sell my NFT besides Magic Eden", "alternatives to magic eden"],
+  "q-closed-marketplaces": ["Hyperspace", "is exchange art still open", "what happened to Solanart", "coral cube", "marketplace shut down"],
+  "q-list-on-tensor": ["how do I list on Tensor", "how to take down my listing on tensor"],
+  "q-staking": ["what is staking", "is my NFT staked", "how do I unstake my NFT"],
+  "q-loan": ["can I borrow against my NFT", "what happens if I don't repay my Sharky loan", "NFT lending"],
+  "q-hide-spam": ["how do I hide spam NFTs in my wallet", "get rid of a spam nft", "delete nft"],
+  "q-burn-rent": ["do I get SOL back if I burn an NFT", "reclaim rent", "rent"],
+  "q-cancel-approval": ["how do I revoke a delegate", "revoke approval", "cancel approvals"],
+  "q-picture-missing": ["why is my NFT picture not loading", "my nft has no image", "blank picture"],
+  "q-bridge": ["can I move my NFT to Ethereum", "bridge my nft", "wormhole"],
+  "standard-hybrid": ["what is an MPL-404", "hybrid NFT", "can I swap my NFT for tokens"],
+  "standard-inscription": ["what are inscriptions", "inscription number", "solana ordinals"],
 };
 
 let failed = 0;

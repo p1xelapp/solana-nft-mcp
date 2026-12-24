@@ -137,8 +137,12 @@ const LOOKALIKE: Record<string, string> = {
 const INVISIBLE_ONE = new RegExp(INVISIBLE.source);
 const INVISIBLE_SUPPLEMENTARY_ONE = new RegExp(INVISIBLE_SUPPLEMENTARY.source, "u");
 
-/** Fold invisibles, compatibility forms and look-alike letters into a detection copy. */
-function foldForDetection(v: string): { folded: string; from: number[] } {
+/** Printable ASCII and nothing else, which folding leaves exactly as it is. Nearly every real name is. */
+const PLAIN_ASCII = /^[\x20-\x7E]*$/;
+
+/** Fold invisibles, compatibility forms and look-alike letters into a detection copy. `from` is null when nothing moved. */
+function foldForDetection(v: string): { folded: string; from: number[] | null } {
+  if (PLAIN_ASCII.test(v)) return { folded: v, from: null };
   let folded = "";
   const from: number[] = [];
   let i = 0;
@@ -175,13 +179,14 @@ interface RoleLabel {
 /** The role labels in `v`, read from the folded copy described above, and that copy. */
 function roleLabels(v: string): { labels: RoleLabel[]; folded: string } {
   const { folded, from } = foldForDetection(v);
+  const written = (i: number) => (from ? from[i]! : i);
   if (!COLON_LIKE.test(v) && !folded.includes(":")) return { labels: [], folded };
   const labels: RoleLabel[] = [];
   for (const m of folded.matchAll(ROLE_LABEL)) {
     const start = m.index ?? 0;
-    const colon = from[start + m[0].length - 1]!;
+    const colon = written(start + m[0].length - 1);
     const colonLength = (v.codePointAt(colon) ?? 0) > 0xffff ? 2 : 1;
-    const wordStart = from[start + m[1]!.length + m[2]!.length]!;
+    const wordStart = written(start + m[1]!.length + m[2]!.length);
     labels.push({ colon, colonLength, atStart: m[1] === "" && !m[2]!.includes("\n"), role: m[3]!.toLowerCase(), disguised: v.slice(wordStart, colon + colonLength) !== `${m[3]}${m[4]}:` });
   }
   return { labels, folded };
@@ -248,7 +253,7 @@ function plainWords(folded: string): string {
 
 /** True when a text reads as an instruction to whoever's assistant is reading it. */
 function readsAsInstruction(v: string, folded: string): boolean {
-  const copies = [v.normalize("NFC"), folded, plainWords(folded)];
+  const copies = [...new Set([v.normalize("NFC"), folded, plainWords(folded)])];
   return [IMPERATIVE, ROLEPLAY, ADDRESSED_TO_AI, STEERS_AN_ANSWER, IMPERATIVE_ELSEWHERE, IMPERATIVE_ELSEWHERE_2].some((p) => copies.some((c) => p.test(c)));
 }
 

@@ -257,6 +257,36 @@ export const MECHANICS: MechanicsEntry[] = [
     keywords: ["bubblegum v2", "cnft", "freeze", "soulbound", "royalty", "core collection"],
   },
   {
+    id: "standard-hybrid",
+    category: "standard",
+    title: "Hybrid collections (MPL-404): an NFT that swaps for tokens and back",
+    plain:
+      "A hybrid collection lets a holder swap one NFT for a fixed number of its tokens, and those tokens for an NFT, through a program that keeps both. Each swap costs 0.005 SOL, and the project can add a fee of its own. Some projects redraw the name, traits and picture on a swap, so the NFT that comes back need not be the one that went in.",
+    pitfall:
+      "An NFT held by the swap program is waiting to be swapped out. It was not sold to a collector, and it is not lost.",
+    documented:
+      "Metaplex calls it a program that swaps, not a token standard. It takes Metaplex Core NFTs and SPL tokens.",
+    verified: true,
+    source: "https://www.metaplex.com/docs/smart-contracts/mpl-hybrid/faq",
+    sourceRead: "2026-12-24",
+    keywords: ["hybrid", "mpl-404", "mpl hybrid", "404", "spl-404", "swap for tokens", "swap nft for tokens", "reroll", "re-roll"],
+  },
+  {
+    id: "standard-inscription",
+    category: "standard",
+    title: "Inscriptions: an NFT's data kept on the chain itself",
+    plain:
+      "An inscription writes an NFT's details, and often its picture, into accounts on Solana, in place of a web link or beside one. It is tied to the NFT's own address, so whoever holds the NFT holds it. Its number says how many inscriptions had been made before it, across all of them. Most NFTs have none and keep their picture at a link.",
+    pitfall:
+      "A low number says when an inscription was made. It is not a rarity rank. This server does not read inscriptions, so it cannot give an item's number.",
+    documented:
+      "Metaplex: up to 10 MB can be stored, at about 0.0033 SOL for the accounts and 0.000007 SOL a byte.",
+    verified: true,
+    source: "https://www.metaplex.com/docs/smart-contracts/inscription",
+    sourceRead: "2026-12-24",
+    keywords: ["inscription", "inscriptions", "inscribed", "inscription number", "ordinal", "ordinals", "on-chain image", "image on chain", "stored on chain"],
+  },
+  {
     id: "standard-token-2022",
     category: "standard",
     title: "Token-2022 extensions that matter to a collector",
@@ -1191,6 +1221,158 @@ export const MECHANICS: MechanicsEntry[] = [
 
   // ---------------------------------------------------------------- questions
   {
+    id: "q-which-marketplaces",
+    category: "question",
+    title: "Which marketplaces does this server read, and where can an item be sold?",
+    plain:
+      "Magic Eden, for every collection it carries. OpenSea, for floors and sales, with its free key. Read from the chain with no key: fixed-price listings on Tensor, OpenSea and Collector Crypt, and sales of Metaplex Core items on Tensor and OpenSea. An item can be sold on any marketplace that takes its collection: get_collection_stats shows which of them have it for sale now, and at what price.",
+    pitfall:
+      "Nothing found here is not proof that an item is for sale nowhere. Phygitals, Beezie and Courtyard are explained but their own listings are not read, and neither are bids, pools or offers made in a chat.",
+    documented:
+      "The README lists what is read from where, and what is not.",
+    verified: true,
+    source: "https://github.com/p1xelapp/solana-nft-mcp#readme",
+    sourceRead: "2026-12-24",
+    keywords: ["marketplaces", "which marketplaces", "what marketplaces", "marketplace", "where to sell", "sell my nft", "where can i sell", "besides magic eden", "other than magic eden", "alternatives to magic eden", "coverage", "supported marketplaces"],
+  },
+  {
+    id: "q-closed-marketplaces",
+    category: "question",
+    title: "Marketplaces that have closed: Exchange Art, Hyperspace, Formfunction",
+    plain:
+      "Exchange Art closed on 1 August 2026, Hyperspace's Solana marketplace on 17 September 2024 and Formfunction on 29 March 2023. What was bought there is still its owner's: an NFT is held on the chain and not by the site, and other marketplaces and wallets can show it. An item that was listed when a site closed may still sit in that site's account: get_asset names who holds it now.",
+    pitfall:
+      "A site that now uses a closed marketplace's name, or offers to recover items from it, is not that marketplace. Do not connect a wallet to it.",
+    documented:
+      "Exchange Art's announcement, reported on 3 July 2026, said works and funds in its contracts would go back to their owners before it closed; its own page now says it is closed. Hyperspace told users to take their listings down first (crypto.news, 3 September 2024). Formfunction's date is from Decrypt, 15 March 2023.",
+    observed:
+      "On 2026-12-24 solanart.io did not answer and coralcube.io did not exist, and no closing notice was found for either. hyperspace.xyz led to a site of another name.",
+    verified: true,
+    source: "https://www.kucoin.com/news/flash/solana-nft-marketplace-exchange-art-to-cease-operations-on-august-1",
+    sourceRead: "2026-12-24",
+    keywords: ["closed", "closed marketplace", "shut down", "shutdown", "defunct", "exchange art", "exchange.art", "hyperspace", "formfunction", "solanart", "coral cube", "coralcube"],
+  },
+  {
+    id: "q-list-on-tensor",
+    category: "question",
+    title: "How is an NFT listed on Tensor, and taken down again?",
+    plain:
+      "On Tensor's page for the collection, open the LIST tab, pick the NFTs, set the price, and sign. To take a listing down, open the ORDERS tab there, show your own orders only, click yours, and choose Cancel Order & Withdraw. The seller pays Tensor nothing; the buyer pays 2% on top, and the royalty where it is enforced.",
+    pitfall:
+      "'Increase by' raises the price of each further NFT listed together, so leave it at zero for one price. While it is listed, a Metaplex Core item sits in Tensor's listing account, and a wallet app may stop showing it.",
+    documented:
+      "Tensor's pages on listing, on closing an order, and on fees and royalties.",
+    verified: true,
+    source: "https://docs.tensor.trade/trade/get-started-with-tensors-amm/sell-or-list.md",
+    sourceRead: "2026-12-24",
+    keywords: ["list on tensor", "how to list", "tensor listing", "sell on tensor", "delist", "delist on tensor", "cancel listing", "take down my listing", "tensor"],
+  },
+  {
+    id: "q-staking",
+    category: "question",
+    title: "What does it mean that an NFT is staked?",
+    plain:
+      "A project's program has locked it for a time, usually in return for points or tokens. With most programs the item stays in its owner's wallet and cannot be sold, moved or burned until that program unlocks it; some move it into an account of their own. Unstake it on the project's own site, then list it. get_asset_trust says whether an item is locked, and by what.",
+    pitfall:
+      "Only the program that locked an item can unlock it, so if the project is gone the item can stay locked. What staking pays is the project's own promise, and this server does not read it.",
+    documented:
+      "Metaplex's Freeze Delegate keeps an item in the owner's wallet and stops it being moved or burned while frozen. It names staking, listings, games, rentals, voting and loan collateral as uses, and only the delegate can unfreeze.",
+    verified: true,
+    source: `${CORE_SC}/plugins/freeze-delegate`,
+    sourceRead: "2026-12-24",
+    keywords: ["staking", "stake", "staked", "unstake", "stake my nft", "staking rewards", "is it staked"],
+  },
+  {
+    id: "q-loan",
+    category: "question",
+    title: "Can I borrow against an NFT, and what if the loan is not repaid?",
+    plain:
+      "Loan sites such as Sharky and Citrus lend SOL against an NFT. While the loan runs, the item is locked in its owner's wallet or held by the loan program, and cannot be sold or moved. If it is not repaid in time, the lender can take the item. Before signing, read on the site itself how long the loan runs, the whole amount to repay, and whether it can be repaid early.",
+    pitfall:
+      "An item under a loan looks frozen, or looks held by a program. Neither means it was sold or stolen. This server does not read loans: it cannot say what is owed or when.",
+    verified: false,
+    unverifiedReason:
+      "The loan sites' own documentation did not load on 2026-12-24, so the terms above are how such loans work in general and not any one site's. Metaplex's page does name loan collateral as a use of the freeze right.",
+    source: `${CORE_SC}/plugins/freeze-delegate`,
+    sourceRead: "2026-12-24",
+    keywords: ["loan", "loans", "borrow", "borrow against", "lend", "lending", "collateral", "sharky", "citrus", "rain.fi", "foreclosed", "foreclosure", "repay"],
+  },
+  {
+    id: "q-hide-spam",
+    category: "question",
+    title: "How do I get rid of a spam NFT?",
+    plain:
+      "Hide it. In Phantom: open Collectibles, then Manage Collectibles, and switch it off. A spam NFT does no harm by being there; the link in it does, so leave that alone and approve nothing it asks for. Burning removes one for good and returns a little SOL, but hiding is enough, and needs no signature.",
+    pitfall:
+      "Wallet apps hide some real items as spam too, so look at the address with get_asset before burning anything: a burn cannot be undone. A site that offers to clean out a wallet asks for the right to burn what is in it.",
+    documented:
+      "Phantom hides tokens and collectibles that look like spam by itself, and any can be hidden or shown again by hand. Showing one again does not mean that it is safe. It warns against sending, opening or approving anything for a token you do not recognize.",
+    verified: true,
+    source: "https://help.phantom.com/articles/manage-hidden-tokens-and-collectibles-in-phantom-42969287602963",
+    sourceRead: "2026-12-24",
+    keywords: ["hide", "hide spam", "hide nft", "spam nft", "spam nfts", "get rid of", "remove nft", "delete nft", "unwanted", "airdropped nft", "clean wallet", "junk"],
+  },
+  {
+    id: "q-burn-rent",
+    category: "question",
+    title: "How much SOL comes back when an NFT is burned?",
+    plain:
+      "Every account on Solana holds a small deposit, called rent, that is paid back when the account closes. Burning an older NFT closes its token, metadata and edition accounts and pays those deposits to its owner; the mint account stays. Burning a Metaplex Core item pays back all but about 0.0009 SOL. A compressed NFT has no account of its own, so nothing comes back.",
+    pitfall:
+      "A burn is permanent, and the deposit is a small part of what most items sell for. An empty token account left behind by a sale can be closed for its deposit without burning anything.",
+    documented:
+      "Core keeps 0.00089784 SOL in a one-byte account so that the address cannot be used again. Token Metadata cannot close the mint account, because the token program does not allow it. A token account can be closed once its balance is zero, and pays to the address its owner chooses.",
+    verified: true,
+    source: `${CORE_SC}/burn`,
+    sourceRead: "2026-12-24",
+    keywords: ["rent", "reclaim rent", "rent back", "burn", "burn nft", "burning", "sol back", "deposit", "close account", "empty account", "incinerator"],
+  },
+  {
+    id: "q-cancel-approval",
+    category: "question",
+    title: "How do I cancel an approval I gave to a site?",
+    plain:
+      "An approval lets another address move or burn that token without asking again. Phantom's help page sends Solana users to Famous Fox's Revoker, which cancels approvals; type its address yourself. An item locked by staking or a loan has to be unlocked there first. get_asset and get_asset_trust name an approval that stands on an item.",
+    pitfall:
+      "Disconnecting a site does not cancel the approvals it was given. And cancelling approvals does not help once somebody knows the recovery phrase: then everything has to move to a new wallet.",
+    documented:
+      "Solana's documentation: revoking clears the delegate and sets the amount it may move to zero, after which it can no longer transfer or burn. Metaplex's: the owner of a locked programmable NFT cannot revoke its delegate until it is unlocked.",
+    verified: true,
+    source: "https://help.phantom.com/articles/i-was-scammed-or-my-wallet-was-drained-what-can-i-do-5487893286291",
+    sourceRead: "2026-12-24",
+    keywords: ["revoke", "revoke approval", "revoke delegate", "approval", "approvals", "cancel approval", "remove delegate", "permissions", "disconnect", "disconnect site", "revoker"],
+  },
+  {
+    id: "q-picture-missing",
+    category: "question",
+    title: "Why does an NFT's picture not load?",
+    plain:
+      "The chain keeps the item and a web link to its details; the picture is at another link in those. When that site is slow or gone, a wallet or marketplace shows a blank, and the item is still there and still its owner's. Look at it in another app, or ask get_asset, which gives the picture's link when the details can be read.",
+    pitfall:
+      "A blank picture does not mean that an item is fake or lost, and a picture that loads does not mean that it is genuine. While the project can still change the item, it can also point it at another picture.",
+    documented:
+      "In Metaplex's format the image is a link inside a file that the item itself links to. The examples keep both on Arweave.",
+    verified: true,
+    source: `${CORE_SC}/json-schema`,
+    sourceRead: "2026-12-24",
+    keywords: ["picture", "image", "photo", "not loading", "blank", "broken image", "no image", "picture missing", "image missing", "artwork", "does not load"],
+  },
+  {
+    id: "q-bridge",
+    category: "question",
+    title: "Can a Solana NFT be moved to Ethereum or another chain?",
+    plain:
+      "A bridge does not move an NFT: it locks the original and makes a copy on the other chain, which can later be handed back for the original. Wormhole, whose NFT bridge did this from 2021, now documents bridges for ordinary tokens only, so check that a route exists, both ways, before sending anything. A project moving its whole collection to another chain is a different thing, and only that project can say how it works.",
+    pitfall:
+      "The same picture on Ethereum or Bitcoin is not the same item, unless a bridge has the original locked. This server reads Solana only.",
+    documented:
+      "Wormhole's product list and its page on wrapped transfers, read on 2026-12-24, name tokens such as ERC-20 and SPL and no NFTs. No notice that the NFT bridge was retired was found.",
+    verified: true,
+    source: "https://wormhole.com/docs/products/token-transfers/wrapped-token-transfers/overview/",
+    sourceRead: "2026-12-24",
+    keywords: ["bridge", "bridging", "bridged", "ethereum", "eth", "move to ethereum", "transfer to ethereum", "other chain", "another chain", "cross-chain", "wormhole", "polygon", "base", "wrapped nft"],
+  },
+  {
     id: "q-wallet-drained",
     category: "question",
     title: "I was scammed, or my wallet was emptied. What now?",
@@ -1201,8 +1383,8 @@ export const MECHANICS: MechanicsEntry[] = [
     documented:
       "Phantom's guide, in order: disconnect unknown apps, cancel approvals, move to a new wallet if the phrase, key or device may be exposed, then report it to Chainabuse and the police (in the US also IC3). It says Phantom cannot reverse transactions, freeze assets or recover funds.",
     verified: true,
-    source: "https://help.phantom.com/hc/en-us/articles/5487893286291-I-was-scammed-or-my-wallet-was-drained-What-can-I-do",
-    sourceRead: "2026-12-23",
+    source: "https://help.phantom.com/articles/i-was-scammed-or-my-wallet-was-drained-what-can-i-do-5487893286291",
+    sourceRead: "2026-12-24",
     keywords: ["scammed","hacked","hack","drained","drainer","emptied","stolen","stole","compromised","phished","robbed","theft","i signed","signed a transaction","approved","malicious","report","police","get it back","recover"],
   },
   {
@@ -1216,8 +1398,8 @@ export const MECHANICS: MechanicsEntry[] = [
     documented:
       "Phantom says its support never asks for a recovery phrase, that a scam token does no harm by arriving, and not to follow links in token names or NFT descriptions, nor to swap, sell or send unknown tokens. Its wallet can hide them and report them as spam.",
     verified: true,
-    source: "https://help.phantom.com/hc/en-us/articles/5487893286291-I-was-scammed-or-my-wallet-was-drained-What-can-I-do",
-    sourceRead: "2026-12-23",
+    source: "https://help.phantom.com/articles/i-was-scammed-or-my-wallet-was-drained-what-can-i-do-5487893286291",
+    sourceRead: "2026-12-24",
     keywords: ["scam","scams","scammer","phishing","fake support","support","support asked","seed phrase","recovery phrase","secret phrase","private key","12 words","24 words","validate wallet","wallet validation","sync wallet","verify wallet","free nft","claim reward","claim","reward","you won","giveaway","suspicious","is it safe","safe","legit","is it real","discord message","spam nft","spam","swap directly","directly","trade directly","fake site"],
   },
   {
@@ -1263,8 +1445,8 @@ export const MECHANICS: MechanicsEntry[] = [
     documented:
       "Phantom hides tokens and collectibles that look like spam, and keeps them in a hidden list where they can be shown again.",
     verified: true,
-    source: "https://help.phantom.com/hc/en-us/search?query=spam+nft",
-    sourceRead: "2026-12-23",
+    source: "https://help.phantom.com/articles/my-collectibles-dont-show-in-phantom-4406463116307",
+    sourceRead: "2026-12-24",
     keywords: ["not showing","see my nfts","can't see","cannot see","wont show","won't show","show my","see","show","hidden","invisible","missing from my wallet","not visible"],
   },
   {
@@ -1541,7 +1723,8 @@ const SYNONYM_SOURCE: Record<string, string[]> = {
   lock: ["frozen", "freeze"],
   unlock: ["frozen", "thaw"],
   soulbound: ["permanent freeze", "non-transferable"],
-  staked: ["frozen", "freeze delegate"],
+  staked: ["staking", "is it staked"],
+  revoke: ["revoke approval", "cancel approval"],
   fee: ["royalty", "creator fee"],
   fees: ["royalty", "creator fee"],
   commission: ["royalty"],
