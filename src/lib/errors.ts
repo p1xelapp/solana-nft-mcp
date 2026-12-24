@@ -55,8 +55,8 @@ export class WrongKindError extends TypedError {
 
 /** The address is a marketplace escrow or a program account, not a person's wallet. */
 export class EscrowError extends TypedError {
-  constructor(msg: string) {
-    super(msg, "escrow");
+  constructor(msg: string, wording?: Wording) {
+    super(msg, "escrow", wording);
   }
 }
 

@@ -262,6 +262,32 @@ await check("a page of a site nobody vouched for gives no address away", async (
   }
   assert.equal(fetched().length, before, "nothing was read for them");
 });
+await check("Magic Eden's own escrow is told as one at once, without a read that cannot answer", async () => {
+  const before = fetched().length;
+  for (const tool of ["get_wallet_holdings", "get_wallet_profile"]) {
+    const r = await call(tool, { wallet: F.ESCROW });
+    assert.equal(r.data.error, "escrow", r.text.slice(0, 200));
+    assert.match(r.data.message, /Magic Eden's escrow account, not a person's wallet/);
+    assert.match(r.data.next, /get_asset_provenance/);
+  }
+  assert.equal(fetched().length, before, "nothing was read for it");
+  const id = await call("identify", { query: F.ESCROW });
+  assert.equal(id.data.kind, "venue-account");
+  assert.ok(!id.data.suggestedNextTools.includes("get_wallet_holdings"), "identify pointed at the tool that refuses");
+});
+await check("an address that is not a collector's says so before any count", async () => {
+  const COMPRESSED_ESCROW = "2aSJBUGpWWUZty3dafov1Z8Edw3YPA6Z1e2X3aqXu27i";
+  const CANDY = "7wixESeixiY4f2A6JaDKNewNoiip9Tk9s5u1dze7nRwL";
+  for (const tool of ["get_wallet_holdings", "get_wallet_profile", "get_wallet_activity"]) {
+    const escrow = await call(tool, { wallet: COMPRESSED_ESCROW });
+    assert.equal(escrow.isError, false, escrow.text.slice(0, 200)); assert.match(escrow.data.summary, /^This address is Magic Eden's escrow account for compressed NFTs.*not a person's wallet/, tool);
+    const candy = await call(tool, { wallet: CANDY });
+    assert.equal(candy.isError, false, candy.text.slice(0, 200)); assert.match(candy.data.summary, /^This address is Candy Digital's own key, not a collector's wallet\. /, tool);
+    // Control: a collector's wallet gets no such sentence.
+    const person = await call(tool, { wallet: F.WALLET });
+    assert.equal(person.isError, false, person.text.slice(0, 200)); assert.doesNotMatch(person.data.summary, /^This address is/, tool);
+  }
+});
 await check("a marketplace's name is told as one, with no collection put in its place", async () => {
   const r = await call("identify", { query: "Hyperspace" });
   assert.match(r.data.summary, /^Hyperspace is a marketplace that closed on Solana on 17 September 2024/);

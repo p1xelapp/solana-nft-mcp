@@ -11,7 +11,7 @@ descriptions and picks the right one, chains several when it needs to, and shows
 the result. The names exist for people writing scripts; a collector never sees them.
 
 **I do not have an address. I only know the name of the project or the player.**
-Say the name. The server searches a 30,499-collection snapshot of the Magic Eden directory, then
+Say the name. The server searches a 30,499-collection snapshot of the Magic Eden directory and 70 busy collections that directory leaves out, then
 asks the marketplace directly for the exact symbol, and searches the OpenSea Solana index by name, tells you what matched, and carries the identifiers forward
 itself. For a single item, the collection name plus the card number or the trait
 ("Rex", "#1390", "Aaron Judge") is enough to find it in that collection's listings.
@@ -64,7 +64,9 @@ to an RPC of your own removes most of the chain wait.
 As far as the source keeps. Ownership history for Metaplex Core assets is walked from
 the chain itself, back to the mint, decoding up to 50 transactions a call; a longer history
 keeps its newest transactions and the mint, marks the unread middle with an `unread_gap`
-row in place, and says `historyComplete: false`. Marketplace feeds page back as far as the marketplace
+row in place, and says `historyComplete: false`. Older token NFTs and compressed ones are read
+the same way from their own transactions, and every stretch that was not read is marked too.
+Marketplace feeds page back as far as the marketplace
 serves; when a window is cut short the result says `truncated: true` and how far it got.
 It never fills a gap with a guess.
 
@@ -107,8 +109,8 @@ question never requests one.
 OpenSea caps key creation at about two a day per IP address, so on a shared or busy
 address it can refuse. Then OpenSea stays off exactly as it always could: every tool still
 answers, and what is missing is named rather than quietly dropped. OpenSea's own Solana listings
-are still read, from the chain: one item's, one wallet's, and a Core collection's cheapest for
-collections of up to 37,000 items. Its volume, history and top holders do need the key. `get_source_status` says which key is in use and when it expires.
+are still read, from the chain: one item's, one wallet's, and a collection's cheapest, for Core
+collections of up to 37,000 items and older ones of up to 20,000. Its volume, history and top holders do need the key. `get_source_status` says which key is in use and when it expires.
 
 **Can I use my own OpenSea key, or none at all?**
 Yes. `OPENSEA_API_KEY` (from the OpenSea developer portal) overrides the self-issued key

@@ -182,6 +182,25 @@ check("get_collection_stats shows Collector Crypt's own marketplace, without car
   assert.match(busy.summary, /could not be read just now/);
 });
 
+check("a question about one of Collector Crypt's two addresses is priced from that one only", async () => {
+  const older = "CCryptWBYktukHDQ2vHGtVcmtjXxYzvw8XNVY64YN2Yf";
+  const at = async (collection) => (await call("get_collection_stats", { collection }, { CC_TEST_MARKET: "yes" })).data.collectorCryptMarket;
+  const [both, one] = await Promise.all([at("collector_crypt"), at(older)]);
+  const own = both.byCollection.find((c) => c.collection === older);
+  assert.ok(own.listed < both.listed, "the two addresses hold different cards");
+  assert.equal(one.listed, own.listed);
+  assert.deepEqual([one.cheapest[0].price, one.byCollection], [own.lowestAsk, undefined]);
+  assert.ok(own.lowestAsk > 0);
+});
+
+check("holders of an older collection the index cannot list are not promised a retry that works", async () => {
+  const r = await call("get_collection_holders", { collection: "collector_crypt" }, { CC_TEST_OWNERS: "down" });
+  assert.equal(r.isError, true, JSON.stringify(r.data).slice(0, 300));
+  assert.match(r.data.message, /did not manage to list the items/);
+  assert.match(r.data.next, /^Ask once more\. If it fails again, the collection is too large/);
+  assert.doesNotMatch(r.text ?? JSON.stringify(r.data), /address is fine/);
+});
+
 check("get_wallet_holdings lists what a wallet has for sale on Collector Crypt's own marketplace", async () => {
   const [d, none] = (await Promise.all(["yes", ""].map((m) => call("get_wallet_holdings", { wallet: HOLDER }, m ? { CC_TEST_MARKET: m } : {})))).map((r) => r.data);
   const c = d.collectorCryptListings;

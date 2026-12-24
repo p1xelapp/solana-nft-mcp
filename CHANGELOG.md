@@ -53,6 +53,11 @@ Items and addresses
 - A well-known collection of another chain, such as Pudgy Penguins or
   Moonbirds, is said to be one before the Solana collections that borrow its
   name. Pokemon, One Piece and Yu-Gi-Oh cards lead to Collector Crypt.
+- A wallet question about a marketplace's own account or an issuer's key says so
+  first, before any count. Magic Eden's main escrow is answered at once; it used
+  to take 25 seconds to fail.
+- Holders of a large older collection: when the free index cannot list it, the
+  answer says so and names what does work, instead of advising a retry.
 - An ownership or never-traded claim about a collection's name says that it is a
   question about one item. It used to report that the chain could not be read.
 - `explain_mechanics` also covers which marketplaces are read and

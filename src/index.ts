@@ -880,6 +880,27 @@ function walletRole(wallet: string): { walletRole?: string; walletRoleNote?: str
   return {};
 }
 
+/** Said before a wallet's counts when the address is not somebody's wallet: the role was in a field below them, and a marketplace's account read like a rich collector. */
+function roleLead(wallet: string): string {
+  const venue = sol.knownVenueAccount(wallet);
+  if (venue) return `This address is ${venue}. It is not a person's wallet, and what it holds belongs to the people who listed it. `;
+  const k = knownIssuer(wallet);
+  // The short form: the evidence for the name is in walletRoleNote.
+  return k ? `This address is ${k.issuer}'s ${k.former ? "former key" : "own key"}, not a collector's wallet. ` : "";
+}
+
+/**
+ * Magic Eden answers nothing about its own escrow, and the free index cannot
+ * list it either, so the question took 25 seconds to fail.
+ */
+function refuseMainEscrow(wallet: string): void {
+  if (wallet !== sol.MAGIC_EDEN_ESCROW) return;
+  throw new EscrowError(`${wallet} is Magic Eden's escrow account`, {
+    headline: "That address is Magic Eden's escrow account, not a person's wallet. It holds the items of everybody who lists there, so no list of them was read.",
+    next: "For one item, get_asset_provenance names the wallet that listed it. For a collection, find_listings and get_collection_stats show what is for sale.",
+  });
+}
+
 /**
  * Adds one page of listings to a walk, dropping any token already read.
  *
@@ -4411,6 +4432,7 @@ registerTool(
     },
   },
   guard(async ({ wallet, limit = 50 }) => {
+    refuseMainEscrow(wallet);
     // With the asset index down, the wallet's Metaplex Core items are still
     // readable from their own accounts. The other standards are not, and the
     // answer says so. The scan starts the moment the index fails: started
@@ -4687,7 +4709,7 @@ registerTool(
       ". Call get_wallet_profile to group and price by collection.";
 
     return ok({
-      summary: holdingsSummary,
+      summary: `${roleLead(wallet)}${holdingsSummary}`,
       wallet,
       heldNow: heldNowSummary,
       /** True only when every row shown was a Core item whose owner was read just now and none sits in a marketplace's custody, where the chain cannot say whose it is. */
@@ -4878,7 +4900,7 @@ registerTool(
               // An older-standard collection has no size to read, and the index
               // fails on a large one just the same (Collector Crypt's older
               // cards, 2026-12-24, twice).
-              const olderKind = "error" in authorityRead && authorityRead.error instanceof WrongKindError;
+              const olderKind = ("error" in authorityRead && authorityRead.error instanceof WrongKindError) || REGISTRY.some((e) => e.collectionMint === collection);
               if ((coreSize <= sol.CENSUS_MAX_ITEMS && !olderKind) || !(e instanceof UpstreamUnavailableError || e instanceof AbortedError) || ambientSignal()?.aborted) throw e;
               const ownIndex = Boolean(process.env.DAS_RPC_URL);
               if (olderKind) {
@@ -5246,6 +5268,7 @@ registerTool(
     },
   },
   guard(async ({ wallet, maxItems = 1000, priceTop = 5, includeAge = true }) => {
+    refuseMainEscrow(wallet);
     // One time budget for the whole answer. Each step is one or more paced
     // requests with 15 s timeouts and retries, so a slow Magic Eden page and
     // a slow RPC used to add up: a default call took 47 to 64 s and then
@@ -5387,9 +5410,9 @@ registerTool(
       wallet,
       ownershipVerifiedOnchain: chainOnly !== null,
       ...(chainOnly ? { holdingsReadFrom: "chain", ownersReadAtSlot: chainOnly.slot } : {}),
-      summary: chainOnly
+      summary: roleLead(wallet) + (chainOnly
         ? `This wallet holds ${holdings.totalItems} Metaplex Core item(s), read from the chain because ${chainOnly.why}. Other standards, and items listed in a marketplace's escrow, are not in this count.${worth}`
-        : `Magic Eden's ${held.stale ? "cached " : ""}index pages contained ${holdings.totalItems} item(s) for this wallet. Current ownership was not checked.${worth}`,
+        : `Magic Eden's ${held.stale ? "cached " : ""}index pages contained ${holdings.totalItems} item(s) for this wallet. Current ownership was not checked.${worth}`),
       ...walletRole(wallet),
       holdings: {
         ...holdings,
@@ -5509,7 +5532,7 @@ registerTool(
     return ok({
       wallet,
       ...walletRole(wallet),
-      summary: `Magic Eden returned ${feed.events.length} activity record(s) in the pages read${feed.stale ? " from cache" : ""}.${feed.unknownTypes ? ` ${feed.unknownTypes} of them are of a kind this version does not know and are in no count, so buys or sales may be missing.` : ""} OpenSea is reported separately.`,
+      summary: `${roleLead(wallet)}Magic Eden returned ${feed.events.length} activity record(s) in the pages read${feed.stale ? " from cache" : ""}.${feed.unknownTypes ? ` ${feed.unknownTypes} of them are of a kind this version does not know and are in no count, so buys or sales may be missing.` : ""} OpenSea is reported separately.`,
       magiceden: {
         ...summary,
         currency: "SOL",

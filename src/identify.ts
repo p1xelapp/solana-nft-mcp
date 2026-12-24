@@ -1650,9 +1650,9 @@ async function runIdentify(q: string, signal: AbortSignal, timedOut: () => boole
     kind = "venue-account";
     summary = sol.knownProgram(q)
       ? `${shown} is ${sol.knownProgram(q)}. It is a marketplace's program, not a collectible and not a person's wallet.`
-      : `${shown} is ${sol.knownVenueAccount(q)}. It is not a collectible and not a person's wallet: get_wallet_holdings lists what it currently holds, and get_asset_provenance on any of those items shows who handed it over.`;
+      : `${shown} is ${sol.knownVenueAccount(q)}. It is not a collectible and not a person's wallet: what it holds belongs to the people who listed it, and get_asset_provenance on an item there names that person's wallet.`;
     confidence = "high";
-    next.push("get_wallet_holdings");
+    next.push("get_asset_provenance");
   } else if (looksLikeAddress(q)) {
     // What owns the account is structural, so it is read rather than guessed:
     // an address with no account at all and the Core program's own id were

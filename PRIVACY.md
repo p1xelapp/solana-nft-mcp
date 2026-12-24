@@ -24,8 +24,13 @@ questions, the assistant's answers and your chat never go to any of them: only t
 and names a tool call needs. A short search text may be sent to Magic Eden as a guessed
 collection symbol ("mad lads" as `mad_lads`); a mail address never is.
 
-A wallet's private key or recovery phrase pasted by mistake is refused before any request is
-made. A key as 32 bytes alone looks exactly like an address, so that form cannot be told apart.
+A wallet's private key, a recovery phrase or an API key pasted into any tool by mistake is
+refused before any request is made, and the reply does not repeat it. It says what to do next,
+because your AI app has already sent the text to its own provider by then. A key as 32 bytes
+alone looks exactly like an address, so that form cannot be told apart.
+
+When you paste a link to a page of a marketplace or an explorer, only the address or the
+collection name in it is used. The page itself is never opened.
 
 Nothing is sent to the author of this package.
 
