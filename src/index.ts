@@ -29,7 +29,7 @@ import { elsewhereQuotes, elsewhereSentence, NOT_CORE, notSearched, searchElsewh
 import { foldName } from "./lib/item-name.js";
 import { collectionBook, floorOf, LISTING_VENUES, listingFeeNote, listingSentence, listingsBy, listingVenueOf, openToAll, readListing, unreadSentence, VENUE_KEYS, withBookQuotes, type ChainListing, type ListingVenue } from "./lib/chain-listings.js";
 import { GLOSSARY, PRESENTATION_RULES } from "./glossary.js";
-import { entryText, identify, readLink, INSIDE_A_SET, wordsMissingFrom, wrongShape, wrongShapeUnlessCollection, base58ByteLength, fungibleToken, tokenWording, isLoader, findOnChainByName } from "./identify.js";
+import { entryText, identify, questionSubject, readLink, INSIDE_A_SET, wordsMissingFrom, wrongShape, wrongShapeUnlessCollection, base58ByteLength, fungibleToken, tokenWording, isLoader, findOnChainByName } from "./identify.js";
 import { knownElsewhere } from "./lib/elsewhere-names.js";
 import { roleOf, knownIssuer, namedWallet, describeIssuerKey, collectionIssuerLive } from "./issuers.js";
 import { RECIPES, RECIPE_GOALS, SOURCE_TERMS } from "./recipes.js";
@@ -939,6 +939,25 @@ function pnftFrozenNote(record: sol.TokenRecord | null | "unread", held: boolean
   return `${flag} This one is also LOCKED: its token record, read just now, says so${record.delegateRole ? `, under a ${record.delegateRole} delegate` : ""}. Its holder cannot sell or transfer it until it is unlocked, which staking and lending programs usually do when the item is withdrawn.`;
 }
 
+/**
+ * The warning for a collection that goes by a known name at another address,
+ * unless its issuer's own key signed an item into it: a new drop that reuses a
+ * name was called a possible copy by three tools while identify said whose it was.
+ */
+async function copyWarningUnlessIssued(address: string | null | undefined, c: sol.CoreAsset | sol.CoreCollection | null | undefined, signal?: AbortSignal): Promise<string | undefined> {
+  if (!address || c?.kind !== "collection") return undefined;
+  const warning = copiedNameWarning(address, c.name);
+  if (!warning || !knownIssuer(c.updateAuthority)) return warning;
+  const by = await collectionIssuerLive(address, c.updateAuthority, c.numMinted, { deadlineMs: 4_000, ...(signal ? { signal } : {}) });
+  return by.verdict === "issued" ? undefined : warning;
+}
+
+/** The first sentence, and the second when the first is short. */
+function firstSentences(text: string): string {
+  const [one = "", two = ""] = text.split(/(?<=[.!?])\s+/);
+  return one.length < 90 && two ? `${one} ${two}` : one;
+}
+
 function resolveSymbolInput(raw: string): string {
   const entry = registryByAddress(raw);
   if (entry?.meSymbol) return entry.meSymbol;
@@ -1132,6 +1151,8 @@ function resolve(idOrSymbolOrAddress: string): {
   id?: string;
   name?: string;
   meSymbol?: string;
+  collectionMint?: string;
+  alsoAt?: string[];
   coreCollection?: string;
   openseaSlug?: string;
   /** Set when the venue symbol came from the directory by name rather than from a hand-verified entry. */
@@ -1518,7 +1539,7 @@ registerTool(
           const c = sol.decodeCoreAccount(craw);
           if (c?.kind === "collection") {
             updateAuthority = c.updateAuthority;
-            copyWarning = copiedNameWarning(acct.collection, c.name);
+            copyWarning = await copyWarningUnlessIssued(acct.collection, c);
           }
         } else collectionNote = "collection account not found; collection-level plugins unknown";
       } catch (e) {
@@ -1639,7 +1660,8 @@ registerTool(
     // removed]", and the search looked for a collection called "removed".
     const link = readLink(typed);
     if (link && !link.ok) throw new BadInputError("a link with nothing to search for in it", link.wording);
-    const query = clean(link ? link.part : typed).normalize("NFKC").trim();
+    const typedClean = clean(link ? link.part : typed).normalize("NFKC").trim();
+    const query = (link || symbolForCollectionName(typedClean) !== null ? null : questionSubject(typedClean)) ?? typedClean;
     const mail = wrongShape(query);
     if (mail?.kind === "email-address") throw new BadInputError("an email address was pasted", mail.wording);
     if (!query) {
@@ -2094,7 +2116,7 @@ registerTool(
     const bookTooBig = typeof bookFor.currentSize === "number" && bookFor.currentSize > sol.HOLDER_SCAN_MAX_ITEMS;
     const bookAsked = bookFor.address && !bookTooBig ? collectionBook(bookFor.address, bookFor.currentSize ?? null, AbortSignal.timeout(STATS_LISTINGS_BUDGET_MS)).catch(() => "unread" as const) : null;
     // Collector Crypt's own marketplace, where most of its listings are.
-    const ccCollections = r.coreCollection && CC_LISTED_COLLECTIONS.includes(r.coreCollection) ? [r.coreCollection] : r.meSymbol === "collector_crypt" ? CC_CARD_COLLECTIONS : null;
+    const ccCollections = r.coreCollection && CC_LISTED_COLLECTIONS.includes(r.coreCollection) ? [r.coreCollection] : CC_LISTED_COLLECTIONS.includes(collection.trim()) ? [collection.trim()] : r.meSymbol === "collector_crypt" ? CC_CARD_COLLECTIONS : null;
     const ccStop = new AbortController();
     const ccFrom = Date.now();
     const ccMarketAsked = ccCollections ? ccMarket(ccCollections, AbortSignal.any([ccStop.signal, AbortSignal.timeout(STATS_LISTINGS_BUDGET_MS)])).catch(() => "unread" as const) : null;
@@ -2670,7 +2692,7 @@ registerTool(
     }
     if (ccBlock) summaryParts.push(ccBlock === "unread" ? "the listings on Collector Crypt's own marketplace could not be read just now" : ccBlock.summary);
     const notNow = pricesNotCurrent(quotes);
-    const copyWarning = copiedNameWarning(r.coreCollection, (out.onchain as { name?: string } | undefined)?.name);
+    const copyWarning = await copyWarningUnlessIssued(r.coreCollection, collectionRead?.account);
     if (copyWarning) out.authenticityWarning = copyWarning;
     const totals = (out.reconciliation as { floors?: FloorQuote[]; cheapest?: FloorQuote; sameLowest?: FloorQuote[] } | undefined) ?? {};
     // Said only where a fee makes the order of the prices printed misleading.
@@ -3849,15 +3871,14 @@ registerTool(
     const ownFreeze = core ? coreFreeze(coreRead?.data) : null;
     const askCollectionFreeze = ccAsked !== null && core?.kind === "asset" && core.collection && ownFreeze !== null && !ownFreeze.permanent ? core.collection : null;
     const inCollection = core?.kind === "asset" ? core.collection : null;
-    const [ccListing, collectionFreeze, ownRecord, lockRecord, collectionName] = await Promise.all([
+    const [ccListing, collectionFreeze, ownRecord, lockRecord, copyWarning] = await Promise.all([
       ccAsked,
       askCollectionFreeze ? sol.getAccountRaw(askCollectionFreeze, extraReads).then((a) => (a?.owner === sol.CORE_PROGRAM ? coreFreeze(a.data) : null), () => null) : null,
       settleCollection && !(itemUnread && (noIndex || indexed?.standard === "metaplex-core")) ? sol.tokenMetadataCollection(mint, extraReads).then((names) => ({ names }), () => null) : null,
       live && pnft && indexed.frozen === true && indexed.owner ? sol.tokenRecord(mint, indexed.owner, extraReads).catch(() => "unread" as const) : null,
       // A collection the registry does not know is read for its name, which may be borrowed from one it does.
-      inCollection && !registryByAddress(inCollection) ? sol.getCoreAccount(inCollection, { signal: extraReads }).then((c) => (c?.kind === "collection" ? c.name : null), () => null) : null,
+      inCollection && !registryByAddress(inCollection) ? sol.getCoreAccount(inCollection, { signal: extraReads }).then((c) => copyWarningUnlessIssued(inCollection, c, extraReads), () => undefined) : undefined,
     ]);
-    const copyWarning = copiedNameWarning(inCollection, collectionName);
     const openAt = listingReads.flatMap((l) => (l.read !== null && l.read !== "unread" ? [l.read] : []));
     // An open listing is no use when the item cannot move. A programmable NFT's
     // flag says nothing, so its token record is asked instead.
@@ -3966,7 +3987,8 @@ registerTool(
     const itemCollection = inCollection ?? shownCollection ?? null;
     const bait = baitWarning(
       { name: itemLabel === mint ? null : itemLabel, description: indexed?.description ?? null, compressed: indexed?.compressed ?? null, collection: itemCollection, collectionVerified: inCollection !== null || (collectionProof ?? indexed?.collectionVerified) === true },
-      itemCollection !== null && registryByAddress(itemCollection) !== undefined,
+      // Anybody can write a known collection's address into an item, so it counts only once proven.
+      itemCollection !== null && registryByAddress(itemCollection) !== undefined && (inCollection !== null || (collectionProof ?? indexed?.collectionVerified) === true),
     );
     const warnings = [copyWarning, bait].filter((w) => w !== undefined).map((w) => ` ${w}`).join("");
     const assetSummary = burnedBySupply
@@ -4526,6 +4548,11 @@ registerTool(
       const r = resolve(asked);
       const found = r.coreCollection
         ? { address: r.coreCollection, detail: "The address is this collection's entry in the curated registry." }
+        : r.collectionMint
+        ? {
+            address: r.collectionMint,
+            detail: `The address is this collection's entry in the curated registry.${r.alsoAt?.length ? ` ${clean(r.name ?? asked)} keeps its items in ${r.alsoAt.length + 1} collections, and only this one is counted here: pass ${r.alsoAt.join(" or ")} for the rest.` : ""}`,
+          }
         : r.meSymbol ? await addressForSymbol(r.meSymbol) : { address: null, detail: "" };
       const name = clean(r.name ?? (r.meSymbol ? nameForSymbol(r.meSymbol) : null) ?? asked);
       if (!found.address) {
@@ -4598,8 +4625,18 @@ registerTool(
               // Measured 2026-12-22: the free index gives up on a 145,000-item
               // collection every time, so "try again in a minute" was advice
               // that could not work.
-              if (coreSize <= sol.CENSUS_MAX_ITEMS || !(e instanceof UpstreamUnavailableError || e instanceof AbortedError) || ambientSignal()?.aborted) throw e;
+              // An older-standard collection has no size to read, and the index
+              // fails on a large one just the same (Collector Crypt's older
+              // cards, 2026-12-24, twice).
+              const olderKind = "error" in authorityRead && authorityRead.error instanceof WrongKindError;
+              if ((coreSize <= sol.CENSUS_MAX_ITEMS && !olderKind) || !(e instanceof UpstreamUnavailableError || e instanceof AbortedError) || ambientSignal()?.aborted) throw e;
               const ownIndex = Boolean(process.env.DAS_RPC_URL);
+              if (olderKind) {
+                throw new UpstreamUnavailableError(`the holder list of an older-standard collection was not served: ${e.message}`, {
+                  headline: `${ownIndex ? "Your asset index endpoint (DAS_RPC_URL)" : "The free asset index"} did not manage to list the items of ${namedAs ? namedAs.name : "this collection"} just now, and a collection of the older standard can only be listed there.`,
+                  next: `Ask once more. If it fails again, the collection is too large for that index${ownIndex ? ": check that endpoint's own time limit." : ": set DAS_RPC_URL to your own indexed provider for a full holder list."} get_collection_stats gives its floor and listings, get_wallet_holdings lists one wallet, and get_asset names the holder of one item.`,
+                });
+              }
               throw new UpstreamUnavailableError(`the holder list of a ${coreSize}-item collection was not served: ${e.message}`, {
                 headline: `This collection holds ${coreSize.toLocaleString("en-US")} items, and ${ownIndex ? "your asset index endpoint (DAS_RPC_URL)" : "the free asset index"} did not manage to list them just now.`,
                 next: `${ownIndex ? "Try again in a minute, or check that endpoint's own time limit." : "The free index usually cannot list a collection this size: set DAS_RPC_URL to your own indexed provider for a full holder list."} get_collection_stats gives its size and floor, get_wallet_holdings lists one wallet, and get_asset names one item's owner.`,
@@ -6596,7 +6633,7 @@ registerTool(
           ? `Returned all ${vocabulary.length} glossary terms and the presentation rules in vocabulary below.`
           : entries.length === 0 && vocabulary.length > 0
             ? `Matched ${vocabulary.length} glossary ${vocabulary.length === 1 ? "term" : "terms"} in vocabulary below (no mechanics entry matched).`
-            : `${unknown.length && !(entries[0] && mentions(`${entries[0].title} ${entries[0].keywords.join(" ")}`, q)) ? `Nothing here mentions ${unknown.map((w) => `"${w}"`).join(" or ")}; what follows matched the other words. ` : ""}Matched ${entries.length} mechanics ${entries.length === 1 ? "entry" : "entries"}${entries.length > SHOWN ? `, showing the first ${SHOWN}` : ""} and ${vocabulary.length} glossary ${vocabulary.length === 1 ? "term" : "terms"}.`,
+            : `${unknown.length && !(entries[0] && mentions(`${entries[0].title} ${entries[0].keywords.join(" ")}`, q)) ? `Nothing here mentions ${unknown.map((w) => `"${w}"`).join(" or ")}; what follows matched the other words. ` : entries[0] ? `${entries[0].title}${/[?!.]$/.test(entries[0].title) ? "" : ":"} ${firstSentences(entries[0].plain)} ` : ""}Matched ${entries.length} mechanics ${entries.length === 1 ? "entry" : "entries"}${entries.length > SHOWN ? `, showing the first ${SHOWN}` : ""} and ${vocabulary.length} glossary ${vocabulary.length === 1 ? "term" : "terms"}.`,
         entries: entries.slice(0, SHOWN),
         count: entries.length,
         // count is every match; entries holds the first few, and a reader

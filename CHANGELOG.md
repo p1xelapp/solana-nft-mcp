@@ -187,7 +187,15 @@ Prices compared like for like
   an older collection such as Mad Lads is accepted. A marketplace that was not
   read is named, so "cheapest" never covers one that nobody asked.
 - Volume is unknown, not 0 SOL, when none of the sales carried a price. What a
-  top buyer spent includes the fee and the royalty.
+  top buyer spent is the price the seller asked, and the answer says that the
+  fee and the royalty came on top.
+- Nothing is called cheapest while a marketplace's price is old or missing, when a
+  cheaper one could not be checked, or when two are level.
+- One Magic Eden listing priced in another token no longer switches the floor
+  check off for the rest; it is set aside and counted.
+- The newest sale named is the newest by time that has a settled price. Later sales
+  without one are counted, not skipped in silence.
+- A sale whose date arrives in milliseconds keeps its real date.
 - A sale paid out of a second wallet, by a swap, or straight from a program's
   account is "cannot be told", no longer "contradicted: no payment". A creator's
   first ever royalty counts toward the price.
@@ -200,6 +208,9 @@ When a source is slow, down or has changed
 - An answer comes within 50 seconds, with what is ready, and names what was
   not read. One silent marketplace used to hold it for up to three minutes, and
   most apps stop listening after one.
+- When a later page of sales fails, the pages before it are kept and the gap is named.
+- Each endpoint is remembered for what it refused, so a pause on one read no longer
+  stops the others, and a computer clock that was set back does not freeze a source.
 - An old copy is used for a limited time and its age is in the first sentence.
   After that the answer is "could not be read".
 - A renamed field reads as "the format changed", never as 0 sales or no floor.
@@ -216,8 +227,21 @@ When a source is slow, down or has changed
 Safety
 
 - A pasted private key or recovery phrase is refused before anything is sent, with
-  what to do next. Links to copies of known sites and claim pages are flagged.
-- A collection that borrows a registered collection's name carries a warning.
+  what to do next, also when it is split over lines, numbered, encoded or has one
+  word mistyped. API keys and mail addresses are refused and not repeated either.
+  Links to copies of known sites and claim pages are flagged.
+- A collection that borrows a known collection's name carries a warning with the real
+  address. That now covers 20 older projects such as Mad Lads, Okay Bears and DeGods,
+  whose addresses were read from verified members on 2026-12-24, and names dressed
+  up with accents, zeros for O, plurals or changed word order.
+- Among several new collections with one name, the one its issuer signed an item
+  into is the answer, and the others are named as possible copies. A new drop that
+  reuses an old name is not called a copy. A key its issuer has retired proves
+  nothing it signed since.
+- An item that only names a known collection gets no credit for it: the bait warning
+  stays unless membership is verified.
+- Bait and text written to steer an assistant are recognised in more forms and
+  twelve more languages, and names such as "Claim Jumper #4" and "Act as a Team" are not.
 - Text from marketplaces is checked in the five fields that were missed, and
   before links are removed from it.
 
@@ -227,6 +251,9 @@ Everyday questions
   buying cost me" and "why is it not in my wallet", and knows Phygitals, Beezie and
   Courtyard. It gives the best three entries and lists the rest by name, and says
   when nothing it holds covers a place you name.
+- "Who owns the most Mad Lads" and "how much is my Ohtani icon worth" are searched
+  for by the name in them. `explain_mechanics` answers in its first sentence, and has
+  an entry for "is my card genuine".
 - A wallet or one card where a collection belongs, a shortened address, two
   addresses at once, a coin, a collection of another chain or a player's name:
   each is told apart, with what to paste instead. Accents no longer matter.

@@ -94,14 +94,26 @@ export const finitePositive = (v: unknown): number | null =>
  */
 /** Letters of other alphabets that are drawn like Latin ones, for comparing names the way an eye does. */
 const DRAWN_LIKE: Record<string, string> = { а: "a", е: "e", о: "o", р: "p", с: "c", у: "y", х: "x", і: "i", ѕ: "s", ј: "j", к: "k", м: "m", т: "t", н: "h", в: "b", α: "a", ο: "o", ρ: "p", ν: "v", ι: "i", κ: "k", τ: "t", υ: "u", ε: "e" };
-const COPY_WORDS = /\b(?:official|originals?|verified|nfts?|collections?|the|real|genuine|v2)\b/g;
+const COPY_WORDS = /\b(?:candy|digital|by|official|originals?|verified|nfts?|collections?|the|real|genuine|v2)\b/g;
 
-/** A collection's name as a copy would borrow it: lookalike letters, spacing and words like "official" make no difference. */
-export const borrowedNameKey = (s: string): string =>
-  collectionNameKey([...s.normalize("NFKC").toLowerCase()].map((c) => DRAWN_LIKE[c] ?? c).join("").replace(/[\u200B-\u200F\u2060\uFEFF\u00AD]/g, ""))
+/**
+ * A collection's name as a copy would borrow it, in the two forms compared:
+ * its words in any order, and its letters run together. Lookalike letters,
+ * accents, 0 for O, 1 or l for I, plurals, spacing, the issuer's name and words
+ * like "official" make no difference. Empty for a name too short to borrow.
+ */
+export const borrowedNameKeys = (s: string): string[] => {
+  const drawn = [...s.normalize("NFKD").replace(/\p{M}+/gu, "").toLowerCase()].map((c) => DRAWN_LIKE[c] ?? c).join("");
+  const words = drawn
+    .replace(/[\u200B-\u200F\u2060\uFEFF\u00AD]/g, "")
+    .replace(/[^a-z0-9]+/g, " ")
     .replace(COPY_WORDS, " ")
-    .replace(/\s+/g, " ")
-    .trim();
+    .split(" ")
+    .filter(Boolean)
+    .map((w) => (/[a-z]/.test(w) && w.length > 3 ? w.replace(/s$/, "") : w).replace(/[1l]/g, "i").replace(/0/g, "o"));
+  const joined = words.join("");
+  return joined.length < 3 ? [] : [[...words].sort().join(" "), joined];
+};
 
 export const collectionNameKey = (s: string): string =>
   s

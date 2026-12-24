@@ -5,7 +5,7 @@
  */
 import assert from "node:assert/strict";
 const { explainMechanics, unknownWords, MECHANICS } = await import("../dist/mechanics.js");
-const { readLink } = await import("../dist/identify.js");
+const { readLink, questionSubject } = await import("../dist/identify.js");
 const { borrowedName } = await import("../dist/lib/site.js");
 
 const WANT = {
@@ -56,6 +56,23 @@ for (const [id, topics] of Object.entries(WANT))
     const wrong = topics.map((t) => [t, explainMechanics(t).slice(0, 2).map((e) => e.id)]).filter(([, got]) => !got.includes(id));
     assert.deepEqual(wrong, []);
   });
+
+check("whether a card is genuine is answered by how to check it, not by wash trading", () => {
+  for (const t of ["how do I know if my card is fake", "is my card real", "is this NFT genuine", "fake", "are my cards authentic"]) assert.equal(explainMechanics(t)[0]?.id, "q-is-it-genuine", t);
+});
+
+check("a question is searched for by what it is about, and a name that looks like one is left whole", () => {
+  for (const [asked, about] of Object.entries({
+    "who owns the most mad lads": "mad lads",
+    "how much is my shohei ohtani icon worth": "shohei ohtani icon",
+    "what is the floor price of Okay Bears right now?": "Okay Bears",
+    "what's the cheapest degods": "degods",
+    "is claynosaurz legit?": "claynosaurz",
+    "show me the latest sales for 2026 MLB Base Series ICONs": "2026 MLB Base Series ICONs",
+    "how many holders does Collector Crypt have": "Collector Crypt",
+  })) assert.equal(questionSubject(asked), about, asked);
+  for (const whole of ["Mad Lads", "The Batman", "Who Dis", "Absolute Batman (2024) #1", "what is this", "how much?", "https://magiceden.io/marketplace/mad_lads what is this", "what is J1S9H3QjnRtBbbuD4HjPV6RpRhwuk4zKbxsnCHuTgh9w"]) assert.equal(questionSubject(whole), null, whole);
+});
 
 check("a place this server knows nothing about is said to be unknown, not answered with another place", () => {
   assert.deepEqual(explainMechanics("is VeVe on Solana"), []);

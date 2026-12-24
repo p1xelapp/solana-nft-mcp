@@ -219,6 +219,10 @@ export async function collectionIssuerLive(collection: string, updateAuthority: 
   const signedItem = await itemSignedInto(collection, updateAuthority, opts);
   if (signedItem === "unread") return { ...verdict, note: `${verdict.note} Whether the key signed an item into it, which would settle that, could not be read just now; ask again in a minute.` };
   if (!signedItem) return verdict;
+  // A key its issuer has stopped using proves nothing it signed since.
+  if (known.former && known.formerAsOf && !(signedItem.at && signedItem.at.slice(0, 10) <= known.formerAsOf)) {
+    return { ...verdict, note: `${verdict.note} That key did sign an item into it${signedItem.at ? `, on ${signedItem.at.slice(0, 10)}` : ", on a date the endpoint did not give"}, but ${known.issuer} had stopped using it for its collections by ${known.formerAsOf}.` };
+  }
   return {
     ...verdict,
     verdict: "issued",

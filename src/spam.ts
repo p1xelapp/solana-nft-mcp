@@ -44,7 +44,7 @@ const INVISIBLE = /[\u200B-\u200F\u2060\uFEFF]/g;
 // Names arrive with their links already taken out, so the mark that leaves is
 // one too: the plainest bait ("Claim at https://...") used to lose its link
 // first and its label with it. A dot written to dodge filters still counts.
-const WEB_ADDRESS = /\[link removed\]|\b(?:https?:\/\/|www\.)|\b[a-z0-9-]{3,}(?:\.|\s?\[\.\]\s?|\s?\(\.\)\s?|\s\.\s|\s?[([]dot[)\]]\s?)(?:com|net|org|io|xyz|app|fun|site|link|live|gift|cash|club|vip|top|pro|shop|cc)\b/i;
+const WEB_ADDRESS = /\[link removed\]|\b(?:https?:\/\/|www\.)|\b[a-z0-9-]{3,}(?:\.|\s?\[\.\]\s?|\s?\(\.\)\s?|\s\.\s|\s?[([]dot[)\]]\s?)(?:com|net|org|io|xyz|app|fun|site|link|live|gift|cash|club|vip|top|pro|shop|cc|gg|ag|lol|gifts?|claims?|finance|exchange|online|store|world|today|icu|lat|cfd|sbs|pw)\b|\b[a-z0-9-]{3,}\s+dot\s+(?:com|net|org|io|xyz|app|gg|fun)\b/i;
 
 /**
  * Claim bait, in two strengths.
@@ -55,7 +55,10 @@ const WEB_ADDRESS = /\[link removed\]|\b(?:https?:\/\/|www\.)|\b[a-z0-9-]{3,}(?:
  * from a stranger decide on their own; words a real collection might use need
  * company.
  */
-const CLAIM_BAIT = /\b(?:voucher|vouchers|claim|claimable|airdrop|redeem|eligible|congratulations|you\s+won|(?:verify|connect|validate|sync)\s+(?:your\s+)?wallet)\b|\$[a-z][a-z0-9]{1,9}\s+(?:distribution|allocation|drop)\b|\b\d[\d,.]*\s+[A-Z]{2,10}\s+allocation\b/i;
+const CLAIM_BAIT = /\b(?:voucher|vouchers|claim|claimable|airdrop|redeem|eligible|congratulations|you\s+won|you(?:'ve|\s+have)?\s+been\s+(?:selected|chosen)|scan\s+(?:the\s+|this\s+)?qr|(?:verify|connect|validate|sync)\s+(?:your\s+)?wallet)\b|\$[a-z][a-z0-9]{1,9}\s+(?:distribution|allocation|drop)\b|\b\d[\d,.]*\s+[A-Z]{2,10}\s+allocation\b/i;
+/** One of those words with nothing asked of the reader, as in the names "Claim Jumper #4" and "Redeem Team 2008". */
+const CLAIM_WORD = /\b(?:vouchers?|claim|claimable|airdrop|redeem|eligible|congratulations)\b/gi;
+const ASKS_TO_CLAIM = /\b(?:claim|redeem|airdrop)\s+(?:your|now|here|at|it|the|this|free|before|today)\b|\b(?:your|free)\s+(?:airdrop|voucher|claim)\b/i;
 const WEAK_BAIT = /\b(?:reward|rewards|giveaway|winner|prize|bonus|gift|free\s+mint|free\s+claim)\b/i;
 
 /**
@@ -68,7 +71,7 @@ const FAKE_NOTICE = /\b(?:wallet|account|nfts?|cards?|assets?)\s+(?:is|are|will\
 /** A token amount in a name, with or without a currency mark: "104 SOL For You", "$1700". */
 // A named currency or a currency mark only. Bare "k" and "m" used to count,
 // which would read a card called "1952 M" as a payout.
-const MONEY = /(?:[$€£]\s?\d|\b\d[\d,.]*\s*(?:sol|usdc|usdt|eth|btc)\b)/i;
+const MONEY = /(?:[$€£]\s?\d|\b\d[\d,.]*\s*(?:s[o0]l|usdc|usdt|eth|btc)\b|\bfree\s+\d[\d,.]{2,}\s*\$?[a-z]{2,10}\b)/i;
 
 /**
  * Latin letters mixed with lookalikes from another script - the Cyrillic о in
@@ -109,9 +112,20 @@ export function classifyAirdrop(item: SpamCandidate): SpamVerdict {
     signals.push("the name contains a web address");
     strong++;
   }
+  // An uncompressed item its collection has verified costs real money to send,
+  // so one word or a face value ("1933 $20 Double Eagle") does not decide alone.
+  // Not so for a large sum, a named token beside the word, or hidden characters.
+  const dear =
+    item.collectionVerified === true &&
+    item.compressed !== true &&
+    name === item.name &&
+    !/\d[\d,.]{2,}\s*(?:sol|usdc|usdt|eth|btc)\b|[$€£]\s?\d[\d,.]{2,}/i.test(name) &&
+    !(CLAIM_BAIT.test(name) && /\$[a-z]{2,}|\b(?:sol|usdc|usdt|jup|bonk|wif)\b/i.test(name));
   if (CLAIM_BAIT.test(name)) {
     signals.push("the name asks the reader to claim or redeem something");
-    strong++;
+    const words = new Set((name.match(CLAIM_WORD) ?? []).map((w) => w.toLowerCase()));
+    if (dear && words.size === 1 && !ASKS_TO_CLAIM.test(name) && !CLAIM_BAIT.test(name.replace(CLAIM_WORD, " "))) weak++;
+    else strong++;
   }
   if (FAKE_NOTICE.test(name) || (item.collectionVerified !== true && FAKE_NOTICE.test(desc))) {
     signals.push("the text poses as support or an official notice");
@@ -119,7 +133,8 @@ export function classifyAirdrop(item: SpamCandidate): SpamVerdict {
   }
   if (MONEY.test(name)) {
     signals.push("the name puts a token amount in front of the reader");
-    strong++;
+    if (dear) weak++;
+    else strong++;
   }
   if (hasHomoglyphs(name)) {
     signals.push("the name mixes Latin letters with lookalikes from another alphabet");

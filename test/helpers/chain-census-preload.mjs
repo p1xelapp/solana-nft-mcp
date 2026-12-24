@@ -42,7 +42,7 @@ const collections = new Map([
 /** A real registry collection, so the wallet fallback can name it, and so can somebody asking who holds it. */
 const REGISTERED = process.env.SOLANA_NFT_MCP_TEST_REGISTERED;
 if (REGISTERED) collections.set(REGISTERED, { size: 2, scan: [item("r1", REGISTERED, alice), item("r2", REGISTERED, bob)] });
-/** Items listed under "mad_lads" here belong to the collection the tests call whole. */
+/** Items listed under "mad_lads" and "rare_weitsmans" here belong to the collection the tests call whole. */
 const LISTED = new Set(Array.from({ length: 150 }, (_, i) => address(`list-${i}`)));
 
 const json = (body, status = 200, headers = {}) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", ...headers } });
@@ -56,14 +56,14 @@ globalThis.fetch = async (url, init = {}) => {
     if (p.endsWith("/popular_collections")) return json([]);
     if (p === "/v2/collections/mad_lads/stats") return json({ symbol: "mad_lads", floorPrice: 1_320_000_000, listedCount: 118 });
     if (p === "/v2/collections/mad_lads/attributes") return json({ results: { availableAttributes: [] } });
-    if (p === "/v2/collections/mad_lads/listings") {
+    if (p === "/v2/collections/mad_lads/listings" || p === "/v2/collections/rare_weitsmans/listings") {
       // 32 rows counted into the first page and then dropped, as measured.
       const q = new URL(target).searchParams;
       const from = Number(q.get("offset")), to = from + Number(q.get("limit"));
       return json(Array.from({ length: 150 }, (_, i) => i).slice(from, to).filter((i) => i >= 32).map((i) => ({ tokenMint: address(`list-${i}`), seller: alice, price: 1 + i / 100, token: { name: `Mad Lads #${i}`, collection: "mad_lads" } })));
     }
     // The whole first page dropped. For degods the page after it fails too.
-    const gone = /^\/v2\/collections\/(okay_bears|degods|collector_crypt)\/(stats|attributes|listings)$/.exec(p);
+    const gone = /^\/v2\/collections\/(okay_bears|degods|collector_crypt|gcdk_ranks)\/(stats|attributes|listings)$/.exec(p);
     if (gone) {
       const [, symbol, what] = gone;
       if (what === "stats") return json({ symbol, floorPrice: 1_320_000_000, listedCount: 400 });

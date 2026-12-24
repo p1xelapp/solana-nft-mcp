@@ -1221,6 +1221,21 @@ export const MECHANICS: MechanicsEntry[] = [
     keywords: ["scam","scams","scammer","phishing","fake support","support","support asked","seed phrase","recovery phrase","secret phrase","private key","12 words","24 words","validate wallet","wallet validation","sync wallet","verify wallet","free nft","claim reward","claim","reward","you won","giveaway","suspicious","is it safe","safe","legit","is it real","discord message","spam nft","spam","swap directly","directly","trade directly","fake site"],
   },
   {
+    id: "q-is-it-genuine",
+    category: "question",
+    title: "Is my card or NFT genuine, or a copy?",
+    plain:
+      "Check the collection's address, not the name or the picture: both can be copied in minutes. Give the item's address or marketplace link to get_asset, which names the collection it belongs to and says whether that membership is verified on chain. Then compare that address with the one the maker publishes. verify_claim checks one statement at a time, such as who holds it.",
+    pitfall:
+      "Trusting a matching name, picture or low price. Anybody can use a known name, and anybody can write a famous collection's address into a copy: only a verified membership counts.",
+    documented:
+      "Explorers, Wallets and Marketplaces MUST CHECK that Verified is true. Verified can only be set true if the Authority on the Collection NFT has run one of the Token Metadata Verify instructions.",
+    verified: true,
+    source: "https://www.metaplex.com/docs/smart-contracts/token-metadata/collections",
+    sourceRead: READ,
+    keywords: ["fake", "genuine", "authentic", "counterfeit", "copy", "copycat", "my card is fake", "is it fake", "is my card real", "real or fake", "original", "authenticity", "legit"],
+  },
+  {
     id: "q-cost-to-buy-or-sell",
     category: "question",
     title: "What does it cost to buy or sell?",
@@ -1535,7 +1550,7 @@ const SYNONYM_SOURCE: Record<string, string[]> = {
   compressed: ["bubblegum", "das"],
   pnft: ["programmable", "auth rules"],
   wash: ["wash trading", "fake volume"],
-  fake: ["wash trading", "verified"],
+  fake: ["genuine", "verified"],
   price: ["floor"],
   worth: ["floor"],
   delegate: ["permanent transfer", "transfer delegate", "freeze delegate"],
@@ -1684,7 +1699,8 @@ export function explainMechanics(topic: string): MechanicsEntry[] {
     // An exact phrase in a keyword or title is the strongest signal we have.
     if (hasTerm(keys, phrase) || hasTerm(titled, phrase)) score += 8;
     for (const w of words) {
-      if (hasTerm(keys, w)) score += 3;
+      // A keyword that is the word itself is nearer than one that only has it: "fake" before "fake volume".
+      if (hasTerm(keys, w)) score += `|${keys}|`.includes(`|${w}|`) ? 3.5 : 3;
       else if (hasTerm(titled, w)) score += 2;
       else if (hasTerm(body, w)) score += 1;
     }

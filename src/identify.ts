@@ -119,10 +119,17 @@ export async function findOnChainByName(
   }
   // The few that are left are asked about on chain, so a drop newer than the
   // bundled table is called the issuer's when its key signed for it.
+  // Exact names first, three at a time, so a few planted beside a real one
+  // cannot keep it from being asked about.
+  matches.sort((a, b) => Number(collectionNameKey(b.name) === want) - Number(collectionNameKey(a.name) === want) || b.numMinted - a.numMinted);
   const shown = matches.slice(0, 10);
-  await Promise.all(shown.slice(0, 3).map(async (m) => {
-    m.issuer = await collectionIssuerLive(m.address, m.issuer.updateAuthority, m.numMinted, { signal: opts.signal, deadlineMs: 4_000 });
-  }));
+  for (let i = 0; i < 9 && i < shown.length; i += 3) {
+    const some = shown.slice(i, i + 3);
+    if (i > 0 && (shown.some((m) => m.issuer.verdict === "issued") || opts.signal?.aborted || !some.some((m) => collectionNameKey(m.name) === want))) break;
+    await Promise.all(some.map(async (m) => {
+      m.issuer = await collectionIssuerLive(m.address, m.issuer.updateAuthority, m.numMinted, { signal: opts.signal, deadlineMs: 4_000 });
+    }));
+  }
   return { matches: shown, searched, failed, stale, setAside };
 }
 
@@ -134,6 +141,32 @@ const FILLER_WORDS = new Set(
     "legit official supply royalty royalties rarity gacha mint minted " +
     "now today current currently available right still just there here market marketplace opensea tensor stats volume history chart trend trending").split(" "),
 );
+
+const ASKS = /^(?:who|whos|who's|what|whats|what's|how|where|when|why|which|is|are|was|does|do|did|can|could|should|show|find|tell|give|get|list|look|check|i|i'm|i'd|please|hey|hi|hello)\b/i;
+const AROUND_A_NAME = new Set(
+  ("who whos who's what whats what's how where when why which is are was were does do did can could should show find tell give get list look up check i i'm i'd am want need like please hey hi hello this that these those them " +
+    "me my the a an of in on at to for from with about and or it its if there any some many much most more all owns own owner owners holds hold holder holders held " +
+    "floor price prices worth value cost costs cheapest lowest highest latest recent last newest top best biggest volume volumes stats supply sales sale sold selling sell sells buy buying bought " +
+    "go going goes went now today currently right still just nft nfts you know see have has had right going trading trade legit real rug safe good up down").split(" "),
+);
+/**
+ * What a question is about: "who owns the most mad lads" asks about "mad
+ * lads", and matched nothing as typed. Only words at the two ends go, so a
+ * name in the middle stays whole. Null for anything that is not a question.
+ */
+export function questionSubject(text: string): string | null {
+  const t = text.trim();
+  if (!(ASKS.test(t) || t.endsWith("?")) || /[/\\]|\S{32,}/.test(t)) return null;
+  const words = t.replace(/[?!]+$/, "").split(/\s+/).map((w) => w.replace(/['\u2019]s$/i, (m, i: number, all: string) => (AROUND_A_NAME.has(all.toLowerCase()) ? m : "")));
+  if (words.length < 3) return null;
+  const around = (w: string) => AROUND_A_NAME.has(w.toLowerCase().replace(/\u2019/g, "'").replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, ""));
+  let from = 0;
+  let to = words.length;
+  while (from < to && around(words[from]!)) from++;
+  while (to > from && around(words[to - 1]!)) to--;
+  const subject = words.slice(from, to).join(" ").replace(/[,;:]+$/, "");
+  return subject.length >= 2 && subject !== t ? subject : null;
+}
 
 /**
  * The words of a query that one name does not carry. "2026 MLB Postseason
@@ -637,7 +670,8 @@ export async function identify(query: string): Promise<Identification> {
   // Where it is sold is not part of its name. Dropped only when what is left
   // names something by itself: "popular on opensea" is not about "popular".
   const unsold = folded.replace(/ (?:on|at) (?:magic ?eden|opensea|tensor)$/i, "").trim();
-  const q = !knownAsTyped && unsold !== folded && (namesSomething(unsold) || PERSONAL_PHRASE.test(unsold)) ? unsold : folded;
+  const named = !knownAsTyped && unsold !== folded && (namesSomething(unsold) || PERSONAL_PHRASE.test(unsold)) ? unsold : folded;
+  const q = (!knownAsTyped && !link?.ok && !PERSONAL_PHRASE.test(named) ? questionSubject(named) : null) ?? named;
   const hadDisguised = foldedChanged || (!looksLikeAddress(qRaw) && disguisedSpelling(clean(qRaw)));
   if (!link?.ok && PERSONAL_PHRASE.test(q) && symbolForCollectionName(q) === null) {
     const shown = clean(q);
@@ -807,11 +841,14 @@ async function runIdentify(q: string, signal: AbortSignal, timedOut: () => boole
     const onChain = await findOnChainByName(q, { exact: true, signal: curated ? combineSignals(lacksAny ? CHAIN_LIST_WAIT_MS : CHAIN_LIST_GLANCE_MS, signal) : signal });
     chainListUnread = onChain.failed.length > 0 || onChain.stale.length > 0 || onChain.setAside > 0;
     if (onChain.matches.length > 1) chainShared = onChain.matches;
-    if (onChain.matches.length === 1) {
-      if (curated && !lacksAny) chainNamesake = onChain.matches[0];
+    // Of several with one name, the only one its issuer signed for is the one meant.
+    const proven = onChain.matches.filter((m) => m.issuer.verdict === "issued");
+    const one = onChain.matches.length === 1 ? onChain.matches[0] : proven.length === 1 ? proven[0] : undefined;
+    if (one) {
+      if (curated && !lacksAny) chainNamesake = one;
       else {
-        chainFound = onChain.matches[0];
-        identifiers.coreCollection = chainFound!.address;
+        chainFound = one;
+        identifiers.coreCollection = chainFound.address;
       }
     }
     checked.push({
@@ -821,7 +858,7 @@ async function runIdentify(q: string, signal: AbortSignal, timedOut: () => boole
       // even when another key's list was read, and neither is a stale list
       // or one with accounts set aside unread.
       result:
-        onChain.matches.length === 1
+        one
           ? "found"
           : onChain.matches.length > 1
             ? "ambiguous"
@@ -894,6 +931,7 @@ async function runIdentify(q: string, signal: AbortSignal, timedOut: () => boole
     }
   }
   if (entry) {
+    if (entry.collectionMint) identifiers.collection = entry.collectionMint;
     if (entry.meSymbol) identifiers.meSymbol = entry.meSymbol;
     else if (symbolFromDirectory) identifiers.meSymbol = symbolFromDirectory;
     if (entry.openseaSlug) identifiers.openseaSlug = entry.openseaSlug;
@@ -1338,7 +1376,8 @@ async function runIdentify(q: string, signal: AbortSignal, timedOut: () => boole
   }
 
   let kind: Identification["kind"] = "unknown";
-  const olderCollection = REGISTRY.find((e) => e.collectionMint === q);
+  const entryHere = registryByAddress(q);
+  const olderCollection = entryHere?.coreCollection ? undefined : entryHere;
   let issuer: CollectionIssuer | undefined;
   let summary: string;
   let followUpQuestion: string | undefined;
@@ -1692,10 +1731,16 @@ async function runIdentify(q: string, signal: AbortSignal, timedOut: () => boole
   }
 
   if (chainNamesake && kind !== "ambiguous" && kind !== "unknown") {
-    summary += ` Another collection on the chain's list is called exactly "${chainNamesake.name}" (${chainNamesake.address}); it is unverified, because anybody can name an issuer's key.`;
+    summary += ` Another collection on the chain's list is called exactly "${chainNamesake.name}" (${chainNamesake.address}); ${chainNamesake.issuer.verdict === "issued" ? `${chainNamesake.issuer.issuer} signed an item into it, so it is theirs` : "it is unverified, because anybody can name an issuer's key"}.`;
   }
   if (chainShared.length > 1) {
-    summary += ` ${chainShared.length} collections on the chain's list are called exactly "${chainShared[0]!.name}" (${chainShared.slice(0, 3).map((c) => c.address).join(", ")}); none is verified, and any can be a copy, because anybody can name an issuer's key.`;
+    const signed = chainShared.filter((c) => c.issuer.verdict === "issued");
+    const rest = chainShared.filter((c) => c.issuer.verdict !== "issued");
+    const list = (cs: ChainFoundCollection[]) => cs.slice(0, 3).map((c) => c.address).join(", ");
+    summary +=
+      signed.length === 0
+        ? ` ${chainShared.length} collections on the chain's list are called exactly "${chainShared[0]!.name}" (${list(chainShared)}); none is verified, and any can be a copy, because anybody can name an issuer's key.`
+        : ` ${rest.length ? `${rest.length === 1 ? "Another collection" : `${rest.length} other collections`} on the chain's list ${rest.length === 1 ? "is" : "are"} called exactly that too (${list(rest)}) and can be a copy: no item signed in by the issuer was found.` : `${signed.length} collections are called exactly that, and the issuer signed an item into each: ${list(signed)}.`}`;
   }
   if (namesakes.length > 0 && kind !== "unknown") {
     summary += ` Magic Eden files ${namesakes.length === 1 ? "another collection" : `${namesakes.length} other collections`} under the same name (${namesakes.slice(0, 5).join(", ")}), so confirm that "${shown}" is the one meant.`;
@@ -1711,7 +1756,8 @@ async function runIdentify(q: string, signal: AbortSignal, timedOut: () => boole
     const inside = identifiers.collection ?? null;
     bait = baitWarning(
       { name: coreAssetAccount?.name ?? indexed?.name ?? null, description: indexed?.description ?? null, compressed: indexed?.compressed ?? null, collection: inside, collectionVerified: coreAssetAccount ? coreAssetAccount.collection !== null : (indexed?.collectionVerified ?? null) },
-      inside !== null && registryByAddress(inside) !== undefined,
+      // Anybody can write a known collection's address into an item, so it counts only once proven.
+      inside !== null && registryByAddress(inside) !== undefined && (coreAssetAccount ? coreAssetAccount.collection === inside : indexed?.collectionVerified === true),
     );
     if (bait) summary += ` ${bait}`;
   }

@@ -39,6 +39,8 @@ export interface SymbolCheck {
   sampledMint?: string;
   /** The collection that item actually belongs to, when the index named one. */
   sampledCollection?: string;
+  /** The item only names a collection: the index says its membership was never verified. */
+  sampledUnverified?: true;
 }
 
 const TTL_MS = 6 * 60 * 60_000;
@@ -105,12 +107,20 @@ export async function checkSymbolMatchesCollection(symbol: string, coreCollectio
         sampledMint: mint,
       });
     }
-    if (belongsTo === coreCollection) {
+    if (belongsTo === coreCollection && read.asset?.collectionVerified !== false) {
       return store({
         verdict: "matches",
         detail: `Checked: an item listed under "${symbol}" belongs to this collection on chain.`,
         sampledMint: mint,
         sampledCollection: belongsTo,
+      });
+    }
+    if (read.asset?.collectionVerified === false) {
+      return store({
+        verdict: "unknown",
+        detail: `${mint}, listed under "${symbol}", names ${belongsTo} as its collection without being a verified member of it, so the symbol could not be checked.`,
+        sampledMint: mint,
+        sampledUnverified: true,
       });
     }
     return store({
@@ -172,6 +182,7 @@ const SYMBOL = /^[a-z0-9_.-]{1,80}$/i;
 export async function addressForSymbol(symbol: string): Promise<{ address: string; detail: string } | { address: null; detail: string }> {
   // Held against no address, so any collection the item names is "another" one.
   const found = await checkSymbolMatchesCollection(symbol, "");
+  if (found.sampledUnverified) return { address: null, detail: `${found.sampledMint}, an item listed under "${symbol}" on Magic Eden, names a collection without being a verified member of it, which anybody can write.` };
   return found.sampledCollection
     ? { address: found.sampledCollection, detail: `${found.sampledMint}, an item listed under "${symbol}" on Magic Eden, belongs to it by the asset index.` }
     : { address: null, detail: found.detail };

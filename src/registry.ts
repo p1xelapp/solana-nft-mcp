@@ -9,7 +9,7 @@
  */
 
 import { createRequire } from "node:module";
-import { borrowedNameKey, collectionNameKey } from "./lib/shapes.js";
+import { borrowedNameKeys, collectionNameKey } from "./lib/shapes.js";
 
 export interface RegistryEntry {
   id: string;
@@ -23,8 +23,12 @@ export interface RegistryEntry {
    * The collection's own token, for a collection of the older Token Metadata
    * standard. It has no Core account to read, so it is kept apart from
    * coreCollection, and every tool that takes an address reaches the entry by it.
+   * Those of the community collections were read on 2026-12-24 from the items
+   * listed on Magic Eden (12 to 40 each), whose own records are verified members.
    */
   collectionMint?: string;
+  /** Other addresses of the same project, for one that keeps its items in more than one collection. */
+  alsoAt?: string[];
   /** OpenSea collection slug - used only when OPENSEA_API_KEY is set (optional cross-marketplace view). */
   openseaSlug?: string;
   /**
@@ -100,6 +104,7 @@ export const REGISTRY: RegistryEntry[] = [
     name: "Solana Monkey Business (SMB Gen2)",
     platform: "Solana community collection (Token Metadata)",
     meSymbol: "solana_monkey_business",
+    collectionMint: "SMBtHCCC6RYRutFEPb4gZqeBLUZbMNhRKaMKZZLHi7W",
     keywords: ["smb", "monke", "monkes", "gen2", "monkey business"],
     aliases: ["SMB", "SMB Gen2", "Solana Monkey Business", "Monkes"],
     notes: "Well-known Solana collection. Symbol answered Magic Eden's floor endpoint on 2026-09-18. Listed here because the marketplace's directory snapshot stops short of its catalogue and a name search for it returned a lookalike first.",
@@ -109,6 +114,7 @@ export const REGISTRY: RegistryEntry[] = [
     name: "SMB Gen3",
     platform: "Solana community collection (Token Metadata)",
     meSymbol: "smb_gen3",
+    collectionMint: "8Rt3Ayqth4DAiPnW9MDFi63TiQJHmohfTWLMQFHi4KZH",
     keywords: ["smb", "gen3", "monke"],
     aliases: ["SMB Gen3", "Solana Monkey Business Gen3"],
     notes: "Well-known Solana collection. Symbol answered Magic Eden's floor endpoint on 2026-09-18. Listed here because the marketplace's directory snapshot stops short of its catalogue and a name search for it returned a lookalike first.",
@@ -118,6 +124,7 @@ export const REGISTRY: RegistryEntry[] = [
     name: "Okay Bears",
     platform: "Solana community collection (Token Metadata)",
     meSymbol: "okay_bears",
+    collectionMint: "3saAedkM9o5g1u5DCqsuMZuC4GRqPB4TuMkvSsSVvGQ3",
     // Confirmed on OpenSea as a Solana collection (9,858 items). The other big
     // Token Metadata PFPs (DeGods, y00ts, SMB) bridged away, and their OpenSea
     // slugs now name Base, Ethereum or Somnia collections, so they carry none.
@@ -131,6 +138,7 @@ export const REGISTRY: RegistryEntry[] = [
     name: "Famous Fox Federation",
     platform: "Solana community collection (Token Metadata)",
     meSymbol: "famous_fox_federation",
+    collectionMint: "BUjZjAS2vbbb65g7Z1Ca9ZRVYoJscURG5L3AkVvHP9ac",
     keywords: ["fox", "foxes", "fff"],
     aliases: ["Famous Fox Federation", "FFF", "Famous Foxes"],
     notes: "Well-known Solana collection. Symbol answered Magic Eden's floor endpoint on 2026-09-18. Listed here because the marketplace's directory snapshot stops short of its catalogue and a name search for it returned a lookalike first.",
@@ -140,6 +148,7 @@ export const REGISTRY: RegistryEntry[] = [
     name: "Tensorians",
     platform: "Solana community collection (Token Metadata)",
     meSymbol: "tensorians",
+    collectionMint: "5PA96eCFHJSFPY9SWFeRJUHrpoNF5XZL6RrE1JADXhxf",
     keywords: ["tensor", "tensorian"],
     aliases: ["Tensorians"],
     notes: "Well-known Solana collection. Symbol answered Magic Eden's floor endpoint on 2026-09-18. Listed here because the marketplace's directory snapshot stops short of its catalogue and a name search for it returned a lookalike first.",
@@ -149,6 +158,7 @@ export const REGISTRY: RegistryEntry[] = [
     name: "DeGods",
     platform: "Solana community collection (Token Metadata)",
     meSymbol: "degods",
+    collectionMint: "6XxjKYFbcndh2gDcsUrmZgVEsoDxXMnfsaGY6fpTJzNr",
     keywords: ["degod", "dust", "y00ts"],
     aliases: ["DeGods", "De Gods"],
     notes: "Well-known Solana collection. Symbol answered Magic Eden's floor endpoint on 2026-09-18. Listed here because the marketplace's directory snapshot stops short of its catalogue and a name search for it returned a lookalike first.",
@@ -158,6 +168,7 @@ export const REGISTRY: RegistryEntry[] = [
     name: "y00ts",
     platform: "Solana community collection (Token Metadata)",
     meSymbol: "y00ts",
+    collectionMint: "4mKSoDDqApmF1DqXvVTSL6tu2zixrSSNjqMxUnwvVzy2",
     keywords: ["yoots", "y00t", "degods"],
     aliases: ["y00ts", "yoots"],
     notes: "Well-known Solana collection. Symbol answered Magic Eden's floor endpoint on 2026-09-18. Listed here because the marketplace's directory snapshot stops short of its catalogue and a name search for it returned a lookalike first.",
@@ -167,6 +178,8 @@ export const REGISTRY: RegistryEntry[] = [
     name: "Degenerate Ape Academy",
     platform: "Solana community collection (Token Metadata)",
     meSymbol: "degenerate_ape_academy",
+    collectionMint: "DSwfRF1jhhu6HpSuzaig1G19kzP73PfLZBPLofkw6fLD",
+    alsoAt: ["HF6SFg5RkWNQrEhmnXV7H8EmLPxg3jDaggEni1SMVAi6"],
     keywords: ["daa", "ape", "apes", "degen ape"],
     aliases: ["Degenerate Ape Academy", "DAA", "Degen Apes"],
     notes: "Well-known Solana collection. Symbol answered Magic Eden's floor endpoint on 2026-09-18. Listed here because the marketplace's directory snapshot stops short of its catalogue and a name search for it returned a lookalike first.",
@@ -176,6 +189,7 @@ export const REGISTRY: RegistryEntry[] = [
     name: "Cets on Creck",
     platform: "Solana community collection (Token Metadata)",
     meSymbol: "cets_on_creck",
+    collectionMint: "LouoPer39a8x9KZ4nWXmeSFetgorr82pEErhU9EmxZW",
     keywords: ["cets", "cet", "creck"],
     aliases: ["Cets on Creck", "Cets"],
     notes: "Well-known Solana collection. Symbol answered Magic Eden's floor endpoint on 2026-09-18. Listed here because the marketplace's directory snapshot stops short of its catalogue and a name search for it returned a lookalike first.",
@@ -185,6 +199,7 @@ export const REGISTRY: RegistryEntry[] = [
     name: "Froganas",
     platform: "Solana community collection (Token Metadata)",
     meSymbol: "froganas",
+    collectionMint: "C7on9fL8YFp5W6M7a6SvehMKBppauZXu2eYDTZG4BN2i",
     keywords: ["frog", "frogana"],
     aliases: ["Froganas"],
     notes: "Well-known Solana collection. Symbol answered Magic Eden's floor endpoint on 2026-09-18. Listed here because the marketplace's directory snapshot stops short of its catalogue and a name search for it returned a lookalike first.",
@@ -194,6 +209,7 @@ export const REGISTRY: RegistryEntry[] = [
     name: "Lifinity Flares",
     platform: "Solana community collection (Token Metadata)",
     meSymbol: "lifinity_flares",
+    collectionMint: "BiwemBos3Su9QcNUiwkZMbSKi7m959t5oVpmPnM9Z3SH",
     keywords: ["lifinity", "flare"],
     aliases: ["Lifinity Flares"],
     notes: "Well-known Solana collection. Symbol answered Magic Eden's floor endpoint on 2026-09-18. Listed here because the marketplace's directory snapshot stops short of its catalogue and a name search for it returned a lookalike first.",
@@ -203,6 +219,7 @@ export const REGISTRY: RegistryEntry[] = [
     name: "Galactic Gecko Space Garage",
     platform: "Solana community collection (Token Metadata)",
     meSymbol: "galactic_geckos",
+    collectionMint: "J6RJFQfLgBTcoAt3KoZFiTFW9AbufsztBNDgZ7Znrp1Q",
     keywords: ["gecko", "geckos", "ggsg"],
     aliases: ["Galactic Geckos", "GGSG", "Galactic Gecko Space Garage"],
     notes: "Well-known Solana collection. Symbol answered Magic Eden's floor endpoint on 2026-09-18. Listed here because the marketplace's directory snapshot stops short of its catalogue and a name search for it returned a lookalike first.",
@@ -210,8 +227,9 @@ export const REGISTRY: RegistryEntry[] = [
   {
     id: "aurory",
     name: "Aurory",
-    platform: "Solana community collection (Token Metadata)",
+    platform: "Solana community collection (Metaplex Core)",
     meSymbol: "aurory",
+    coreCollection: "GWuSqaw2aqob4KeFyKgDKnLWre4ZjV8FHSPR2W3c4xJr",
     keywords: ["aurorian", "aurorians"],
     aliases: ["Aurory", "Aurorians"],
     notes: "Well-known Solana collection. Symbol answered Magic Eden's floor endpoint on 2026-09-18. Listed here because the marketplace's directory snapshot stops short of its catalogue and a name search for it returned a lookalike first.",
@@ -221,6 +239,7 @@ export const REGISTRY: RegistryEntry[] = [
     name: "Taiyo Robotics",
     platform: "Solana community collection (Token Metadata)",
     meSymbol: "taiyo_robotics",
+    collectionMint: "HJx4HRAT3RiFq7cy9fSrvP92usAmJ7bJgPccQTyroT2r",
     keywords: ["taiyo", "robotics", "robot"],
     aliases: ["Taiyo Robotics", "Taiyo"],
     notes: "Well-known Solana collection. Symbol answered Magic Eden's floor endpoint on 2026-09-18. Listed here because the marketplace's directory snapshot stops short of its catalogue and a name search for it returned a lookalike first.",
@@ -230,6 +249,7 @@ export const REGISTRY: RegistryEntry[] = [
     name: "Sharx by Sharky",
     platform: "Solana community collection (Token Metadata)",
     meSymbol: "sharx",
+    collectionMint: "5f2PvbmKd9pRLjKdMr8nrK8fNisLi7irjB6X5gopnKpB",
     keywords: ["sharky", "shark"],
     aliases: ["Sharx", "Sharx by Sharky"],
     notes: "Well-known Solana collection. Symbol answered Magic Eden's floor endpoint on 2026-09-18. Listed here because the marketplace's directory snapshot stops short of its catalogue and a name search for it returned a lookalike first.",
@@ -239,6 +259,7 @@ export const REGISTRY: RegistryEntry[] = [
     name: "Primates",
     platform: "Solana community collection (Token Metadata)",
     meSymbol: "primates",
+    collectionMint: "AAG6dgqaSdSToaCTyH8W6GBk6sZdu9jC3TUDfy7eLEmz",
     keywords: ["primate"],
     aliases: ["Primates"],
     notes: "Well-known Solana collection. Symbol answered Magic Eden's floor endpoint on 2026-09-18. Listed here because the marketplace's directory snapshot stops short of its catalogue and a name search for it returned a lookalike first.",
@@ -248,6 +269,7 @@ export const REGISTRY: RegistryEntry[] = [
     name: "Backwoods",
     platform: "Solana community collection (Token Metadata)",
     meSymbol: "backwoods",
+    collectionMint: "4GQ46io4Uh6eLbD7RLr1usYULEXCBD36ewf97s2w3vDM",
     keywords: ["backwood"],
     aliases: ["Backwoods"],
     notes: "Well-known Solana collection. Symbol answered Magic Eden's floor endpoint on 2026-09-18. Listed here because the marketplace's directory snapshot stops short of its catalogue and a name search for it returned a lookalike first.",
@@ -257,6 +279,7 @@ export const REGISTRY: RegistryEntry[] = [
     name: "Retardio Cousins",
     platform: "Solana community collection (Token Metadata)",
     meSymbol: "retardio_cousins",
+    collectionMint: "DUX8SZXLKigc84BBUcYjA7PuKe2SFwXFtQVgwmBsaXKm",
     keywords: ["retardio", "cousins"],
     aliases: ["Retardio Cousins", "Retardios"],
     notes: "Well-known Solana collection. Symbol answered Magic Eden's floor endpoint on 2026-09-18. Listed here because the marketplace's directory snapshot stops short of its catalogue and a name search for it returned a lookalike first.",
@@ -266,6 +289,7 @@ export const REGISTRY: RegistryEntry[] = [
     name: "Bozo Collective",
     platform: "Solana community collection (Token Metadata)",
     meSymbol: "bozo_collective",
+    collectionMint: "uKmG23zipaSra6PPMWnc1M3avmUxaH4DeK28sjxWX6k",
     keywords: ["bozo", "bozos"],
     aliases: ["Bozo Collective", "Bozos"],
     notes: "Well-known Solana collection. Symbol answered Magic Eden's floor endpoint on 2026-09-18. Listed here because the marketplace's directory snapshot stops short of its catalogue and a name search for it returned a lookalike first.",
@@ -308,6 +332,7 @@ export const REGISTRY: RegistryEntry[] = [
     name: "Mad Lads",
     platform: "Backpack / Solana",
     meSymbol: "mad_lads",
+    collectionMint: "J1S9H3QjnRtBbbuD4HjPV6RpRhwuk4zKbxsnCHuTgh9w",
     openseaSlug: "mad-lads",
     keywords: ["mad lads", "madlads", "backpack", "solana pfp"],
     notes: 'OpenSea slug is "mad-lads" with the hyphen. "madlads" is a different, near-empty collection that still answers HTTP 200 - a wrong slug here returns junk, not an error.',
@@ -317,6 +342,7 @@ export const REGISTRY: RegistryEntry[] = [
     name: "Claynosaurz",
     platform: "Solana",
     meSymbol: "claynosaurz",
+    collectionMint: "6mszaj17KSfVqADrQj3o4W3zoLMTykgmV37W4QadCczK",
     openseaSlug: "claynosaurz",
     keywords: ["clay", "claynosaurz", "dino", "solana collectibles"],
   },
@@ -344,6 +370,7 @@ export const REGISTRY: RegistryEntry[] = [
     meSymbol: "collector_crypt",
     openseaSlug: "collector-crypt",
     collectionMint: "CCryptWBYktukHDQ2vHGtVcmtjXxYzvw8XNVY64YN2Yf",
+    alsoAt: ["CCryptUfeFSZ3Fgc9FLeKrhLVAP67FSqi1GuVoj9CRac"],
     keywords: ["collector crypt", "collectorcrypt", "graded", "psa", "pokemon", "physical", "vault", "slab"],
     notes:
       "Magic Eden reported both SOL and USDC sales on 2026-11-19. Check the payment mint on each sale " +
@@ -434,8 +461,11 @@ export function isOpenSeaGroupSlug(slug: string): boolean {
 
 /** The entry whose collection address this is, of either standard. */
 export function registryByAddress(address: string): RegistryEntry | undefined {
-  return REGISTRY.find((e) => e.coreCollection === address || e.collectionMint === address);
+  return REGISTRY.find((e) => e.coreCollection === address || e.collectionMint === address) ?? REGISTRY.find((e) => e.alsoAt?.includes(address));
 }
+
+/** Every known collection by the forms its name could be borrowed in. Built at the first question. */
+let knownNames: Map<string, RegistryEntry[]> | undefined;
 
 /**
  * What to say when a collection at an address the registry does not know goes
@@ -445,9 +475,16 @@ export function registryByAddress(address: string): RegistryEntry | undefined {
  */
 export function copiedNameWarning(address: string | null | undefined, name: string | null | undefined): string | undefined {
   if (!address || !name || registryByAddress(address)) return undefined;
-  const key = borrowedNameKey(name);
-  if (key.length < 3) return undefined;
-  const same = REGISTRY.filter((e) => (e.coreCollection ?? e.collectionMint) && [e.name, ...(e.aliases ?? [])].some((n) => borrowedNameKey(n) === key));
+  const keys = borrowedNameKeys(name);
+  if (keys.length === 0) return undefined;
+  if (!knownNames) {
+    knownNames = new Map();
+    for (const e of REGISTRY) {
+      if (!(e.coreCollection ?? e.collectionMint)) continue;
+      for (const k of new Set([e.name, ...(e.aliases ?? []).filter((a) => a.length > 6)].flatMap(borrowedNameKeys))) knownNames.set(k, [...(knownNames.get(k) ?? []), e]);
+    }
+  }
+  const same = [...new Set(keys.flatMap((k) => knownNames!.get(k) ?? []))];
   if (same.length === 0) return undefined;
   const real = same[0]!;
   return (
