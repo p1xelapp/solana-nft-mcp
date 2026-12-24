@@ -267,7 +267,7 @@ export const MECHANICS: MechanicsEntry[] = [
     documented:
       "Permanent Delegate has unlimited delegate privileges over any account for that mint, meaning that it can burn or transfer any amount of tokens. Default Account State can force all new token accounts to be frozen.",
     observed:
-      "This server decodes Metaplex Core and Token Metadata; it does not read Token-2022 mint extensions, so it cannot confirm which collectibles use them.",
+      "get_asset_trust reads these from an item's own mint account: a permanent delegate, a transfer hook, a ban on transfers and a right to pause them are each named when the mint carries them.",
     verified: true,
     source: "https://www.solana-program.com/docs/token-2022/extensions",
     sourceRead: READ,

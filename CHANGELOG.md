@@ -16,6 +16,18 @@ Items and addresses
   and Okay Bears among them, in `get_collection_stats` and `find_listings`.
   The asset index says who holds each item, and each listing is read from its
   own account. The answer now also says how many items such a collection has.
+- `get_asset_provenance` answers for older token NFTs, pNFTs and compressed
+  ones, which it used to refuse: who held the item before, when it was listed,
+  sold, taken back or staked, and what the seller received. It names the wallet
+  behind a marketplace's or a vault's account, and marks every stretch of
+  transactions it did not read.
+- `get_asset_trust` answers for them too: who could freeze, move or burn the
+  item without its holder, whether it is locked, who can still change it,
+  whether its royalty can be enforced, and whether its collection has verified
+  it. A compressed item in a Metaplex Core collection gets that collection's
+  rules.
+- A supply claim about an older collection says how many items the asset index
+  lists and how that compares, instead of only that it cannot be settled.
 - An older collection's address works in `get_collection_stats` even when
   Magic Eden files it under a name the server cannot match.
 - A compressed NFT listed on Magic Eden is recognised as listed. It sits in a

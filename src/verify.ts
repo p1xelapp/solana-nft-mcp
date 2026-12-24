@@ -26,6 +26,7 @@ import * as me from "./sources/magiceden.js";
 import * as sol from "./sources/solana.js";
 import { checkedFloor } from "./lib/custody.js";
 import { NotFoundError, WrongKindError, BadInputError, TypedError } from "./lib/errors.js";
+import { clean } from "./lib/untrusted.js";
 import { getProvenanceWithSales, isSignature, readSale, type ChainSale } from "./lib/chain-sales.js";
 import { currencyByMint } from "./lib/reconcile.js";
 import { plainReason } from "./lib/http.js";
@@ -120,9 +121,14 @@ async function verifySupply(collectionAddress: string, claimed: number): Promise
     if (e instanceof WrongKindError) {
       const older = await das.getAsset(collectionAddress).then((r) => r.asset, () => null);
       if (older && !older.collection && older.name) {
+        const held = await das.holdersByGroup(collectionAddress).catch(() => null);
+        const listed = held === null ? null : "tooLarge" in held ? null : held.items.length + held.ownerless;
+        const against = listed === null ? null : listed === claimed ? "exactly the number claimed" : listed < claimed ? `${claimed - listed} fewer than claimed, which items burned since would explain` : `${listed - claimed} more than claimed`;
         return { ...base, verdict: "unverifiable",
-          explanation: `${collectionAddress} is recorded as "${older.name}" and is not a Metaplex Core collection. An older kind of collection keeps no count of its items in its own account, so a supply claim about it cannot be settled here. That says nothing against the claim.`,
-          evidence: [], caveats: ["get_collection_holders counts the items the asset index lists under the address, which is an index's count and not the collection's own."] };
+          reproduce: `Call getAssetsByGroup for the collection ${collectionAddress} on an endpoint with the asset index, page by page, and count the items that are not burned.`,
+          explanation: `"${clean(older.name)}" (${collectionAddress}) is an older kind of collection, which keeps no count of its items in its own account, so the chain itself does not settle this. ${against === null ? `${held !== null ? "The asset index lists too many items under it to count here" : "The asset index could not count its items just now"}. That says nothing against the claim.` : `The asset index lists ${listed} items of it that are not burned: ${against}.`}`,
+          evidence: listed === null ? [] : [{ source: `asset index records for the collection ${collectionAddress}`, method: "Every item the index lists under the collection, the burned ones left out.", observed: `${listed} items` }],
+          caveats: ["That is an index's count of what exists now, and not the collection's own record of how many were ever made."] };
       }
       if (older?.collection) {
         return { ...base, verdict: "unverifiable", explanation: `${collectionAddress} is a single item, not a collection.`,

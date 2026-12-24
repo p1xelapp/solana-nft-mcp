@@ -451,16 +451,35 @@ try {
   });
 
   const tensorian = await s.call("get_asset", { mint: "GDEC7TRDAdU1BUhSSAK2WLc5DqLSCCcq6W2b7rVpfHcS" });
+  // The holder in this captured record is Magic Eden's own account for listed
+  // compressed items. Until 2026-12-24 it was taken for a stranger's wallet.
+  await check("a compressed item in Magic Eden's holding account backs Magic Eden's listing", () => {
+    assert.equal(tensorian.market.listed, true);
+    assert.equal(tensorian.market.listingNotConfirmed, undefined);
+    assert.equal(tensorian.market.ownerDisagreesWithIndex, undefined);
+    assert.doesNotMatch(tensorian.ownerAgreement, /names another wallet|not confirmed|was not compared/);
+  });
+} finally {
+  await s.close();
+}
+
+const { isOnEd25519Curve } = await import("../dist/sources/solana.js");
+const { address } = await import("./helpers/core-bytes.mjs");
+/** A key somebody can sign with: half of all random addresses are not. */
+const stranger = Array.from({ length: 40 }, (_, n) => address(`a stranger ${n}`)).find((a) => isOnEd25519Curve(a));
+const moved = await session({ FEEDS_TEST_HOLDER: stranger });
+try {
+  const tensorian = await moved.call("get_asset", { mint: "GDEC7TRDAdU1BUhSSAK2WLc5DqLSCCcq6W2b7rVpfHcS" });
   await check("a non-Core item listed under one owner while the asset index names another is flagged", () => {
     assert.equal(tensorian.market.listed, true, "Magic Eden's record is shown as it is");
     assert.equal(tensorian.market.listingNotConfirmed, true);
-    assert.equal(tensorian.market.ownerDisagreesWithIndex.indexOwner, tensorian.chainIndex.owner);
+    assert.equal(tensorian.market.ownerDisagreesWithIndex.indexOwner, stranger);
     assert.equal(tensorian.market.ownerDisagreesWithIndex.indexOwnerIsWallet, true);
     assert.match(tensorian.ownerAgreement, /names another wallet .* not confirmed by the chain/);
     assert.doesNotMatch(tensorian.ownerAgreement, /was not compared/);
   });
 } finally {
-  await s.close();
+  await moved.close();
 }
 
 // The same Collector Crypt pages with Magic Eden's rows not there to check

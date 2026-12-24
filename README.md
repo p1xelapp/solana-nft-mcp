@@ -251,7 +251,7 @@ without raising an error.
 |---|---|
 | `identify` | what an address or name is, where it trades, which tool to call next |
 | `verify_claim` | confirmed, contradicted or unverifiable, with the numbers seen and how to re-check; for a posted sale, the venue, buyer, seller and amounts read from the transaction itself |
-| `get_asset_trust` | Core plugins decoded from bytes: delegates, frozen state, oracle checks that refuse transfers or burns right now, enforced vs advisory royalties, mutable metadata, editions |
+| `get_asset_trust` | who besides the holder can act on an item. Core plugins decoded from bytes: delegates, frozen state, oracle checks that refuse transfers or burns right now, enforced vs advisory royalties, mutable metadata, editions. Older token NFTs, pNFTs and compressed ones: freeze right, lock, who can change it, royalty rule set, and whether the collection has verified it |
 | `get_integration_recipe` | endpoints, pacing, running cost, skeleton and the silent failure modes for a given build |
 | `search_collections` | name lookup across the Magic Eden directory and the OpenSea Solana index, saying which layers were read |
 | `get_collection_stats` | chain supply, floors per marketplace, and a reconciliation that refuses to rank SOL against USDC |
@@ -259,7 +259,7 @@ without raising an error.
 | `get_floor_prices` | current floor and listed count for up to 10 collections, Magic Eden only |
 | `get_recent_sales` | latest completed fills with buyer, seller, price in the currency paid, mint and signature; with `chainScan`, the sales the feeds miss, read from the chain |
 | `get_asset` | three readers for one item: the marketplace, a byte-level decode, and the chain's asset index, with owner agreement reported |
-| `get_asset_provenance` | bounded ownership history of a Core asset, dated, marketplaces named, every unread hole marked in place. `historyComplete` says every transaction was read; `mintObserved` says the mint itself was decoded. They are different claims |
+| `get_asset_provenance` | bounded ownership history of an item of any kind (Core, older token NFT, pNFT, compressed), dated, marketplaces named, every unread hole marked in place. `historyComplete` says every transaction was read; `mintObserved` says the mint itself was decoded. They are different claims |
 | `get_wallet_holdings` | holdings from two independent readers, with the gap between them named |
 | `get_wallet_profile` | holdings by collection, share of wallet and of supply, listed and compressed counts, floor ceiling with assumptions, wallet age |
 | `get_wallet_activity` | buys and sells, net flow, marketplace split, every flip with hold time and P&L, a behaviour label with its reason |
@@ -289,8 +289,9 @@ secondary market sale. Wallet indexes can retain the old owner; `get_asset`
 checks current Core ownership against account bytes.
 
 - Buying, selling, listing and signing are absent. No code exists for them.
-- Provenance and trust decoding cover Metaplex Core only. Legacy SPL and compressed NFTs are
-  reported as named gaps, never as empty lists. Holdings and activity cover both.
+- An older NFT's history can be thousands of transactions long, most of them price changes. The
+  newest moves, the known sales and the mint are read first, and every stretch left out is marked
+  in its place. Sales of older NFTs are told by who was paid, not by each marketplace's own format.
 - Marketplace feeds: Magic Eden and OpenSea only. Tensor gives API access on request (its API
   page, read 2026-11-14), so its API is not called and its bids and pools stay unread.
   Fixed-price listings on Tensor and OpenSea are read from the chain with no key: one item's by

@@ -269,8 +269,9 @@ might be opened, unsold, or parked during the October wallet move.
 
 **Compressed NFTs? Legacy SPL NFTs?**
 Holdings and activity cover whatever Magic Eden indexes, which includes both. Provenance
-and trust decoding are Metaplex Core only, and they say so instead of returning an
-empty list.
+and trust decoding cover them too, from their own accounts and transactions. An older NFT
+can have thousands of transactions, so its history is often read in part, and the answer
+marks every stretch it left out.
 
 **Why Solana only?**
 Because the answer had to be honest. Keyless indexed NFT data on other chains went away

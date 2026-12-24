@@ -83,6 +83,7 @@ const MARKETPLACE_PROGRAMS: Record<string, string> = {
   [OPENSEA_SOLANA_PROGRAM]: "OpenSea",
   // Collector Crypt's own marketplace; without it its fills read as plain transfers in history.
   CcmRKTuZCGJBWQwMHvDYApBRvSZNHqGJXkznqpDTSQUr: "Collector Crypt",
+  M3mxk5W2tt27WGT7THox7PmgRDp4m6NEhL5xvxrBfS1: "Magic Eden",
 };
 
 /**
@@ -1340,6 +1341,19 @@ const edSquare = (a: bigint, times: number): bigint => {
 };
 const ED25519_D = edMod(-121665n * edPow(121666n, ED25519_P - 2n));
 
+/** Any base58 text as its bytes, for instruction data, or null when it is not base58. */
+export function base58DecodeBytes(text: string): Buffer | null {
+  let n = 0n;
+  for (const ch of text) {
+    const digit = ALPHABET.indexOf(ch);
+    if (digit < 0) return null;
+    n = n * 58n + BigInt(digit);
+  }
+  const hex = n === 0n ? "" : n.toString(16);
+  const zeros = /^1*/.exec(text)![0].length;
+  return Buffer.concat([Buffer.alloc(zeros), Buffer.from(hex.length % 2 ? `0${hex}` : hex, "hex")]);
+}
+
 export function base58Decode32(address: string): Uint8Array | null {
   if (!isBase58Address(address)) return null;
   let num = 0n;
@@ -1628,6 +1642,22 @@ export function mayBeDerivedFrom(address: Uint8Array, seeds: readonly Uint8Array
  * names no collection; throws when the account cannot be read or parsed.
  */
 export async function tokenMetadataCollection(mint: string, signal?: AbortSignal): Promise<{ key: string; verified: boolean } | null> {
+  return (await tokenMetadata(mint, signal))?.collection ?? null;
+}
+
+/** What a Token Metadata (or programmable) NFT's own metadata account says about it. */
+export interface TokenMetadata {
+  updateAuthority: string;
+  royaltyBps: number;
+  mutable: boolean;
+  collection: { key: string; verified: boolean } | null;
+  programmable: boolean;
+  /** The rule set of a programmable NFT: which programs may move it. */
+  ruleSet: string | null;
+}
+
+/** Null when the mint has no metadata account; throws when the account cannot be read or parsed. */
+export async function tokenMetadata(mint: string, signal?: AbortSignal): Promise<TokenMetadata | null> {
   const mintBytes = base58Decode32(mint);
   if (!mintBytes) return null;
   const pda = findProgramAddress([Buffer.from("metadata"), base58Decode32(TOKEN_METADATA_PROGRAM)!, mintBytes], TOKEN_METADATA_PROGRAM);
@@ -1656,7 +1686,9 @@ export async function tokenMetadataCollection(mint: string, signal?: AbortSignal
     o += len;
   }
   need(3);
-  o += 2; // seller fee basis points
+  const updateAuthority = base58Encode(b.subarray(1, 33));
+  const royaltyBps = b.readUInt16LE(o);
+  o += 2;
   if (b[o++] === 1) {
     need(4);
     const n = b.readUInt32LE(o);
@@ -1666,21 +1698,65 @@ export async function tokenMetadataCollection(mint: string, signal?: AbortSignal
     o += n * 34;
   }
   need(2);
+  const mutable = b[o + 1] === 1;
   o += 2; // primary sale happened, is mutable
+  let standard: number | null = null;
   for (let i = 0; i < 2; i++) {
     // edition nonce, then token standard: each an optional one-byte value
     need(1);
     if (b[o++] === 1) {
       need(1);
+      if (i === 1) standard = b[o]!;
       o += 1;
     }
   }
   need(1);
-  if (b[o++] !== 1) return null;
-  need(33);
-  const verified = b[o] === 1;
-  const key = base58Encode(b.subarray(o + 1, o + 33));
-  return { key, verified };
+  let collection: TokenMetadata["collection"] = null;
+  if (b[o++] === 1) {
+    need(33);
+    collection = { key: base58Encode(b.subarray(o + 1, o + 33)), verified: b[o] === 1 };
+    o += 33;
+  }
+  // Uses (17 bytes) and collection details (9), then the programmable
+  // configuration: its version and an optional rule set. An account from
+  // before those fields simply ends here.
+  for (const size of [17, 9]) if (b[o++] === 1) o += size;
+  const ruleSet = b[o] === 1 && b[o + 2] === 1 && o + 35 <= b.length ? base58Encode(b.subarray(o + 3, o + 35)) : null;
+  return { updateAuthority, royaltyBps, mutable, collection, programmable: standard === 4 || standard === 5, ruleSet };
+}
+
+/** The account that holds an NFT's own mint and freeze rights, so that nobody else does. */
+export const editionAddress = (mint: string): string | null => {
+  const key = base58Decode32(mint);
+  return key && findProgramAddress([Buffer.from("metadata"), base58Decode32(TOKEN_METADATA_PROGRAM)!, key, Buffer.from("edition")], TOKEN_METADATA_PROGRAM);
+};
+
+export interface MintFacts {
+  supply: bigint;
+  decimals: number;
+  mintAuthority: string | null;
+  freezeAuthority: string | null;
+  /** Token-2022 only: each extension's number, with the address that acts through it where one does. */
+  extensions: Map<number, string | null>;
+}
+
+/** A token's mint account, or null for a token program's account of another kind. */
+export function mintFacts(account: { data: string; owner: string }): MintFacts | null {
+  const b = Buffer.from(account.data, "base64");
+  if (!isSplTokenProgram(account.owner) || (b.length !== 82 && (b.length < 170 || b[165] !== 1)) || b[45] !== 1) return null;
+  const authority = (at: number): string | null => (b.readUInt32LE(at) === 1 ? base58Encode(b.subarray(at + 4, at + 36)) : null);
+  const extensions = new Map<number, string | null>();
+  // Each extension: its number, its length, its data. A permanent delegate is
+  // the address itself; a transfer hook is its authority, then its program.
+  for (let o = 166; o + 4 <= b.length; ) {
+    const [kind, length] = [b.readUInt16LE(o), b.readUInt16LE(o + 2)];
+    if (kind === 0) break;
+    const at = kind === 12 ? o + 4 : kind === 14 ? o + 36 : null;
+    const key = at !== null && at + 32 <= b.length ? b.subarray(at, at + 32) : null;
+    if (key === null || key.some((x) => x !== 0)) extensions.set(kind, key ? base58Encode(key) : null);
+    o += 4 + length;
+  }
+  return { supply: b.readBigUInt64LE(36), decimals: b[44]!, mintAuthority: authority(0), freezeAuthority: authority(46), extensions };
 }
 
 const TOKEN_PROGRAM_ID = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
@@ -4011,6 +4087,16 @@ export async function accountNatures(addresses: string[], opts: { fresh?: boolea
 export async function newestSignatures(address: string, limit: number, opts: { trace?: RpcTrace; signal?: AbortSignal } = {}): Promise<unknown> {
   return rpc<unknown>("getSignaturesForAddress", [address, { limit }], opts.trace, undefined, opts.signal);
 }
+
+/** One page of a thousand of an address's transactions, newest first, the failed ones marked. */
+export async function signaturePage(address: string, before?: string, signal?: AbortSignal): Promise<{ signature: string; failed: boolean }[]> {
+  const rows = await rpc<unknown>("getSignaturesForAddress", [address, before ? { limit: 1000, before } : { limit: 1000 }], undefined, undefined, signal);
+  if (!Array.isArray(rows) || !rows.every((r: { signature?: unknown } | null) => plainId(r?.signature) !== null)) throw new Error("Solana RPC returned an unexpected signature list");
+  return rows.map((r: { signature: string; err?: unknown }) => ({ signature: r.signature, failed: Boolean(r.err) }));
+}
+
+/** The marketplace whose program this is, or null. */
+export const marketplaceProgram = (program: string): string | null => (Object.hasOwn(MARKETPLACE_PROGRAMS, program) ? MARKETPLACE_PROGRAMS[program]! : null);
 
 // ------------------------------------------- every Core item, by collection or by owner
 

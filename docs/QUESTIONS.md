@@ -60,19 +60,19 @@ collection name or address.
 | Question | How it is answered | Status |
 |---|---|---|
 | "what is this" (pastes a mint or a marketplace link) | Identify works out what the string is and what to look up next | ANSWERS NOW |
-| "who has owned this card" | Full ownership history for Core assets decoded from RPC, dated, marketplaces named | ANSWERS NOW (Core only) |
+| "who has owned this card" | Ownership history decoded from the item's own transactions, dated, marketplaces named; every stretch not read is marked | ANSWERS NOW |
 | "has this ever been sold" | A complete Core history without transfers can confirm no on-chain sale. Transfers alone leave the claim unverifiable; sale records need a separate check | PARTIAL (Core history; a transfer is not a sale) |
 | "is this legit" | Identify plus collection stats plus the custody decode; the answer describes, it does not certify | ANSWERS NOW |
 | "did I overpay" | Recent sales and the floor at the time of asking, against what was paid | ANSWERS NOW |
-| "can they take this back from me" | Custody decode: permanent transfer, freeze and burn delegates read from the asset bytes | ANSWERS NOW (Core only) |
-| "is the royalty actually enforced or just written down" | Royalty plugin decode: the rate, and whether a program rule set limits where the item can trade. No on-chain rule checks that the fee is paid, and the answer says so | ANSWERS NOW (Core only) |
-| "can they change the art after I buy it" | Metadata mutability flag from the asset account | ANSWERS NOW (Core only) |
+| "can they take this back from me" | Custody decode: permanent transfer, freeze and burn delegates read from the asset bytes; for older NFTs the mint's freeze right, delegates and lock | ANSWERS NOW |
+| "is the royalty actually enforced or just written down" | Royalty plugin decode: the rate, and whether a program rule set limits where the item can trade. No on-chain rule checks that the fee is paid, and the answer says so | ANSWERS NOW |
+| "can they change the art after I buy it" | Metadata mutability flag from the item's own account, and whose key it is | ANSWERS NOW |
 | "is this a 1 of 1 for real" | Chain supply for the collection plus on-chain edition data where it exists, versus a number typed into the name | ANSWERS NOW |
 | "why does the owner show as some random address" | Escrow detection: a listed item is held by the marketplace escrow, and the answer says so | ANSWERS NOW |
 | "what traits does this have" | Asset lookup returns marketplace metadata including traits | ANSWERS NOW |
 | "is this the pack or the card" | Identify distinguishes pack assets, card assets, collection accounts and non-assets | ANSWERS NOW |
 | "who owns it right now" | Authoritative on-chain owner decoded from the asset account, with escrow flagged | ANSWERS NOW (Core authoritative; others via marketplace index) |
-| "this is an SPL NFT from 2022, same questions" | Marketplace data yes; decoded provenance and custody are Core only and say so | PARTIAL (gap named, not returned empty) |
+| "this is an SPL NFT from 2022, same questions" | The same tools: marketplace data, history from its transactions, and custody from its mint, metadata and token record accounts | ANSWERS NOW (long histories in part, gaps marked) |
 
 ---
 
@@ -145,7 +145,7 @@ or marketplace listing alone cannot identify who holds the card.
 
 | Question | How it is answered | Status |
 |---|---|---|
-| "what does owning this actually mean" | Custody decode translated into plain sentences about freeze, transfer, burn and edit rights | ANSWERS NOW (Core only) |
+| "what does owning this actually mean" | Custody decode translated into plain sentences about freeze, transfer, burn and edit rights | ANSWERS NOW |
 | "why is the owner a marketplace address" | Glossary plus escrow detection: listing moves the asset into escrow, the seller is the wallet that sent it in | ANSWERS NOW |
 | "what is a floor, exactly" | Glossary: a floor is the lowest current ask, not a value and not a sale | ANSWERS NOW |
 | "can I sell on Magic Eden something I bought on OpenSea" | Glossary: the asset is the same on chain, marketplaces are storefronts | ANSWERS NOW |
@@ -153,7 +153,7 @@ or marketplace listing alone cannot identify who holds the card.
 | "why does a pack have a burn delegate" | The opening program needs to consume it; expected on a pack, a flag on a card meant to be kept | ANSWERS NOW |
 | "what is a compressed NFT and do I have any" | Glossary plus the compressed count in the wallet profile | ANSWERS NOW |
 | "how do marketplaces actually work on Solana" | Marketplace mechanics explainer covering escrow, order book, pools, fills and fees | ANSWERS NOW |
-| "who can freeze my item" | Freeze delegate holder read from the asset bytes | ANSWERS NOW (Core only) |
+| "who can freeze my item" | Freeze delegate or freeze authority, read from the item's own accounts | ANSWERS NOW |
 | "is my serial number on chain or just printed in the name" | Edition data on chain versus a number inside the name string, distinguished in the answer | ANSWERS NOW (Core only) |
 | "what is the difference between minted and existing supply" | Collection account exposes both counters; the gap is burns plus assets moved out, less assets moved in | ANSWERS NOW |
 | "should I sell" | Not a data question; facts are given, advice is declined | NOT YET (never, by design) |
@@ -184,7 +184,7 @@ or marketplace listing alone cannot identify who holds the card.
 | Question | How it is answered | Status |
 |---|---|---|
 | "give me a stat for a post about this collection" | Window sales: count, volume, top sale, with the marketplace and timestamp to cite | ANSWERS NOW |
-| "write a thread about who has owned this card" | Dated ownership history with marketplaces named, as the thread's spine | ANSWERS NOW (Core only) |
+| "write a thread about who has owned this card" | Dated ownership history with marketplaces named, as the thread's spine | ANSWERS NOW |
 | "what is the top sale today" | Highest sale over a one-day window | ANSWERS NOW |
 | "I need the image for this card for my post" | Image URL comes back with the asset; downloading and reuse rights are yours to check | PARTIAL (URL yes, rights not adjudicated) |
 | "who bought the most this week" | Top buyers over the window | ANSWERS NOW |

@@ -150,7 +150,10 @@ globalThis.fetch = async (url, init = {}) => {
       if (!asked.every((a) => accountValues.has(a))) return rpcError(body.id, "the feeds preload holds no capture for one of these accounts");
       return json({ jsonrpc: "2.0", id: body.id, result: { context: accountValues.get(asked[0])?.context ?? { slot: 1 }, value: asked.map((a) => accountValues.get(a).value) } });
     }
-    if (body.method === "getAsset" && body.params?.id === TENSORIAN) return json({ ...tensorianIndex, id: body.id });
+    // FEEDS_TEST_HOLDER: the index names this wallet instead of Magic Eden's holding account.
+    const holder = process.env.FEEDS_TEST_HOLDER;
+    if (body.method === "getAsset" && body.params?.id === TENSORIAN) return json({ ...tensorianIndex, id: body.id, ...(holder ? { result: { ...tensorianIndex.result, ownership: { ...tensorianIndex.result.ownership, owner: holder } } } : {}) });
+    if (holder && body.method === "getAccountInfo" && body.params?.[0] === holder) return json({ ...tensorianOwner.reply, id: body.id });
     if (body.method === "getAccountInfo" && body.params?.[0] === TENSORIAN) return json({ ...tensorianAccount, id: body.id });
     if (body.method === "getAccountInfo" && body.params?.[0] === LEADOFF) return json({ ...leadoffAccount, id: body.id });
     if (body.method === "getAccountInfo" && body.params?.[0] === tensorianOwner.owner) return json({ ...tensorianOwner.reply, id: body.id });

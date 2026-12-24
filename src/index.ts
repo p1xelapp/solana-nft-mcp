@@ -34,6 +34,8 @@ import { knownElsewhere } from "./lib/elsewhere-names.js";
 import { roleOf, knownIssuer, namedWallet, describeIssuerKey, collectionIssuerLive } from "./issuers.js";
 import { RECIPES, RECIPE_GOALS, SOURCE_TERMS } from "./recipes.js";
 import { verifyClaim } from "./verify.js";
+import { olderHistory, olderHistorySummary } from "./lib/older-history.js";
+import { NO_PLUGINS, assertOneItem, compressedTrust, tokenTrust } from "./lib/older-trust.js";
 import { chainRowsInRange, chainSaleRow, chainScanSummary, feedSignatures, getProvenanceWithSales, scanCollectionSales } from "./lib/chain-sales.js";
 import { collectionRoyaltyPct, coreFreeze, decodeCoreAccountPlugins, decodeOracleValidation, deriveTrust, oracleAccountsToRead, oracleReadingKey, splMintAuthority, type OracleReading } from "./lib/coreplugins.js";
 import { clean, cleanFields, inspectUntrusted, neutraliseStructure, profileLinkUrl, safeHttpsUrl, withoutLinks } from "./lib/untrusted.js";
@@ -486,13 +488,15 @@ function explain(err: unknown, tool = ""): { headline: string; next: string; kin
             }
           : {
               kind: "wrong-kind",
-              headline: "That address is not a Metaplex Core item, so the byte-level decode does not apply to it.",
+              headline: OLDER_ITEM_TOOLS.has(tool) ? "That address is not an NFT: not a Metaplex Core item, not an older token NFT and not a compressed one." : "That address is not a Metaplex Core item, so the byte-level decode does not apply to it.",
               // Never the tool that just refused: inside get_asset this sent
               // the reader straight back to get_asset.
               next:
                 tool === "get_asset"
                   ? "identify says what the address is; explain_mechanics describes what its standard supports."
-                  : "For a collectible of an older kind (Mad Lads is one), who could freeze it or take it back is not read here. get_asset shows its owner, its collection and whether it is listed; explain_mechanics with 'programmable NFT' says what that kind allows.",
+                  : OLDER_ITEM_TOOLS.has(tool)
+                    ? "identify says what the address is. Pass one item's mint or asset address here."
+                    : "get_asset, get_asset_trust and get_asset_provenance read items of every kind; identify says what the address is.",
             };
       case "escrow":
         return { kind: "escrow", headline: "Magic Eden refuses to list holdings for that address, which is what it does for its own escrow and program accounts rather than for people's wallets.", next: "If the address came from a provenance trail, the item is most likely listed for sale and held in escrow; the seller is the wallet that transferred it in." };
@@ -899,6 +903,8 @@ const symbolSchema = z
 const VENUE_ROWS_SHOWN = 20;
 const VENUE_ROWS_CHECKED = 100;
 const ownListingNote = (v: ListingVenue): string => `in ${LISTING_VENUES[v].possessive} listing account, listed by this wallet: see ${v}Listings`;
+/** The tools that read an item of any kind: Core, an older token, or compressed. */
+const OLDER_ITEM_TOOLS = new Set(["get_asset_trust", "get_asset_provenance"]);
 const INCINERATOR = "1nc1nerator11111111111111111111111111111111";
 
 /**
@@ -1390,7 +1396,8 @@ registerTool(
     else if (args.claim === "supply" && !sol.isBase58Address(subject)) {
       // The floor claim takes a symbol, so people try one here too. Sent to
       // the chain as it was, it came back as an endpoint error to retry.
-      const known = resolve(subject).coreCollection;
+      const entry = resolve(subject);
+      const known = entry.coreCollection ?? entry.collectionMint;
       if (!known) {
         throw new BadInputError(`${clean(subject)} is a marketplace symbol, not an address`, {
           headline: `"${clean(subject)}" is a marketplace symbol, and a supply claim is checked in the collection's own account, whose address this server does not have for it.`,
@@ -1465,8 +1472,86 @@ async function noAccountError(mint: string, msg: string): Promise<TypedError> {
   }
   const what = a.compressed ? "a compressed NFT" : `a ${a.standard} item`;
   return new WrongKindError(`${mint} is ${what} with no account of its own`, {
-    headline: `${named} is ${what}: it has no account of its own on chain and lives in the asset index instead, so this tool, which decodes Metaplex Core account bytes, has nothing to read. The item exists and nothing is wrong with it.`,
+    headline: `${named} is ${what}: it has no account of its own on chain and lives in the asset index instead, so this tool has nothing to read. The item exists and nothing is wrong with it.`,
     next: "get_asset reads it from the chain's asset index, owner included.",
+  });
+}
+
+/** What each kind is called in a sentence. */
+const KIND_WORDS: Record<string, string> = { "programmable-nft": "a programmable NFT", "token-metadata": "an NFT of the older token kind", "token-2022": "a Token-2022 NFT", compressed: "a compressed NFT" };
+
+/** Who controls an item that is not Metaplex Core, or null when the address is no such item. */
+async function olderTrustAnswer(mint: string) {
+  const [account, index] = await Promise.all([sol.getAccountRaw(mint), das.getAsset(mint).catch(() => null)]);
+  const readAt = new Date().toISOString();
+  const record = index && !index.stale ? index.asset : null;
+  const facts = account ? sol.mintFacts(account) : null;
+  if (account ? !facts : record?.compressed !== true) return null;
+  if (facts) assertOneItem(mint, facts);
+  const name = record?.name ? clean(record.name) : null;
+  const called = name ? `"${name}"` : "This item";
+  if (facts?.supply === 0n || record?.burnt)
+    return ok({
+      summary: `${called} was burned: nobody can own, move or trade it any more.`,
+      mint, readAt, source: "solana-rpc and the chain's asset index", burned: true, checkByHand: explorerLinks(mint),
+      next: "get_asset_provenance on this address shows the burn and who held it before.",
+    });
+  const owner = record?.owner ?? null;
+  const nameKey = (a: string): string | null => {
+    const k = knownIssuer(a);
+    return k ? `${k.issuer}'s ${k.former ? "former update-authority key" : "update-authority key"} in the bundled issuer table` : null;
+  };
+  const venue = owner ? listingVenueOf(owner, mint) : null;
+  const heldListing = venue ? await readListing(venue, mint).catch(() => "unread" as const) : null;
+  const holderNote = owner ? programHolderNote(owner, mint, heldListing) : undefined;
+  let trust: ReturnType<typeof tokenTrust>;
+  let kind = record?.standard ?? "token-metadata";
+  let plugins: ReturnType<typeof deriveTrust> | null = null;
+  if (facts) {
+    const metadata = await sol.tokenMetadata(mint).catch(() => "unread" as const);
+    if (metadata && metadata !== "unread" && metadata.programmable) kind = "programmable-nft";
+    const lock = kind !== "programmable-nft" ? null : owner ? await sol.tokenRecord(mint, owner).catch(() => "unread" as const) : ("unread" as const);
+    trust = tokenTrust(mint, facts, metadata, record, lock, holderNote !== undefined, nameKey);
+  } else {
+    // A compressed NFT inside a Metaplex Core collection lives by that collection's plugins.
+    const home = record!.collection ? await sol.getAccountRaw(record!.collection).catch(() => "unread" as const) : null;
+    const inCore = home === "unread" ? null : home?.owner === sol.CORE_PROGRAM;
+    trust = compressedTrust(record!, inCore);
+    if (home && home !== "unread" && inCore) {
+      const theirs = decodeCoreAccountPlugins(home.data);
+      const c = sol.decodeCoreAccount(home.data);
+      plugins = deriveTrust(NO_PLUGINS, theirs, await readOracles(oracleAccountsToRead(NO_PLUGINS, theirs)), { updateAuthority: c?.kind === "collection" ? c.updateAuthority : null, nameKey });
+      trust.warnings.unshift(...plugins.warnings);
+      trust.assurances.push(...plugins.assurances);
+      trust.incomplete ||= plugins.incomplete;
+      if (plugins.frozen !== false) trust.frozen = trust.frozen || plugins.frozen;
+      trust.ownerIsNotSoleController = trust.ownerIsNotSoleController || plugins.ownerIsNotSoleController;
+    }
+  }
+  const known = trust.collection ? registryByAddress(trust.collection.address) : undefined;
+  const others = trust.ownerIsNotSoleController === true ? "Somebody besides its holder can act on it: see the warnings." : trust.ownerIsNotSoleController === false ? "Nobody but its holder, or somebody the holder approves, can move, freeze or burn it." : "Whether somebody besides its holder can act on it could not be fully read.";
+  return ok({
+    summary: [
+      `${called} is ${KIND_WORDS[kind] ?? "an NFT"}${owner ? ` held by ${owner}` : ""}. ${others}`,
+      trust.frozen === true ? "It is locked or frozen right now, so it cannot be sold or moved." : trust.frozen === false ? "It is not locked or frozen." : null,
+      trust.collection ? `Its collection is ${known ? `${known.name} (${trust.collection.address})` : trust.collection.address}${trust.collection.verified === true ? ", which has verified it" : trust.collection.verified === false ? ", which has NOT verified it: treat it as a copy" : ""}.` : trust.notRead.some((n) => n.startsWith("its metadata")) ? null : "It belongs to no collection on chain.",
+      trust.notRead.length ? `Not read: ${trust.notRead.join("; ")}.` : null,
+      holderNote ?? null,
+    ].filter(Boolean).join(" "),
+    mint,
+    readAt,
+    source: facts ? "solana-rpc (the item's mint, metadata and token record accounts, decoded locally); its holder from the chain's asset index" : "the chain's asset index; its collection's account from solana-rpc",
+    burned: false,
+    name,
+    standard: kind,
+    owner,
+    ...(holderNote ? { holderNote } : {}),
+    ...(venue && heldListing && heldListing !== "unread" ? { [`${venue}Listing`]: heldListing } : {}),
+    ...trust,
+    ...(plugins ? { plugins: plugins.plugins, blockedByOracle: plugins.blockedByOracle, oracleChecks: plugins.oracleChecks } : {}),
+    ...(known ? { collectionName: known.name } : {}),
+    checkByHand: explorerLinks(mint),
+    readThis: "These are facts about who else can act on this item. They say nothing about its price, or about whether the project behind it is sound. explain_mechanics describes what this kind of NFT allows.",
   });
 }
 
@@ -1480,21 +1565,32 @@ registerTool(
     }, ["mint", "readAt", "source"]),
     title: "What owning this actually means",
     description:
-      "Check who controls a Metaplex Core item: permanent delegates, freeze state, royalties, and live oracle blocks. " +
-      "Decodes plugins on the asset and its collection (marked inherited) straight from raw account bytes. Answers " +
+      "Check who controls an item: permanent delegates, freeze state, royalties, and live oracle blocks. Decodes a " +
+      "Metaplex Core item's plugins and its collection's (marked inherited) from raw account bytes, and reads an older " +
+      "NFT's freeze right, lock, metadata authority and collection check from its own accounts. Answers " +
       "whether the issuer can move or burn it without the holder (normal on packs, a red flag on keepers), whether a " +
       "royalty rule set limits programs or is advisory, whether metadata is mutable, whether the serial is printed text, " +
       "and whether an oracle blocks transfers or burns right now. Use before buying, when a listing cannot transfer, or " +
       "to check pack burn-on-open rules. Read-only, no indexer.",
     annotations: READ_ONLY,
-    inputSchema: { mint: addressSchema.describe("Metaplex Core asset address") },
+    inputSchema: { mint: addressSchema.describe("The item's mint or asset address") },
   },
   guard(async ({ mint }) => {
-    const raw = await sol.getCoreAccountRaw(mint);
+    const raw = await sol.getCoreAccountRaw(mint).catch(async (e: unknown) => {
+      if (!(e instanceof WrongKindError)) throw e;
+      const older = await olderTrustAnswer(mint);
+      if (!older) throw e;
+      return older;
+    });
+    if (raw !== null && typeof raw !== "string") return raw;
     // The custody picture is a snapshot of these bytes at this moment; it is
     // dated like every other figure the server publishes.
     const readAt = new Date().toISOString();
-    if (!raw) throw await noAccountError(mint, `no account at ${mint} - burned assets leave a tiny rent-exempt stub or nothing at all`);
+    if (!raw) {
+      const older = await olderTrustAnswer(mint);
+      if (older) return older;
+      throw await noAccountError(mint, `no account at ${mint} - burned assets leave a tiny rent-exempt stub or nothing at all`);
+    }
     if (sol.isBurnedCoreStub(raw)) {
       // A burned asset has no plugins left to decode. The asset index keeps
       // its last record, which names the holder at the moment of the burn;
@@ -4140,16 +4236,16 @@ registerTool(
   "get_asset_provenance",
   {
     outputSchema: resultSchema({ historyComplete: z.boolean(), events: z.array(z.looseObject({})) }),
-    title: "Asset provenance (Core)",
+    title: "Asset provenance",
     description:
-      "Read a Metaplex Core item's on-chain ownership history, including decoded sales and transfers. Use depth " +
+      "Read an item's on-chain ownership history, including decoded sales and transfers: Metaplex Core, older token NFTs and pNFTs, and compressed ones. Use depth " +
       "to set the transaction budget. Read historyComplete and skippedTransactions before claiming a complete " +
       "history. An unread_gap marks the place where events are missing. A marketplace transfer alone cannot " +
       "establish a paid sale. Use verify_claim with the signature and item for a sale receipt. Read get_asset " +
       "for indexed traits or get_asset_trust for the on-chain Attributes plugin.",
     annotations: READ_ONLY,
     inputSchema: {
-      mint: addressSchema.describe("Core asset mint address"),
+      mint: addressSchema.describe("The item's mint or asset address"),
       depth: z
         .number()
         .int()
@@ -4162,7 +4258,16 @@ registerTool(
   },
   guard(async ({ mint, depth = 15 }) => {
     try {
-      const prov = await getProvenanceWithSales(mint, depth);
+      let prov: Awaited<ReturnType<typeof getProvenanceWithSales>>;
+      try {
+        prov = await getProvenanceWithSales(mint, depth);
+      } catch (e) {
+        // Not a Metaplex Core item: a token or a compressed NFT has a history too.
+        if (!(e instanceof WrongKindError || e instanceof NotFoundError)) throw e;
+        const older = await olderHistory(mint, depth);
+        if (!older) throw e;
+        return ok({ summary: olderHistorySummary(older), ...older });
+      }
       const provSummary =
         `${prov.name ? `"${prov.name}"` : mint}${prov.burned ? " (burned)" : ""}: ` +
         `${prov.events.length} provenance event(s) decoded${prov.historyComplete ? (prov.mintObserved ? " (complete history)" : " (every transaction the endpoint listed; the mint itself was not recognised)") : " (incomplete history; check skippedTransactions and unread_gap)"}. ` +

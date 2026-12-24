@@ -323,6 +323,7 @@ interface RawAsset {
   id?: string;
   interface?: string;
   burnt?: boolean;
+  mutable?: boolean;
   content?: { metadata?: { name?: string; symbol?: string; attributes?: { trait_type?: string; value?: unknown }[] }; links?: { image?: string }; json_uri?: string };
   // `group_key` can also be "group" (membership in a Core group, not a
   // collection) and `group_value` can be null; only a "collection" key with
@@ -378,6 +379,8 @@ export interface DasAsset {
   delegated: boolean | null;
   delegate: string | null;
   royaltyPct: number | null;
+  /** Whether its metadata can still be changed, where the index says. */
+  mutable?: boolean;
   /** Set when royaltyPct is null on purpose: where the royalty actually lives. */
   royaltyNote?: string;
   burnt: boolean;
@@ -645,6 +648,7 @@ function normalise(a: RawAsset, endpoint: string, readAt: string): DasAsset {
     delegated: typeof a.ownership?.delegated === "boolean" ? a.ownership.delegated : null,
     delegate: addr(a.ownership?.delegate),
     royaltyPct: pct !== null && Number.isFinite(pct) ? Math.round(pct * 100) / 100 : null,
+    ...(typeof a.mutable === "boolean" ? { mutable: a.mutable } : {}),
     ...(isCore
       ? { royaltyNote: "Not reported for Metaplex Core: a Core royalty lives in a Royalties plugin on the asset or its collection, which this index does not reflect. get_asset_trust decodes that plugin from the chain." }
       : bps !== null && (bps < 0 || bps > 10_000)
@@ -1085,6 +1089,35 @@ export interface NamedAsset {
   owner: string | null;
   burnt: boolean;
   traits?: DasTrait[];
+}
+
+/**
+ * The transactions of a compressed NFT, newest first. It has no account whose
+ * transactions could be listed, so the index's list is the only one there is.
+ */
+export async function signaturesForAsset(id: string, pages: number, signal?: AbortSignal): Promise<{ all: string[]; complete: boolean; burns: Set<string> }> {
+  refuseIfWithdrawn(await capability({ signal }));
+  const limit = 1000;
+  const all: string[] = [];
+  const burns = new Set<string>();
+  for (let page = 1; page <= pages; page++) {
+    const { data } = await cached<[string, string][]>(
+      `das:asset-sigs:${id}:${page}`,
+      60_000,
+      async (producer) => {
+        const { result } = await call<{ items?: unknown }>("getSignaturesForAsset", { id, page, limit }, combineSignals(READ_DEADLINE_MS, producer));
+        if (!Array.isArray(result?.items)) throw new Error(`${SOURCE} returned an unexpected shape for getSignaturesForAsset (outage or API change)`);
+        return (result.items as unknown[]).filter((r): r is [string, string] => Array.isArray(r) && typeof r[0] === "string" && /^[1-9A-HJ-NP-Za-km-z]{64,90}$/.test(r[0]) && typeof r[1] === "string");
+      },
+      { signal },
+    );
+    for (const [signature, kind] of data) {
+      all.push(signature);
+      if (/^burn/i.test(kind)) burns.add(signature);
+    }
+    if (data.length < limit) return { all, complete: true, burns };
+  }
+  return { all, complete: false, burns };
 }
 
 /** Most items of one collection whose holders are read to find its listings. */
