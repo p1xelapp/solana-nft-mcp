@@ -218,13 +218,22 @@ const NAMED_AT_MOST = 5_000;
  * listing carries no name, so the asset index names them cheapest first until
  * enough match; the answer says how far that went.
  */
+/** The card's own name, where the item's name does not hold it: those are cut at 32 letters, and "2026 Pokemon Mega Evolution Asce" was the cheapest Charizard. */
+function cardOf(item: { name?: string | null; traits?: { trait: string; value: string }[] }): string | null {
+  const card = item.traits?.find((t) => /^card name$/i.test(t.trait.trim()))?.value.trim();
+  return card && !(item.name ?? "").toLowerCase().includes(card.toLowerCase()) ? card : null;
+}
+
 export async function ccSearch(opts: { fits?: (l: MeListing) => boolean; /** Whether the item itself matches, not only the title around it. */ itself?: (l: MeListing) => boolean; traits?: readonly TraitFilter[]; limit: number; signal: AbortSignal }): Promise<{ summary: string; block: Record<string, unknown> }> {
-  if (!opts.fits && !opts.traits?.length) return ccMarket(CC_CARD_COLLECTIONS, opts.signal);
+  if (!opts.fits && !opts.traits?.length) {
+    const all = await ccMarket(CC_CARD_COLLECTIONS, opts.signal);
+    return { ...all, summary: `${all.summary}.` };
+  }
   const reads = await Promise.allSettled(CC_CARD_COLLECTIONS.map((collection) => ccListings({ collection }, opts.signal)));
   const good = reads.flatMap((r) => (r.status === "fulfilled" ? [r.value] : []));
   if (!good.length) throw (reads[0] as PromiseRejectedResult).reason;
   const all = good.flatMap((g) => g.listings).sort((a, b) => a.price - b.price);
-  const matched: { l: CcListing; name: string; itself: boolean }[] = [];
+  const matched: { l: CcListing; name: string; card: string | null; itself: boolean }[] = [];
   let looked = 0;
   let unnamed = 0;
   while (looked < Math.min(all.length, NAMED_AT_MOST) && matched.filter((m) => m.itself).length < opts.limit) {
@@ -239,7 +248,7 @@ export async function ccSearch(opts: { fits?: (l: MeListing) => boolean; /** Whe
         continue;
       }
       const row: MeListing = { tokenMint: l.mint, seller: l.seller, token: { name: item.name, attributes: (item.traits ?? []).map((t) => ({ trait_type: t.trait, value: t.value })) } };
-      if (traitFilterVerdict(row, opts.traits) === "match" && (!opts.fits || opts.fits(row))) matched.push({ l, name: item.name, itself: opts.itself?.(row) ?? true });
+      if (traitFilterVerdict(row, opts.traits) === "match" && (!opts.fits || opts.fits(row))) matched.push({ l, name: item.name, card: cardOf(item), itself: opts.itself?.(row) ?? true });
     }
   }
   if (looked === 0 && all.length) throw new Error("no names could be read");
@@ -265,7 +274,7 @@ export async function ccSearch(opts: { fits?: (l: MeListing) => boolean; /** Whe
       ...(front.length > live.length ? { leftOut: front.length - live.length } : {}),
       currency: "USDC",
       priceIs: "no-marketplace-fee-on-top",
-      listings: live.slice(0, opts.limit).map(({ l, name, itself }) => ({ price: l.price, mint: l.mint, name, ...(itself ? {} : { matchedTitleOnly: true }), seller: l.seller, listedAt: l.listedAt, ...(of(l) === "unchecked" ? { sellerChecked: false } : {}) })),
+      listings: live.slice(0, opts.limit).map(({ l, name, card, itself }) => ({ price: l.price, mint: l.mint, name, ...(card ? { card } : {}), ...(itself ? {} : { matchedTitleOnly: true }), seller: l.seller, listedAt: l.listedAt, ...(of(l) === "unchecked" ? { sellerChecked: false } : {}) })),
       note:
         "Listings on Collector Crypt's marketplace program, read from the chain with no key and named by the asset index, cheapest first. One marked matchedTitleOnly matched in the set or deck title around the card, and comes last. " +
         (whole ? "" : "Dearer listings were not looked through, so a match can be missing. ") +

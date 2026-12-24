@@ -16,7 +16,7 @@ import { NotFoundError, EscrowError, UpstreamUnavailableError } from "../lib/err
 import { isoFromBlockTime, usableBlockTime } from "../lib/time.js";
 import { mePayment, tensorRelayQuote, TENSOR_RELAY_NOTE, TENSOR_RELAY_SOURCE } from "../lib/reconcile.js";
 import { isSelfFill, saleRowFlags } from "../market.js";
-import { isBase58Address, venueAddress } from "./solana.js";
+import { isBase58Address, MAGIC_EDEN_COMPRESSED_ESCROW, MAGIC_EDEN_ESCROW, venueAddress } from "./solana.js";
 
 const BASE = "https://api-mainnet.magiceden.dev/v2";
 const HEADERS = {
@@ -610,7 +610,7 @@ interface MeToken {
 }
 
 /** Token metadata + marketplace view of one asset. Null when ME doesn't know it. Carries cache freshness. */
-export async function token(mint: string): Promise<(MeToken & { stale: boolean; cachedAt: string }) | null> {
+export async function token(mint: string, opts: { fresh?: boolean; signal?: AbortSignal } = {}): Promise<(MeToken & { stale: boolean; cachedAt: string }) | null> {
   const { data, stale, cachedAt } = await cached(`me:token:${mint}`, 300_000, async () => {
     try {
       const t = await me<MeToken>(`/tokens/${mint}`);
@@ -631,8 +631,14 @@ export async function token(mint: string): Promise<(MeToken & { stale: boolean; 
       if (e instanceof HttpError && e.status === 404) return null;
       throw e;
     }
-  });
+  }, opts);
   return data && data.mintAddress ? { ...data, stale, cachedAt } : null;
+}
+
+/** Whose listing an item in Magic Eden's escrow is, by Magic Eden's record of it, or null. Read anew: a copy of a few minutes ago can name the seller before. */
+export async function sellerInEscrow(mint: string, signal?: AbortSignal): Promise<string | null> {
+  const owner = await token(mint, { fresh: true, signal }).then((t) => venueAddress(t?.owner), () => null);
+  return owner === MAGIC_EDEN_ESCROW || owner === MAGIC_EDEN_COMPRESSED_ESCROW ? null : owner;
 }
 
 /**
@@ -651,7 +657,7 @@ export async function token(mint: string): Promise<(MeToken & { stale: boolean; 
  * events were all relists, with its two sales on the second page (observed
  * 2026-11-10).
  */
-export async function tokenSales(mint: string, opts: { signal?: AbortSignal; maxPages?: number } = {}) {
+export async function tokenSales(mint: string, opts: { signal?: AbortSignal; maxPages?: number; /** Read on after the first page that holds a sale. */ every?: boolean } = {}) {
   const seenActivities = new Set<string>();
   const seenFills = new Set<string>();
   const futureCutoff = Date.now() + FUTURE_TOLERANCE_MS;
@@ -735,7 +741,7 @@ export async function tokenSales(mint: string, opts: { signal?: AbortSignal; max
       repeatedPage = true;
       break;
     }
-    if (sales.length > 0) break;
+    if (sales.length > 0 && !opts.every) break;
   }
   return { mint, sales, selfFills, eventsRead, pagesRead, reachedEnd, ...(repeatedPage ? { repeatedPage } : {}), readAt: new Date().toISOString(), source: "magiceden" as const };
 }

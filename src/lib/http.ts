@@ -126,6 +126,21 @@ const UNCHANGING = /^(?:me:(?:symbol-known|meta|cindex)|os:(?:solana-index|detai
 const COPY_OF: Record<string, string> = { me: "Magic Eden", os: "OpenSea", das: "The asset index" };
 
 /**
+ * What a source says now, and the last copy only when it cannot be asked. For
+ * who holds an item and what happened to it: somebody who looks, buys, and
+ * looks again within the minute was shown the seller. An old copy comes back
+ * marked stale, whatever its age.
+ */
+export async function liveOrLast<T>(key: string, ttlMs: number, fetcher: (signal: AbortSignal) => Promise<T>, opts: { signal?: AbortSignal; origin?: string } = {}): Promise<CacheHit<T>> {
+  try {
+    return await cached(key, ttlMs, fetcher, { ...opts, fresh: true });
+  } catch (e) {
+    if (e instanceof AbortedError) throw e;
+    return { ...(await cached<T>(key, ttlMs, () => Promise.reject(e instanceof Error ? e : new Error(String(e))), opts)), stale: true };
+  }
+}
+
+/**
  * Get-or-fetch with TTL. On fetcher failure returns the stale entry (flagged)
  * instead of throwing, unless nothing was ever cached for this key or the
  * entry is too old to stand in.

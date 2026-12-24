@@ -200,6 +200,7 @@ globalThis.fetch = async (input, init) => {
   }
   // Magic Eden knows the collection by its symbol only: asked for the address, it answers nothing.
   if (new URL(url).hostname === "api-mainnet.magiceden.dev") {
+    if (process.env.CC_TEST_ME === "down") return json({ message: "busy" }, 503);
     if (process.env.CC_TEST_FILED && new URL(url).pathname.endsWith(`/tokens/${LIVE_CARD}`)) return json({ mintAddress: LIVE_CARD, name: "Card", owner: HOLDER, collection: "collector_crypt", collectionName: "Collector Crypt", attributes: traits, listStatus: "unlisted" });
     const at = new URL(url).pathname.split("/");
     if (at.at(-2) !== "collector_crypt" && at.at(-1) !== "collector_crypt") return json({}, 404);

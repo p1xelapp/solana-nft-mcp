@@ -23,7 +23,7 @@
 
 import { createHash } from "node:crypto";
 import { CC_PROGRAMS } from "../lib/phygital.js";
-import { AbortedError, attemptMs, cached, noConnection, noteNoReply, noteReach, originGate, outOfTime, turnAt, readBoundedJson, OversizedBodyError, sleep, assertOnline, combineSignals, requireSecureEndpoint, retryAfterMs, pauseOrigin, originPauseLeftMs, plainReason, sourceName } from "../lib/http.js";
+import { AbortedError, attemptMs, cached, liveOrLast, noConnection, noteNoReply, noteReach, originGate, outOfTime, turnAt, readBoundedJson, OversizedBodyError, sleep, assertOnline, combineSignals, requireSecureEndpoint, retryAfterMs, pauseOrigin, originPauseLeftMs, plainReason, sourceName } from "../lib/http.js";
 import { ambientSignal, budgetLeftMs, noteSourceUse, runDetached, runWithSignal, withAmbient } from "../lib/context.js";
 import { clean, inspectUntrusted } from "../lib/untrusted.js";
 import { PUBLIC_RPC_ENDPOINTS } from "./catalog.js";
@@ -1897,7 +1897,8 @@ export interface CoreAccountRead {
  */
 export async function getCoreAccountWithMeta(
   address: string,
-  opts: { fresh?: boolean; trace?: RpcTrace; pin?: EndpointPin; signal?: AbortSignal } = {},
+  /** live: read now, and use the last copy only when that fails. fresh: read now or fail. */
+  opts: { fresh?: boolean; live?: boolean; trace?: RpcTrace; pin?: EndpointPin; signal?: AbortSignal } = {},
 ): Promise<CoreAccountRead> {
   const read = async (producer?: AbortSignal) => {
     const info = await rpc<{ context?: { slot?: number }; value: { data: [string, string]; owner: string } | null }>(
@@ -1935,7 +1936,7 @@ export async function getCoreAccountWithMeta(
   // confirm ownership or supply from a value kept alive by a failed refresh.
   const hit = opts.fresh
     ? { data: await read(opts.signal), stale: false, cachedAt: new Date().toISOString() }
-    : await cached(`core:${address}`, 60_000, (producer) => read(producer), { signal: opts.signal });
+    : await (opts.live ? liveOrLast : cached)(`core:${address}`, 60_000, (producer) => read(producer), { signal: opts.signal });
   const { data } = hit;
   if ("missing" in data) throw new NotFoundError(`account ${address} does not exist on mainnet`);
   if ("notCore" in data)
@@ -2539,7 +2540,7 @@ export async function getProvenance(
   // ONE endpoint for the account, the signature pages and the transactions.
   const trace: RpcTrace = {};
   const run = async (pin?: EndpointPin) => {
-    const accountRead = await getCoreAccountWithMeta(mint, { fresh: opts.fresh, trace, pin });
+    const accountRead = await getCoreAccountWithMeta(mint, { ...(opts.fresh ? { fresh: true } : { live: true }), trace, pin });
     const burned = accountRead.burned === true;
     // A burn removes the base fields, not the address's transactions. Keep
     // those fields unknown while reading the history the stub still has.
@@ -2593,6 +2594,8 @@ export async function getProvenance(
       const all: { signature: string; blockTime: number | null; err: unknown }[] = [];
       let before: string | undefined;
       let complete = false;
+      // Without a limit of its own, a list that never comes left no time to say what else is known.
+      const listLimit = opts.fresh ? undefined : AbortSignal.timeout(Math.max(1, Math.ceil(budgetMs * 0.6 - (Date.now() - startedAt))));
       /** Set when a later page could not be listed because no endpoint knew its cursor. */
       let cursorGap = false;
       for (let page = 0; page < 5; page++) {
@@ -2605,12 +2608,14 @@ export async function getProvenance(
                 [mint, config],
                 trace,
                 pin,
+                listLimit,
               ),
             before ? { limit: 1000, before } : { limit: 1000 },
           );
         } catch (e) {
           // The pages read stand; everything older is a gap the result shows.
           if (e instanceof CursorUnknownError && before) { cursorGap = true; break; }
+          if (listLimit?.aborted && !ambientSignal()?.aborted) throw new ChainUnavailableError("the list of its transactions did not come in time");
           throw e;
         }
         if (!Array.isArray(batch) || !batch.every((b) => plainId(b?.signature) !== null)) throw new Error("Solana RPC returned an unexpected signature list");
@@ -2620,16 +2625,16 @@ export async function getProvenance(
       }
       return { sigs: all, complete, cursorGap };
     };
-    // A verification must walk the chain now; a cached walk from two minutes
-    // ago can miss the transfer that just happened. A walk cut short by an
-    // unknown cursor is used once and not kept, so the next read tries again.
+    // The chain is walked for each question: somebody who looks, buys, and
+    // looks again was shown the list from before the sale as the whole story.
+    // A walk cut short by an unknown cursor is used once and not kept.
     // A list served from cache after a failed refresh is the last list seen,
     // and is said to be: carried as current and complete, it answered "who
     // owns it now" and "has it sold since" during an outage with no gap.
     let walkFromCache: string | null = null;
     const walk = opts.fresh
       ? await walkSignatures()
-      : await cached(`sigs:${mint}`, 120_000, async () => {
+      : await liveOrLast(`sigs:${mint}`, 120_000, async () => {
           const w = await walkSignatures();
           if (w.cursorGap) throw new PartialWalk(w);
           return w;
@@ -4150,20 +4155,18 @@ export async function newestSignatures(address: string, limit: number, opts: { t
 
 /** One page of a thousand of an address's transactions, newest first, the failed ones marked. */
 export async function signaturePage(address: string, before?: string, signal?: AbortSignal): Promise<{ signature: string; failed: boolean }[]> {
-  // Kept a while, because a slow list is most of an answer's time. One that is
-  // read too late for its question is there for the next one.
-  const { data, stale } = await cached(
+  // Older pages are kept, because they do not change. The newest is read each
+  // time: a copy of two minutes ago said "never sold" of an item sold since.
+  const { data } = await cached(
     `sigpage:${address}:${before ?? ""}`,
-    before ? 600_000 : 120_000,
+    600_000,
     async (producer) => {
       const rows = await rpc<unknown>("getSignaturesForAddress", [address, before ? { limit: 1000, before } : { limit: 1000 }], undefined, undefined, producer);
       if (!Array.isArray(rows) || !rows.every((r: { signature?: unknown } | null) => plainId(r?.signature) !== null)) throw new Error("Solana RPC returned an unexpected signature list");
       return rows.map((r: { signature: string; err?: unknown }) => ({ signature: r.signature, failed: Boolean(r.err) }));
     },
-    { signal },
+    { signal, fresh: !before },
   );
-  // An old copy of the newest page would pass for all there is.
-  if (stale && !before) throw new Error("the list of its newest transactions could not be read just now");
   return data;
 }
 

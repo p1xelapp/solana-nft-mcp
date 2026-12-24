@@ -7,7 +7,7 @@
 import "./endpoint-probes.mjs";
 import dns from "node:dns/promises";
 import { createHash } from "node:crypto";
-import { address, base58, unbase58 } from "./core-bytes.mjs";
+import { address, assetBytes, base58, CORE, unbase58 } from "./core-bytes.mjs";
 
 const { isOnEd25519Curve } = await import(new URL("../../dist/sources/solana.js", import.meta.url).href);
 const { listingAddress } = await import(new URL("../../dist/lib/chain-listings.js", import.meta.url).href);
@@ -61,6 +61,11 @@ TX.relist = add(STORY, { from: ALICE, to: ESCROW, programs: [M2] });
 TX.reprice = add(STORY, { from: ESCROW, to: ESCROW, programs: [M2] });
 TX.sale = add(STORY, { from: ESCROW, to: BOB, programs: [M2], pays: [ALICE, 4.9] });
 sold(STORY, TX.sale, ALICE, BOB, 5);
+/** Recorded at 5 SOL, while the seller's own balance gained 2: the two do not fit. */
+export const MISPAID = address("an older nft whose payment does not fit");
+add(MISPAID, { to: ALICE });
+TX.mispaid = add(MISPAID, { from: ALICE, to: BOB, programs: [M2], pays: [ALICE, 2] });
+sold(MISPAID, TX.mispaid, ALICE, BOB, 5);
 TX.offer = add(STORY, { programs: [M2] });
 TX.stake = add(STORY, { from: CAROL, to: VAULT });
 /** Asked for only while its list cannot be read: a list once read is kept for a while. */
@@ -70,6 +75,15 @@ add(PIECES, { from: ALICE, to: ESCROW, programs: [M2] });
 TX.piecesSale = add(PIECES, { from: ESCROW, to: BOB, programs: [M2], pays: [ALICE, 4.9] });
 sold(PIECES, TX.piecesSale, ALICE, BOB, 5);
 TX.piecesStake = add(PIECES, { from: CAROL, to: VAULT });
+/** Metaplex Core items with a recorded sale, one still with its buyer and one in Magic Eden's escrow. Their transactions are never listed here. */
+export const CARD = address("a core card with a recorded sale");
+TX.cardOld = add(CARD, { token: false });
+TX.cardSale = add(CARD, { token: false });
+sales.set(CARD, [[TX.cardSale, BOB, CAROL, 2], [TX.cardOld, ALICE, BOB, 1.5]].map(([signature, seller, buyer, price]) => ({ signature, type: "buyNow", source: "magiceden_v2", tokenMint: CARD, blockTime: transactions.get(signature).blockTime, seller, buyer, price, priceInfo: { solPrice: { rawAmount: String(price * 1e9), decimals: 9, address: "So11111111111111111111111111111111111111112" } } })));
+export const CARD_LISTED = address("a core card in escrow with no sale");
+/** A compressed item with a recorded sale: with the index down, nothing lists its transactions. */
+export const SMALL_SOLD = address("a small nft with a recorded sale");
+sales.set(SMALL_SOLD, [{ ...sales.get(CARD)[0], tokenMint: SMALL_SOLD }]);
 // 2. Its last move is a plain transfer too: only the index knows the holder.
 export const QUIET = address("an older nft moved quietly");
 add(QUIET, { to: ALICE });
@@ -206,17 +220,28 @@ const holders = new Map([[STORY, VAULT], [QUIET, DAVE], [BUSY, listingAddress("t
 /** Whose token account holds an item, where that is not whom the index names. */
 const truth = new Map([[JUST_SOLD, BOB], ...["tensor", "opensea"].flatMap((v) => FRESH[v].map((m) => [m, listingAddress(v, m)])), ...FRESH.escrow.map((m) => [m, ESCROW]), ...FRESH.elsewhere.map((m) => [m, CAROL])]);
 for (const m of Object.values(FRESH).flat()) holders.set(m, ALICE);
-for (const [m, who] of [[SWEPT_FROM_PEOPLE, BOB], [DOLLARS_AND_RENT, BOB], [POOLED, ALICE], [IN_POOL, VAULT], [SENT_ON, ALICE], [UNNAMED, BOB], [UNMOVED, ALICE], [OLD_UNLISTED, ALICE], [PIECES, VAULT]]) holders.set(m, who);
+for (const [m, who] of [[SWEPT_FROM_PEOPLE, BOB], [DOLLARS_AND_RENT, BOB], [POOLED, ALICE], [IN_POOL, VAULT], [SENT_ON, ALICE], [UNNAMED, BOB], [UNMOVED, ALICE], [MISPAID, BOB], [OLD_UNLISTED, ALICE], [PIECES, VAULT]]) holders.set(m, who);
 truth.set(SENT_ON, CAROL);
 const accounts = new Map([...[STORY, QUIET, BUSY, OLD, HOLE, JUST_SOLD, SHORT, DOLLARS, ELSEWHERE, ELSEWHERE_HELD, LOAN, SWEPT, TWO].map((m) => [m, [TOKEN, mintBytes(1)]]), [BURNED, [TOKEN, mintBytes(0)]], [COIN, [TOKEN, mintBytes(5_000_000, 6)]], [ALICE, ["11111111111111111111111111111111", Buffer.alloc(0)]]]);
-for (const m of [...Object.values(FRESH).flat(), SWEPT_FROM_PEOPLE, DOLLARS_AND_RENT, POOLED, IN_POOL, SENT_ON, UNNAMED, UNMOVED, OLD_UNLISTED, PIECES]) accounts.set(m, [TOKEN, mintBytes(1)]);
+for (const m of [...Object.values(FRESH).flat(), SWEPT_FROM_PEOPLE, DOLLARS_AND_RENT, POOLED, IN_POOL, SENT_ON, UNNAMED, UNMOVED, MISPAID, OLD_UNLISTED, PIECES]) accounts.set(m, [TOKEN, mintBytes(1)]);
 for (const [v, program] of [["tensor", TENSOR], ["opensea", OPENSEA]]) for (const m of FRESH[v]) accounts.set(listingAddress(v, m), [program, listingBytes(v, m, ALICE)]);
-const compressed = new Set([SMALL, SMALL_BURNED, SMALL_JUST_SOLD, SMALL_SHORT, CHEAP]);
+for (const [m, who] of [[CARD, CAROL], [CARD_LISTED, ESCROW]]) accounts.set(m, [CORE, assetBytes(who, null, "Card #7")]);
+const compressed = new Set([SMALL_SOLD, SMALL, SMALL_BURNED, SMALL_JUST_SOLD, SMALL_SHORT, CHEAP]);
 const record = (id) => holders.has(id) ? { interface: "V1_NFT", id, content: { json_uri: "", metadata: { name: "Older #1", symbol: "", attributes: [] }, links: {} }, grouping: [], ownership: { frozen: false, delegated: false, owner: holders.get(id), ownership_model: "single" }, compression: { compressed: compressed.has(id) }, burnt: id === BURNED || id === SMALL_BURNED, creators: [], authorities: [], ...(compressed.has(id) ? {} : { token_info: { supply: id === BURNED ? 0 : 1, decimals: 0 } }) } : null;
 
+/** A new item in this world, with the holder the index names; `listed` puts a real listing account of that seller where it sits. */
+export const place = (label, holder, { listed } = {}) => {
+  const mint = address(label);
+  holders.set(mint, holder === "tensor" ? listingAddress("tensor", mint) : holder);
+  accounts.set(mint, [TOKEN, mintBytes(1)]);
+  if (listed) accounts.set(listingAddress("tensor", mint), [TENSOR, listingBytes("tensor", mint, listed)]);
+  return { mint, at: listingAddress("tensor", mint), add: (o) => add(mint, o) };
+};
+export const PROGRAMS = { M2, TENSOR, BUBBLEGUM };
+export const holdersByIndex = holders;
 /** Every transaction the endpoint was asked for. */
 export const asked = [];
-export const world = { index: process.env.OLDER_INDEX ?? "up", accounts: "up", unreadable: null, lists: "up" };
+export const world = { slowIndex: 0, seller: null, index: process.env.OLDER_INDEX ?? "up", accounts: "up", unreadable: null, lists: process.env.OLDER_LISTS ?? "up" };
 dns.lookup = async () => [{ address: "93.184.216.34", family: 4 }];
 const json = (b, status = 200) => new Response(JSON.stringify(b), { status, headers: { "content-type": "application/json" } });
 globalThis.fetch = async (input, init) => {
@@ -231,6 +256,7 @@ globalThis.fetch = async (input, init) => {
     }
     if (world.index === "down" && /Asset/.test(method)) return json({ jsonrpc: "2.0", id, error: { code: -32603, message: "internal error" } });
     if (world.index === "hangs" && method === "getAsset") return new Promise((_, no) => init.signal?.addEventListener("abort", () => no(new DOMException("aborted", "AbortError")), { once: true }));
+    if (method === "getAsset" && world.slowIndex) await new Promise((r) => setTimeout(r, world.slowIndex));
     if (method === "getAsset") { const a = record(params.id); return a ? answer(a) : json({ jsonrpc: "2.0", id, error: { code: -32000, message: "RecordNotFound Error: Asset Not Found" } }); }
     if (method === "getSignaturesForAsset") { const rows = lists.get(params.id) ?? []; return answer({ total: rows.length, limit: params.limit, page: params.page, items: rows.slice((params.page - 1) * params.limit, params.page * params.limit).map(([s, k]) => [s, k]) }); }
     // The endpoint that keeps history lists nothing; the one with a short memory still has the newest row.
@@ -252,6 +278,9 @@ globalThis.fetch = async (input, init) => {
     return json({ jsonrpc: "2.0", id, error: { code: -32601, message: "Method not found" } });
   }
   const token = /\/tokens\/([^/]+)\/activities$/.exec(url.pathname)?.[1];
+  const one = /\/tokens\/([^/]+)$/.exec(url.pathname)?.[1];
+  // Magic Eden's record of an item it has for sale names its seller, not its escrow.
+  if (url.hostname === "api-mainnet.magiceden.dev" && one && world.seller) return json({ mintAddress: one, owner: world.seller, name: "Older #1", listStatus: "listed" });
   if (url.hostname === "api-mainnet.magiceden.dev" && token) return json(url.searchParams.get("offset") === "0" ? (sales.get(token) ?? []) : []);
   return json({}, 404);
 };

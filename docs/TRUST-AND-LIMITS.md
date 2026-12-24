@@ -52,7 +52,7 @@ ours, say so: hiding it makes the same failure cost somebody a second afternoon.
 > That means it is unindexed, misspelled, or on another chain. Paste a mint address from one of
 > the items and it can be identified from the chain instead of from a name.
 
-### 7. The transactions of an older item cannot be listed
+### 7. An item's transactions cannot be listed
 
 > This is an older token NFT, and the free endpoint that keeps its history is not listing its
 > transactions right now. This rests on 3 that are known without that list: two sales Magic Eden

@@ -31,7 +31,7 @@ import { getProvenanceWithSales, isSignature, readSale, type ChainSale } from ".
 import { currencyByMint } from "./lib/reconcile.js";
 import { plainReason } from "./lib/http.js";
 import * as das from "./sources/das.js";
-import { isSale, olderHistory } from "./lib/older-history.js";
+import { isSale, olderHistory, recordedSaleOf } from "./lib/older-history.js";
 import { LISTING_VENUES, listingAddress, readListing, VENUE_KEYS } from "./lib/chain-listings.js";
 
 export type Verdict = "confirmed" | "contradicted" | "unverifiable";
@@ -231,6 +231,8 @@ async function verifySupply(collectionAddress: string, claimed: number): Promise
 async function untradedFromMarketplace(
   mint: string,
   base: { claim: string; subject: string; reproduce: string },
+  /** Told whether the marketplace has any record of the item at all. */
+  known: { item?: boolean } = {},
 ): Promise<Omit<VerificationResult, "receipt">> {
   const reproduce = `GET https://api-mainnet.magiceden.dev/v2/tokens/${mint}/activities and look for rows of type buyNow; open each signature in an explorer to check the transfer and the payment. No key required.`;
   let read: Awaited<ReturnType<typeof me.tokenSales>>;
@@ -248,6 +250,7 @@ async function untradedFromMarketplace(
       ...(why.code ? { code: why.code } : {}),
     };
   }
+  known.item = read.eventsRead > 0;
   const latest = read.sales[0];
   if (latest) {
     // A Tensor fill Magic Eden relays is still a sale, but its figure is
@@ -308,7 +311,7 @@ async function untradedFromMarketplace(
  * Metaplex Core. One sold on Tensor was called unverifiable while the history
  * tool found the sale. Null when its history could not be read.
  */
-async function untradedFromOlderHistory(mint: string, base: { claim: string; subject: string }): Promise<Omit<VerificationResult, "receipt"> | null> {
+async function untradedFromOlderHistory(mint: string, base: { claim: string; subject: string }, onMarket: boolean): Promise<Omit<VerificationResult, "receipt"> | null> {
   const reproduce = `Call getSignaturesForAddress on ${mint} (getSignaturesForAsset for a compressed NFT), fetch each transaction, and compare the item's token balances before and after. get_asset_provenance shows the same rows.`;
   const say = (verdict: Verdict, explanation: string, evidence: Evidence[] = [], caveats: string[] = verdict === "unverifiable" && evidence.length > 0 ? ["get_asset_provenance shows every move that was read, and get_recent_sales on its collection the sales the marketplaces recorded."] : []) => ({ ...base, reproduce, verdict, explanation, evidence, caveats });
   let h: Awaited<ReturnType<typeof olderHistory>>;
@@ -318,7 +321,8 @@ async function untradedFromOlderHistory(mint: string, base: { claim: string; sub
     if (e instanceof WrongKindError) return say("unverifiable", `${mint} is a token many wallets can hold, not a single item, so whether it was ever sold is not a question it can answer.`);
     return null;
   }
-  if (h === null) return say("unverifiable", `There is no single item at ${mint}: neither the chain nor its asset index has one there. Check the address.`);
+  // One the marketplace has traded exists, whatever the chain's endpoints say of it just now.
+  if (h === null) return onMarket ? null : say("unverifiable", `There is no single item at ${mint}: neither the chain nor its asset index has one there. Check the address.`);
   const moves = h.events.filter((e) => e.event !== "unread_gap");
   const sold = moves.filter((e) => isSale(e) && !(e.sale?.selfFill || (e.sale && e.sale.seller === e.sale.buyer)));
   const maybe = moves.filter((e) => e.maybeSale);
@@ -333,13 +337,13 @@ async function untradedFromOlderHistory(mint: string, base: { claim: string; sub
   if (last) {
     return say("contradicted", `Contradicted: the item's own history shows ${sold.length} sale(s) of it. The latest${last.time ? `, at ${last.time},` : ""} is transaction ${last.signature}: ${last.label}.`, evidence, ["get_asset_provenance shows every move that was read. The transaction can be opened in any explorer."]);
   }
-  const gaps = h.historyComplete ? "" : ` Not all of its history was read (${read} of ${h.totalIsAtLeast ? "at least " : ""}${h.totalSignatures} transactions), so a sale can sit in the rest.`;
+  const gaps = h.historyComplete ? "" : read === h.totalSignatures && !h.totalIsAtLeast ? ` ${h.mintObserved ? (h.holderUnsettled ? "Who holds it now could not be confirmed, so it may have moved since." : "A move that names no item leaves no transaction in that list, so a sale can be missing from it.") : "Its life before the first of them is not in that list, so an earlier sale can be missing."}` : `  Not all of its history was read (${read} of ${h.totalIsAtLeast ? "at least " : ""}${h.totalSignatures} transactions), so a sale can sit in the rest.`;
   const unsure = maybe[maybe.length - 1];
   if (unsure) return say("unverifiable", `No sale is proven, and ${maybe.length} move(s) of it may have been one. The newest of those${unsure.time ? `, at ${unsure.time}` : ""}: ${unsure.label}.${gaps}`, evidence);
   if (changed === 0 && h.historyComplete) {
     return say("confirmed", "Confirmed: its complete history on chain shows it being minted and nothing else that moved it. It has never changed hands, so it cannot have been sold.", evidence, h.standard === "compressed" ? ["Which transactions touch a compressed NFT is known from the asset index's list of them."] : []);
   }
-  return say("unverifiable", `${changed === 0 ? "No move of it" : `It changed hands ${changed} time(s), and no payment for it`} was seen in the transactions read. ${changed === 0 ? "" : "A gift, a listing or a move between one person's own wallets looks like that, and so does a sale that was paid for elsewhere."}${gaps}`.trim(), evidence);
+  return say("unverifiable", `${changed === 0 ? "No move of it" : `It changed hands ${changed} time(s), and no payment for it`} was seen in the transactions read.${changed === 0 ? "" : " A gift, a listing or a move between one person's own wallets looks like that, and so does a sale that was paid for elsewhere."}${gaps}`.trim(), evidence);
 }
 
 /** A complete transfer-free history rules out an on-chain resale; transfers alone cannot prove one. */
@@ -413,8 +417,9 @@ async function verifyUntraded(mint: string): Promise<Omit<VerificationResult, "r
   }
   if (!prov) {
     // Magic Eden's record is one quick read, and one sale in it settles "never".
-    const seen = await untradedFromMarketplace(mint, base);
-    return seen.verdict === "contradicted" ? seen : ((await untradedFromOlderHistory(mint, base)) ?? seen);
+    const known: { item?: boolean } = {};
+    const seen = await untradedFromMarketplace(mint, base, known);
+    return seen.verdict === "contradicted" ? seen : ((await untradedFromOlderHistory(mint, base, known.item === true)) ?? seen);
   }
 
   const transfers = prov.events.filter((e) => e.event === "transferred");
@@ -589,6 +594,8 @@ async function olderOwnership(mint: string, wallet: string, claim: string): Prom
     const other = indexed && indexed !== wallet && sol.isOnEd25519Curve(indexed) ? indexed : null;
     const [atMagicEden, otherHolds] = await Promise.all([sol.walletHoldsMint(sol.MAGIC_EDEN_ESCROW, mint), other ? sol.walletHoldsMint(other, mint) : null]);
     if (other && otherHolds) return say("contradicted", `Contradicted: no token account of ${wallet} holds this item right now, and one of ${other} does.`);
+    const listedBy = atMagicEden ? await me.sellerInEscrow(mint, AbortSignal.timeout(8_000)) : null;
+    if (listedBy) return say("unverifiable", `${listedBy === wallet ? `Most likely yes: the item is in Magic Eden's escrow account, where a listing keeps an item until it sells, and Magic Eden's own record names ${wallet} as its seller. It stays theirs until then.` : `Most likely not: the item is in Magic Eden's escrow account, where a listing keeps an item until it sells, and Magic Eden's own record names another wallet, ${listedBy}, as its seller.`} The escrow account does not name the seller, so this rests on Magic Eden's word.`, MAGIC_EDEN_SAYS);
     if (atMagicEden) return say("unverifiable", `No token account of ${wallet} holds this item right now: it is in Magic Eden's escrow account, where a listing keeps an item until it sells. That account does not name the seller, so whether ${wallet} listed it, and so still owns it, cannot be told from the chain.`, MAGIC_EDEN_SAYS);
     // The index is minutes behind at times, so its word counts only once the item is known not to have been listed since.
     if (other && otherHolds === null && atMagicEden === false) return say("contradicted", `Contradicted: no token account of ${wallet} holds this item right now, and the asset index names ${other} as its owner.`);
@@ -770,6 +777,19 @@ async function verifyOwnership(mint: string, wallet: string): Promise<Omit<Verif
         ? `an OpenSea listing account (${acct.owner}), owned by OpenSea's Solana protocol program, where an OpenSea listing keeps the item`
         : null;
   if (venue) {
+    // The escrow does not say whose it is. Magic Eden's own record does, and a moderator turned away a real seller for want of it.
+    const seller = acct.owner === sol.MAGIC_EDEN_ESCROW ? await me.sellerInEscrow(mint, AbortSignal.timeout(8_000)) : null;
+    if (seller) {
+      return {
+        ...base,
+        verdict: "unverifiable",
+        explanation: seller === wallet
+          ? `Most likely yes: the item is in Magic Eden's escrow, where a listing keeps it, and Magic Eden's own record names ${wallet} as its seller. It stays theirs until it sells. The chain does not say whose listing it is, so this rests on Magic Eden's word.`
+          : `Most likely not: the item is in Magic Eden's escrow, where a listing keeps it, and Magic Eden's own record names another wallet, ${seller}, as its seller. The chain does not say whose listing it is, so this rests on Magic Eden's word.`,
+        evidence: [...evidence, { source: `Magic Eden token record for ${mint}`, method: "The marketplace's own record of the listed item.", observed: `seller ${seller}` }],
+        caveats,
+      };
+    }
     return {
       ...base,
       verdict: "unverifiable",
@@ -1025,6 +1045,37 @@ const roomFor = (claimed: number, figure: number, slack: number): number =>
   Math.min(HALF_UNIT * 10 ** -writtenDecimals(claimed), figure * PRICE_ROUNDING_CAP) + slack;
 
 /**
+ * A sale of an older token NFT or a compressed one, whose marketplace
+ * instructions are not decoded here. Two records settle it together: Magic
+ * Eden's own of this transaction, and the chain's of who had the item after it
+ * and what the seller gained. Null when they do not both have it.
+ */
+async function olderSale(signature: string, item: string, claimed: number | undefined, wanted: { code: string | null; mint: string | null; label: string }, currencyAsked: boolean): Promise<Pick<VerificationResult, "verdict" | "explanation" | "evidence" | "caveats"> | null> {
+  const s = await recordedSaleOf(item, signature);
+  if (!s) return null;
+  const unit = s.currency ?? "units of another token";
+  const evidence: Evidence[] = [
+    { source: `Magic Eden token activity for ${item}`, method: "The marketplace's own row for this transaction.", observed: `a sale${s.price !== null ? ` for ${s.price} ${unit}` : ""}, seller ${s.seller}, buyer ${s.buyer}` },
+    { source: `Solana transaction ${signature}`, method: "The item's holder before and after, and what the seller's own balance gained.", observed: `the item went to ${s.buyer}${s.gained !== null ? `, and ${s.seller} received ${s.gained} ${unit}` : ""}${s.time ? `, block time ${s.time}` : ""}` },
+  ];
+  const caveats = [
+    "Two records settle this together. The marketplace's own instruction is not decoded here for this kind of item.",
+    ...(s.items > 1 ? [`${s.items} items moved in this transaction, so what the seller received can be for more than this one.`] : []),
+  ];
+  const story = `Magic Eden recorded this transaction as a sale of the item${s.price !== null ? ` for ${s.price} ${unit}` : ""}, and the chain shows the item going to that buyer in it${s.gained !== null ? ` and the seller receiving ${s.gained} ${unit}` : ""}`;
+  const answer = (verdict: Verdict, explanation: string) => ({ verdict, explanation, evidence, caveats });
+  if (claimed === undefined && !currencyAsked) return answer("confirmed", `Confirmed by two records: ${story}.`);
+  // A price is settled only where the money on chain fits the record.
+  if (!s.paid || s.price === null || s.currency === null) return answer("unverifiable", `${story}. What was paid could not be matched on chain, so ${claimed === undefined ? "the currency" : "the price"} is neither confirmed nor contradicted.`);
+  if (wanted.code !== s.currency) return answer("contradicted", `Contradicted: ${story}. It was paid in ${s.currency}, not ${wanted.label}.`);
+  if (claimed === undefined) return answer("confirmed", `Confirmed by two records: ${story}.`);
+  if ([s.price, s.gained!].some((f) => near(f, claimed, roomFor(claimed, f, 0)))) return answer("confirmed", `Confirmed by two records: ${story}.`);
+  // A buyer's total can carry a fee and a royalty on top, and a seller's share can be short of both.
+  if (claimed < Math.min(s.price, s.gained!) * 0.8 || claimed > Math.max(s.price, s.gained!) * 1.35) return answer("contradicted", `Contradicted: ${story}. ${claimed} ${wanted.label} is not close to either.`);
+  return answer("unverifiable", `${story}. ${claimed} ${wanted.label} matches neither, and is near enough to be one of them with fees or a royalty added or taken off, so the price is neither confirmed nor contradicted.`);
+}
+
+/**
  * A sale, checked against the transaction it names.
  *
  * The feeds quote one fill differently: Magic Eden reported 0.0039 SOL and
@@ -1084,12 +1135,14 @@ async function verifySale(signature: string, item: string, claimed: number | und
   const at = read.time ? `, block time ${read.time}` : "";
   const itemMove = read.movedAsToken ? "token transfer" : "Metaplex Core transfer";
   if (read.status === "cannot-tell") {
+    const settled = await olderSale(signature, item, claimed, wanted, currencyArg !== undefined).catch(() => null);
+    if (settled) return { ...base, ...settled };
     return {
       ...base,
       verdict: "unverifiable",
       explanation: `${read.reason} The claim is neither confirmed nor contradicted.`,
       evidence: [{ source: where, method: `Read with getTransaction and decoded for this item's ${itemMove}.`, observed: `could not decide${at}` }],
-      caveats: read.notes,
+      caveats: [...read.notes, ...(read.movedAsToken ? ["get_asset_provenance shows who gave the item up in this transaction and what that wallet was paid."] : [])],
     };
   }
   if (read.status === "not-a-sale") {

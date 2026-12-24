@@ -372,6 +372,29 @@ check("with no endpoint listing its transactions, the recorded sales and the new
   }
 });
 
+check("a Core item whose transactions are not listed: its holder and its recorded sales, with the rest called missing", async () => {
+  const [sold, listed] = await ask([{ mint: w.CARD }, { mint: w.CARD_LISTED }], { OLDER_LISTS: "down" });
+  const d = sold.structuredContent;
+  assert.ok(!sold.isError, JSON.stringify(d).slice(0, 300));
+  assert.equal(d.currentOwner, CAROL);
+  assert.deepEqual(d.events.map((e) => e.event), ["unread_gap", "transferred", "transferred"]);
+  assert.deepEqual([d.events[2].seller, d.events[2].buyer, d.events[2].price, d.events[2].currency], [BOB, CAROL, 2, "SOL"]);
+  assert.equal(d.historyComplete, false);
+  assert.match(d.summary, new RegExp(`${CAROL} holds it now.*full history is missing.*2 sale\\(s\\) of it, the last on 2025-\\d\\d-\\d\\d for 2 SOL, from ${BOB} to ${CAROL}`));
+  assert.match(listed.structuredContent.summary, /in Magic Eden's own account now.*still belongs to the wallet that listed it.*shows no sale of it, which does not mean/);
+});
+
+check("a compressed item with the index down: its recorded sale, and a holder nobody could read", async () => {
+  const [sold, none] = await ask([{ mint: w.SMALL_SOLD }, { mint: w.SMALL }], { OLDER_INDEX: "down" });
+  const d = sold.structuredContent;
+  assert.ok(!sold.isError, JSON.stringify(d).slice(0, 300));
+  assert.equal(d.currentOwner, null);
+  assert.equal(d.historyComplete, false);
+  assert.match(d.summary, /Who holds it now could not be read.*1 sale\(s\) of it.*for 2 SOL/);
+  // Nothing known at all stays a failure, and is never told as an empty history.
+  assert.ok(none.isError, JSON.stringify(none.structuredContent).slice(0, 300));
+});
+
 check("get_asset_provenance answers for all of them", async () => {
   const [story, small, coin] = await ask([{ mint: w.STORY }, { mint: w.SMALL }, { mint: w.COIN }]);
   assert.ok(!story.isError, JSON.stringify(story.structuredContent).slice(0, 300));
@@ -387,6 +410,142 @@ check("with the asset index down, a compressed NFT is unread, never \"no such it
   assert.doesNotMatch(small.structuredContent.message, /not a Core|no account|does not exist/i);
   assert.ok(!story.isError);
   assert.equal(story.structuredContent.previousWallet.wallet, BOB);
+});
+
+// A trader's own sale of a Mad Lad, with its transaction, was "could not be decoded" (2026-12-24).
+check("a sale of an older NFT is settled by Magic Eden's record and the chain together", async () => {
+  const sale = (value, more = {}) => verifyClaim({ claim: "sale", subject: TX.sale, item: w.STORY, ...(value === undefined ? {} : { value }), ...more });
+  for (const price of [undefined, 5, 4.9]) {
+    const r = await sale(price);
+    assert.equal(r.verdict, "confirmed", `${price}: ${r.explanation}`);
+    assert.match(r.explanation, /Magic Eden recorded this transaction as a sale of the item for 5 SOL.*the seller receiving 4\.9 SOL/);
+    assert.equal(r.evidence.length, 2);
+  }
+  // Half and twice are wrong; a buyer's total with a royalty on top may be right.
+  for (const price of [2.5, 10]) assert.equal((await sale(price)).verdict, "contradicted", String(price));
+  assert.equal((await sale(5.6)).verdict, "unverifiable");
+  const dollars = await sale(5, { currency: "USDC" });
+  assert.equal(dollars.verdict, "contradicted");
+  assert.match(dollars.explanation, /paid in SOL, not USDC/);
+});
+
+check("a recorded sale the chain does not bear out is not confirmed or denied by price", async () => {
+  // The seller gained 2 SOL where the record says 5.
+  const priced = await verifyClaim({ claim: "sale", subject: TX.mispaid, item: w.MISPAID, value: 9 });
+  assert.equal(priced.verdict, "unverifiable", priced.explanation);
+  assert.match(priced.explanation, /could not be matched on chain/);
+  // Another transaction of the same item is no sale, whatever the feed holds beside it.
+  const listing = await verifyClaim({ claim: "sale", subject: TX.list, item: w.STORY });
+  assert.notEqual(listing.verdict, "confirmed", listing.explanation);
+});
+
+check("an item in Magic Eden's escrow: whose listing it is, by Magic Eden's record", async () => {
+  const own = (wallet) => verifyClaim({ claim: "ownership", subject: w.FRESH.escrow[1], wallet });
+  try {
+    w.world.seller = ALICE;
+    const hers = await own(ALICE);
+    assert.equal(hers.verdict, "unverifiable");
+    assert.match(hers.explanation, /^Most likely yes: .*names .* as its seller/);
+    const his = await own(BOB);
+    assert.match(his.explanation, new RegExp(`^Most likely not: .*${ALICE}`));
+  } finally {
+    w.world.seller = null;
+  }
+});
+
+/** Alice lists on Tensor and sells to Bob, who lists it again; the price changes in between hide both. */
+const relisted = (item) => {
+  const { TENSOR } = w.PROGRAMS;
+  item.add({ to: ALICE });
+  item.add({ from: ALICE, to: item.at, programs: [TENSOR] });
+  for (let n = 0; n < 8; n++) item.add({ from: item.at, to: item.at, programs: [TENSOR] });
+  item.add({ from: item.at, to: BOB, programs: [TENSOR], pays: [ALICE, 4.9] });
+  item.add({ from: BOB, to: item.at, programs: [TENSOR] });
+  for (let n = 0; n < 12; n++) item.add({ from: item.at, to: item.at, programs: [TENSOR] });
+  return item.mint;
+};
+check("a marketplace's account before and after unread transactions does not make it the first lister's item", async () => {
+  const unknown = await olderHistory(relisted(w.place("relisted, listing unread", "tensor")), 15);
+  assert.notEqual(unknown.heldFor, ALICE, unknown.currentOwnerNote);
+  // The listing itself names the seller.
+  const known = await olderHistory(relisted(w.place("relisted, listing read", "tensor", { listed: BOB })), 15);
+  assert.equal(known.heldFor, BOB, known.currentOwnerNote);
+});
+check("after such a stretch, a sale is still a sale, to a stranger or back to the first owner", async () => {
+  for (const [label, buyer] of [["relisted and sold on", CAROL], ["relisted and bought back", ALICE]]) {
+    const item = w.place(label, buyer);
+    relisted(item);
+    item.add({ from: item.at, to: buyer, programs: [w.PROGRAMS.TENSOR], pays: [BOB, 7] });
+    const newest = moves(await olderHistory(item.mint, 15)).at(-1);
+    assert.match(newest.label, new RegExp(`^sold on Tensor: .*7 SOL, went to ${BOB}`), `${label}: ${newest.label}`);
+    assert.equal(newest.seller, BOB);
+  }
+});
+check("asked before and right after a sale, the second answer has the sale", async () => {
+  const item = w.place("looked at, bought, looked at again", ALICE);
+  item.add({ to: ALICE });
+  assert.equal((await verifyClaim({ claim: "never-traded", subject: item.mint })).verdict, "confirmed");
+  item.add({ from: ALICE, to: BOB, programs: [w.PROGRAMS.TENSOR], pays: [ALICE, 5] });
+  w.holdersByIndex.set(item.mint, BOB);
+  assert.equal((await verifyClaim({ claim: "never-traded", subject: item.mint })).verdict, "contradicted");
+  const h = await olderHistory(item.mint, 25);
+  assert.equal(h.currentOwner, BOB);
+  assert.equal(moves(h).filter((e) => e.seller === ALICE).length, 1);
+});
+check("an index that answers late does not cost the whole answer", async () => {
+  const item = w.place("sent on, with a slow index", CAROL);
+  item.add({ to: ALICE });
+  item.add({ from: ALICE, to: BOB, programs: [w.PROGRAMS.M2], pays: [ALICE, 5] });
+  w.world.slowIndex = 6_000;
+  try {
+    const h = await olderHistory(item.mint, 15);
+    assert.equal(h.historyComplete, false);
+    assert.equal(moves(h).filter((e) => e.seller === ALICE).length, 1);
+    assert.notEqual(h.currentOwnerNote, `${BOB} holds it now.`);
+  } finally {
+    w.world.slowIndex = 0;
+  }
+});
+check("with nobody to confirm the holder, nothing is called complete, certain or never sold", async () => {
+  const item = w.place("a holder nobody could confirm", ALICE);
+  item.add({ to: ALICE });
+  w.world.index = "down";
+  w.world.accounts = "down";
+  try {
+    const h = await olderHistory(item.mint, 25);
+    assert.equal(h.historyComplete, false);
+    assert.match(h.currentOwnerNote, /had it after its newest listed transaction\. .*not checked/);
+    const never = await verifyClaim({ claim: "never-traded", subject: item.mint });
+    assert.equal(never.verdict, "unverifiable");
+    assert.match(never.explanation, /could not be confirmed, so it may have moved since/);
+  } finally {
+    w.world.index = "up";
+    w.world.accounts = "up";
+  }
+});
+check("an NFT that was compressed before is not \"never sold\": its life before is not in the list", async () => {
+  const item = w.place("decompressed by its owner", ALICE);
+  item.add({ to: ALICE, programs: [w.PROGRAMS.BUBBLEGUM] });
+  const h = await olderHistory(item.mint, 25);
+  assert.equal(moves(h)[0].event, "decompressed");
+  assert.equal(h.historyComplete, false);
+  const never = await verifyClaim({ claim: "never-traded", subject: item.mint });
+  assert.equal(never.verdict, "unverifiable");
+  assert.match(never.explanation, /Its life before the first of them is not in that list/);
+});
+check("a trade is told as one, and the last sale is found behind a run of offers", async () => {
+  const traded = w.place("traded for another", BOB);
+  traded.add({ to: ALICE });
+  traded.add({ from: ALICE, to: BOB, programs: [w.PROGRAMS.TENSOR], pays: [ALICE, 2], beside: [[w.SWEPT, BOB, ALICE]] });
+  const label = moves(await olderHistory(traded.mint, 25)).at(-1).label;
+  assert.match(label, new RegExp(`was also given another item in it, ${w.SWEPT}, so this looks like a trade`));
+  const offers = w.place("sold and then only offers", BOB);
+  offers.add({ to: ALICE });
+  offers.add({ from: ALICE, to: offers.at, programs: [w.PROGRAMS.TENSOR] });
+  for (let n = 0; n < 17; n++) offers.add({ from: offers.at, to: offers.at, programs: [w.PROGRAMS.TENSOR] });
+  offers.add({ from: offers.at, to: BOB, programs: [w.PROGRAMS.TENSOR], pays: [ALICE, 3] });
+  for (let n = 0; n < 20; n++) offers.add({ programs: [w.PROGRAMS.TENSOR] });
+  assert.ok(moves(await olderHistory(offers.mint, 15)).some((e) => e.buyer === BOB), "the sale is among the rows");
 });
 
 for (const [name, fn] of queue) {

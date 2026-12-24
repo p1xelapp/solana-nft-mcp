@@ -366,7 +366,8 @@ function summarize(rows: SourceStatusRow[]): string {
   const checked = rows.filter((r) => r.ok !== null);
   const answering = checked.filter((r) => r.ok);
   const down = checked.filter((r) => !r.ok);
-  const parts = [`${answering.length} of ${checked.length} sources answering`];
+  // By name: "is Magic Eden down" was answered with a count.
+  const parts = [`${answering.length} of ${checked.length} sources answering${answering.length ? ` (${answering.map((r) => r.name).join(", ")})` : ""}`];
   if (down.length > 0) parts.push(`${down.map((r) => r.name).join(", ")} not answering`);
   for (const c of formatChanges()) parts.push(`${c.source} answers, but its ${c.what} came in a form this version does not read, so updating this server may help`);
   if (!os.openSeaEnabled()) parts.push(`OpenSea off (${os.openSeaState().source === "none" ? "no key" : "key unusable"})`);

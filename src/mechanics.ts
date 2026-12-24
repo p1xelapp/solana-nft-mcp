@@ -1254,6 +1254,96 @@ export const MECHANICS: MechanicsEntry[] = [
     keywords: ["closed", "closed marketplace", "shut down", "shutdown", "defunct", "exchange art", "exchange.art", "hyperspace", "formfunction", "solanart", "coral cube", "coralcube"],
   },
   {
+    id: "q-how-to-sell",
+    category: "question",
+    title: "How do I sell an NFT or a digital card?",
+    plain:
+      "Open a marketplace that takes its collection (get_collection_stats shows which have it for sale), type the site's address yourself, and connect the wallet that holds the item. Then either list it at your price and wait, or accept an offer and be paid at once, usually less. You sign in your wallet; this server cannot. Before setting a price, look at get_collection_sales for what similar ones really sold for.",
+    pitfall:
+      "Read the amount and the currency in the wallet before signing. Nobody buying from you needs your recovery phrase, a fee first, or a different site. To stop selling, cancel the listing on the marketplace where you made it.",
+    documented:
+      "Tensor's page on listing, cited here: pick the NFTs, set the price, and sign. Its page on fees says a listing costs its seller nothing.",
+    verified: true,
+    source: "https://docs.tensor.trade/trade/get-started-with-tensors-amm/sell-or-list.md",
+    sourceRead: "2026-12-24",
+    keywords: ["how to sell", "sell an nft", "sell my nft"],
+  },
+  {
+    id: "q-how-to-buy",
+    category: "question",
+    title: "How do I buy an NFT or a digital card?",
+    plain:
+      "You need a Solana wallet holding enough SOL for the price, the 2% and royalty some marketplaces add on top, and a little for the network. Find the collection here first: get_collection_stats gives its address and where it is cheapest. On the marketplace, check that the item belongs to that same address, press buy, read the amount in your wallet, and sign.",
+    pitfall:
+      "Copies use the same name and picture, so compare the collection's address and not the look. Type the marketplace's address yourself instead of following a link from a message. A purchase cannot be undone.",
+    documented:
+      "Tensor's page on fees, cited here: 2% for whoever takes a listing or a bid, plus the creator's royalty where it is enforced.",
+    verified: true,
+    source: "https://docs.tensor.trade/trade/fees-and-royalties.md",
+    sourceRead: "2026-12-23",
+    keywords: ["how to buy", "buy an nft", "buy a nft"],
+  },
+  {
+    id: "q-paper-or-digital",
+    category: "question",
+    title: "Paper comics and printed cards are not what this reads",
+    plain:
+      "This server knows nothing about printed comics or cards: it reads digital collectibles on Solana. A digital card can carry the same name as a printed one, such as Absolute Batman #1, and its price says nothing about the paper copy. For a graded copy, look at sold prices for the same issue, printing and grade on an auction site or in a price guide.",
+    pitfall:
+      "A few tokens do stand for a real graded card kept in a vault, such as Collector Crypt's. Those are read here, and each names its grading company and certificate number.",
+    documented:
+      "The README says what this server reads: digital collectibles on Solana, from the chain and from marketplaces.",
+    verified: true,
+    source: "https://github.com/p1xelapp/solana-nft-mcp#readme",
+    sourceRead: "2026-12-24",
+    keywords: ["cgc", "cbcs", "cgc graded"],
+  },
+  {
+    id: "q-child-and-wallet",
+    category: "question",
+    title: "Is it safe for my child to have a wallet?",
+    plain:
+      "A wallet has no parental controls and no bank behind it: whoever holds it can sign anything, and nothing signed can be undone. If a child collects, keep the recovery phrase yourself, keep in it only what you can afford to lose, and buy for them. Looking at a collection needs only the wallet's public address, which can move nothing.",
+    pitfall:
+      "Free gifts, a friendly stranger in a chat, and 'support' asking for the phrase are how wallets are emptied, and children are asked too. Agree that they show you before signing or sharing anything. Marketplaces set a minimum age in their terms.",
+    documented:
+      "Phantom says its support never asks for a recovery phrase, and not to follow links in token names or NFT descriptions.",
+    verified: true,
+    source: "https://help.phantom.com/articles/i-was-scammed-or-my-wallet-was-drained-what-can-i-do-5487893286291",
+    sourceRead: "2026-12-24",
+    keywords: ["parental", "underage", "parental control"],
+  },
+  {
+    id: "q-serial-number",
+    category: "question",
+    title: "Numbers on a card: 9/25 and #9",
+    plain:
+      "The first number is the item's serial and the second is how many were made in that run, as the maker wrote it: 9/25 is number 9 of 25. A # with one number is usually a serial too, though on a comic it is the issue. find_listings with lowestSerials looks for low ones for sale, and find_in_group looks for one number across several collections.",
+    pitfall:
+      "It is text the maker wrote. It does not prove that only 25 exist, and two items can carry the same number: get_collection_stats counts what is really there. Low serials, and a player's own shirt number, often cost more, but nobody has to pay it.",
+    documented:
+      "The edition number is informational only and creators are responsible for ensuring unique numbers.",
+    verified: true,
+    source: `${CORE}/edition`,
+    sourceRead: READ,
+    keywords: ["serial number", "serial", "numbered", "print run"],
+  },
+  {
+    id: "q-who-owns-this-wallet",
+    category: "question",
+    title: "Who is the person behind this wallet?",
+    plain:
+      "The chain does not say, and this server does not guess. An address is public and a person's name is not attached to it. What can be read is what the address holds (get_wallet_holdings), what it bought and sold (get_wallet_activity), and whether it is a known marketplace, vault or issuer, which these tools name when it is.",
+    pitfall:
+      "A name in a chat, a .sol name or a profile picture proves nothing: anybody can claim an address. To check that somebody controls one, have them sign a message or send a tiny amount from it. A public address is not permission to work out who somebody is.",
+    documented:
+      "Accounts have 5 fields: lamports, data, owner, executable, and rent_epoch. Each account is identified by a unique 32-byte address. (None of the five names a person, and the owner here is a program.)",
+    verified: true,
+    source: "https://github.com/solana-foundation/solana-com/blob/main/apps/docs/content/docs/en/core/accounts/account-structure.mdx",
+    sourceRead: "2026-12-24",
+    keywords: ["person behind", "dox", "doxx"],
+  },
+  {
     id: "q-list-on-tensor",
     category: "question",
     title: "How is an NFT listed on Tensor, and taken down again?",
@@ -1408,9 +1498,9 @@ export const MECHANICS: MechanicsEntry[] = [
     category: "question",
     title: "Are NFT sales taxed, and can this server work it out?",
     plain:
-      "In many countries yes, and the rules differ, so ask a tax adviser where you live. This server works out no tax. It can give the raw facts: get_wallet_activity lists a wallet's purchases and sales with date, price, currency and transaction link, and verify_claim checks a single sale on the chain.",
+      "In many countries yes, and the rules differ, so ask a tax adviser where you live. This server works out no tax and has no full list of trades. get_wallet_activity gives totals and matched resales for a wallet's recent activity, and verify_claim checks a single sale on the chain. For a list of every trade, use an explorer's export or a tax service that reads Solana wallets.",
     pitfall:
-      "Those lists can miss sales, and prices are in the currency paid, not in dollars on that day, so they are a starting point and not a tax record. Paying with SOL can count as selling the SOL as well.",
+      "Those totals can miss sales, and prices are in the currency paid, not in dollars on that day, so they are not a tax record. Paying with SOL can count as selling the SOL as well.",
     documented:
       "The US tax agency treats NFTs as digital assets, which are generally property. A taxable gain or loss has to be reported even when no form arrives, in dollars, and swapping one digital asset for another can itself be taxable.",
     verified: true,
@@ -2115,10 +2205,16 @@ export function mentions(haystack: string, query: string): boolean {
  * mechanics entry is worse than none, because it is read as an explanation of
  * the asset in front of the reader.
  */
+/** Whether a question is written mostly in another alphabet. "NFT" was the one word understood of a Japanese one, and it was answered with bridges. */
+export function inAnotherScript(topic: string): boolean {
+  const letters = String(topic ?? "").match(/\p{L}/gu) ?? [];
+  return letters.length > 0 && letters.filter((l) => !/\p{Script=Latin}/u.test(l)).length > letters.length / 2;
+}
+
 export function explainMechanics(topic: string): MechanicsEntry[] {
   const { phrase, words } = terms(topic);
-  // Nothing left in Latin letters: a rule may still know the word for theft in another script.
-  if (!phrase) return routesFor(String(topic ?? "")).flatMap((id) => MECHANICS.filter((e) => e.id === id));
+  // A rule may still know the word for theft in another script.
+  if (!phrase || inAnotherScript(topic)) return routesFor(String(topic ?? "")).flatMap((id) => MECHANICS.filter((e) => e.id === id));
 
   // --- exact identity first ------------------------------------------------
   const asked = new Set<string>([phrase, phrase.replace(/\s+/g, ""), phrase.replace(/\s+/g, "-"), ...phrase.split(" ")]);

@@ -224,7 +224,7 @@ what it left out.
 
 | Source | Answers | Key |
 |---|---|---|
-| Solana RPC (three public endpoints, rotated) | supply, current owner from decoded Core account bytes, transfer history, wallet age | none |
+| Solana RPC (two public endpoints; one of them keeps full history) | supply, current owner from decoded Core account bytes, transfer history, wallet age | none |
 | Asset index (DAS) on the public RPC | a second, independent opinion on ownership and wallet contents | none |
 | Magic Eden v2 | floors, listings, sales, activity, top traders, trending | none |
 | OpenSea v2 | second-marketplace floors, sales, supply, royalty, wallet transfers | self-issued |
@@ -292,11 +292,14 @@ checks current Core ownership against account bytes.
 - An older NFT's history can be thousands of transactions long, most of them price changes. The
   newest moves, the known sales and the mint are read first, and every stretch left out is marked
   in its place. Sales of older NFTs are told by who was paid, not by each marketplace's own format.
+- One free endpoint keeps the full history. When it does not list an item's transactions in time,
+  `get_asset_provenance` answers with the holder and the sales Magic Eden recorded, and says that
+  the rest is missing. Your own endpoint in `SOLANA_RPC_URL` helps if it keeps history.
 - Marketplace feeds: Magic Eden and OpenSea only. Tensor gives API access on request (its API
   page, read 2026-11-14), so its API is not called and its bids and pools stay unread.
   Fixed-price listings on Tensor and OpenSea are read from the chain with no key: one item's by
-  `get_asset`, one wallet's by `get_wallet_holdings`, and a Core collection's cheapest and count by
-  `get_collection_stats`, for collections of up to 37,000 items. Listings on Collector Crypt's own marketplace are read the same way,
+  `get_asset`, one wallet's by `get_wallet_holdings`, and a collection's cheapest and count by
+  `get_collection_stats`, for Core collections of up to 37,000 items and older ones of up to 20,000. Listings on Collector Crypt's own marketplace are read the same way,
   by the same three tools. Tensor's sales of Metaplex Core items, OpenSea's own Solana sales that Magic Eden's feed misses, and
   sales on Collector Crypt's own marketplace are decoded from the chain instead: one transaction at a time by `verify_claim` with
   `claim: "sale"`, and as a bounded scan by `get_recent_sales` with `chainScan: true`, each

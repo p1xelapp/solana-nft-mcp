@@ -200,6 +200,26 @@ function wordFit(query: string, texts: readonly string[]): { full: number[]; nea
   return { full: missing.flatMap((m, i) => (m.length === 0 ? [i] : [])), nearest, missing: missing[nearest] ?? [] };
 }
 
+const lettersOf = (s: string): string => s.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]/g, "");
+/** Whether two names differ by one letter, or by two when they are long: changed, added, left out, or two swapped. */
+export function nearlySame(a: string, b: string): boolean {
+  const [x, y] = [lettersOf(a).slice(0, 60), lettersOf(b).slice(0, 60)];
+  const most = Math.min(x.length, y.length) >= 10 ? 2 : 1;
+  if (x === y || Math.min(x.length, y.length) < 5 || Math.abs(x.length - y.length) > most) return false;
+  let before: number[] = [];
+  let row = Array.from({ length: y.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= x.length; i++) {
+    const next = [i];
+    for (let j = 1; j <= y.length; j++) {
+      let d = Math.min(row[j]! + 1, next[j - 1]! + 1, row[j - 1]! + (x[i - 1] === y[j - 1] ? 0 : 1));
+      if (i > 1 && j > 1 && x[i - 1] === y[j - 2] && x[i - 2] === y[j - 1]) d = Math.min(d, before[j - 2]! + 1);
+      next.push(d);
+    }
+    [before, row] = [row, next];
+  }
+  return row[y.length]! <= most;
+}
+
 /** Everything an entry is known by. */
 export const entryText = (e: RegistryEntry): string => [e.name, ...(e.aliases ?? []), ...e.keywords, e.id.replace(/-/g, " "), (e.meSymbol ?? "").replace(/_/g, " ")].join(" ");
 const quoted = (words: readonly string[]): string => words.slice(0, 3).map((w) => `"${w}"`).join(" or ");
@@ -470,7 +490,16 @@ function sitesIn(text: string): string[] {
   // "What is the floor of Cook.fun DRiP Collectibles" is about a collection.
   if (/\s/.test(text.trim()) && [text.trim(), questionSubject(text)].some((t) => t !== null && isKnownText(t))) return [];
   const alone = (t: string) => t.replace(/^[<("'[{\u2018\u201c]+/, "").replace(/[>)"'\]}.,;:!?\u2019\u201d]+$/, "");
-  const words = text.replace(/\[\.\]|\(\.\)/g, ".").trim().split(/\s+/).map(alone);
+  // One link can stand right behind another: "[https://a](https://b)" shows the first and opens the second.
+  const words = text
+    .replace(/\[\.\]|\(\.\)/g, ".")
+    .replace(/\]\s*\(|[|,;<>"]+/g, " ")
+    .replace(/([^\s/?&=])(?=https?:\/\/)/gi, "$1 ")
+    .trim()
+    .split(/\s+/)
+    .map(alone)
+    .filter(Boolean);
+  const aboutASite = /\b(?:links?|sites?|urls?|websites?|pages?|connect\w*|open\w*|click\w*|visit\w*|go(?:ing)? to|went to|log ?in|sign ?in|mint\w*|claim\w*|safe|legit|scam\w*|real|fake|trust\w*|https?|www)\b/i.test(text);
   const found = words.flatMap((word) => {
     // "link:https://..." and "(see)https://...": what stands in front is no part of it, unless it is a site itself.
     const at = word.search(/https?:\/\//i);
@@ -485,6 +514,8 @@ function sitesIn(text: string): string[] {
     const known = LINK_HOSTS.includes(host.toLowerCase());
     if (known) return words.length === 1 ? [w] : [];
     if (borrowedName(host) === null && !SITE_ENDING.test(host)) return [];
+    // "my wallet was drained.help me": a full stop with no space after it, between two plain words.
+    if (borrowedName(host) === null && words.length > 2 && !aboutASite && /^\p{L}+\.(?:help|me|my|it|is|so|in|to|us|now|how|do|can|please|be|at|am|as|no)$/iu.test(host)) return [];
     // "LaserCat397.eth" and "PUMP.RPG Genesis" are collections, not sites.
     return isKnownText(w) ? [] : [w];
   });
@@ -1703,15 +1734,21 @@ async function runIdentify(q: string, signal: AbortSignal, timedOut: () => boole
     const others = nameCandidates.filter((s) => !fits.includes(s));
     const some = (list: string[]) => list.slice(0, 5).join(", ") + (list.length > 5 ? `, and ${list.length - 5} more` : "");
     const listed = some(nameCandidates);
+    // One letter off a real name is a typing slip, or a copy named to pass for it.
+    const close = missing.length > 0 ? nameCandidates.filter((s, i) => nearlySame(q, s) || nearlySame(q, candidateNames[i] ?? "")) : [];
     summary =
-      (missing.length > 0
+      (close.length > 0
+        ? `No collection here is named "${shown}", and ${some(close)} is spelled almost the same. If you typed it from memory, that is probably the one. If an item or a page really says "${shown}", take care: a changed letter is how copies are named, so check its collection address before buying.`
+        : missing.length > 0
         ? `No exact match for "${shown}". The closest ${nameCandidates.length} names in the Magic Eden directory are ${listed}; the nearest, ${nameCandidates[nearest]}, does not contain ${quoted(missing)}, so confirm before using one. ${NEAR_MISS}`
         : (fits.length === 1
             ? `"${shown}" fits one collection in the Magic Eden directory best (${fits[0]}).`
             : `"${shown}" matches ${fits.length} collections in the Magic Eden directory (${some(fits)}).`) +
           (others.length > 0 ? ` Near names that lack one of its words: ${some(others)}.` : "")) +
       (lookalikes.length ? ` ${LOOKALIKE_WARNING}` : "");
-    followUpQuestion = missing.length > 0
+    followUpQuestion = close.length > 0
+      ? `Did you mean ${close.slice(0, 5).join(" or ")}? If not, paste the marketplace link or an item's address.`
+      : missing.length > 0
       ? `Is it one of these instead (${nameCandidates.slice(0, 5).join(", ")})? Otherwise paste its marketplace link or an item's address, or ask again once it has gone on sale.`
       : `Which collection do you mean (${nameCandidates.slice(0, 5).join(", ")})? Reply with one of those symbols or its Magic Eden link, or add a word to narrow it.`;
     confidence = "low";

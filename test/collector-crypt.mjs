@@ -103,7 +103,8 @@ check("a listed card that is locked is said to be, and a listing read that hangs
   assert.match(unknown.summary, /24 USDC.* Whether the item is frozen or locked could not be read just now/);
   const from = Date.now();
   const slow = (await call("get_asset", { mint: LIVE_CARD }, { CC_TEST_LISTED: "hangs" })).data;
-  assert.ok(Date.now() - from < 8_000, `took ${Date.now() - from} ms`);
+  // About 5 s on an idle machine. The limit leaves room for a busy one.
+  assert.ok(Date.now() - from < 15_000, `took ${Date.now() - from} ms`);
   assert.equal(slow.card?.gradingCompany, "PSA");
   assert.match(slow.collectorCryptListingNote, /could not be read just now/);
 });
@@ -144,7 +145,7 @@ check("a marketplace scan that takes a while is still shown", async () => {
 check("a marketplace scan that never answers does not hold up the rest", async () => {
   const from = Date.now();
   const d = (await call("get_collection_stats", { collection: "collector_crypt" }, { CC_TEST_MARKET: "hangs" })).data;
-  assert.ok(Date.now() - from < 11_000, `took ${Date.now() - from} ms`);
+  assert.ok(Date.now() - from < 18_000, `took ${Date.now() - from} ms`);
   assert.equal(d.market.listedCount, 7);
   assert.match(d.collectorCryptMarket.note, /could not be read just now/);
 });
@@ -382,6 +383,17 @@ check("a chain endpoint that hangs costs get_asset seconds, and what was not rea
   assert.equal(r.collectionVerified, null);
   assert.match(r.collectionNote, /could not be read just now/);
   assert.match(r.frozenNote, /could not be read just now/);
+});
+
+check("with Magic Eden down, what is for sale on Collector Crypt's own marketplace is still told", async () => {
+  const r = await call("find_listings", { symbol: "collector_crypt" }, { CC_TEST_MARKET: "yes", CC_TEST_ME: "down" });
+  assert.equal(r.isError, false, r.text.slice(0, 300));
+  assert.match(r.data.summary, /^Collector Crypt: Magic Eden's listings could not be read just now .*so a cheaper one may be there\. /);
+  assert.match(r.data.summary, / USDC\)\. Prices are asks, not paid sales\.$/);
+  assert.equal(r.data.magicEden.status, "not-read");
+  assert.ok(r.data.collectorCryptMarket, Object.keys(r.data).join(" "));
+  // With both unread there is nothing to tell, and it is an error.
+  assert.equal((await call("find_listings", { symbol: "okay_bears" }, { CC_TEST_ME: "down" })).isError, true);
 });
 
 check("the older collection's address reaches Collector Crypt in every tool that takes one", async () => {

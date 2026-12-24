@@ -126,7 +126,7 @@ The output is a story: `minted -> listed (Magic Eden) -> transferred -> current 
 | `get_floor_prices` | ME | Batch of up to 10, sequential through one gate |
 | `get_recent_sales` | ME | Walks up to 500 activity events for true sales (`buyNow`); reports how much it scanned so quiet markets are explainable |
 | `get_asset` | ME + chain | Marketplace view AND authoritative on-chain owner side by side; flags possible escrow ownership |
-| `get_asset_provenance` | chain | Decoded ownership history; depth-capped, with the transactions it could not read counted |
+| `get_asset_provenance` | chain, ME as backup | Decoded ownership history; depth-capped, with the transactions it could not read counted. When the chain lists none in time, the holder and Magic Eden's recorded sales |
 | `get_wallet_holdings` | ME + chain | Two independent readers, the gap between them named, and airdrop spam labelled with the reason it was labelled |
 | `find_in_group` | ME + chain | One edition number hunted across a whole family of collections in batches, each match measured against that collection's own floor |
 

@@ -26,11 +26,38 @@ const FAMILY = "(?:son|daughter|kid|kids|child|children|grandson|granddaughter|n
 const BROWSING = /\bhow (?:do|can|to|does|should)\b(?: \w+){0,2} (?:list|sell|buy|see|find|make|view|bid|offer|check|sort|filter)\b|\b(?:collection|item|marketplace|listing|card|asset) page\b|\blink (?:to|of|for) (?:the|my|a|this|that)(?: \w+){0,2} (?:collection|card|item|nft|listing)\b|\b(?:picture|image|photo)s?\b(?: \w+){0,3} (?:blank|missing|broken|not load\w*)\b|\b(?:swept|sweeps?|sweeping)\b(?: \w+){0,3} floor\b/;
 
 const ROUTES: readonly Route[] = [
+  // Candy's own key can move a card without its holder, and did: that is the first thing to rule out, and a theft the second.
+  {
+    show: ["venue-candy-custody", "q-wallet-drained"],
+    when: /\bcandy\b(?: \w+){0,3} (?:moved|took|taken|taking|transferred|removed|froze|frozen|locked|pulled|clawed|recalled|confiscated|seized|burned)\b(?: \w+){0,4} (?:my|our|it|them|cards?|nfts?|items?|collectibles?)\b|\b(?:my|our)\b(?: \w+){0,3} (?:was|were|got|been) (?:moved|taken|transferred|frozen|removed)\b(?: \w+){0,4} by candy\b|\b(?:can|could|will|does|is) candy\b(?: \w+){0,3} (?:take|move|freeze|remove|seize|transfer|burn|allowed to)\b/,
+    unless: /\b(?:support|admin|mod|agent|guy|someone|somebody|dm|message|email|link|migrat\w*|solana|palm|phrase|password)\b/,
+  },
+  {
+    show: ["q-can-the-project-take-it-back", "q-wallet-drained"],
+    when: /\b(?:the|this) (?:issuer|project|team|company|creators?)\b(?: \w+){0,3} (?:moved|took|taken|taking|transferred|removed|froze|frozen|locked|pulled|clawed|recalled|confiscated|seized|burned)\b(?: \w+){0,4} (?:my|our|it|them|cards?|nfts?|items?|collectibles?)\b|\b(?:my|our)\b(?: \w+){0,3} (?:was|were|got|been) (?:moved|taken|transferred|frozen|removed)\b(?: \w+){0,4} by (?:the|this) (?:issuer|project|team|company|creators?)\b|\b(?:can|could|will|does|is) (?:the|this) (?:issuer|project|team|company|creators?)\b(?: \w+){0,3} (?:take|move|freeze|remove|seize|transfer|burn|allowed to)\b/,
+    unless: /\b(?:support|admin|mod|agent|guy|someone|somebody|dm|message|email|link|migrat\w*|solana|palm|phrase|password)\b/,
+  },
+  // Asked by a parent before anything happened. After, the rules on theft and refunds below are the ones that fit.
+  {
+    show: ["q-child-and-wallet", "q-is-this-a-scam"],
+    when: /\b(?:\d{1,2} ?(?:year|yr) ?old|parental|under ?age|minors?|age limit|old enough|(?:my|our) (?:son|daughter|kid|kids|child|children|grandson|granddaughter|nephew|niece|teenager|teen))\b/,
+    unless: new RegExp(`\\b(?:bought|buyed|spent|purchased|charged|paid|ordered|hacked|stole|stolen|scammed|sent|gave|clicked|lost|gift|give|send|christmas|birthday|sold|deleted|burned|downloaded|installed|missing|gone|empty|connected|shared|told|showed|tried|pressed|opened|link|tax\\w*)\\b|\\b(?:son|daughter|kid|child|teenager)s? (?:used|typed|signed|approved|opened)\\b|${SECRET}`),
+  },
+  {
+    show: ["q-paper-or-digital"],
+    when: /\b(?:paper|printed|physical)(?: \w+){0,2} (?:copy|copies|comics?|books?|issues?)\b|\bcgc\b|\bcbcs\b|\bcomic ?book (?:store|shop|worth|value)\b/,
+    unless: /\b(?:redeem\w*|vault\w*|token|copied|copycat)\b/,
+  },
+  {
+    show: ["q-who-owns-this-wallet"],
+    when: /\bwho(?:s| is| are| was)?\b(?: \w+){0,4} (?:behind|in real life|irl)\b|\b(?:person|guy|human|real name|identity|name) (?:behind|of|for)\b(?: \w+){0,4} (?:wallet|address|account)\b|\bwhose (?:wallet|address)\b|\b(?:dox+|unmask|identify the (?:person|owner))\b/,
+    unless: /\b(?:holds?|own(?:s|ed)? (?:this|the) (?:nft|card|item|collection)|behind the (?:project|collection))\b/,
+  },
   // "I must pay taxes before I can withdraw" is not a tax question.
   {
     show: ["q-is-this-a-scam", "q-taxes"],
     when: /\b(?:tax|taxes|fee|fees|deposit|charge|fine|penalty|bond)\b(?: \w+){0,8} (?:before|until|unless|so that|to|then)\b(?: \w+){0,5} (?:releas\w*|unlock\w*|unfreez\w*|unfroz\w*|withdraw\w*|get (?:my|the|it)|payout|paid out|receive|cash ?out)\b|\b(?:froze|frozen|locked|blocked|holding|held|withdraw\w*|releas\w*)\b(?: \w+){0,6} (?:until|unless|before|if|but) (?:i|we|you|they)\b(?: \w+){0,4} (?:pay|paid|send|deposit)\b/,
-    unless: /\b(?:irs|hmrc|accountant|tax return)\b|\b(?:marketplace|creator|network|royalty|gas|magic eden|tensor|opensea) (?:fee|fees|charge)\b/,
+    unless: /\b(?:irs|hmrc|accountant|tax return)\b/,
   },
   {
     show: ["q-taxes"],
@@ -75,6 +102,8 @@ const ROUTES: readonly Route[] = [
         "\\b(?:sold|moved)\\b(?: \\w+){0,8} (?:i didnt|i never|i did not|not by me)\\b",
         // Approved something.
         "\\b(?:signed|approved|accepted|authorized|confirmed)\\b(?: \\w+){0,5} (?:weird|strange|something|wrong|suspicious|bad|fake|transaction|popup|pop up|request|contract|without reading|by mistake)\\b",
+        "\\b(?:gone|missing|disappeared|vanished|empty) (?:right )?(?:after|when|since|once) i (?:\\w+ )?(?:minted|signed|clicked|connected|approved|opened|claimed|entered|installed|downloaded)\\b",
+        "\\ball (?:of )?(?:my|our)(?: \\w+){1,3} (?:are|is|have|has)(?: all| just| been)? (?:gone|missing|disappeared|vanished|taken)\\b",
         "\\b(?:the )?police\\b|\\breport (?:a |the |this |my |him |her )?(?:theft|scam\\w*|fraud|crime|thief)\\b|\\b(?:someone|somebody|they|he|she) (?:has|have|is in|got into|got in|have access to) (?:access to )?my (?:wallet|phantom|account|nfts?)\\b",
       ].join("|"),
     ),
@@ -117,6 +146,9 @@ const ROUTES: readonly Route[] = [
     show: ["q-is-this-a-scam"],
     when: new RegExp(
       [
+        "\\bmet (?:\\w+ )?(?:online|on (?:discord|telegram|instagram|facebook|twitter|x|tinder|whatsapp|reddit|a dating \\w+))\\b.*\\b(?:invest\\w*|withdraw\\w*|money|sol|trad(?:e|ing))\\b",
+        "\\bguarante\\w*(?: \\w+){0,3} (?:profits?|returns?|income|money|gains?)\\b|\\b(?:presale|pre sale|whitelist|investment group|trading group|signals? group)\\b",
+        "\\b(?:traded|swapped|exchanged)\\b(?: \\w+){0,8} (?:fake|worthless|not real)\\b|\\b(?:sent|paid)\\b(?: \\w+){0,10} (?:got|received|gave me) nothing\\b",
         "\\b(?:legit|legitimate|scams?|scam+(?:er|ers|ing|y)|phish\\w*|fraud\\w*|suspicious|sus|sketchy|shady|fishy|trustworthy|bait|trap|trick|too good to be true|guaranteed|10x|100x|screen ?shar\\w*|anydesk|teamviewer|remote access)\\b",
         "\\b(?:ask|asks|asked|asking|told|tells|telling|wants|wanted|pushing|pressuring|begging) (?:me|us|my \\w+) (?:to|for|that)\\b",
         `\\b${SECRET}\\b`,
@@ -208,7 +240,7 @@ const ROUTES: readonly Route[] = [
   },
   {
     show: ["q-company-closes"],
-    when: /\b(?:bankrupt\w*|ftx|out of (?:business|buisness)|shut(?:s|ting|ing)? (?:it )?down|shutdown|closes (?:down|shop)?|closing down|close down|goes (?:under|away|bust)|go (?:under|bust|away)|stops? existing|servers? (?:go|goes) (?:down|off)|disappears|folds)\b/,
+    when: /\b(?:candy|magic eden|opensea|tensor|phantom|collector crypt|the (?:company|site|project|marketplace|team))(?: digital)? (?:closes|closed|closing|dies|died|quits|fails|stops|ends|shuts|disappears|goes (?:away|under|broke))\b|\b(?:bankrupt\w*|ftx|out of (?:business|buisness)|shut(?:s|ting|ing)? (?:it )?down|shutdown|closes (?:down|shop)?|closing down|close down|goes (?:under|away|bust)|go (?:under|bust|away)|stops? existing|servers? (?:go|goes) (?:down|off)|disappears|folds)\b/,
   },
   {
     show: ["q-staking"],
@@ -228,7 +260,7 @@ const ROUTES: readonly Route[] = [
   },
   {
     show: ["q-copyright"],
-    when: /\b(?:copyright\w*|trademark\w*|t ?shirts?|tshirts?|hoodies?|mugs?|stickers?|posters?|logo|merch\w*|commercial(?:ly)?|own the (?:art\w*|image|picture|rights|character)|rights to|profile pic\w*|pfp of|print (?:it|my|the|this|and|out|copies)|use (?:my|the|it|this)(?: \w+){0,5} (?:for|on|in|as) (?:my |a |our )?(?:business|book|video|youtube|website|brand|company|store|shop|wall|cards?))\b/,
+    when: /\bwhat (?:do|did|does|am|will) (?:i|we|you|a buyer|the buyer) (?:actually |really |even )?(?:own|owning|get|getting|buy|buying|have)\b(?: (?:when|if|with|for|by|actually|really|exactly|after)\b.*)?$|\bdo i (?:actually |really )?own (?:it|the|this|my|anything)\b|\b(?:copyright\w*|trademark\w*|t ?shirts?|tshirts?|hoodies?|mugs?|stickers?|posters?|logo|merch\w*|commercial(?:ly)?|own the (?:art\w*|image|picture|rights|character)|rights to|profile pic\w*|pfp of|print (?:it|my|the|this|and|out|copies)|use (?:my|the|it|this)(?: \w+){0,5} (?:for|on|in|as) (?:my |a |our )?(?:business|book|video|youtube|website|brand|company|store|shop|wall|cards?))\b/,
   },
   {
     show: ["venue-collector-crypt"],
@@ -255,6 +287,10 @@ const ROUTES: readonly Route[] = [
   {
     show: ["q-which-marketplaces"],
     when: /\b(?:(?:which|what) (?:sites?|marketplaces?|markets?|places?|apps?)|where (?:can|do|should) (?:i|you|we|people) (?:\w+ )?(?:sell|list|buy|trade))\b/,
+  },
+  {
+    show: ["q-lost-phone"],
+    when: /\bhow (?:do|can|to|does)\b(?: \w+){0,3} (?:log ?in|login|sign ?in|get into|open)\b(?: \w+){0,3} (?:app|site|wallet|account|phantom|here)\b/,
   },
   {
     show: ["q-cancel-approval"],
@@ -328,6 +364,11 @@ const ROUTES: readonly Route[] = [
     unless: /\b(?:royalt\w*|mint\w*|transfer fee|pools?|hybrid|network fee paid by|swap fee)\b/,
   },
   {
+    show: ["q-serial-number"],
+    // The slash is gone by now: "9/25" reads "9 25".
+    when: /\bmeans?\b.*\b\d{1,5}(?: of)? \d{1,6}\b|\b\d{1,5}(?: of)? \d{1,6}\b.*\bmeans?\b|\bnumbered \d+/,
+  },
+  {
     show: ["q-rarity"],
     when: /\b(?:rare|rarer|rarity|rarest|rank|ranked|ranking|low (?:serial|number)|serial (?:number )?worth|how many have|how common|uncommon|what (?:do|does)(?: \w+){0,3} (?:\d+ )?\d+ mean|numbered)\b/,
   },
@@ -335,6 +376,16 @@ const ROUTES: readonly Route[] = [
     show: ["q-worth-buying"],
     when: /\b(?:invest\w*|worth (?:buying|it|anything|something|keeping|holding)|go(?:ing)? up|gain value|lose value|too? late|good (?:time|deal|buy|idea)|best time|right time|make money|profit\w*|flip|flipping|should i (?:buy|sell|hold|wait)|will (?:it|they|this|my \w+)(?: \w+){0,3} (?:value|worth|price|moon)|when moon|bubble|dead now|are nfts dead)\b/,
     unless: /\bdead ?fellaz\b/,
+  },
+  {
+    show: ["q-how-to-sell", "q-cost-to-buy-or-sell"],
+    when: /\b(?:how|where|help|want|wanna|need|trying|like|ready|steps?|can i|should i|best (?:way|place))\b(?: \w+){0,6} (?:sell|selling|list|get rid of)\b|\bsell (?:my|this|these|it|them|an?)\b/,
+    unless: /\b(?:cant|cannot|wont|unable|buy ?back|back to|sell (?:it |them )?back|domains?|sns|bonfida|tensor|opensea|he|she|they|someone|tax\w*|did|last)\b/,
+  },
+  {
+    show: ["q-how-to-buy", "q-is-it-genuine"],
+    when: /\b(?:how|where|help|want|wanna|need|trying|like|ready|steps?|can i|best (?:way|place))\b(?: \w+){0,6} (?:buy|purchase|buying|get (?:a|an|my first|one|some))\b/,
+    unless: /\b(?:cant|cannot|wont|unable|buy ?back|he|she|they|someone|anyone|anybody|who|tax\w*|did|last|token|coin|bids?|offers?)\b/,
   },
   {
     show: ["q-lost-phone", "q-worth-buying"],

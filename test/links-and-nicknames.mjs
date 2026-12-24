@@ -168,6 +168,26 @@ await check("a link in a sentence to a site not known here is still refused", as
   assert.match(i.summary, /Do not connect a wallet/);
 });
 
+await check("a second link standing right behind a real one is the one spoken of", async () => {
+  // A message copied with its hidden link: it shows Magic Eden and opens the other.
+  for (const [text, site] of [
+    ["[https://magiceden.io/marketplace/mad_lads](https://evil.com/claim)", "evil.com"],
+    ["magiceden.io/marketplace/mad_lads,https://magiceden-claim.xyz/airdrop", "magiceden-claim.xyz"],
+    ["magiceden.io/marketplace/mad_lads|https://evil.com/x", "evil.com"],
+    ['<a href="https://evil.com/claim">https://magiceden.io/marketplace/mad_lads</a>', "evil.com"],
+  ]) {
+    const i = await identify(text);
+    assert.match(i.summary, new RegExp(`That link leads to ${site.replaceAll(".", "\\.")}`), `${text}: ${i.summary}`);
+  }
+  // Text around one real link, and a real link that names another site inside itself, stay readable.
+  for (const text of ["[Mad Lads](https://magiceden.io/marketplace/mad_lads)", "https://magiceden.io/marketplace/mad_lads?redirect=https://evil.com"]) assert.equal((await identify(text)).identifiers?.meSymbol, "mad_lads", text);
+});
+
+await check("a full stop with no space behind it is no site, and a site in a sentence still is one", async () => {
+  for (const text of ["my wallet was drained.help me", "I sold it.me too"]) assert.doesNotMatch((await call("explain_mechanics", { topic: text })).all, /That link leads to/, text);
+  for (const text of ["is drained.help legit", "they told me nfts.live is giving stuff", "should i connect to claim.live"]) assert.match((await call("explain_mechanics", { topic: text })).all, /That link leads to/, text);
+});
+
 await client.close();
 fs.rmSync(home, { recursive: true, force: true });
 console.log(`\n${passed} passed, ${failed} failed`);

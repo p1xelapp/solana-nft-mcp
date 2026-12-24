@@ -42,6 +42,13 @@ Items and addresses
   took everything" was answered with Magic Eden's order book; it now leads with
   what to do when a wallet is being emptied. When a longer question gets no safety
   entry, the answer says which two topics to ask for if money is at risk.
+- `explain_mechanics` also covers how to buy and sell, serial numbers, a paper comic
+  and its digital one, who is behind a wallet, and a child with a wallet. "Pay a
+  marketplace fee before we release your money" is called a fraud, whatever the fee
+  is named. A question in another alphabet is sent back to be asked in English.
+- A second link hidden behind a real one is the one the answer speaks of.
+- A name one letter off a well-known one, such as "Mad Ladz", is told as that, and as
+  the way copies are named.
 - `get_asset` says in its first line whether Magic Eden shows the item for sale.
 - `get_asset` says first when an item only names a collection that has not
   verified it, which is how a copy looks.
@@ -135,6 +142,19 @@ Older NFTs
   somebody can still turn on is.
 - A count of a collection no longer ends at a page the index served short, or at
   one that holds nothing but burned items.
+- An item in a marketplace's account is said to be the wallet's that listed it, by
+  the listing itself or by Magic Eden's record of it. When transactions in between
+  were not read, the first lister is no longer taken for the present one.
+- The newest transactions are read anew for every question. Somebody who looked at
+  an item, bought it and looked again within two minutes was shown the seller.
+- An NFT that used to be a compressed one is said to have a life before the first
+  transaction in its list, so it is no longer "never sold".
+- A trade of one item for another with money on top is told as a trade.
+- `verify_claim` settles a sale of an older item from two records, Magic Eden's and
+  the chain's, and says so when the two disagree.
+- The same for a Metaplex Core item, such as a Candy card, and for a compressed one: when
+  its transactions are not listed in time, the answer gives the sales Magic Eden recorded,
+  names a Core item's holder, and says what is missing. It used to be an error.
 
 Holders and wallets
 
@@ -143,11 +163,19 @@ Holders and wallets
   from one slot, with no page limit. Absolute Batman #1 now lists all 2,480
   items and 585 holders, where the default used to stop at 2,000 rows from the
   asset index. Trait filters, larger collections and other standards still use
-  the index, and `ownershipVerifiedOnchain` says which one answered.
+  the index, and `ownershipVerifiedOnchain` says which one answered. Without a
+  filter the index's list of up to 20,000 items is now read whole as well, its
+  pages side by side: an item given twice counts once, and one whose copies
+  disagree about the holder is left out and counted as such.
 - `get_wallet_profile` and `get_wallet_holdings` list a wallet's Metaplex Core
   items from the chain when Magic Eden or the asset index does not answer,
   and name what that leaves out. A busy marketplace used to fail the whole
   profile.
+- How many people hold an older collection is counted over all of it, up to 20,000
+  items. It was answered from the first 2,000.
+- The first lines say more of what was asked: which items a wallet holds, what it
+  bought and sold and over which stretch of time, how much of its value rests on
+  one collection, who the biggest trader is, and which floor could not be read.
 - A collection too big for the free asset index to list says so, instead of
   advising a retry that cannot work.
 - When neither Magic Eden nor the chain could be read for a wallet, the profile
@@ -197,6 +225,12 @@ New drops and who made them
 
 Listings
 
+- `find_in_group` reads up to 1,000 listings of each collection, where it read the
+  cheapest 200. A low serial number is often the dearest listing, so "the lowest
+  serial for sale" named the wrong one. When not all were read, the answer says so.
+- `find_listings` answers from Tensor, OpenSea and Collector Crypt on chain when
+  Magic Eden is down, and keeps the pages it had read when a later one fails.
+- A card with thirty traits is shown by the eight that say what it is.
 - `find_listings` with a small limit no longer answers "0 listings" for a
   collection that has thousands. Magic Eden drops some rows from a page after
   counting them: the first 32 of Collector Crypt's 2,972 listings on 2026-12-22,
@@ -214,6 +248,8 @@ Pasted secrets
 
 Busy sources
 
+- No question waits longer than 56 seconds, whatever a connection does. One that
+  never answered and did not stop when told to left three tools silent for good.
 - A transaction older than about two days is no longer reported as not
   returned because the main public endpoint was pausing and the fallback, which
   keeps only recent transactions, did not have it. A pause of up to 12 seconds

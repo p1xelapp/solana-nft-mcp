@@ -1113,7 +1113,8 @@ export async function signaturesForAsset(id: string, pages: number, signal?: Abo
         if (!Array.isArray(result?.items)) throw new Error(`${SOURCE} returned an unexpected shape for getSignaturesForAsset (outage or API change)`);
         return (result.items as unknown[]).filter((r): r is [string, string] => Array.isArray(r) && typeof r[0] === "string" && /^[1-9A-HJ-NP-Za-km-z]{64,90}$/.test(r[0]) && typeof r[1] === "string");
       },
-      { signal },
+      // The first page holds the newest: a copy of a minute ago misses the sale just made.
+      { signal, fresh: page === 1 },
     ).catch((e: unknown) => {
       // The pages that came are used, and the list is said to go no further.
       if (page > 1) return null;
@@ -1142,6 +1143,17 @@ export interface GroupHolders {
   ownerless: number;
   /** Rows a page came short of with more pages after it: items the index has and did not give. */
   missing: number;
+  /** Items the index lists as burned, which are in no other count. */
+  burned: number;
+  /** Second copies of an item, counted once. */
+  duplicates: number;
+  /** Items whose copies disagree, left out. */
+  conflicting: number;
+  /** Rows left out: no usable address, a Core group, an item of another collection, one its collection has not verified. */
+  unreadable: number;
+  groups: number;
+  foreign: number;
+  unverified: number;
   /** The creator royalty in percent, when every item read records the same one. */
   royaltyPct: number | null;
   /** Every kind of NFT found among the items. */
@@ -1158,7 +1170,7 @@ export interface GroupHolders {
 export async function holdersByGroup(collection: string, signal?: AbortSignal): Promise<GroupHolders | { tooLarge: true; items: GroupHolders["items"] }> {
   refuseIfWithdrawn(await capability({ signal }));
   const limit = 1000;
-  type Page = { rows: number; items: { id: string; owner: string }[]; ownerless: number; royalties: (number | null)[]; standards: DasAsset["standard"][] };
+  type Page = { rows: number; items: { id: string; owner: string | null }[]; aside: [string | null, "unreadable" | "group" | "foreign" | "unverified"][]; burned: string[]; royalties: (number | null)[]; standards: DasAsset["standard"][] };
   // The index marks some burned items only by a supply of none: 94 of Lifinity Flares' 1,347 were counted as existing (2026-12-24).
   const gone = (r: RawAsset): boolean => r.token_info?.supply === 0;
   const read = (page: number, until = signal) =>
@@ -1173,14 +1185,22 @@ export async function holdersByGroup(collection: string, signal?: AbortSignal): 
         );
         const rows = objectRows<RawAsset>(SOURCE, "getAssetsByGroup items", result?.items);
         if (rows.length > limit) throw new Error(`${SOURCE} returned ${rows.length} items for a page of ${limit}, so the page was refused`);
-        const listed = rows.filter((r) => typeof r.id === "string" && isBase58Address(r.id) && (Array.isArray(r.grouping) ? r.grouping : []).some((g) => g?.group_key === "collection" && g.group_value === collection && g.verified !== false));
+        const aside: Page["aside"] = [];
+        const kind = (r: RawAsset) => standardOf(typeof r.interface === "string" ? r.interface : "", r.compression?.compressed === true, r.token_info, Boolean(r.content?.metadata?.name));
+        const listed = rows.filter((r) => {
+          if (typeof r.id !== "string" || !isBase58Address(r.id)) { aside.push([null, "unreadable"]); return false; }
+          if (kind(r) === "metaplex-core-group") { aside.push([r.id, "group"]); return false; }
+          const named = (Array.isArray(r.grouping) ? r.grouping : []).filter((g) => g?.group_key === "collection");
+          const mine = named.some((g) => g.group_value === collection && g.verified !== false);
+          if (!mine) aside.push([r.id, named.some((g) => g.group_value === collection) ? "unverified" : "foreign"]);
+          return mine;
+        });
         // A page of nothing but burned items is a good answer, and was refused as somebody else's.
         const members = listed.filter((r) => r.burnt !== true && !gone(r));
         if (rows.length > 0 && listed.length === 0) throw new Error(`${SOURCE} returned ${rows.length} row(s) for getAssetsByGroup and none is an item of the collection asked for`);
-        const items = members.flatMap((r) => (typeof r.ownership?.owner === "string" && isBase58Address(r.ownership.owner) ? [{ id: r.id!, owner: r.ownership.owner }] : []));
+        const items = members.map((r) => ({ id: r.id!, owner: typeof r.ownership?.owner === "string" && isBase58Address(r.ownership.owner) ? r.ownership.owner : null }));
         const bps = (r: RawAsset) => (typeof r.royalty?.basis_points === "number" && r.royalty.basis_points >= 0 && r.royalty.basis_points <= 10_000 ? r.royalty.basis_points : null);
-        const kind = (r: RawAsset) => standardOf(typeof r.interface === "string" ? r.interface : "", r.compression?.compressed === true, r.token_info, Boolean(r.content?.metadata?.name));
-        return { rows: rows.length, items, ownerless: members.length - items.length, royalties: [...new Set(members.map(bps))], standards: [...new Set(members.map(kind))] };
+        return { rows: rows.length, items, aside, burned: listed.filter((r) => !members.includes(r)).map((r) => r.id!), royalties: [...new Set(members.map(bps))], standards: [...new Set(members.map(kind))] };
       },
       { signal: until },
     );
@@ -1207,15 +1227,18 @@ export async function holdersByGroup(collection: string, signal?: AbortSignal): 
   // one, and a count that stopped there was short by thousands with no word of
   // it. The end is a page with nothing on it.
   if (first.data.rows > 0 && first.data.rows < limit) {
-    const second = await page(next++);
-    if (second.data.rows > 0) got.push(second);
-    rows.set(2, second.data.rows);
+    // Two pages past it: the index can give one with nothing on it by mistake.
+    for (const [i, p] of (await Promise.all([page(2), page(3)])).entries()) {
+      if (p.data.rows > 0) got.push(p);
+      rows.set(i + 2, p.data.rows);
+    }
+    next = 4;
   }
-  if (rows.get(next - 1) === 0) look.abort();
+  if (next === 4 && rows.get(2) === 0 && rows.get(3) === 0) look.abort();
   else {
-    if ((await beyond).data.rows > 0) return { tooLarge: true, items: first.data.items };
+    if ((await beyond).data.rows > 0) return { tooLarge: true, items: first.data.items.flatMap((i) => (i.owner === null ? [] : [{ id: i.id, owner: i.owner }])) };
     const after = (n: number): boolean => [...rows].some(([m, count]) => m > n && count > 0);
-    const ended = (): boolean => [...rows].some(([n, count]) => count === 0 && !after(n));
+    const ended = (): boolean => [...rows].some(([n, count]) => count === 0 && rows.get(n + 1) === 0 && !after(n));
     await Promise.all(
       Array.from({ length: 3 }, async () => {
         while (!ended() && next <= HOLDERS_MAX_ITEMS / limit) {
@@ -1230,10 +1253,33 @@ export async function holdersByGroup(collection: string, signal?: AbortSignal): 
   }
   const royalties = [...new Set(got.flatMap((p) => p.data.royalties))];
   const standards = [...new Set(got.flatMap((p) => p.data.standards))];
+  // Pages are read side by side, and one that shifts in between gives an item
+  // twice. It counts once. Two copies that disagree about who holds it, or
+  // whether it is one of these at all, are both left out and counted.
+  const turnedAway = got.flatMap((p) => p.data.aside);
+  const away = new Set(turnedAway.flatMap(([id]) => (id ? [id] : [])));
+  const burned = new Set(got.flatMap((p) => p.data.burned));
+  const owners = new Map<string, string | null>();
+  const disagree = new Set<string>();
+  let duplicates = 0;
+  for (const { id, owner } of got.flatMap((p) => p.data.items)) {
+    if (owners.has(id)) duplicates++;
+    if (away.has(id) || burned.has(id) || (owners.has(id) && owners.get(id) !== owner)) disagree.add(id);
+    else owners.set(id, owner);
+  }
+  for (const id of disagree) owners.delete(id);
+  const asideAs = (why: Page["aside"][number][1]): number => turnedAway.filter(([, w]) => w === why).length;
   return {
-    items: got.flatMap((p) => p.data.items),
-    ownerless: got.reduce((n, p) => n + p.data.ownerless, 0),
+    items: [...owners].flatMap(([id, owner]) => (owner === null ? [] : [{ id, owner }])),
+    ownerless: [...owners.values()].filter((o) => o === null).length,
     missing: short,
+    burned: burned.size,
+    duplicates,
+    conflicting: disagree.size,
+    unreadable: asideAs("unreadable"),
+    groups: asideAs("group"),
+    foreign: asideAs("foreign"),
+    unverified: asideAs("unverified"),
     royaltyPct: royalties.length === 1 && royalties[0] !== null ? royalties[0]! / 100 : null,
     standards,
     stale: got.some((p) => p.stale),

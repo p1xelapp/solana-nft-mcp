@@ -72,15 +72,19 @@ function holdsRecoveryPhrase(text: string): boolean {
     if (short === 12) return true;
   }
   // "1st is ..., 2nd is ...": the words with their labels taken off, and then nothing else among them.
-  const bare = words.filter((w) => !LABEL.has(w));
-  let run = 0;
-  for (let i = 0; bare.length < words.length && i < bare.length; i++) {
-    run = RECOVERY_WORDS.has(bare[i]!) ? run + 1 : 0;
-    if (run >= 12 && new Set(bare.slice(i - 11, i + 1)).size >= 11) return true;
-  }
-  return false;
+  return [LABEL, PLACE].some((labels) => {
+    const bare = words.filter((w) => !labels.has(w));
+    let run = 0;
+    for (let i = 0; bare.length < words.length && i < bare.length; i++) {
+      run = RECOVERY_WORDS.has(bare[i]!) ? run + 1 : 0;
+      if (run >= 12 && new Set(bare.slice(i - 11, i + 1)).size >= 11) return true;
+    }
+    return false;
+  });
 }
-const LABEL: ReadonlySet<string> = new Set(["st", "nd", "rd", "th", "is", "no", "nr", "the", "and", "then"]);
+const PLACE: ReadonlySet<string> = new Set(["st", "nd", "rd", "th", "is", "no", "nr", "the", "and", "then", "word", "first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth", "eleventh", "twelfth", "last"]);
+/** Some of them, "then" and "second" among them, can be words of a phrase themselves, so there is a look with those left in. */
+const LABEL: ReadonlySet<string> = new Set([...PLACE].filter((w) => !RECOVERY_WORDS.has(w)));
 const FIRST_FOUR: ReadonlySet<string> = new Set([...RECOVERY_WORDS].map((w) => w.slice(0, 4)));
 
 /** Letters that are nothing but 12 to 24 of the words run together: "legalwinnerthank..." went to a marketplace as a symbol. */
@@ -141,10 +145,13 @@ function holdsApiKey(t: string, isSymbol: (s: string) => boolean): boolean {
   return false;
 }
 
-/** 32 numbers from 0 to 255 in brackets: the seed alone, as some tools write it. */
+/** 32 numbers from 0 to 255: the seed alone, as some tools write it. Without brackets they are told from a list of serial numbers by nothing else being there, by being in no order and by going past 100. */
 function holdsSeedNumbers(t: string): boolean {
   const list = /\[\s{0,3}(\d{1,3}(?:\s{0,3},\s{0,3}\d{1,3}){31})\s{0,3},?\s{0,3}\]/.exec(t);
-  return list !== null && list[1]!.split(",").every((n) => Number(n) <= 255);
+  if (list !== null && list[1]!.split(",").every((n) => Number(n) <= 255)) return true;
+  if (!/^\s*\d{1,3}(?:[\s,;]{1,4}\d{1,3}){31}[\s,;]*$/.test(t)) return false;
+  const bare = t.trim().split(/[\s,;]+/).filter(Boolean).map(Number);
+  return bare.every((n) => n <= 255) && bare.filter((n) => n > 100).length >= 8 && bare.some((n, i) => i > 0 && n < bare[i - 1]!);
 }
 
 /** What secret this text carries, or null. A key is certain where it can be derived; the rest is judged by shape. */
@@ -179,7 +186,7 @@ export function walletSecretIn(text: string, isSymbol: (s: string) => boolean = 
   if (/(?<![0-9a-f])(?:0x)?[0-9a-f]{64}(?![0-9a-f])/i.test(t)) return "hex-key";
   // The same 32 bytes in pairs, or in base64. Nothing that can be looked up here is written so.
   const pairs = /(?<![0-9a-z])(?:(?:0x)?[0-9a-f]{2}[\s:,-]{1,2}){31}(?:0x)?[0-9a-f]{2}(?![0-9a-z])/i.exec(t);
-  if ((pairs && /[a-f]/i.test(pairs[0])) || /(?<![A-Za-z0-9+/_=-])[A-Za-z0-9+/]{43}=(?![A-Za-z0-9+/=])/.test(t) || holdsSeedNumbers(t)) return "key-shape";
+  if ((pairs && /[a-f]/i.test(pairs[0])) || /(?<![A-Za-z0-9+/_=-]|[?&]\w{1,30}=)[A-Za-z0-9+/]{43}=(?![A-Za-z0-9+/=])/.test(t) || /\b(?:[Kk]ey|KEY|[Ss]ecret|SECRET|[Ss]eed|SEED)\s{0,2}[=:]\s{0,2}(?:[A-Za-z0-9+/_-]{43}=|(?![1-9A-HJ-NP-Za-km-z]{43}(?![A-Za-z0-9+/_-]))[A-Za-z0-9+/_-]{43})(?![A-Za-z0-9+/=_-])/.test(t) || holdsSeedNumbers(t)) return "key-shape";
   if (holdsRecoveryPhrase(t)) return "recovery-phrase";
   return holdsApiKey(t, isSymbol) ? "api-key" : null;
 }

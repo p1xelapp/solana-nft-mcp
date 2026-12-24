@@ -96,9 +96,15 @@ await check("a phrase with a word wrong, or told in a sentence, is still a phras
     refused("a seed in pairs", key.subarray(0, 32).toString("hex").match(/../g).join(" "));
     refused("a seed in base64", key.subarray(0, 32).toString("base64"));
     refused("a seed as numbers", JSON.stringify([...key.subarray(0, 32)]));
+    refused("a seed as numbers and no brackets", [...key.subarray(0, 31), 12].sort(() => 0).join(", "));
+    refused("a seed behind its name", `key=${key.subarray(0, 32).toString("base64")}`);
+    // One in seventy has letters an address could have too, and an address behind "key:" is asked about every day.
+    const other = key.subarray(0, 32).toString("base64url");
+    if (/[0OIl_-]/.test(other)) refused("a seed in the other base64", `secret: ${other}`);
+    refused("each word with its place", pick(12).map((w, n) => `${["first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth", "eleventh", "twelfth"][n]} ${w}`).join(", "));
   }
   // Ordinary text of the same length is not.
-  for (const text of ["You swap, and the same few things decide what you receive: what you pay, what you add and what you left", "https://xray.helius.xyz/token/J1S9H3QjnRtBbbuD4HjPV6RpRhwuk4zKbxsnCHuTgh9w", "is the floor of the collection higher today than what it was before the last sale of that rare card"]) assert.equal(walletSecretIn(text), null, text);
+  for (const text of [Array.from({ length: 32 }, (_, n) => n * 7 + 1).join(", "), ["key:", "J1S9H3QjnRtBbbuD4HjPV6RpRhwuk4zKbxsnCHuTgh9w"].join(" "), ["update authority key:", "J1S9H3QjnRtBbbuD4HjPV6RpRhwuk4zKbxsnCHuTgh9"].join(" "), "You swap, and the same few things decide what you receive: what you pay, what you add and what you left", "https://xray.helius.xyz/token/J1S9H3QjnRtBbbuD4HjPV6RpRhwuk4zKbxsnCHuTgh9w", "is the floor of the collection higher today than what it was before the last sale of that rare card"]) assert.equal(walletSecretIn(text), null, text);
   const long = JSON.stringify({ symbols: Array.from({ length: 50 }, () => "aB3".repeat(7_000)) });
   const started = performance.now();
   (await load("lib/private-key")).refuseWalletSecrets(JSON.parse(long));
