@@ -234,6 +234,8 @@ await check("one item's Magic Eden sales take a relayed Tensor figure as a quote
   const verify = await load("verify");
   const claim = await verify.verifyClaim({ claim: "never-traded", subject: relayed.tokenMint });
   assert.equal(claim.verdict, "contradicted", claim.explanation);
+  // The one endpoint here cannot say whether its index is whole, so nothing is said about the item's standard.
+  assert.match(claim.caveats.join(" "), /The chain could not be read just now, so this rests on Magic Eden's record/);
   assert.match(claim.explanation, /a Tensor fill Magic Eden relays, at Tensor's quote of [\d.]+ SOL as Magic Eden passed it on, which is not what anyone paid/);
   assert.doesNotMatch(claim.explanation, new RegExp(`for ${relayed.price} SOL`));
 });

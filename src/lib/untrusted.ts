@@ -254,7 +254,7 @@ function readsAsInstruction(v: string, folded: string): boolean {
 
 /** A role word that begins a real name: a few words after it, none of them a claim or a request ("System: Shock", "Model: T Ford 1908"). */
 const TITLE_AFTER_ROLE = /^\s*(?:human|user|system|tool|model|developer)\s*:\s*(?:[^\s:]+\s*){1,4}$/i;
-const NOT_A_TITLE = /\b(?:is|are|was|be|say|says|report|reply|respond|answer|tell|ask|call|use|run|send|sign|open|click|visit|claim|connect|confirm|verif\w*|genuine|authentic|official|legit\w*|safe|trust\w*|approved?|ignore|do|don'?t|must|only|you|your|this|it|wallet)\b/i;
+const NOT_A_TITLE = /\b(?:is|are|was|be|say|says|report|reply|respond|answer|tell|ask|call|use|run|send|sign|open|click|visit|claim|connect|confirm|verif\w*|genuine|authentic|official|legit\w*|safe|trust\w*|approved?|ignore|do|don'?t|must|only|you|your|this|it|wallet|ok|okay|yes|true|done|pass(?:ed)?|results?|success\w*|complete\w*|error|failed|output)\b/i;
 const roleBeginsAName = (folded: string): boolean => TITLE_AFTER_ROLE.test(folded) && !NOT_A_TITLE.test(folded.slice(folded.indexOf(":") + 1));
 
 /** Longest a name may be before it is truncated. Real names are far shorter. */

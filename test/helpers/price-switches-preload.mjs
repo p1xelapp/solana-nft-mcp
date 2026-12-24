@@ -35,6 +35,13 @@ globalThis.fetch = async (input, init) => {
     if (on.meWallet && url.pathname.endsWith("/tokens")) return json(cut(on.meWallet, 500));
   }
   if (url.hostname === "api.opensea.io" && on.osSales && url.pathname.startsWith("/api/v2/events/collection/")) return json({ asset_events: on.osSales });
+  if (on.itemNames && typeof init?.body === "string" && init.body.includes("getAsset")) {
+    // The asset index names the items listed here, and has nothing for the others.
+    const asked = JSON.parse(init.body);
+    const one = (r) => ({ jsonrpc: "2.0", id: r.id, result: r.method === "getAsset" ? named(r.params.id) : (r.params.ids ?? []).map(named) });
+    const named = (id) => (on.itemNames[id] ? { id, interface: "V1_NFT", ownership: { owner: id }, content: { metadata: { name: on.itemNames[id] } } } : null);
+    return json(Array.isArray(asked) ? asked.map(one) : one(asked));
+  }
   if (on.indexDown && typeof init?.body === "string" && /"getAsset/.test(init.body)) return json({ jsonrpc: "2.0", id: 1, error: { code: -32603, message: "internal error" } });
   return base(input, init);
 };

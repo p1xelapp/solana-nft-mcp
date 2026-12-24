@@ -329,6 +329,13 @@ async function verifyUntraded(mint: string): Promise<Omit<VerificationResult, "r
     // The provenance reader's own sentence for a collection account.
     isCollection = e instanceof WrongKindError && /Core COLLECTION/.test(e.message);
   }
+  if (!prov && !provMissing) {
+    // One recorded sale settles "never", whatever the chain's endpoints do.
+    const seen = await untradedFromMarketplace(mint, base);
+    if (seen.verdict === "contradicted") {
+      return { ...seen, caveats: ["The chain could not be read just now, so this rests on Magic Eden's record. The transaction can be opened in any explorer to check it."] };
+    }
+  }
   if (!prov && provOutdated) {
     return {
       ...base,

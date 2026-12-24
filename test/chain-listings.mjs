@@ -276,7 +276,7 @@ check("a collection too large, not read, or with unreadable listings says so", a
   assert.match(down.chainListings.note, /could not be read from the chain just now, so a cheaper one there may be missing/);
   const junk = await call("get_collection_stats", { collection: COLLECTION }, { LISTING_TEST_LISTING: "junk", LISTING_TEST_ONLY: OPENSEA });
   assert.deepEqual([junk.chainListings.opensea.listed, junk.chainListings.unread, junk.chainListings.tensor.listed], [0, 5, 3]);
-  assert.match(junk.reconciliation.caveats.join(" "), /5 account\(s\) that hold items of this collection could not be read just now, so a cheaper/);
+  assert.match(junk.reconciliation.verdict, /5 account\(s\) that hold items of this collection could not be read just now, so a cheaper/);
   const closed = await call("get_collection_stats", { collection: COLLECTION }, { LISTING_TEST_LISTING: "closed" });
   assert.deepEqual([closed.chainListings.tensor.listed, closed.chainListings.opensea.listed, closed.reconciliation], [0, 0, undefined]);
 });

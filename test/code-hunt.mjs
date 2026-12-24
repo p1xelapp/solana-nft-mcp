@@ -110,7 +110,9 @@ await check("an old floor that is mentioned is in the list, and nearly equal flo
   const q = (source, value, more) => ({ source, value, currency: "SOL", ...more });
   const r = reconcileFloors([q("magiceden", 3, { stale: true }), q("opensea", 4), q("tensor", 5)]);
   assert.deepEqual(r.floors.map((f) => [f.source, f.value, f.stale === true]), [["opensea", 4, false], ["tensor", 5, false], ["magiceden", 3, true]]);
-  assert.equal(r.cheapest.source, "opensea");
+  // The old one was lower, so none of the others is called the cheapest.
+  assert.equal(r.cheapest, undefined);
+  assert.match(r.verdict, /Of the marketplaces read, lowest reported by opensea at 4 SOL.*Magic Eden's price now is not known/);
   const near = reconcileFloors([q("magiceden", 1000), q("tensor", 1000.4)]);
   assert.doesNotMatch(near.verdict, /same floor/);
   assert.match(near.verdict, /less than 0\.1% higher/);
@@ -186,6 +188,12 @@ await check("an item on two pages of a wallet's list counts once, and the count 
   const r = await das.getAssetsByOwner(WALLET, 3000);
   assert.equal(r.items.length, 1020);
   assert.equal(r.movedDuringRead, true);
+});
+
+await check("a burned item is not something a wallet holds", async () => {
+  const other = "HbALQbuUF9ju2G3tS8eQr1cMTKR6D9x5vyZWC8nXRBJs";
+  owned = (page) => (page === 1 ? [asset(MAD, "Kept", null), { ...asset(LISTED, "Burned", null), burnt: true }] : []);
+  assert.deepEqual((await das.getAssetsByOwner(other, 100)).items.map((a) => a.name), ["Kept"]);
 });
 
 await check("a collection on another chain is not told as a Solana one", async () => {

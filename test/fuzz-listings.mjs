@@ -120,7 +120,7 @@ for (let i = 0; i < 30_000 * ROUNDS; i++) {
 const SRC = ["magiceden", "opensea", "tensor", "collector-crypt"];
 const shuffled = (a) => { const b = [...a]; for (let i = b.length - 1; i > 0; i--) { const j = int(i + 1); [b[i], b[j]] = [b[j], b[i]]; } return b; };
 const quote = (source, currency) => ({ source, value: Math.round((0.01 + rnd() * 20) * 1e6) / 1e6, currency, readAt: "2026-12-23T00:00:00Z", ...(int(5) === 0 ? { stale: true } : {}), ...(int(6) === 0 ? { listingCustody: "not-backed" } : {}) });
-const counts = { compared: 0, mixed: 0 };
+const counts = { compared: 0, mixed: 0, named: 0 };
 for (let i = 0; i < 20_000 * ROUNDS; i++) {
   const mixed = int(4) === 0;
   const quotes = shuffled(SRC).slice(0, 1 + int(4)).map((s) => quote(s, mixed ? pick(["SOL", "USDC"]) : "SOL"));
@@ -130,8 +130,13 @@ for (let i = 0; i < 20_000 * ROUNDS; i++) {
   if (new Set(usable.map((q) => q.currency)).size > 1) { assert.equal(r.comparable, false); assert.equal(r.cheapest, undefined, "two currencies were ranked"); counts.mixed++; }
   if (r.comparable) {
     counts.compared++;
-    assert.equal(r.cheapest.value, Math.min(...usable.map((q) => q.value)));
-    assert.ok(usable.some((q) => q.source === r.cheapest.source), "an old or gone listing was called the cheapest");
+    const least = Math.min(...usable.map((q) => q.value));
+    assert.equal(r.floors[0].value, least);
+    assert.ok(usable.some((q) => q.source === r.floors[0].source), "an old or gone listing leads the comparison");
+    // With a marketplace whose price now is not known, or two at the same price, none is called the cheapest.
+    if (usable.length < quotes.length || usable.filter((q) => q.value === least).length > 1) { assert.equal(r.cheapest, undefined); continue; }
+    counts.named++;
+    assert.equal(r.cheapest.value, least);
     const free = SRC.find((s) => !quotes.some((q) => q.source === s));
     if (free) { const dearer = { ...quote(free, r.cheapest.currency), value: r.cheapest.value + 1 }; delete dearer.stale; delete dearer.listingCustody; const r2 = rec.reconcileFloors([...structuredClone(quotes), dearer]); assert.equal(r2.cheapest.value, r.cheapest.value, "a dearer listing moved the lowest"); assert.ok(r2.spreadPct >= r.spreadPct); }
   }
@@ -140,4 +145,4 @@ for (let i = 0; i < 20_000 * ROUNDS; i++) {
   assert.ok(!/\b(undefined|NaN)\b/.test(r.verdict), r.verdict);
 }
 
-console.log(`fuzz-listings: ok (seed ${SEED}; ${12_000 * ROUNDS} built and read back, ${30_000 * ROUNDS} changed: ${refused} refused and ${changedReads} read as the bytes say; ${counts.compared} floor sets compared, ${counts.mixed} in two currencies)`);
+console.log(`fuzz-listings: ok (seed ${SEED}; ${12_000 * ROUNDS} built and read back, ${30_000 * ROUNDS} changed: ${refused} refused and ${changedReads} read as the bytes say; ${counts.compared} floor sets compared, ${counts.named} with one cheapest, ${counts.mixed} in two currencies)`);

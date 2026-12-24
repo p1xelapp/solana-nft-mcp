@@ -249,7 +249,28 @@ await check("a wallet's window and its buy-then-sell are read by time, not by th
     const s = summarizeActivity(W, rows, false);
     assert.ok(Date.parse(s.window.from) < Date.parse(s.window.to));
     assert.equal(s.flips.length, 1);
+    assert.deepEqual([s.buys.totalSol, s.sells.totalSol, s.netFlowSol], [1, 3, 2]);
   }
+});
+
+await check("a name filter says how many sales it could not judge", async () => {
+  const rows = many(4, 600);
+  const itemNames = Object.fromEntries(rows.slice(0, 2).map((r, i) => [r.tokenMint, `Aaron Judge ${i}`]));
+  const [none, some, all] = [
+    await ask([{ meSales: rows, itemNames }], [["get_collection_sales", { ...SALES[1], nameContains: "Ohtani" }]], "sales"),
+    await ask([{ meSales: rows, itemNames }], [["get_collection_sales", { ...SALES[1], nameContains: "Judge" }]], "sales"),
+    await ask([{ meSales: rows.slice(0, 2), itemNames }], [["get_collection_sales", { ...SALES[1], nameContains: "Judge" }]], "sales"),
+  ].map(([r]) => r);
+  assert.deepEqual([none.nameFilter.matched, some.nameFilter.matched, all.nameFilter.matched], [0, 2, 2]);
+  for (const r of [none, some]) assert.match(r.summary, /The names of 2 more could not be read, so there may be more/, r.summary);
+  assert.doesNotMatch(all.summary, /could not be read/);
+});
+
+await check("sales in a form this version does not read are not zero sales", async () => {
+  const [r] = await ask([{ meSales: many(5, 600).map(({ type, ...s }) => ({ ...s, kind: type, keep: true })) }], [SALES], "sales");
+  assert.equal(r.isError, true, JSON.stringify(r).slice(0, 300));
+  assert.doesNotMatch(JSON.stringify(r), /showed 0 sale/);
+  assert.match(JSON.stringify(r), /in a form this version does not read|format changed/);
 });
 
 await check("items read from the chain do not report a change in Magic Eden's format", async () => {

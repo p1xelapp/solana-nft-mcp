@@ -20,6 +20,8 @@ const issuer = address("issuer");
 const alice = address("alice");
 const bob = address("bob");
 const BUYBACK = "8nD7stModHb7crpUWq3Q1mwDxHmciDa2gbLwKcKp7v7f";
+/** An account of a program nobody has named. */
+const VAULT = address("vault");
 const col = (label) => address(`col-${label}`);
 const item = (label, collection, owner, name = `Card ${label}`) => ({ pubkey: address(`item-${label}`), account: { owner: CORE, data: [assetBytes(owner, collection, name).toString("base64"), "base64"] } });
 const three = (label) => [item(`${label}-1`, col(label), alice, "Gold Pack 1"), item(`${label}-2`, col(label), alice, "Card 2"), item(`${label}-3`, col(label), bob, "Card 3")];
@@ -29,6 +31,7 @@ const collections = new Map([
   [col("whole"), { size: 3, scan: three("whole") }],
   [col("traits"), { size: 3, scan: three("traits") }],
   [col("buyback"), { size: 4, scan: [item("b1", col("buyback"), BUYBACK), item("b2", col("buyback"), BUYBACK), item("b3", col("buyback"), BUYBACK), item("b4", col("buyback"), alice)] }],
+  [col("vault"), { size: 4, scan: [item("v1", col("vault"), VAULT), item("v2", col("vault"), VAULT), item("v3", col("vault"), VAULT), item("v4", col("vault"), alice)] }],
   [col("noname"), { size: 1, scan: "refuse" }],
   [col("drift"), { size: 4, scan: three("drift") }],
   [col("refused"), { size: 3, scan: "refuse" }],
@@ -86,7 +89,7 @@ globalThis.fetch = async (url, init = {}) => {
     const c = collections.get(body.params[0]);
     return reply({ context, value: c ? { owner: CORE, data: [collectionBytes(issuer, "Test collection", c.size, c.size).toString("base64"), "base64"] } : null });
   }
-  if (body.method === "getMultipleAccounts") return reply({ context, value: body.params[0].map(() => ({ owner: "11111111111111111111111111111111", data: ["", "base64"] })) });
+  if (body.method === "getMultipleAccounts") return reply({ context, value: body.params[0].map((k) => ({ owner: k === VAULT ? address("some program") : "11111111111111111111111111111111", data: ["", "base64"] })) });
   if (body.method === "getProgramAccounts") {
     const filters = body.params[1].filters.map((f) => f.memcmp);
     const byOwner = filters.find((f) => f.offset === 1)?.bytes;

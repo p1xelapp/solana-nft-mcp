@@ -60,6 +60,11 @@ await check("the wallet that received Candy's buyback is named, and is no collec
   assert.strictEqual(body.heldByCollectors, 1);
   assert.ok(body.summary.includes(`The largest other wallet, ${address("alice")}, holds 1.`), body.summary);
 });
+await check("a program's account at the top is not told as a person's wallet", async () => {
+  const { body } = await call("get_collection_holders", { collection: col("vault") });
+  assert.strictEqual(body.holders[0].role, "unknown");
+  assert.ok(body.summary.includes(`held by ${address("vault")}, which is not known to be a person's wallet. The largest other wallet, ${address("alice")}, holds 1.`), body.summary);
+});
 await check("who holds a collection can be asked by its name or its Magic Eden symbol", async () => {
   const named = (await call("get_collection_holders", { collection: registered.name })).body;
   assert.strictEqual(named.collection, registered.coreCollection);

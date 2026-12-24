@@ -874,7 +874,7 @@ export async function getAssetsByOwner(owner: string, max = 2000, opts: { signal
         continue;
       }
       seen.add(asset.id);
-      if (asset.standard !== "metaplex-core-group" && !asset.zeroSupply) items.push(asset);
+      if (asset.standard !== "metaplex-core-group" && !asset.zeroSupply && !asset.burnt) items.push(asset);
     }
     // A short page is short of the PAGE SIZE the endpoint was asked for, so
     // dropped rows are added back before deciding whether the walk is over -

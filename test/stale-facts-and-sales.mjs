@@ -296,6 +296,7 @@ await check("a default wallet profile answers inside the budget and names the fl
   assert.match(JSON.stringify([r.timeBudget, r.floorCeiling]), /slow_floor/);
   assert.strictEqual(r.floorCeiling.figureSol, 2, "the ceiling is still computed from what was read");
   assert.strictEqual(r.holdings.totalItems, 3);
+  assert.match(r.summary, /each at the lowest ask Magic Eden reports for its collection, add up to 2 SOL\. Those asks were not checked/);
 });
 
 await check("control: with every floor answering, no time-budget note appears", async () => {

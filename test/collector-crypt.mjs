@@ -174,6 +174,8 @@ check("get_collection_stats shows Collector Crypt's own marketplace, without car
   assert.deepEqual([d.collectorCryptMarket.listed, d.collectorCryptMarket.leftOut, d.collectorCryptMarket.currency], [7, 4, "USDC"]);
   assert.deepEqual(d.collectorCryptMarket.cheapest.map((l) => [l.price, l.mint, l.sellerChecked]), [[24, LIVE_CARD, undefined], [40, CORE_CARDS[0], undefined], [90, SPOOF_CARD, false]]);
   assert.deepEqual(d.collectorCryptMarket.byCollection.map((c) => c.listed), [3, 4]);
+  // The cheaper asks, 2 and 5 USDC, are for cards their seller no longer has.
+  assert.deepEqual(d.collectorCryptMarket.byCollection.map((c) => c.lowestAsk).sort((x, y) => x - y), [24, 40]);
   assert.match(d.summary, /Collector Crypt's own marketplace from 24 USDC \(7 listed, middle price/);
   assert.match(d.collectorCryptMarket.note, /Of the 7 cheapest, 6 could be checked for that, and 4 of them were left out/);
   assert.match(busy.collectorCryptMarket.note, /could not be read just now/);
