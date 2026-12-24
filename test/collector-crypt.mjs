@@ -18,14 +18,20 @@ const { CORE_CARDS, HOLDER, LIVE_CARD, REDEEMED_CARD, SPOOF_CARD } = await impor
 
 let passed = 0;
 let failed = 0;
-async function check(name, fn) {
-  try {
-    await fn();
-    passed++;
-    console.log(`PASS ${name}`);
-  } catch (e) {
-    failed++;
-    console.error(`FAIL ${name}: ${e instanceof Error ? e.message : String(e)}`);
+// Most checks start servers of their own, so four run side by side.
+const queue = [];
+const check = (name, fn) => queue.push([name, fn]);
+async function run() {
+  for (let next = queue.shift(); next; next = queue.shift()) {
+    const [name, fn] = next;
+    try {
+      await fn();
+      passed++;
+      console.log(`PASS ${name}`);
+    } catch (e) {
+      failed++;
+      console.error(`FAIL ${name}: ${e instanceof Error ? e.message : String(e)}`);
+    }
   }
 }
 
@@ -44,7 +50,7 @@ async function call(tool, args, extraEnv = {}) {
   }
 }
 
-await check("a Collector Crypt card's traits read as one card: grader, grade, cert, insured value", async () => {
+check("a Collector Crypt card's traits read as one card: grader, grade, cert, insured value", async () => {
   const { collectorCryptCard } = await load("lib/phygital");
   const card = collectorCryptCard([
     { trait_type: "Grading Company", value: "PSA" },
@@ -73,7 +79,7 @@ await check("a Collector Crypt card's traits read as one card: grader, grade, ce
   assert.equal(insured("1,234,567"), 1234567);
 });
 
-await check("get_asset shows a card's listing on Collector Crypt's own marketplace, and says when it could not", async () => {
+check("get_asset shows a card's listing on Collector Crypt's own marketplace, and says when it could not", async () => {
   const at = async (mode) => (await call("get_asset", { mint: LIVE_CARD }, mode ? { CC_TEST_LISTED: mode } : {})).data;
   const [yes, none, unapproved, busy, another, elsewhere] = await Promise.all(["yes", "", "unapproved", "busy", "another", "elsewhere"].map(at));
   assert.deepEqual([yes.collectorCryptListing.price, yes.collectorCryptListing.currency, yes.collectorCryptListing.priceIs], [24, "USDC", "buyer-pays-in-total"]);
@@ -88,7 +94,7 @@ await check("get_asset shows a card's listing on Collector Crypt's own marketpla
   }
 });
 
-await check("a listed card that is locked is said to be, and a listing read that hangs costs neither time nor the card", async () => {
+check("a listed card that is locked is said to be, and a listing read that hangs costs neither time nor the card", async () => {
   const locked = (await call("get_asset", { mint: LIVE_CARD }, { CC_TEST_LISTED: "yes", CC_TEST_STATE: "1" })).data;
   assert.match(locked.summary, /24 USDC.* It is also frozen or locked, so a purchase would fail/);
   const from = Date.now();
@@ -98,19 +104,19 @@ await check("a listed card that is locked is said to be, and a listing read that
   assert.match(slow.collectorCryptListingNote, /could not be read just now/);
 });
 
-await check("get_collection_stats says when the cheapest listing was not checked", async () => {
+check("get_collection_stats says when the cheapest listing was not checked", async () => {
   const d = (await call("get_collection_stats", { collection: "collector_crypt" }, { CC_TEST_MARKET: "yes", CC_TEST_BATCH: "down" })).data;
   assert.match(d.summary, /from 5 USDC, though whether its seller still has it was not checked/);
   assert.match(d.collectorCryptMarket.note, /Of the 4 cheapest, 0 could be checked/);
 });
 
-await check("the newer collection's market follows each card's own account", async () => {
+check("the newer collection's market follows each card's own account", async () => {
   const d = (await call("get_collection_stats", { collection: "CCryptUfeFSZ3Fgc9FLeKrhLVAP67FSqi1GuVoj9CRac" }, { CC_TEST_MARKET: "yes" })).data;
   assert.deepEqual([d.collectorCryptMarket.listed, d.collectorCryptMarket.leftOut], [3, 2]);
   assert.deepEqual(d.collectorCryptMarket.cheapest.map((l) => [l.price, l.mint, l.sellerChecked]), [[40, CORE_CARDS[0], undefined]]);
 });
 
-await check("a wallet's own list never waits on Collector Crypt's market, and an escrow is told nothing about it", async () => {
+check("a wallet's own list never waits on Collector Crypt's market, and an escrow is told nothing about it", async () => {
   const at = async (wallet, m) => (await call("get_wallet_holdings", { wallet }, { CC_TEST_MARKET: m })).data;
   const [early, busy, escrow] = await Promise.all([at(HOLDER, "early"), at(HOLDER, "busy"), at("1BWutmTvYPwDtmw9abTkS4Ssr8no61spGAvW1X6NDix", "yes")]);
   assert.equal(early.collectorCryptListings.live, 2);
@@ -118,7 +124,7 @@ await check("a wallet's own list never waits on Collector Crypt's market, and an
   assert.equal(escrow.collectorCryptListings, undefined);
 });
 
-await check("get_collection_stats shows Collector Crypt's own marketplace, without cards their seller no longer holds", async () => {
+check("get_collection_stats shows Collector Crypt's own marketplace, without cards their seller no longer holds", async () => {
   const [d, busy] = (await Promise.all(["yes", "busy"].map((m) => call("get_collection_stats", { collection: "collector_crypt" }, { CC_TEST_MARKET: m })))).map((r) => r.data);
   assert.deepEqual([d.collectorCryptMarket.listed, d.collectorCryptMarket.leftOut, d.collectorCryptMarket.currency], [4, 2, "USDC"]);
   assert.deepEqual(d.collectorCryptMarket.cheapest.map((l) => [l.price, l.mint, l.sellerChecked]), [[24, LIVE_CARD, undefined], [90, SPOOF_CARD, false]]);
@@ -128,7 +134,7 @@ await check("get_collection_stats shows Collector Crypt's own marketplace, witho
   assert.match(busy.summary, /could not be read just now/);
 });
 
-await check("get_wallet_holdings lists what a wallet has for sale on Collector Crypt's own marketplace", async () => {
+check("get_wallet_holdings lists what a wallet has for sale on Collector Crypt's own marketplace", async () => {
   const [d, none] = (await Promise.all(["yes", ""].map((m) => call("get_wallet_holdings", { wallet: HOLDER }, m ? { CC_TEST_MARKET: m } : {})))).map((r) => r.data);
   const c = d.collectorCryptListings;
   assert.deepEqual([c.live, c.liveUnchecked, c.itemGone], [2, 1, 3]);
@@ -138,19 +144,19 @@ await check("get_wallet_holdings lists what a wallet has for sale on Collector C
   assert.equal(none.collectorCryptListings, undefined);
 });
 
-await check("a token that only claims Collector Crypt's collection gets no card block", async () => {
+check("a token that only claims Collector Crypt's collection gets no card block", async () => {
   const r = await call("get_asset", { mint: SPOOF_CARD });
   assert.equal(r.isError, false, r.text.slice(0, 200));
   assert.equal(r.data.card, undefined, "an unproven collection claim produced an official-looking card");
 });
 
-await check("Collector Crypt's swap and buyback programs are named where an item's holder is described", async () => {
+check("Collector Crypt's swap and buyback programs are named where an item's holder is described", async () => {
   const sol = await load("sources/solana");
   assert.match(String(sol.knownProgram("CCSwaptcDXtfjyRMYBqavqBwiW162yXFAJrXN53UuENC")), /Collector Crypt's swap program/);
   assert.match(String(sol.knownProgram("CcBuyM7sDhedBGLZxivBvgZVdqzrQAG66KYHgnTTEpLF")), /buyback/);
 });
 
-await check("both Collector Crypt collections are recognised, and nothing else is", async () => {
+check("both Collector Crypt collections are recognised, and nothing else is", async () => {
   const { isCollectorCryptCollection } = await load("lib/phygital");
   assert.equal(isCollectorCryptCollection("CCryptWBYktukHDQ2vHGtVcmtjXxYzvw8XNVY64YN2Yf"), true);
   assert.equal(isCollectorCryptCollection("CCryptUfeFSZ3Fgc9FLeKrhLVAP67FSqi1GuVoj9CRac"), true);
@@ -159,7 +165,7 @@ await check("both Collector Crypt collections are recognised, and nothing else i
   assert.ok(REGISTRY.some((e) => e.coreCollection === "CCryptUfeFSZ3Fgc9FLeKrhLVAP67FSqi1GuVoj9CRac"), "Core collection registered");
 });
 
-await check("explain_mechanics answers insured value, buyback, gacha and Collector Crypt's own market", async () => {
+check("explain_mechanics answers insured value, buyback, gacha and Collector Crypt's own market", async () => {
   const { explainMechanics } = await load("mechanics");
   const ids = (q) => explainMechanics(q).map((e) => e.id);
   assert.ok(ids("collector crypt insured value").includes("venue-collector-crypt-insured-value"));
@@ -168,7 +174,7 @@ await check("explain_mechanics answers insured value, buyback, gacha and Collect
   assert.ok(ids("collector crypt marketplace usdc").includes("venue-collector-crypt-marketplace"));
 });
 
-await check("get_asset gives a vaulted card's grade, cert and insured value, with its text cleaned", async () => {
+check("get_asset gives a vaulted card's grade, cert and insured value, with its text cleaned", async () => {
   const r = await call("get_asset", { mint: LIVE_CARD });
   assert.equal(r.isError, false, r.text.slice(0, 200));
   const card = r.data.card;
@@ -185,7 +191,7 @@ await check("get_asset gives a vaulted card's grade, cert and insured value, wit
 });
 
 for (const [mode, why] of [["down", "could not be read"], ["other-card", "describes another card"]]) {
-  await check(`when the card's own file ${why}, the index's insured value stands and is labelled as a copy`, async () => {
+  check(`when the card's own file ${why}, the index's insured value stands and is labelled as a copy`, async () => {
     const r = await call("get_asset", { mint: LIVE_CARD }, { CC_TEST_FILE: mode });
     assert.equal(r.isError, false, r.text.slice(0, 200));
     assert.equal(r.data.card.insuredValueUsd, 9);
@@ -194,7 +200,7 @@ for (const [mode, why] of [["down", "could not be read"], ["other-card", "descri
   });
 }
 
-await check("a card file that was never asked for is not said to have given nothing", async () => {
+check("a card file that was never asked for is not said to have given nothing", async () => {
   const { withInsuredValueSource } = await load("lib/phygital");
   const card = { certNumber: "1", collectorCryptId: null, insuredValueUsd: 9 };
   const from = (fileAsked) => withInsuredValueSource(card, null, { recordedBy: "the chain's asset index", fileAsked, readAt: "T" }).insuredValueReadFrom;
@@ -204,7 +210,7 @@ await check("a card file that was never asked for is not said to have given noth
 
 const chainIndexOf = async (mint, env) => (await call("get_asset", { mint }, env)).data;
 
-await check("a pNFT's frozen flag is read with its token record: free, locked by staking, listed or unread", async () => {
+check("a pNFT's frozen flag is read with its token record: free, locked by staking, listed or unread", async () => {
   const free = (await chainIndexOf(LIVE_CARD, { CC_TEST_STATE: "0" })).chainIndex;
   assert.equal(free.frozen, true);
   assert.deepEqual(free.tokenRecord, { state: "unlocked", delegateRole: null });
@@ -240,7 +246,7 @@ await check("a pNFT's frozen flag is read with its token record: free, locked by
   assert.equal(tokenRecordAddress("13oLhSJnADiB6demF11T6m2MCRgxqxBjB8yJEc5WsmZ", "BDw9cp6JDBjeih6HsFwFjj2hyHb2dtkAuu6kmUGzt8v2"), "8MH5hns5hyAK1SWWzRCxwqHiL8t1vhGNB69m2wjWHxxF");
 });
 
-await check("an item's collection is settled from its own record, and an unsettled one says so", async () => {
+check("an item's collection is settled from its own record, and an unsettled one says so", async () => {
   const real = (await chainIndexOf(LIVE_CARD)).chainIndex;
   assert.equal(real.collectionVerified, true);
   assert.match(real.collectionNote, /verified member/);
@@ -302,7 +308,7 @@ await check("an item's collection is settled from its own record, and an unsettl
   assert.match(claimed.collectionNote, /not proven/);
 });
 
-await check("a chain endpoint that hangs costs get_asset seconds, and what was not read is said", async () => {
+check("a chain endpoint that hangs costs get_asset seconds, and what was not read is said", async () => {
   const started = Date.now();
   const r = (await chainIndexOf(LIVE_CARD, { CC_TEST_PROOF: "hangs" })).chainIndex;
   assert.ok(Date.now() - started < 20_000, `took ${Date.now() - started} ms`);
@@ -311,7 +317,7 @@ await check("a chain endpoint that hangs costs get_asset seconds, and what was n
   assert.match(r.frozenNote, /could not be read just now/);
 });
 
-await check("the older collection's address reaches Collector Crypt in every tool that takes one", async () => {
+check("the older collection's address reaches Collector Crypt in every tool that takes one", async () => {
   const ADDRESS = "CCryptWBYktukHDQ2vHGtVcmtjXxYzvw8XNVY64YN2Yf";
   const id = (await call("identify", { query: ADDRESS })).data;
   assert.equal(id.kind, "registry-entry");
@@ -327,7 +333,7 @@ await check("the older collection's address reaches Collector Crypt in every too
   }
 });
 
-await check("a Collector Crypt card with zero supply reads as redeemed, not as owned", async () => {
+check("a Collector Crypt card with zero supply reads as redeemed, not as owned", async () => {
   const r = await call("get_asset", { mint: REDEEMED_CARD });
   assert.equal(r.isError, false, r.text.slice(0, 200));
   assert.match(r.data.summary, /zero supply/);
@@ -337,7 +343,7 @@ await check("a Collector Crypt card with zero supply reads as redeemed, not as o
   assert.doesNotMatch(r.data.summary, /names .* as owner/);
 });
 
-await check("Collector Crypt marketplace fills of Core cards decode to the USDC price, buyer and seller", async () => {
+check("Collector Crypt marketplace fills of Core cards decode to the USDC price, buyer and seller", async () => {
   const cs = await load("lib/chain-sales");
   const fx = (n) => JSON.parse(fs.readFileSync(path.join(here, "fixtures", "collector-crypt-sales-2026-12-09", `${n}.json`), "utf8"));
   const offer = fx("accept-offer-for-core");
@@ -370,7 +376,7 @@ await check("Collector Crypt marketplace fills of Core cards decode to the USDC 
   assert.equal(d.sellerReceived, 23.52);
 });
 
-await check("a Collector Crypt fill that pays anything but the order price, split with at most a 2% fee, gets no price", async () => {
+check("a Collector Crypt fill that pays anything but the order price, split with at most a 2% fee, gets no price", async () => {
   const cs = await load("lib/chain-sales");
   const fx = (n) => JSON.parse(fs.readFileSync(path.join(here, "fixtures", "collector-crypt-sales-2026-12-09", `${n}.json`), "utf8"));
   const B58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
@@ -432,5 +438,6 @@ await check("a Collector Crypt fill that pays anything but the order price, spli
   assert.equal(run(astray).status, "cannot-tell");
 });
 
+await Promise.all([run(), run(), run(), run()]);
 console.log(`collector-crypt: ${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);
