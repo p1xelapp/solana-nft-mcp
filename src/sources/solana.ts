@@ -2500,7 +2500,7 @@ function isUsableTxReply(tx: ParsedTx | null): tx is ParsedTx {
 
 /** A signature walk cut short by an unknown cursor: carried out of the cache so it is used once and never kept. */
 class PartialWalk extends Error {
-  constructor(readonly walk: { sigs: { signature: string; blockTime: number | null; err: unknown }[]; complete: boolean; cursorGap: boolean }) {
+  constructor(readonly walk: { sigs: { signature: string; slot?: number; blockTime: number | null; err: unknown }[]; complete: boolean; cursorGap: boolean }) {
     super("signature walk cut short by an unknown cursor");
   }
 }
@@ -2591,7 +2591,7 @@ export async function getProvenance(
     // event is the real mint and totals are real totals. Capped at 5 pages of
     // 1,000; beyond that the result says the history is incomplete.
     const walkSignatures = async () => {
-      const all: { signature: string; blockTime: number | null; err: unknown }[] = [];
+      const all: { signature: string; slot?: number; blockTime: number | null; err: unknown }[] = [];
       let before: string | undefined;
       let complete = false;
       // Without a limit of its own, a list that never comes left no time to say what else is known.
@@ -2599,11 +2599,11 @@ export async function getProvenance(
       /** Set when a later page could not be listed because no endpoint knew its cursor. */
       let cursorGap = false;
       for (let page = 0; page < 5; page++) {
-        let batch: { signature: string; blockTime: number | null; err: unknown }[];
+        let batch: { signature: string; slot?: number; blockTime: number | null; err: unknown }[];
         try {
           batch = await anchored(
             (config) =>
-              rpc<{ signature: string; blockTime: number | null; err: unknown }[]>(
+              rpc<{ signature: string; slot?: number; blockTime: number | null; err: unknown }[]>(
                 "getSignaturesForAddress",
                 [mint, config],
                 trace,
@@ -3295,9 +3295,16 @@ export async function getProvenance(
     // The account is an old copy and the list was read just now: the newest move
     // in the list says who has it, and the copy named the wallet that sold it.
     const lastMove = [...events].reverse().find((e) => e.event !== "marketplace_activity" && e.event !== "other");
-    const movedTo = cachedCopies?.accountReadAt && !cachedCopies.listReadAt && abandoned === 0 && !burned ? (lastMove?.newOwner ?? lastMove?.firstOwner ?? null) : null;
-    if (cachedCopies && movedTo) cachedCopies.accountReadAt = null;
-    return { account: movedTo ? { ...account, owner: movedTo } : account, ownerFromList: movedTo !== null, burned, events, skipped, abandoned, unreadable, logsDisagreed, walk, okCount: ok.length, anchorSlot, slotFloorHonoured, slotNote, issuerRead, decodedRows, cachedCopies };
+    // Only a move later than the copy: a node that has not listed the newest sale yet would
+    // put the seller back in front of the buyer the copy already names.
+    // A burn is the last thing that can happen to an item, whatever an old copy of it says.
+    const burnedSince = Boolean(cachedCopies?.accountReadAt) && !burned && lastMove?.event === "burned";
+    // The slots say which is newer; this computer's clock is asked only where one is missing.
+    const moveSlot = sigs.find((s) => s.signature === lastMove?.signature)?.slot;
+    const moveIsLater = anchorSlot !== null && typeof moveSlot === "number" ? moveSlot > anchorSlot : typeof lastMove?.time === "string" && cachedCopies?.accountReadAt ? Date.parse(lastMove.time) > Date.parse(cachedCopies.accountReadAt) - 30_000 : false;
+    const movedTo = cachedCopies?.accountReadAt && !cachedCopies.listReadAt && abandoned === 0 && !burned && (moveIsLater || (lastMove?.newOwner ?? lastMove?.firstOwner) === account.owner) ? (lastMove?.newOwner ?? lastMove?.firstOwner ?? null) : null;
+    if (cachedCopies && (movedTo || burnedSince)) cachedCopies.accountReadAt = null;
+    return { account: burnedSince ? { ...account, owner: null } : movedTo ? { ...account, owner: movedTo } : account, ownerFromList: movedTo !== null || burnedSince, burned: burned || burnedSince, events, skipped, abandoned, unreadable, logsDisagreed, walk, okCount: ok.length, anchorSlot, slotFloorHonoured, slotNote, issuerRead, decodedRows, cachedCopies };
   };
 
   // A fresh read is a verification walk: one endpoint for the whole thing, or
@@ -3426,7 +3433,7 @@ export async function getProvenance(
           /** When the account that names the owner was read, for an old copy. Null when the owner is not from one. */
           ownerReadAt: cachedCopies.accountReadAt,
           listReadAt: cachedCopies.listReadAt,
-          staleNote: ownerFromList ? "The item's own account could not be read just now, so its owner is taken from the newest move in its transaction list, which was." :
+          staleNote: ownerFromList ? "The item's own account could not be read just now, so what became of it is taken from the newest move in its transaction list, which was read." :
             `The Solana endpoint did not answer just now, so ${[cachedCopies.accountReadAt ? `the item's account is the copy read at ${cachedCopies.accountReadAt}` : null, cachedCopies.listReadAt ? `its transaction list is the copy read at ${cachedCopies.listReadAt}` : null].filter(Boolean).join(" and ")}. ` +
             "The owner and the history are as they stood then: a transfer or sale since is not in them. Ask again in a minute for a live read.",
         }

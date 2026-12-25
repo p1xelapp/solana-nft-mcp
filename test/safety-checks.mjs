@@ -137,8 +137,8 @@ await check("a key that was split, encoded or written in hexadecimal is still a 
 await check("a seed written as 32 numbers is one with words or braces around it, and a list of serial numbers is not", () => {
   const seed = Array.from({ length: 32 }, (_, n) => (n * 97 + 41) % 256);
   const list = seed.join(", ");
-  for (const text of [list, `my seed: ${list}`, `is this my private key ${list} ?`, `{${list}}`, `(${seed.join(" ")})`]) assert.equal(walletSecretIn(text), "key-shape", text);
-  for (const text of [`my serials are ${list}`, `which cards have the numbers ${list}`, `my key cards: ${list}`, `seed: ${list}, 12, 13`]) assert.equal(walletSecretIn(text), null, text);
+  for (const text of [list, `my seed: ${list}`, `is this my private key ${list} ?`, `{${list}}`, `(${seed.join(" ")})`, `the 32 numbers of my private key: ${list}`, `my secret key is these numbers ${list}`, `is this seed ok? it has 32 numbers: ${list}`, `all my cards are in this wallet, private key ${list}`, `my seed\n${seed.map((n, i) => `${i + 1}: ${n}`).join("\n")}`]) assert.equal(walletSecretIn(text), "key-shape", text);
+  for (const text of [`my serials are ${list}`, `which cards have the numbers ${list}`, `my key cards: ${list}`, `seed: ${list}, 12, 13`, `which of these key issues are cheapest: ${list}`, `these are the key ones for my Batman set: ${list}`, `my private collection has ${list}, what is it worth`, `secret rares I am missing: ${list}`, `playoff seed list ${list}`, `serials I own\n${seed.map((n, i) => `${i + 1}: ${n}`).join("\n")}`]) assert.equal(walletSecretIn(text), null, text);
 });
 
 await check("an API key is recognised, and an id inside a marketplace link is not one", () => {

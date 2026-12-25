@@ -235,6 +235,10 @@ await check("the lowest serial names its own marketplace, and says when the list
   const [out] = await ask([{ listingsDown: true }], [["find_listings", { symbol: V.COLLECTION, lowestSerials: true }]]);
   assert.equal(out.isError, false, JSON.stringify(out).slice(0, 300));
   assert.match(out.summary, /Magic Eden's listings could not be read just now .*so its listings are missing here\. The lowest serial seen elsewhere is #\d+, on (OpenSea|Tensor) for .*A lower one can be on Magic Eden/);
+  // A trait was asked and none of the traits there came: three listings nobody could judge are not "none".
+  const [blind] = await ask([{ listingsDown: true }], [["find_listings", { symbol: V.COLLECTION, lowestSerials: true, traits: [{ traitType: "Player", value: "Paul Skenes" }] }]]);
+  assert.doesNotMatch(blind.summary, /No numbered listing was found/, blind.summary);
+  assert.match(blind.summary, /3 listing\(s\) there could not be checked, because their name or traits did not come, so a lower serial can be among them/);
 });
 
 await check("a year is only missing beside a result from another year, which is named", async () => {

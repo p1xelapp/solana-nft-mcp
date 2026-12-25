@@ -1329,6 +1329,21 @@ export const MECHANICS: MechanicsEntry[] = [
     keywords: ["serial number", "serial", "numbered", "print run"],
   },
   {
+    id: "q-who-made-this",
+    category: "question",
+    title: "Who is behind this project or collection?",
+    plain:
+      "The chain names keys, not people: which key can change a collection, and which wallets get its royalty. get_collection_stats and search_collections give the first with the collection's address, and name the issuer where this server has confirmed it, as for Candy Digital. Who the team are is on the project's own site and accounts, which the collection's page on a marketplace links to.",
+    pitfall:
+      "A famous brand in a name or a picture proves nothing, because anybody can mint one. Compare the collection's address with the one the project itself gives. Most teams go by nicknames, so a named team is a claim to check and not a guarantee.",
+    documented:
+      "Accounts have 5 fields: lamports, data, owner, executable, and rent_epoch. Each account is identified by a unique 32-byte address. (None of the five names a person or a company.)",
+    verified: true,
+    source: "https://github.com/solana-foundation/solana-com/blob/main/apps/docs/content/docs/en/core/accounts/account-structure.mdx",
+    sourceRead: "2026-12-24",
+    keywords: ["founder", "team behind", "project team"],
+  },
+  {
     id: "q-who-owns-this-wallet",
     category: "question",
     title: "Who is the person behind this wallet?",
@@ -1776,6 +1791,21 @@ export const MECHANICS: MechanicsEntry[] = [
     source: "https://docs.solanamobile.com/marketing/engaging-seeker-users",
     sourceRead: "2026-12-24",
     keywords: ["seeker", "seeker genesis", "genesis token", "sgt", "solana mobile", "saga phone", "seeker phone", "solana phone", "chapter 2"],
+  },
+  {
+    id: "q-helium-hotspot",
+    category: "question",
+    title: "Is a Helium Hotspot an NFT?",
+    plain:
+      "Yes. Each Hotspot has an NFT on Solana that stands for it, kept as a compressed one because there are so many. What the Hotspot earns goes to whoever owns that NFT, so sending the NFT to somebody hands them the rewards too, with the device still on your roof. get_asset and get_asset_provenance read one by its address.",
+    pitfall:
+      "It is not a collectible with a floor price. Whoever offers a Hotspot for sale should be able to send its NFT as well, because the device alone earns its new owner nothing.",
+    documented:
+      "Helium docs: something that can earn rewards is represented on Solana as an NFT, and claiming needs an RPC provider that understands compressed NFTs.",
+    verified: true,
+    source: "https://docs.helium.com/network-data/solana/rewardable-entities",
+    sourceRead: "2026-12-24",
+    keywords: ["helium", "hotspot", "hotspots", "helium hotspot", "helium nft"],
   },
   {
     id: "q-sol-domain",

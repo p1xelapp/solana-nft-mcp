@@ -133,8 +133,8 @@ export async function custodyOfListings(
       // A Token Metadata or programmable NFT: judged by the token account the
       // listing names. Only two outcomes are certain. The account belongs to
       // the seller or to Magic Eden's escrow and holds the item, or it is gone
-      // or empty. A per-listing account owned by someone else is how Magic
-      // Eden holds many live listings, so it gets no verdict.
+      // or empty, or in another wallet. A per-listing account owned by a
+      // program is how Magic Eden holds some live listings, so it gets no verdict.
       const ta = listedAccount(r, m);
       const t = ta ? tokenAccounts.get(ta) : undefined;
       if (!ta || !t) return { state: "not-checked", nonCore: true, why: "not a Metaplex Core item, and no token account from a Magic Eden order or pool listing was available to check, so whether the seller still holds it was not checked here" };
@@ -167,6 +167,13 @@ export async function custodyOfListings(
           : { state: "not-checked", nonCore: true, why: "the seller's own token account holds the item but no listing delegate is set on it, so whether this listing can be filled was not checked" };
       }
       if (t.owner === sol.MAGIC_EDEN_ESCROW) return { state: "backed", heldBy: "magic-eden-escrow", chainOwner: t.owner, why: "the item sits in a token account of Magic Eden's escrow, where a live Magic Eden listing keeps it" };
+      // An escrow is an address no key exists for: only its program can sign.
+      // One that has a key is somebody's wallet. 44 of the 68 Collector Crypt
+      // cards on Magic Eden were in such wallets, moved there months before,
+      // and the cheapest of them was given as the price to buy at (2026-12-24).
+      if (t.amount === 1n && sol.isOnEd25519Curve(t.owner)) {
+        return { state: "not-backed", reason: "moved", chainOwner: t.owner, why: `the token account this listing names (${short(ta)}) belongs to another wallet now (${short(t.owner)}), and the item is in it, so the seller no longer holds it and this listing cannot be bought` };
+      }
       return { state: "not-checked", nonCore: true, why: `the item is in a token account owned by ${short(t.owner)}, which may be a per-listing escrow, so whether this listing can be bought was not checked` };
     }
     const record = o.kind === "no-account" ? indexed?.get(m) : undefined;

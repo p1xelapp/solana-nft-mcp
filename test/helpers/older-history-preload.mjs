@@ -30,6 +30,8 @@ const lists = new Map();
 const sales = new Map();
 const DAY = 86_400;
 let clock = 1_750_000_000;
+/** The slot an account is read at; a transaction added while it stands higher than 100 is newer than what was read before. */
+export const chain = { slot: 100 };
 /** Adds a transaction to an item's list, oldest first. `pays`: who gained how much SOL; `usdc`: the same in USDC; `beside`: other items that moved in it. `from` or `to`: a holder, null for an account whose owner the record leaves out, undefined for none. */
 const add = (mint, { from, to, programs = [], pays, name = `${mint} ${transactions.size}`, instructions = [], inner, unread, records = true, kind = "Transfer", token = true, usdc = [], beside = [] }) => {
   const sig = signature(name);
@@ -46,7 +48,7 @@ const add = (mint, { from, to, programs = [], pays, name = `${mint} ${transactio
     meta: { err: null, fee: 5000, preBalances: pre, postBalances: post, preTokenBalances: [...(token ? balance(from, 1) : []), ...extra(false)], postTokenBalances: [...(token ? balance(to, typeof from === "string" && from === to ? 1 : 2) : []), ...extra(true)], innerInstructions: inner ? [{ index: 0, instructions: inner }] : [], logMessages: [] },
   });
   if (!lists.has(mint)) lists.set(mint, []);
-  if (records) lists.get(mint).unshift([sig, kind, clock]);
+  if (records) lists.get(mint).unshift([sig, kind, clock, chain.slot > 100 ? chain.slot : 1]);
   return sig;
 };
 const sold = (mint, sig, seller, buyer, price) => sales.set(mint, [{ signature: sig, type: "buyNow", source: "magiceden_v2", tokenMint: mint, blockTime: transactions.get(sig).blockTime, seller, buyer, price, priceInfo: { solPrice: { rawAmount: String(Math.round(price * 1e9)), address: "So11111111111111111111111111111111111111112", decimals: 9 } } }, ...(sales.get(mint) ?? [])]);
@@ -243,23 +245,28 @@ accounts.set(CORE_COLLECTION, [CORE, collectionBytes(DAVE, "Core Cards", 10, 10)
 export const placeCore = (label, owner) => {
   const mint = address(label);
   const put = (who) => accounts.set(mint, [CORE, assetBytes(who, CORE_COLLECTION, "Core Card #7")]);
-  const row = (from, to) => {
+  const row = (from, to, burn) => {
     const signer = from ?? to;
-    const sig = add(mint, { token: false, instructions: [{ programId: CORE, accounts: from ? [mint, CORE_COLLECTION, signer, signer, to] : [mint, CORE_COLLECTION, CORE, signer, to, CORE], data: base58(Buffer.from([from ? 14 : 0, 0, 1])), stackHeight: 1 }] });
+    const sig = add(mint, { token: false, instructions: [{ programId: CORE, accounts: from ? [mint, CORE_COLLECTION, signer, signer, to] : [mint, CORE_COLLECTION, CORE, signer, to, CORE], data: base58(Buffer.from([burn ? 12 : from ? 14 : 0, 0, 1])), stackHeight: 1 }] });
     const tx = transactions.get(sig);
     tx.transaction.message.accountKeys[0].pubkey = signer;
-    tx.meta.logMessages = [`Program log: Instruction: ${from ? "Transfer" : "Create"}`];
+    tx.meta.logMessages = [`Program log: Instruction: ${burn ? "Burn" : from ? "Transfer" : "Create"}`];
   };
   put(owner);
   row(null, owner);
-  return { mint, move: (from, to) => { put(to); row(from, to); } };
+  /** The node that lists transactions falls one behind, or catches up. */
+  let newest = null;
+  const lag = (on) => { if (on) newest = lists.get(mint).shift(); else lists.get(mint).unshift(newest); };
+  /** The sale's signature, for Magic Eden's record of it. */
+  const newestOf = () => lists.get(mint)[0][0];
+  return { mint, lag, newestOf, move: (from, to) => { put(to); row(from, to); }, burn: (from) => row(from, from, true) };
 };
 export const PROGRAMS = { M2, TENSOR, BUBBLEGUM };
 export const holdersByIndex = holders;
 export const holdersOnChain = truth;
 /** Magic Eden's own row for a sale of this item. This world's clock is years ahead by now, and a sale from the future is refused. */
-export const recordSale = (mint, sig, seller, buyer, price) => {
-  transactions.get(sig).blockTime = 1_760_000_000;
+export const recordSale = (mint, sig, seller, buyer, price, at = 1_760_000_000) => {
+  transactions.get(sig).blockTime = at;
   sold(mint, sig, seller, buyer, price);
 };
 /** Every transaction the endpoint was asked for. */
@@ -276,7 +283,7 @@ globalThis.fetch = async (input, init) => {
     if (method === "getAccountInfo") {
       const a = accounts.get(params[0]);
       const slice = params[1]?.dataSlice;
-      return answer({ context: { slot: 100 }, value: a ? { data: [(slice ? a[1].subarray(slice.offset, slice.offset + slice.length) : a[1]).toString("base64"), "base64"], executable: false, lamports: 1, owner: a[0], rentEpoch: 0, space: a[1].length } : null });
+      return answer({ context: { slot: chain.slot }, value: a ? { data: [(slice ? a[1].subarray(slice.offset, slice.offset + slice.length) : a[1]).toString("base64"), "base64"], executable: false, lamports: 1, owner: a[0], rentEpoch: 0, space: a[1].length } : null });
     }
     if (world.index === "down" && /Asset/.test(method)) return json({ jsonrpc: "2.0", id, error: { code: -32603, message: "internal error" } });
     if (world.index === "hangs" && method === "getAsset") return new Promise((_, no) => init.signal?.addEventListener("abort", () => no(new DOMException("aborted", "AbortError")), { once: true }));
@@ -291,7 +298,7 @@ globalThis.fetch = async (input, init) => {
     if (method === "getSignaturesForAddress") {
       const rows = compressed.has(params[0]) ? [] : (lists.get(params[0]) ?? []);
       const at = params[1]?.before ? rows.findIndex(([s]) => s === params[1].before) + 1 : 0;
-      return answer(rows.slice(at, at + (params[1]?.limit ?? 1000)).map(([s, , time]) => ({ signature: s, slot: 1, err: null, blockTime: time, memo: null })));
+      return answer(rows.slice(at, at + (params[1]?.limit ?? 1000)).map(([s, , time, slot]) => ({ signature: s, slot, err: null, blockTime: time, memo: null })));
     }
     if (method === "getTokenAccountsByOwner" && params[0] === world.unreadable) return json({ jsonrpc: "2.0", id, error: { code: -32603, message: "internal error" } });
     if (method === "getTokenAccountsByOwner" && world.accounts === "up") {

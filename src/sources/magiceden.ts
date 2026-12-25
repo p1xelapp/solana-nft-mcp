@@ -678,6 +678,7 @@ export async function tokenSales(mint: string, opts: { signal?: AbortSignal; max
   let pagesRead = 0;
   let reachedEnd = false;
   let repeatedPage = false;
+  let cut = false;
 
   const parseSale = (a: MeActivity): TokenSaleRow | null => {
     if (a.type !== "buyNow" && a.type !== "buy") return null;
@@ -713,6 +714,7 @@ export async function tokenSales(mint: string, opts: { signal?: AbortSignal; max
     } catch (e) {
       // The sales already read stand; `reachedEnd` stays false, so nobody takes them for all of them.
       if (sales.length === 0) throw e;
+      cut = true;
       break;
     }
     pagesRead++;
@@ -750,7 +752,7 @@ export async function tokenSales(mint: string, opts: { signal?: AbortSignal; max
     }
     if (sales.length > 0 && !opts.every) break;
   }
-  return { mint, sales, selfFills, eventsRead, pagesRead, reachedEnd, ...(repeatedPage ? { repeatedPage } : {}), readAt: new Date().toISOString(), source: "magiceden" as const };
+  return { mint, sales, selfFills, eventsRead, pagesRead, reachedEnd, ...(repeatedPage ? { repeatedPage } : {}), ...(cut ? { cut } : {}), readAt: new Date().toISOString(), source: "magiceden" as const };
 }
 
 /** Wallet holdings as Magic Eden sees them (indexed collections only). */

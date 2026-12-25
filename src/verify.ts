@@ -1073,7 +1073,7 @@ async function olderSale(signature: string, item: string, claimed: number | unde
   const story = `Magic Eden recorded this transaction as a sale of the item${s.price !== null ? ` for ${s.price} ${unit}` : ""}, and the chain shows the item going to that buyer in it${s.gained !== null ? ` and the seller receiving ${s.gained} ${unit}` : ""}`;
   const answer = (verdict: Verdict, explanation: string) => ({ verdict, explanation, evidence, caveats });
   // No price was claimed: the sale is what is confirmed, and the money is said to fit or not.
-  const money = s.paid || s.price === null ? "" : s.gained === null ? " No payment to the seller was seen on chain, so the price rests on Magic Eden alone." : " The two amounts do not fit each other, so the price is not settled by this.";
+  const money = s.paid || s.price === null ? "" : s.gained === null ? " No payment in that currency to the seller was seen on chain, so the price rests on Magic Eden alone." : " The two amounts differ by more than fees, a royalty and rent that comes back explain, so the price is not settled by this.";
   if (claimed === undefined && !currencyAsked) return answer("confirmed", `Confirmed by two records: ${story}.${money}`);
   // A price is settled only where the money on chain fits the record.
   if (!s.paid || s.price === null || s.currency === null) return answer("unverifiable", `${story}. What was paid could not be matched on chain, so ${claimed === undefined ? "the currency" : "the price"} is neither confirmed nor contradicted.`);

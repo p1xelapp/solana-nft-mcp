@@ -541,6 +541,15 @@ const WIDE = { windowStartUnix: 0, windowEndUnix: 4_000_000_000 };
   assert.strictEqual(unknownTrait.deals[0].underStrongestTraitFloorPct, null, "an unmatched trait cannot produce a discount");
   assert.strictEqual(unknownTrait.traitsUnmatched, 1);
 
+  // A link, a certificate number or an insured value tells one card from the next: none is what makes it rare.
+  const cardTraits = [["Set Url", "[link removed]", 90], ["Insured Value", "13", 80], ["Grading ID", "0012", 70], ["Card Number", "4", 60], ["Card Rarity", "Holo", 9], ["Year", "1999", 5]];
+  const card = bestDeals(
+    [{ tokenMint: "M", price: 5, token: { name: "x", attributes: cardTraits.map(([trait_type, value]) => ({ trait_type, value })) } }],
+    cardTraits.map(([traitType, value, floorSol]) => ({ traitType, value, floorSol, listedCount: 2 })),
+  );
+  assert.strictEqual(card.deals[0].strongestTrait, "Card Rarity: Holo");
+  assert.strictEqual(card.deals[0].strongestTraitFloorSol, 9);
+
   // An unpriced listing must sort last, never to the front as a zero would.
   // The mint here is address-shaped because that is the only kind that
   // survives to an answer: a marketplace writes this field, and anything that

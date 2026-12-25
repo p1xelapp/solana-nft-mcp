@@ -39,6 +39,7 @@ const ROUTES: readonly Route[] = [
     show: ["q-about-this-server", "q-your-data-here"],
     when: /\bwhat (?:else )?(?:can|do) (?:you|this (?:server|tool|mcp))(?: \w+){0,1} (?:do|answer|cover|support|help(?: me)? with)\b|\bwhat (?:questions|things|kinds? of \w+) (?:can|could|should) i ask\b|\bis (?:this|it|this (?:server|tool|mcp)|the server) (?:really |actually |completely )?free(?: to use| of charge)?$|\bdo i (?:need|have) (?:to pay|an? (?:api ?key|account|subscription))\b(?: (?:for|to use) (?:this|it|you))?$|\bwho (?:made|makes|built|runs|owns|is behind) (?:this|the) (?:server|tool|mcp|plugin)\b|\b(?:can|could|will|do|does) (?:you|this (?:server|tool|mcp)|it) (?:please )?(?:buy|sell|bid|list|send|transfer|sign|mint|alert|notify|warn|ping|text|email|message|tell|watch|monitor)\b(?: \w+){0,4} (?:for me|on my behalf|when|as soon as|every (?:day|hour|week)|if (?:the|a|it|something))\b/,
   },
+  { show: ["q-helium-hotspot"], when: /\bhelium\b|\bhotspots?\b/ },
   {
     show: ["q-solana-down"],
     when: /\b(?:solana|the (?:network|chain|blockchain))(?: \w+){0,2} (?:down|offline|halt\w*|stop(?:s|ped)?|crash\w*|congested|slow|outage|goes? down|broken)\b|\b(?:outage|congestion) (?:on|of|at) (?:solana|the (?:network|chain))\b/,
@@ -62,13 +63,19 @@ const ROUTES: readonly Route[] = [
   // Asked by a parent before anything happened. After, the rules on theft and refunds below are the ones that fit.
   {
     show: ["q-child-and-wallet", "q-is-this-a-scam"],
-    when: /\b(?:\d{1,2} ?(?:year|yr) ?old|parental|under ?age|minors?(?! league)|age limit|old enough|(?:my|our) (?:son|daughter|kid|kids|child|children|grandson|granddaughter|nephew|niece|teenager|teen))\b/,
+    when: /\b(?:\d{1,2} ?(?:year|yr) ?old|parental|under ?age|(?<!which )minors?(?! (?:leagues?|damage\w*|scratch\w*|wear|flaws?|issues?|bugs?|changes?|updates?|dents?|have|has|are (?:in|on)))|age limit|old enough|(?:my|our) (?:son|daughter|kid|kids|child|children|grandson|granddaughter|nephew|niece|teenager|teen))\b/,
     unless: new RegExp(`\\b(?:bought|buyed|spent|purchased|charged|paid|ordered|hacked|stole|stolen|scammed|sent|gave|clicked|lost|gift|give|send|christmas|birthday|sold|deleted|burned|downloaded|installed|missing|gone|empty|connected|shared|told|showed|tried|pressed|opened|link|tax\\w*)\\b|\\b(?:son|daughter|kid|child|teenager)s? (?:used|typed|signed|approved|opened)\\b|${SECRET}`),
   },
   {
     show: ["q-paper-or-digital"],
     when: /\b(?:paper|printed|physical)(?: \w+){0,2} (?:copy|copies|comics?|books?|issues?)\b|\bcgc\b|\bcbcs\b|\bcomic ?book (?:store|shop|worth|value)\b/,
     unless: /\b(?:redeem\w*|vault\w*|token|copied|copycat)\b/,
+  },
+  // "Who is behind Mad Lads" was answered with how anonymous a wallet is.
+  {
+    show: ["q-who-made-this"],
+    when: /\bwho(?:s| is| are| was| were)? (?:really )?(?:behind|(?:the )?(?:teams?|founders?|creators?|devs?|developers?|artists?|makers?) (?:of|behind|for|at|on))\b|\bwho (?:actually |really )?(?:made|makes|created|creates|founded|started|launched|built|runs|designed|drew)\b/,
+    unless: /\b(?:wallets?|address(?:es)?|accounts?|usernames?|profiles?|sellers?|buyers?|traders?|bids?|offers?|sales?|listings?|snipers?|bots?|server|mcp|plugin|extension|offer|money|profit)\b|\b[1-9a-z]{25,}\b|\b(?:behind|runs|made|makes|created) (?:it|this|that|them|these|you|the most)\b/,
   },
   {
     show: ["q-who-owns-this-wallet"],
@@ -109,6 +116,8 @@ const ROUTES: readonly Route[] = [
         "\\bsc[ae]m+(?:e?d|ered)\\b",
         // "Took all the cheap ones" is said of a buyer.
         "\\b(?:took|taking|takes|cleaned out|wiped out|stole)\\b(?: \\w+){0,2} (?:everything|it all|all of it|all$|(?:my|our)(?: \\w+)? (?:nfts?|cards?|sol|money|wallet|funds|collection|stuff|coins?|tokens?)|(?:all|the) (?:the )?(?:money|funds|sol)|(?:nfts?|cards?|sol|money) from (?:me|my))\\b",
+        // An offer or a listing that went away by itself, with more gone or nobody having touched it.
+        "\\b(?:gone|missing|disappeared|vanished|cancell?ed)\\b.*\\b(?:and|with|also) (?:all )?my (?:sol|money|nfts?|cards?|balance|coins?|tokens?)\\b|\\b(?:gone|missing|disappeared|vanished)\\b.*\\bi (?:did ?nt|did not|never|have ?nt|have not) (?:cancel\\w*|touch\\w*|sign\\w*|do|done|sell|sold|move|moved)\\b",
         "\\bmy wallet (?:just |has |is )?(?:send|sends|sent|sending|transfer\\w*|moved|moving)\\b",
         "\\beverything (?:i (?:had|own|owned) )?(?:is |was |has |just |got )*(?:gone|missing|disappeared|taken|vanished)\\b",
         "\\b(?:wallet|account|balance|sol)\\b(?: \\w+){0,3} (?:empty|emptied|empties|emptying|at zero|is zero|is 0|drops? to)\\b|\\bmy (?:\\w+ )?(?:balance|sol|money)\\b(?: \\w+){0,3} (?:going down|goes down)\\b",
@@ -172,6 +181,8 @@ const ROUTES: readonly Route[] = [
         "\\bguarante\\w*(?: \\w+){0,3} (?:profits?|returns?|income|money|gains?)\\b|\\b(?:investment group|trading group|signals? group)\\b",
         // On its own the word is a question about how a mint works.
         "\\b(?:presale|pre sale|white ?list|allow ?list)\\b.*\\b(?:link|dm|dms|dmed|messaged?|texted|join\\w*|sen[dt]|pay|paid|deposit\\w*|sign\\w*|connect\\w*|spots? for|got nothing|nothing)\\b|\\b(?:link|dm|dms|dmed|messaged?|texted|join\\w*|sen[dt]|pay|paid|deposit\\w*|sign\\w*|connect\\w*|offer\\w*)\\b.*\\b(?:presale|pre sale|white ?list|allow ?list)\\b",
+        // A place that is given, sold or never came. What it is and what it costs is a calm question.
+        "\\b(?:selected|chosen|picked|approved|gives|giving|gave|gift\\w*|sells|selling|sold|bought|buy(?:ing)?|private)\\b.*\\b(?:presales?|pre sales?|white ?lists?|allow ?lists?|wl spots?)\\b|\\b(?:presales?|pre sales?|white ?lists?|allow ?lists?|wl spots?)\\b.*\\b(?:costs? \\d|for \\d|\\d+(?: \\d+)? (?:sol|usdc|dollars?)|is that normal|never (?:arrived|came|got|received)|did ?nt? (?:arrive|come|get)|not (?:arrived|received)|refund\\w*|money back)\\b",
         "\\b(?:traded|swapped|exchanged)\\b(?: \\w+){0,8} (?:fake|worthless|not real)\\b|\\b(?:sent|paid)\\b(?: \\w+){0,10} (?:got|received|gave me) nothing\\b",
         "\\b(?:legit|legitimate|scams?|scam+(?:er|ers|ing|y)|phish\\w*|fraud\\w*|suspicious|sus|sketchy|shady|fishy|trustworthy|bait|trap|trick|too good to be true|guaranteed|10x|100x|screen ?shar\\w*|anydesk|teamviewer|remote access)\\b",
         "\\b(?:ask|asks|asked|asking|told|tells|telling|wants|wanted|pushing|pressuring|begging) (?:me|us|my \\w+) (?:to|for|that)\\b",

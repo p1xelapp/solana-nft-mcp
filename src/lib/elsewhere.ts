@@ -101,6 +101,17 @@ export async function searchElsewhere(collections: readonly string[], opts: { fi
 /** What was not searched, in the sentence the first line of an answer carries. */
 export const notSearched = (why: string): string => `Tensor's and OpenSea's listings were not searched (${why}), so a cheaper one may be there.`;
 
+/**
+ * What a search there by serial could not look at, as sentences behind a full
+ * stop; empty when nothing was left out. "No numbered listing was found" was
+ * said while the #1 asked for was one of three rows whose traits did not come.
+ */
+export function serialGaps(e: Elsewhere | null): string {
+  if (!e?.read) return "";
+  const unseen = e.undecided + e.rows.filter((r) => r.name === null).length;
+  return `${unseen ? ` ${unseen} listing(s) there could not be checked, because their name or traits did not come, so a lower serial can be among them.` : ""}${e.caveat ? ` ${e.caveat}` : ""}${e.stale ? ` That is as of ${e.readAt}.` : ""}`;
+}
+
 /** The cheapest SOL listing on each, ready to compare with Magic Eden's. */
 export const elsewhereQuotes = (e: Elsewhere): FloorQuote[] =>
   !e.read

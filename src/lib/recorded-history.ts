@@ -39,17 +39,24 @@ export async function recordedHistory(mint: string) {
       label: s.price !== null ? `sold for ${s.price} ${s.currency ?? "units of another token"}, by Magic Eden's record` : "sold, by Magic Eden's record, which gives no price that can be repeated here",
     })),
   ];
-  const owner = item?.owner ?? null;
+  // An old copy of the account named the seller, above a row in which they sold it.
+  const newest = sales[sales.length - 1];
+  const boughtSince = account?.stale && newest?.buyer && Date.parse(newest.time) > Date.parse(account.cachedAt) ? newest : null;
+  const owner = boughtSince?.buyer ?? item?.owner ?? null;
   const at = owner === null ? undefined : listingVenueOf(owner, mint);
   const venue = owner === sol.MAGIC_EDEN_ESCROW ? "Magic Eden" : at ? LISTING_VENUES[at].name : null;
   const currentOwnerNote =
     owner === null
       ? "Who holds it now could not be read."
+      : boughtSince
+        ? `${owner} bought it at ${boughtSince.time.slice(0, 16).replace("T", " ")} UTC, by Magic Eden's record. Its own account could not be read since, so a later move is not in this.`
       : venue
         ? `It ${copyOf ? `was in ${venue}'s own account when that was last read, at ${copyOf}` : `is in ${venue}'s own account now`}, where a listing keeps an item, and still belongs to the wallet that listed it until it sells.`
         : copyOf
           ? `${owner} held it when its account was last read, at ${copyOf}. A sale or a transfer since then is not in this.`
-          : `${owner} holds it now, by the item's own account on chain.`;
+          : sol.isOnEd25519Curve(owner)
+            ? `${owner} holds it now, by the item's own account on chain.`
+            : `It is held by ${owner} now, by the item's own account on chain: an address only a program can sign for, as in a pool, a stake or a loan, so its owner can be somebody else.`;
   const last = sales[sales.length - 1];
   const name = item?.name ? clean(item.name) : null;
   return {
@@ -69,7 +76,7 @@ export async function recordedHistory(mint: string) {
     collection: item?.collection ?? null,
     currentOwner: owner,
     currentOwnerNote,
-    ...(copyOf ? { stale: true, ownerReadAt: account!.cachedAt } : {}),
+    ...(copyOf ? { stale: true, ...(boughtSince ? {} : { ownerReadAt: account!.cachedAt }) } : {}),
     events,
     historyComplete: false,
     mintObserved: false,

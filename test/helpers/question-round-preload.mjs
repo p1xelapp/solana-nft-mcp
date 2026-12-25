@@ -4,11 +4,14 @@
  * dearest, a wallet of several things, and Magic Eden's lists of traders and
  * activity. QUESTION_ME=listings-down fails Magic Eden's listing pages, and
  * QUESTION_ME=page-two-down all but the first. QUESTION_ME=deaf is a connection
- * that never answers and does not stop when told to.
+ * that never answers and does not stop when told to. QUESTION_ME=nameless
+ * leaves the name of Bear #1 out of its listing, and nameless-everywhere has the
+ * asset index refuse it too. QUESTION_ME=unpriced leaves its price out.
+ * QUESTION_ME=dead-cheap has the 120 cheapest listings' items in other wallets.
  */
 import "./endpoint-probes.mjs";
 import dns from "node:dns/promises";
-import { address } from "./core-bytes.mjs";
+import { address, unbase58 } from "./core-bytes.mjs";
 
 export const BEARS = address("question round bears");
 export const HOLDERS = 1_250;
@@ -25,6 +28,18 @@ const row = ({ serial, price }) => {
   const mint = address(`bear ${serial}`);
   return { pdaAddress: address(`listing ${serial}`), tokenMint: mint, tokenAddress: address(`account ${serial}`), seller: WALLET, price, tokenSize: 1, listingSource: "M2", token: { mintAddress: mint, name: `Okay Bear #${serial}`, collection: "okay_bears", attributes: CARD_TRAITS.map((trait_type) => ({ trait_type, value: `v${serial % 3}` })) } };
 };
+const ESCROW = "1BWutmTvYPwDtmw9abTkS4Ssr8no61spGAvW1X6NDix";
+/** The token account a listing names: in Magic Eden's escrow, or in the wallet of somebody who bought it since. */
+const BUYER = "HaRn6167N9tRH3XazRYfKmioE4okKhhxJ56FDirUnSq4";
+const accountOf = new Map(listed.map(({ serial }, n) => [address(`account ${serial}`), [address(`bear ${serial}`), n < 120 ? BUYER : ESCROW]]));
+const mintsListed = new Set(listed.map(({ serial }) => address(`bear ${serial}`)));
+const chainAccount = (id, slice) => {
+  const [mint, owner] = accountOf.get(id) ?? [];
+  const b = Buffer.alloc(mint ? 165 : 82);
+  if (mint) { unbase58(mint).copy(b, 0); unbase58(owner).copy(b, 32); b.writeBigUInt64LE(1n, 64); b[108] = 1; }
+  else if (!mintsListed.has(id)) return null;
+  return { data: [(slice ? b.subarray(slice.offset, slice.offset + slice.length) : b).toString("base64"), "base64"], owner: TOKEN, executable: false, lamports: 1, rentEpoch: 0 };
+};
 const item = (id, name, owner, group) => ({ interface: "V1_NFT", id, content: { json_uri: "", metadata: { name, symbol: "" }, links: {} }, grouping: group ? [{ group_key: "collection", group_value: group, verified: true }] : [], ownership: { owner, frozen: false, delegated: false }, burnt: false, token_info: { supply: 1, decimals: 0 } });
 const now = Math.floor(Date.now() / 1000);
 
@@ -39,8 +54,11 @@ globalThis.fetch = async (input, init) => {
     const context = { slot: 100 };
     const account = { data: [Buffer.alloc(82).toString("base64"), "base64"], owner: TOKEN, executable: false, lamports: 1, rentEpoch: 0 };
     if (method === "getAccountInfo") return answer({ context, value: params[0] === WALLET || params[0] === TOP ? { ...account, data: ["", "base64"], owner: "11111111111111111111111111111111" } : account });
+    if (method === "getMultipleAccounts" && ME === "dead-cheap") return answer({ context, value: params[0].map((id) => chainAccount(id, params[1]?.dataSlice)) });
     if (method === "getMultipleAccounts") return json({ jsonrpc: "2.0", id, error: { code: -32000, message: "server error" } });
     if (method === "getAsset") return answer(item(params.id, "Okay Bear #7", address("holder 7"), BEARS));
+    if (method === "getAssetBatch" && ME === "nameless-everywhere") return json({ jsonrpc: "2.0", id, error: { code: -32603, message: "internal error" } });
+    if (method === "getAssetBatch" && ME === "nameless") return answer(params.ids.map((m) => item(m, "Okay Bear #1", WALLET, BEARS)));
     if (method === "getAssetBatch") return answer(params.ids.map((m) => item(m, "Okay Bear", WALLET, BEARS)));
     if (method === "getAssetsByGroup") {
       const { groupValue, page = 1, limit = 1000 } = params;
@@ -62,7 +80,11 @@ globalThis.fetch = async (input, init) => {
   const limit = Number(url.searchParams.get("limit") ?? 100);
   if (p.endsWith("/collections/okay_bears/listings")) {
     if (ME === "listings-down" || (ME === "page-two-down" && offset > 0)) return json({ message: "busy" }, 500);
-    return json(listed.slice(offset, offset + limit).map(row));
+    const rows = listed.slice(offset, offset + limit).map(row);
+    const one = rows.find((r) => r.token.name === "Okay Bear #1");
+    if (one && ME.startsWith("nameless")) delete one.token.name;
+    if (one && ME === "unpriced") one.price = null;
+    return json(rows);
   }
   if (p.endsWith("/collections/okay_bears/stats")) return json({ symbol: "okay_bears", floorPrice: 1_000_000_000, listedCount: 250, volumeAll: 0 });
   if (p.endsWith("/collections/okay_bears/leaderboard")) return json([{ wallet: TOP, totalVolume: 75e9, lastTradeAt: now }, { wallet: WALLET, totalVolume: 25e9, lastTradeAt: now }]);

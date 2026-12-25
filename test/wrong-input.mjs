@@ -442,6 +442,13 @@ await check("a player's name is told to be an item inside a set, and a group's n
   const dc = await call("search_collections", { query: "DC comics" });
   assert.match(dc.data.summary, /Found \d{2,} in the curated registry/, dc.data.summary);
 });
+await check("a search leads with the names that carry every word, not with fifteen sets that share one", async () => {
+  const d = (await call("search_collections", { query: "star atlas" })).data;
+  assert.match(d.summary, /^"[^"]*star atlas[^"]*" .*have all of those words in the name\. The curated registry has none that does/i, d.summary);
+  assert.equal(d.results.length, 3);
+  // The registry's own name stays in front, whatever a copy is called.
+  assert.doesNotMatch((await call("search_collections", { query: "absolute batman" })).data.summary, /curated registry has none/);
+});
 await check("the wallet that received Candy's buyback is named, not called mistyped", async () => {
   const who = await call("identify", { query: "8nD7stModHb7crpUWq3Q1mwDxHmciDa2gbLwKcKp7v7f" });
   assert.match(who.data.summary, /received the cards sold back in Candy's MLB ICON buyback/);

@@ -23,7 +23,6 @@ function dec(s) {
 const TOKEN = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
 const ME_ESCROW = "1BWutmTvYPwDtmw9abTkS4Ssr8no61spGAvW1X6NDix";
 const SELLER = "HaRn6167N9tRH3XazRYfKmioE4okKhhxJ56FDirUnSq4";
-const OTHER = "6ggBSZLxX84WS1V2CebW6F2H2MDCTG5swWWNwLrBnrSX";
 // Deterministic, valid 32-byte addresses for each case.
 function enc(b) {
   let n = BigInt("0x" + Buffer.from(b).toString("hex"));
@@ -39,10 +38,15 @@ function enc(b) {
   return s;
 }
 const addr = (label) => enc(createHash("sha256").update(label).digest());
-const cases = ["closed", "empty", "movedElsewhere", "unconfirmed", "sellerDelegated", "sellerNoDelegate", "escrow", "perListing", "wrongMint", "token2022", "notToken", "noSource", "badBatch"];
+const cases = ["otherWallet", "closed", "empty", "movedElsewhere", "unconfirmed", "sellerDelegated", "sellerNoDelegate", "escrow", "perListing", "wrongMint", "token2022", "notToken", "noSource", "badBatch"];
 const mints = Object.fromEntries(cases.map((k) => [k, addr(`mint:${k}`)]));
 const accounts = Object.fromEntries(cases.map((k) => [k, addr(`token-account:${k}`)]));
 const DELEGATE = addr("listing-delegate");
+/** An address without a key, as a program's escrow has, and one with a key: somebody's wallet. */
+const { isOnEd25519Curve } = await import(pathToFileURL(path.join(build, "dist", "sources", "solana.js")).href);
+const found = (label, onCurve) => { for (let n = 0; ; n++) if (isOnEd25519Curve(addr(`${label} ${n}`)) === onCurve) return addr(`${label} ${n}`); };
+const PER_LISTING = found("a per-listing escrow", false);
+const BUYER = found("a wallet that bought it", true);
 const TOKEN_2022 = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb";
 
 // SPL token account: mint 0-31, owner 32-63, amount 64-71, delegate option 72-107, state 108.
@@ -66,7 +70,8 @@ const byAccount = {
   [accounts.sellerDelegated]: tokenAccount(mints.sellerDelegated, SELLER, 1, { delegate: DELEGATE }),
   [accounts.sellerNoDelegate]: tokenAccount(mints.sellerNoDelegate, SELLER, 1),
   [accounts.escrow]: tokenAccount(mints.escrow, ME_ESCROW, 1),
-  [accounts.perListing]: tokenAccount(mints.perListing, OTHER, 1),
+  [accounts.perListing]: tokenAccount(mints.perListing, PER_LISTING, 1),
+  [accounts.otherWallet]: tokenAccount(mints.otherWallet, BUYER, 1),
   [accounts.wrongMint]: tokenAccount(mints.empty, SELLER, 1),
   [accounts.token2022]: tokenAccount(mints.token2022, ME_ESCROW, 1, { program: TOKEN_2022, extra: 40 }),
   [accounts.notToken]: null,
@@ -128,6 +133,12 @@ await check("a listing is stale only when its account is closed or empty AND the
   assert.equal(result.closed.state, "not-backed", result.closed.why);
   assert.equal(result.empty.state, "not-backed", result.empty.why);
   assert.match(result.closed.why, /seller holds no unit/);
+});
+
+await check("a listing whose item sits in another person's wallet cannot be bought", () => {
+  assert.equal(result.otherWallet.state, "not-backed", result.otherWallet.why);
+  assert.equal(result.otherWallet.chainOwner, BUYER);
+  assert.match(result.otherWallet.why, /belongs to another wallet now .*this listing cannot be bought/);
 });
 
 await check("a closed account while the seller still holds the item elsewhere, or an unconfirmed one, is not called stale", () => {

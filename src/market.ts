@@ -1054,6 +1054,12 @@ export interface DealFreshness {
 }
 
 /**
+ * Traits that tell one item from the next and are no rarity: a graded card's
+ * strongest trait came out as "Set Url: [link removed]" and "Insured Value: 13".
+ */
+const NAMES_THE_ITEM = /\b(?:ur[li]|links?|website|ids?|uuid|hash|serial|cert(?:ificate|ification)?|insured|dates?|(?:card|edition|item|token|grading|mint) (?:number|no))\b|#/i;
+
+/**
  * Listings ordered cheapest first, each read against the floor of the traits
  * it carries.
  *
@@ -1120,7 +1126,7 @@ export function bestDeals(listings: MeListing[], attributes: TraitFloor[], fresh
 
     let strongest: DealTrait | null = null;
     for (const t of traits) {
-      if (t.traitFloorSol === null) continue;
+      if (t.traitFloorSol === null || NAMES_THE_ITEM.test(t.traitType) || /\[link removed\]|:\/\//.test(t.value)) continue;
       if (strongest === null || t.traitFloorSol > (strongest.traitFloorSol ?? 0)) strongest = t;
     }
     const strongestFloor = strongest?.traitFloorSol ?? null;

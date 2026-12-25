@@ -43,6 +43,36 @@ check("the lowest serial for sale is found when it is also the dearest listing",
   assert.match(part.summary, /read only in part, cheapest first, so a dearer listing can be missing/);
 });
 
+check("a listing without a name or a price is not told as no such listing", async () => {
+  // The index has the name Magic Eden left out.
+  const named = await ask("find_in_group", { collections: ["okay_bears"], serials: [1] }, { QUESTION_ME: "nameless" });
+  assert.match(named.summary, /1 listing\(s\) of #1 on Magic Eden/, named.summary);
+  // Nobody has it: #1 can be the one without a name.
+  const unnamed = await ask("find_in_group", { collections: ["okay_bears"], serials: [1] }, { QUESTION_ME: "nameless-everywhere" });
+  assert.doesNotMatch(unnamed.summary, /none has #1/, unnamed.summary);
+  assert.match(unnamed.summary, /1 listing\(s\) came without a name, so their serials are not in this/);
+  const lowest = await ask("find_in_group", { collections: ["okay_bears"], lowestOnly: true }, { QUESTION_ME: "nameless-everywhere" });
+  assert.match(lowest.summary, /the lowest serial seen on Magic Eden is #2 .*came without a name/, lowest.summary);
+  const unpriced = await ask("find_in_group", { collections: ["okay_bears"], serials: [1], maxPriceSol: 10 }, { QUESTION_ME: "unpriced" });
+  assert.doesNotMatch(unpriced.summary, /none has #1/, unpriced.summary);
+  assert.match(unpriced.summary, /1 listing\(s\) of #1 ask a price in another token or one that could not be read/);
+});
+
+check("a first batch that is refused still says how to go on with the rest", async () => {
+  const d = await ask("find_in_group", { collections: ["okay_bears", "mad_lads"], serials: [1], batch: 1 }, { QUESTION_ME: "listings-down" });
+  assert.match(d.summary, /The other 1 are not read yet: call again with startAt 1/, d.summary);
+});
+
+check("when the cheapest listings are dead, the book is read on to ones that can be bought", async () => {
+  const d = await ask("find_listings", { symbol: "okay_bears", limit: 3 }, { QUESTION_ME: "dead-cheap" });
+  assert.equal(d.deals.length, 3, d.summary);
+  assert.equal(d.deals[0].name, "Okay Bear #130", d.summary);
+  assert.equal(d.deals[0].chainCheck.state, "backed");
+  assert.match(d.summary, /cheapest at 2\.2 SOL .*stale excluded after chain check/, d.summary);
+  const named = await ask("find_listings", { symbol: "okay_bears", nameContains: "Bear #", limit: 3 }, { QUESTION_ME: "dead-cheap" });
+  assert.equal(named.deals[0].name, "Okay Bear #130", named.summary);
+});
+
 check("how many people hold an older collection is counted over all of it", async () => {
   const d = await ask("get_collection_holders", { collection: BEARS });
   assert.equal(d.matched, 2_500, d.summary);
@@ -55,6 +85,9 @@ check("a Magic Eden page that fails after the first leaves the listings read bef
   const d = await ask("find_listings", { symbol: "okay_bears", nameContains: "Bear #2" }, { QUESTION_ME: "page-two-down" });
   assert.equal(d.isError, false, d.text.slice(0, 300));
   assert.match(d.text, /then Magic Eden did not answer for the next page: dearer listings were not read/);
+  // #7 is on a page that was refused: "0 listing(s) shown" alone reads as "not for sale".
+  const seven = await ask("find_listings", { symbol: "okay_bears", nameContains: "#7" }, { QUESTION_ME: "page-two-down" });
+  assert.match(seven.summary, /Okay Bears: 0 Magic Eden listing\(s\) shown\. Magic Eden did not answer for the rest of its list, so only its 100 cheapest listings were looked through and a match can be missing: ask again in a minute\./, seven.summary);
 });
 
 check("a card of thirty traits is told by the ones that say what it is", async () => {

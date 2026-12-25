@@ -486,6 +486,9 @@ const SITE_ENDING = /\.(?:com|io|xyz|net|org|app|gg|co|me|fi|dev|site|online|sho
 
 /** Two words with a full stop and no space between them, the first one a word that ends a sentence about a loss. */
 const SENTENCE_END = /^(?:drained|emptied|empty|gone|stolen|hacked|scammed|robbed|compromised|fake|lost|missing|disappeared|vanished|frozen|stuck|locked|broken|wrong|sold|burned|everything|anything|nothing|something|it|that|this|them|all|too|again|yesterday|today|tonight|now|there|here|money|ok|okay|thanks|please|worried|scared|confused)\.(?:help|me|my|it|is|so|in|to|us|now|how|do|can|please|be|at|am|as|no)$/i;
+/** What was lost, and then "help me": "someone stole my nfts.help me". With no "me" behind it, "wallet.help" is a site's name. */
+const LOST_THING = /^(?:nfts?|cards?|wallets?|sol|solana|accounts?|notes?|coins?|tokens?|funds|phantom|items?|collection|comics?)\.help$/i;
+const AFTER_HELP = /^(?:me|us|my|please|pls|plz|now|with|asap)$/i;
 
 /** The words of a text that are a site's address, each one whole: cut out of "evilmagiceden.io/...", "magiceden.io/..." was read as the real one. */
 function sitesIn(text: string): string[] {
@@ -503,7 +506,7 @@ function sitesIn(text: string): string[] {
     .map(alone)
     .filter(Boolean);
   const aboutASite = /\b(?:links?|sites?|urls?|websites?|pages?|connect\w*|open\w*|click\w*|visit\w*|go(?:ing)? to|went to|log ?in|sign ?in|mint\w*|claim\w*|safe|legit|scam\w*|real|fake|trust\w*|https?|www)\b/i.test(text);
-  const found = words.flatMap((word) => {
+  const found = words.flatMap((word, n) => {
     // "link:https://..." and "(see)https://...": what stands in front is no part of it, unless it is a site itself.
     const at = word.search(/https?:\/\//i);
     const w = at > 0 && !SITE.test(word) ? alone(word.slice(at)) : word;
@@ -519,7 +522,7 @@ function sitesIn(text: string): string[] {
     if (borrowedName(host) === null && !SITE_ENDING.test(host)) return [];
     // "my wallet was drained.help me": a full stop with no space after it. Only behind a word that ends such a
     // sentence: "walletsupport.me" and "nftrefund.help" have the same shape and are the sites to warn of.
-    if (words.length > 2 && !aboutASite && SENTENCE_END.test(host)) return [];
+    if (words.length > 2 && !aboutASite && (SENTENCE_END.test(host) || (LOST_THING.test(host) && AFTER_HELP.test(words[n + 1] ?? "")))) return [];
     // "LaserCat397.eth" and "PUMP.RPG Genesis" are collections, not sites.
     return isKnownText(w) ? [] : [w];
   });

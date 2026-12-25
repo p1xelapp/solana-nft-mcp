@@ -58,6 +58,17 @@ Items and addresses
   whatever `max` says. "The top 10 holders" came with `max` 10 and was answered
   from ten items.
 - `get_wallet_holdings` says when its Magic Eden list was cut at `limit`.
+- `search_collections` leads with the collections whose names carry every word.
+  "Star atlas" came back with fifteen Candy All-Star sets on top.
+- A Magic Eden listing whose item sits in another person's wallet is left out as dead,
+  and `find_listings` reads on past dead ones to listings that can be bought. 44 of
+  the 68 Collector Crypt cards checked there were of that kind.
+- `find_listings` and `find_in_group` say what they could not look at: a page that was
+  refused, a listing that came without a name or a price, traits that did not come.
+  Each was told as "none listed" before.
+- An item's holder is told as current only when that was checked. Two sources that
+  agree can both be old, and an item's own account can be newer than its list.
+- `explain_mechanics` says who is behind a project, as far as a chain can show it.
 - `identify` leads with the chain a name belongs to when no Solana collection has
   it, Trump Digital Trading Cards (Polygon) among them.
 - `get_asset` says first when an item only names a collection that has not

@@ -84,11 +84,19 @@ await check("a fee before the money comes is a fraud, and an ordinary question d
 
 await check("a word with two uses is read by the words around it", () => {
   const first = (q) => explainMechanics(q)[0]?.id;
-  assert.notEqual(first("which minor league cards does candy have"), "q-age-limit");
+  for (const q of ["which minor league cards does candy have", "minor damage on the slab", "which minors have cards on candy"]) assert.notEqual(first(q), "q-child-and-wallet", q);
+  assert.equal(first("is this for minors"), "q-child-and-wallet");
   assert.equal(first("what is a whitelist"), "q-whitelist");
   assert.equal(first("how does a presale work"), "q-whitelist");
   assert.equal(first("someone sent me a whitelist link, should I connect"), "q-is-this-a-scam");
   assert.equal(first("I sent 5 sol to a presale and got nothing"), "q-is-this-a-scam");
+  for (const q of ["a guy gives me a whitelist place for 1 sol", "you have been selected for the whitelist", "whitelist costs 3 sol is that normal", "presale tokens never arrived", "presale refund"]) assert.equal(first(q), "q-is-this-a-scam", q);
+  for (const q of ["how do i get on a whitelist", "what does the presale cost"]) assert.equal(first(q), "q-whitelist", q);
+  for (const q of ["all my listings are gone and I did not cancel them", "all my offers are gone and my sol too"]) assert.equal(first(q), "q-wallet-drained", q);
+  assert.notEqual(first("my listings disappeared after i moved wallets"), "q-wallet-drained");
+  // Who a project's people are, and who a wallet's person is, are two questions.
+  for (const q of ["who is behind mad lads", "who made claynosaurz", "who runs okay bears"]) assert.equal(first(q), "q-who-made-this", q);
+  for (const q of ["who is behind this wallet", "who runs this wallet"]) assert.notEqual(first(q), "q-who-made-this", q);
   assert.notEqual(first("all my bids are gone"), "q-wallet-drained");
   assert.equal(first("all my mad lads are gone"), "q-wallet-drained");
   assert.match(first("how do I get a refund for a mint") ?? "", /refund/);
@@ -101,6 +109,7 @@ await check("the server answers for itself, and a question about somebody else's
     "q-your-data-here": ["is this server safe", "do you save my wallet address", "do you track me", "is this mcp legit"],
     "q-about-this-server": ["what can you do", "is this free to use", "who made this tool", "do i need an api key", "can you buy it for me", "can you alert me when the price drops", "can you sell my nft for me", "what questions can i ask you"],
     "q-where-it-runs": ["does this work on mac", "can I use this on my phone", "how do i update this", "is there an app for this"],
+    "q-helium-hotspot": ["what are helium hotspot nfts", "can i sell my helium hotspot"],
     "q-solana-down": ["what happens if solana goes down", "is solana down right now", "is the network congested"],
     "q-paper-or-digital": ["can i turn my digital comic into a real one", "can i redeem my candy comic for a physical copy"],
   })) for (const q of asked) assert.equal(first(q), id, q);
