@@ -46,6 +46,13 @@ export class NotFoundError extends TypedError {
   }
 }
 
+/** Magic Eden has nothing for a symbol. The wording layer says whether its directory holds the name. */
+export class UnknownSymbolError extends NotFoundError {
+  constructor(msg: string, public readonly symbol: string) {
+    super(msg);
+  }
+}
+
 /** The identifier is real but is a different kind of thing than the tool takes (a collection passed to an item tool). */
 export class WrongKindError extends TypedError {
   constructor(msg: string, wording?: Wording) {

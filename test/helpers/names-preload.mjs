@@ -14,8 +14,10 @@ export const SOMEBODY_ELSES = { sac: ["Suited Ape Club", 0.034], fenix: ["Fenix"
 
 const market = new Map(JSON.parse(gunzipSync(data("me-collections.json.gz")).toString()).collections.map((c) => [c.s, [c.n, 1]]));
 for (const c of JSON.parse(data("known-collections.json").toString()).collections) market.set(c.s, [c.n, 10]);
-for (const [s, n] of [["stoned_ape_crew", "Stoned Ape Crew"], ["solana_monkey_business", "SMB Gen2"], ["degenerate_ape_academy", "Degenerate Ape Academy"], ["mad_lads", "Mad Lads"], ["degods", "DeGods"]]) market.set(s, [n, 12]);
+for (const [s, n] of [["okay_bears", "Okay Bears"], ["famous_fox_federation", "Famous Fox Federation"], ["stoned_ape_crew", "Stoned Ape Crew"], ["solana_monkey_business", "SMB Gen2"], ["degenerate_ape_academy", "Degenerate Ape Academy"], ["mad_lads", "Mad Lads"], ["degods", "DeGods"]]) market.set(s, [n, 12]);
 for (const [s, c] of Object.entries(SOMEBODY_ELSES)) market.set(s, c);
+/** In the bundled directory, and nothing of it is left on Magic Eden. */
+market.delete("sagamonkes");
 
 if (process.env.NAMES_LOG !== undefined) {
   dns.lookup = async () => [{ address: "93.184.216.34", family: 4 }];

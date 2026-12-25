@@ -115,6 +115,16 @@ export const borrowedNameKeys = (s: string): string[] => {
   return joined.length < 3 ? [] : [[...words].sort().join(" "), joined];
 };
 
+/**
+ * A name with its spaces left out ("okaybears"), and its numbers apart: "#1 1" is not "#11".
+ * Empty for one too short to say which collection is meant.
+ */
+export const runTogetherKey = (s: string): string => {
+  const key = collectionNameKey(s);
+  const joined = key.replace(/ /g, "").replace(/^candydigital|candydigital$/, "");
+  return joined.length < 5 ? "" : `${joined}|${(key.match(/\d+/g) ?? []).join(",")}`;
+};
+
 export const collectionNameKey = (s: string): string =>
   s
     .toLowerCase()

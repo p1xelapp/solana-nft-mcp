@@ -346,6 +346,19 @@ const ROUTES: readonly Route[] = [
     unless: /\b(?:sell|sale|list|listing|transfer|send|move|trade|locked out|delegate|permanent)\b/,
   },
   {
+    show: ["q-listed-on-one-site", "q-which-marketplaces"],
+    when: new RegExp(
+      "\\b(?:list|lists|listed|listing|listings|sell|selling|for sale)\\b(?: \\w+){0,6} (?:two|both|multiple|several|more than one|different|another|other) (?:\\w+ )?(?:marketplaces?|sites?|places|exchanges?)\\b|" +
+        "\\b(?:delist|unlist|cancel)\\w*\\b.*\\bbefore\\b.*\\b(?:list|listing|sell|selling)\\b.*\\b(?:else|elsewhere|another|other|different|tensor|opensea|magic eden)\\b|" +
+        "^(?=.*\\blist(?:ed|ing|ings)?\\b)(?=.*\\b(?:not|no|doesnt|dont|isnt|cant|wont|never|missing|both)\\b).*\\b(magic eden|tensor|opensea)\\b.*\\b(?!\\1)(?:magic eden|tensor|opensea)\\b",
+    ),
+    unless: /\b(?:floors?|cheap\w*|prices?|priced|fees?|cost|costs|scam\w*|hack\w*|stolen|support|dm|phrase)\b/,
+  },
+  {
+    show: ["q-can-i-list-this", "plugin-freeze-delegate"],
+    when: /\bpadlock\w*\b|\block (?:icon|symbol|sign|badge|picture|emoji)\b/,
+  },
+  {
     show: ["q-can-i-list-this"],
     when: /\b(?:cant|cannot|wont let me|unable to|not able to|not letting me|doesnt let me|failed to|fails to|why cant i|impossible to|error (?:when|trying))\b(?: \w+){0,4} (?:sell|list|transfer|send|move|trade)\b|\b(?:says|its|is|shows?) (?:frozen|locked|not transferable|untransferable)\b|\b(?:sell|sale|list|listing)\b(?: \w+){0,6} (?:error|fails?|failed|doesnt work|not work\w*)\b|\berror\b(?: \w+){0,6} (?:sell|list|listing|sale)\b/,
   },

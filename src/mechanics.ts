@@ -1930,6 +1930,20 @@ export const MECHANICS: MechanicsEntry[] = [
     keywords: ["take back", "clawback", "seize", "confiscate", "rug", "permanent delegate", "safe", "really own"],
   },
   {
+    id: "q-listed-on-one-site",
+    category: "question",
+    title: "Why does my listing show on one marketplace and not on another?",
+    plain:
+      "A listing belongs to the marketplace it was made on. Listing on Tensor does not list on Magic Eden or OpenSea, though a site may also show listings made elsewhere. One item can have one listing in force: either a marketplace's account holds the item, or it carries one approval to move it, and a new listing replaces that approval. To switch, cancel the listing on the site where you made it, then list on the other.",
+    pitfall:
+      "A listing left behind can go on showing after the item was listed elsewhere or moved. It looks for sale and cannot be bought. find_listings checks Magic Eden's listings against the chain for that.",
+    documented: "A token account stores one current delegate and one delegated amount at a time.",
+    verified: true,
+    source: "https://solana.com/docs/tokens/basics/approve-delegate",
+    sourceRead: "2026-12-24",
+    keywords: ["listed on two sites", "double listed", "listed elsewhere"],
+  },
+  {
     id: "q-can-i-list-this",
     category: "question",
     title: "Can I list this, or is it locked?",

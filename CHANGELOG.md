@@ -233,6 +233,11 @@ Names
   is meant instead of picking one. A symbol such as `lil_chillers_`, which used to
   come back as `lil_chillers`, another collection, is taken as the answer. An
   ordinary word is not, unless the collection is called that.
+- A well-known name typed without its spaces finds the real collection in every tool.
+  "okaybears" led to two copies with that word in their symbol, and "madlads" had no
+  price. A symbol that is somebody else's stays theirs.
+- A collection Magic Eden has nothing left for is named, with the date of the list that
+  holds it, where the answer was that nothing matched.
 
 New drops and who made them
 
@@ -456,6 +461,8 @@ Everyday questions
 - A question about money at risk is recognised in the larger European languages and in
   Russian, Ukrainian, Chinese, Japanese, Korean, Arabic and Hindi. The entries
   themselves are in English.
+- Why a listing shows on one marketplace and not on another, whether one item can be
+  listed on two, and what a padlock on an item means.
 - Whoever accepts an offer pays the fee and the royalty out of it; the entries on
   offers said otherwise.
 - With the chain down, `get_collection_stats` still gives the market's figures and says

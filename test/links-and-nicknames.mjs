@@ -63,6 +63,48 @@ await check("a nickname that is another collection's symbol says what it was rea
   assert.equal((await call("get_collection_stats", { collection: "mad_lads" })).readAs, undefined, "a symbol typed whole needs no note");
 });
 
+await check("a well-known name typed without its spaces is that collection, not a copy that has it in its symbol", async () => {
+  for (const [typed, symbol, name] of [["okaybears", "okay_bears", "Okay Bears"], ["madlads", "mad_lads", "Mad Lads"], ["FamousFoxFederation", "famous_fox_federation", "Famous Fox Federation"], ["solana monkeybusiness", "solana_monkey_business", "Solana Monkey Business"]]) {
+    const i = await identify(typed);
+    assert.equal(i.identifiers.meSymbol, symbol, `${typed}: ${i.summary}`);
+    assert.equal((await floor(typed)).symbol, symbol, typed);
+    const s = await call("get_collection_stats", { collection: typed });
+    assert.ok(s.market?.floorPriceSol > 0 && s.summary.includes(name), `${typed}: ${s.summary ?? s.message}`);
+    if (!typed.includes(" ")) assert.ok(s.readAs?.includes(`"${typed}" was read as ${name}`) && s.readAs.includes("exactly"), `${typed}: ${s.readAs}`);
+    const found = await call("search_collections", { query: typed });
+    assert.equal(found.registry?.[0]?.meSymbol ?? found.results?.[0]?.meSymbol, symbol, found.summary);
+  }
+  assert.equal((await identify("ghostkid")).identifiers.meSymbol, "ghostkid", "somebody else's symbol stays theirs");
+});
+
+await check("run together, a bundled name is that collection or nothing, and a number is not read as another", async () => {
+  const lib = (f) => import(pathToFileURL(path.join(build, "dist", f)).href);
+  const { REGISTRY } = await lib("registry.js");
+  const { entryRunTogether } = await lib("names.js");
+  let found = 0;
+  for (const e of REGISTRY) {
+    const got = entryRunTogether(e.name.replace(/[^A-Za-z0-9]+/g, " ").replace(/ (?=[A-Za-z])|(?<=[A-Za-z]) /g, ""));
+    if (got) found++;
+    assert.ok(got === undefined || got.id === e.id, `${e.name} was read as ${got?.name}`);
+  }
+  assert.ok(found > 300, String(found));
+  for (const typed of ["absolutebatman20241", "Absolute Batman 2024 1 1", "mad", "bears", ""]) assert.equal(entryRunTogether(typed), undefined, typed);
+});
+
+await check("a collection Magic Eden has nothing for any more is named, not called unknown", async () => {
+  for (const typed of ["saga monkes", "sagamonkes"]) {
+    const i = await identify(typed);
+    assert.match(i.summary, /^Saga Monkes \(sagamonkes\) is on the list .*no floor, listings or sales for it now/, typed);
+    const s = await call("get_collection_stats", { collection: typed });
+    assert.match(s.message ?? "", /^Saga Monkes \(sagamonkes\) is on the list/, typed);
+  }
+  const { unknownSymbol } = await import(pathToFileURL(path.join(build, "dist", "names.js")).href);
+  assert.match(unknownSymbol("okay_bears").headline, /on this server's own list of well-known collections, and/, "it is not on the dated list");
+  const rows = await call("get_floor_prices", { symbols: ["sagamonkes", "mad_lads"] });
+  assert.match(rows.summary, /1 returned a price in SOL: mad_lads .*Nothing on Magic Eden for: sagamonkes/);
+  assert.match((await call("find_listings", { symbol: "saga_monkes" })).next ?? "", /under that name with another symbol: sagamonkes/);
+});
+
 await check("one word that is a symbol and another collection's name gives both", async () => {
   const f = await floor("heroes");
   assert.match(f.readAs ?? "", /symbol of Just Heroes.*marvelousdegen/);

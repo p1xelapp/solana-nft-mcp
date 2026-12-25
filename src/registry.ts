@@ -9,7 +9,7 @@
  */
 
 import { createRequire } from "node:module";
-import { borrowedNameKeys, collectionNameKey } from "./lib/shapes.js";
+import { borrowedNameKeys, collectionNameKey, runTogetherKey } from "./lib/shapes.js";
 
 export interface RegistryEntry {
   id: string;
@@ -579,6 +579,9 @@ export function hasWordLike(text: string, word: string): boolean {
 const parted = (s: string) => (/[a-z][A-Z]/.test(s) ? `${s} ${s.replace(/([a-z])([A-Z])/g, "$1 $2")}` : s);
 
 /** Simple scored search over names/keywords/ids. */
+/** Whether a run-together key is this entry's name, one of its other names, or its symbol. */
+export const namedRunTogether = (e: RegistryEntry, key: string): boolean => key !== "" && [e.name, e.meSymbol, ...(e.aliases ?? [])].some((n) => n !== undefined && runTogetherKey(n) === key);
+
 export function searchRegistry(query: string): RegistryEntry[] {
   // "Gen 2" and "Gen2" are one token, and a one-character token that is a
   // number is kept: dropping it ranked SMB Gen3 first for "SMB Gen 2".
@@ -606,6 +609,7 @@ export function searchRegistry(query: string): RegistryEntry[] {
   const unsold = q.replace(/\b(?:magic\s*eden|opensea|tensor)\b/g, " ").split(/\s+/);
   const naming = terms.filter((t) => unsold.includes(t));
   const key = collectionNameKey(query);
+  const together = runTogetherKey(query);
   const scored = REGISTRY.map((e) => {
     const hay = norm([e.id, parted(e.name), ...e.keywords, ...(e.aliases ?? []).map(parted)].join(" "));
     const matched = terms.filter((t) => hasWordLike(hay, t)).length;
@@ -615,7 +619,7 @@ export function searchRegistry(query: string): RegistryEntry[] {
     // Compared without punctuation or the issuer's name: a comic filed as
     // "Absolute Batman (2024-) #1" lost to its Ashcan edition when a person
     // typed "Absolute Batman (2024) #1".
-    const exact = key !== "" && [e.name, ...(e.aliases ?? [])].some((n) => collectionNameKey(n) === key);
+    const exact = (key !== "" && [e.name, ...(e.aliases ?? [])].some((n) => collectionNameKey(n) === key)) || namedRunTogether(e, together);
     return { e, hay, matched, exact, score: matched + (hay.includes(q) ? 2 : 0) };
   }).filter((x) => x.exact || (x.matched >= needed && (naming.length === 0 || naming.some((t) => hasWordLike(x.hay, t)))));
   if (scored.length === 0) return [];

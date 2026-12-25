@@ -22,9 +22,10 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import * as me from "./sources/magiceden.js";
 import { findByName, type NameMatch } from "./market.js";
-import { ANOTHERS_SYMBOL, REGISTRY, searchRegistry, type RegistryEntry } from "./registry.js";
+import { ANOTHERS_SYMBOL, namedRunTogether, REGISTRY, searchRegistry, type RegistryEntry } from "./registry.js";
 import { clean } from "./lib/untrusted.js";
-import { collectionNameKey, isCollectionSymbol } from "./lib/shapes.js";
+import { collectionNameKey, isCollectionSymbol, runTogetherKey } from "./lib/shapes.js";
+import type { Wording } from "./lib/errors.js";
 import { runDetached } from "./lib/context.js";
 
 export { collectionNameKey };
@@ -527,6 +528,43 @@ export function entryForSymbol(symbol: string): RegistryEntry | undefined {
 }
 
 /**
+ * The one bundled collection whose name was typed without its spaces. For
+ * "okaybears" the directory's nearest names were two copies ("anti_okaybears"),
+ * and the price tools asked Magic Eden for a symbol that does not exist. Text
+ * that is somebody else's symbol is that symbol.
+ */
+export function entryRunTogether(typed: string): RegistryEntry | undefined {
+  const key = runTogetherKey(typed);
+  if (key === "" || nameForSymbol(directorySpelling(typed.trim())) !== null) return undefined;
+  const so = REGISTRY.filter((e) => namedRunTogether(e, key));
+  return so.length === 1 ? so[0] : undefined;
+}
+
+/**
+ * What to say of a symbol Magic Eden has nothing for. "Matches nothing" was
+ * said of names its own directory holds, and of a name whose real symbol is
+ * one character away.
+ */
+export function unknownSymbol(symbol: string): Wording & { named: boolean } {
+  const name = nameForSymbol(symbol);
+  const snap = loadSnapshot();
+  const list = snap?.collections.some((c) => c.s === symbol) ? `the list of Magic Eden collections that comes with this server, taken ${snap.takenAt.slice(0, 10)}` : "this server's own list of well-known collections";
+  if (name !== null) return {
+    named: true,
+    headline: `${name} (${symbol}) is on ${list}, and Magic Eden gives no floor, listings or sales for it now.`,
+    next: "It may have left Magic Eden, or trade somewhere else. Pass one item's address to identify, or use search_collections to see others with a similar name.",
+  };
+  const so = symbolsForCollectionName(symbol).filter((s) => s !== symbol);
+  return {
+    named: false,
+    headline: me.SYMBOL_UNKNOWN_MESSAGE,
+    next: so.length > 0
+      ? `Its directory files ${so.length === 1 ? "a collection" : `${so.length} collections`} under that name with another symbol: ${so.slice(0, 3).join(", ")}${so.length > 3 ? ", and more" : ""}.`
+      : "search_collections resolves a plain name to a Magic Eden symbol; identify() works out what any other identifier is.",
+  };
+}
+
+/**
  * What to say when a nickname, or a spelling that is not quite the symbol, was
  * taken for a bundled entry: a copy can pick "mad_lads_". Null when what was
  * typed is the entry's own name, id, symbol or slug.
@@ -541,7 +579,7 @@ export function readAsNote(typed: string, entry: Pick<RegistryEntry, "id" | "nam
   // The well-known one is meant far more often, and a copy can file the same name.
   const filed = nameKey(t) === nameKey(entry.name) || (entry.aliases ?? []).some((a) => nameKey(a) === nameKey(t)) ? symbolsForCollectionName(t).filter((s) => s !== entry.meSymbol) : [];
   if (filed.length > 0 && !entry.id.startsWith("candy-")) return `${said} Magic Eden files ${filed.length === 1 ? "another collection" : `${filed.length} other collections`} under that name (${filed.slice(0, 3).join(", ")}), which can be a copy: pass that symbol only if it is the one meant.`;
-  return /^[A-Za-z0-9.-]*_[A-Za-z0-9_.-]*$/.test(t) ? `${said} If you mean a collection whose symbol is exactly "${t}", paste its Magic Eden page.` : null;
+  return /^[A-Za-z0-9.-]*_[A-Za-z0-9_.-]*$/.test(t) || (isCollectionSymbol(t) && nameKey(t) !== nameKey(entry.name) && !(entry.aliases ?? []).some((a) => nameKey(a) === nameKey(t))) ? `${said} If you mean a collection whose symbol is exactly "${t}", paste its Magic Eden page.` : null;
 }
 
 /**

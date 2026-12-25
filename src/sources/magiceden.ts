@@ -12,7 +12,7 @@ import { clean, safeHttpsUrl } from "../lib/untrusted.js";
 import { USER_AGENT } from "../lib/version.js";
 import { appendAll, assertPageSize, finitePositive, isCollectionSymbol, objectRows } from "../lib/shapes.js";
 import { assertUsable, noteFormat, numbersFromText } from "../lib/format-check.js";
-import { NotFoundError, EscrowError, UpstreamUnavailableError } from "../lib/errors.js";
+import { UnknownSymbolError, EscrowError, UpstreamUnavailableError } from "../lib/errors.js";
 import { isoFromBlockTime, usableBlockTime } from "../lib/time.js";
 import { mePayment, tensorRelayQuote, TENSOR_RELAY_NOTE, TENSOR_RELAY_SOURCE } from "../lib/reconcile.js";
 import { isSelfFill, saleRowFlags } from "../market.js";
@@ -256,7 +256,7 @@ export async function symbolIsKnown(symbol: string, opts: { signal?: AbortSignal
 
 /** The same check, as a refusal. Throws the typed not-found the wording layer reads. */
 export async function assertSymbolKnown(symbol: string, opts: { signal?: AbortSignal } = {}): Promise<void> {
-  if (!(await symbolIsKnown(symbol, opts))) throw new NotFoundError(SYMBOL_UNKNOWN_MESSAGE);
+  if (!(await symbolIsKnown(symbol, opts))) throw new UnknownSymbolError(SYMBOL_UNKNOWN_MESSAGE, symbol);
 }
 
 export async function collectionStats(symbol: string, opts: { fresh?: boolean; signal?: AbortSignal } = {}) {

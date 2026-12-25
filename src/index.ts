@@ -47,13 +47,13 @@ import * as das from "./sources/das.js";
 import { explorerLinks } from "./sources/catalog.js";
 import { sourceStatus } from "./status.js";
 import { summarizeSales, bestDeals, dedupeEvents, breakdownByName, parseSerial, applyNameFilter, nameMatchDetail, matchesName, checkTraitFilters, countSameFills } from "./market.js";
-import { resolveName, symbolForCollectionName, symbolsForCollectionName, collectionNameKey, entryForSymbol, nameForSymbol, directorySpelling, numbersNotFound, otherOfThisWord, readAsNote } from "./names.js";
+import { resolveName, symbolForCollectionName, symbolsForCollectionName, collectionNameKey, entryForSymbol, nameForSymbol, directorySpelling, numbersNotFound, otherOfThisWord, readAsNote, entryRunTogether, unknownSymbol } from "./names.js";
 import { baitWarning, classifyAirdrop, summariseAirdrops } from "./spam.js";
 import { refuseWalletSecrets, WalletSecretError } from "./lib/private-key.js";
 import { addressForSymbol, checkSymbolMatchesCollection, symbolForCoreCollection } from "./symbol-check.js";
 import { explainMechanics, inAnotherScript, unknownWords, mechanicsForTrust, mentions } from "./mechanics.js";
 import { PROMPT_TEXTS, PROMPT_LIST } from "./prompts.js";
-import { NotFoundError, EscrowError, WrongKindError, AmbiguousError, BadInputError, TypedError, UpstreamUnavailableError, firstTypedFailure } from "./lib/errors.js";
+import { NotFoundError, UnknownSymbolError, EscrowError, WrongKindError, AmbiguousError, BadInputError, TypedError, UpstreamUnavailableError, firstTypedFailure } from "./lib/errors.js";
 import { checkForUpdate, updateNotice } from "./lib/update.js";
 import { ANSWER_BUDGET_BYTES, fitRows, omit } from "./lib/fit.js";
 import { readSafeMetadataUri } from "./lib/metadata-uri.js";
@@ -462,6 +462,10 @@ function explain(err: unknown, tool = ""): { headline: string; next: string; kin
   }
   if (err instanceof TypedError) {
     // The place that threw knew what the thing is; its sentences win.
+    if (err instanceof UnknownSymbolError) {
+      const { headline, next } = unknownSymbol(err.symbol);
+      return { kind: "not-found", headline, next };
+    }
     if (err.wording) {
       const kinds: Record<string, string> = { "chain-unavailable": "upstream-unavailable", unsupported: "source-unsupported" };
       return { kind: kinds[err.kind] ?? err.kind, headline: err.wording.headline, next: err.wording.next };
@@ -1107,7 +1111,7 @@ async function symbolOf(typed: string): Promise<{ symbol: string; readAs?: strin
   const small = raw.toLowerCase();
   const isSymbol = symbolSchema.safeParse(raw).success;
   const known = isSymbol && (nameForSymbol(raw) !== null || nameForSymbol(small) !== null || REGISTRY.some((e) => e.meSymbol === small || e.meSymbol === raw));
-  const bundled = key !== "" && REGISTRY.some((e) => e.id === raw || [e.name, ...(e.aliases ?? [])].some((n) => collectionNameKey(n) === key));
+  const bundled = key !== "" && (REGISTRY.some((e) => e.id === raw || [e.name, ...(e.aliases ?? [])].some((n) => collectionNameKey(n) === key)) || entryRunTogether(raw) !== undefined);
   if (known || sol.isBase58Address(raw) || (isSymbol && !bundled)) {
     const symbol = await symbolInput(raw);
     const entry = known ? REGISTRY.find((e) => e.meSymbol === symbol) : undefined;
@@ -1282,13 +1286,8 @@ function trendingView(c: Record<string, unknown>) {
 async function refuseUnknownSymbol(symbol: string): Promise<ToolResult | null> {
   const verdict = await me.symbolKnowledge(symbol);
   if (verdict.known) return null;
-  return ok({
-    symbol,
-    symbolKnown: false,
-    message: me.SYMBOL_UNKNOWN_MESSAGE,
-    checked: verdict.checked,
-    next: "search_collections resolves a plain name to a Magic Eden symbol; identify() works out what any other identifier is.",
-  });
+  const { headline, next } = unknownSymbol(symbol);
+  return ok({ symbol, symbolKnown: false, message: headline, checked: verdict.checked, next });
 }
 
 /**
@@ -1351,7 +1350,8 @@ function resolve(idOrSymbolOrAddress: string): {
     // symbol, so the chain scan and OpenSea's slug were unreachable by symbol
     // and reachable by address: two answers about one collection.
     REGISTRY.find((e) => e.meSymbol === q && e.coreCollection) ??
-    (sol.isBase58Address(q) ? registryByAddress(q) : undefined);
+    (sol.isBase58Address(q) ? registryByAddress(q) : undefined) ??
+    entryRunTogether(q);
   if (entry) {
     const readAs = sol.isBase58Address(q) ? null : readAsNote(q, entry);
     const told = readAs ? { readAs } : {};
@@ -3064,7 +3064,7 @@ registerTool(
       if (!entry.ok) return { symbol: entry.raw, symbolKnown: false, message: entry.message, ...(entry.next ? { next: entry.next } : {}) };
       const s = entry.symbol;
       // Per row: one unknown symbol must not cost the other nine their answer.
-      if (!(await me.symbolIsKnown(s))) return { symbol: s, symbolKnown: false, ...readAs, message: me.SYMBOL_UNKNOWN_MESSAGE };
+      if (!(await me.symbolIsKnown(s))) return { symbol: s, symbolKnown: false, ...readAs, message: unknownSymbol(s).headline, next: unknownSymbol(s).next };
       const st = await me.collectionStats(s);
       const floor =
         i < FLOOR_CUSTODY_SYMBOLS
@@ -3097,7 +3097,8 @@ registerTool(
       summary: `Requested Magic Eden asks for ${symbols.length} collection(s). ${(() => {
         const priced = floors.flatMap((f) => ("floorSol" in f && typeof f.floorSol === "number" ? [`${f.symbol} ${f.floorSol} SOL${"stale" in f && f.stale ? " (an older copy)" : ""}${"venueReportedFloorSol" in f && typeof f.venueReportedFloorSol === "number" && Math.abs(f.venueReportedFloorSol - f.floorSol) > f.floorSol * 0.005 ? ` (Magic Eden itself says ${f.venueReportedFloorSol}; floorCheck says why that one is not used)` : ""}`] : []));
         const unread = floors.flatMap((f) => ("error" in f && typeof f.error === "string" ? [`${f.symbol}: ${f.error}`] : "notRead" in f ? [`${f.symbol}: not read in time`] : []));
-        return `${priced.length} returned a price in SOL${priced.length ? `: ${priced.slice(0, 8).join(", ")}${priced.length > 8 ? ", and more below" : ""}` : ""}.${unread.length ? ` Not read: ${unread.slice(0, 3).join("; ").replace(/\.$/, "")}${unread.length > 3 ? `; and ${unread.length - 3} more` : ""}.` : ""}`;
+        const none = floors.flatMap((f) => ("symbolKnown" in f && f.symbolKnown === false ? [f.symbol] : []));
+        return `${priced.length} returned a price in SOL${priced.length ? `: ${priced.slice(0, 8).join(", ")}${priced.length > 8 ? ", and more below" : ""}` : ""}.${unread.length ? ` Not read: ${unread.slice(0, 3).join("; ").replace(/\.$/, "")}${unread.length > 3 ? `; and ${unread.length - 3} more` : ""}.` : ""}${none.length ? ` Nothing on Magic Eden for: ${none.slice(0, 5).join(", ")}${none.length > 5 ? `, and ${none.length - 5} more` : ""}; each row says why.` : ""}`;
       })()} Check custody and read time beside each ask.`,
       source: "magiceden",
       readThis: `Each floorSol is Magic Eden's cheapest ask whose item the chain shows is still held by its seller or Magic Eden's escrow, when floorCheck says it was checked; venueReportedFloorSol is Magic Eden's own figure, which can be a listing left behind after the item moved. A row whose floorCheck says it was not checked carries Magic Eden's own figure, or, when cheaper listings were found stale, the cheapest ask not known to be stale, unchecked (floorCheck.sentence says which). get_recent_sales or get_collection_sales show paid prices. ${NOT_ADVICE}`,

@@ -118,6 +118,13 @@ await check("the server answers for itself, and a question about somebody else's
   assert.equal(first("can i turn my slab card into cash"), "venue-collector-crypt");
 });
 
+await check("a listing seen on one marketplace and not on another is explained, and a question on price or a scam is not", () => {
+  const first = (q) => explainMechanics(q)[0]?.id;
+  for (const q of ["why is my candy card listed on opensea but not on magic eden", "can i list the same nft on two marketplaces", "i listed on tensor why does magic eden not show it", "is my card for sale on more than one site"]) assert.equal(first(q), "q-listed-on-one-site", q);
+  for (const q of ["what does the padlock mean on my phantom nft", "my nft has a lock icon"]) assert.equal(first(q), "q-can-i-list-this", q);
+  for (const q of ["why is the floor on tensor not the same as the listings on magic eden", "fee for listing on tensor and not magic eden", "someone from opensea support says my listing is not verified on magic eden", "how do i list on tensor"]) assert.notEqual(first(q), "q-listed-on-one-site", q);
+});
+
 await check("the advice says who pays when an offer is accepted, and what a new wallet needs", () => {
   const text = (id) => { const e = MECHANICS.find((m) => m.id === id); return `${e.plain} ${e.pitfall} ${e.documented ?? ""}`; };
   for (const id of ["venue-tensor", "q-make-an-offer", "q-cost-to-buy-or-sell", "q-who-gets-paid"]) assert.match(text(id), /accept/, id);

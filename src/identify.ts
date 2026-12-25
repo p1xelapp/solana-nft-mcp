@@ -30,7 +30,7 @@ import { ANOTHERS_SYMBOL, REGISTRY, searchRegistry, hasWordLike, type RegistryEn
 import { collectionIssuer, collectionIssuerLive, currentIssuerKeys, describeIssuerKey, knownIssuer, namedWallet, tableCollectionsOf, type CollectionIssuer } from "./issuers.js";
 import { WalletSecretError, walletSecretIn } from "./lib/private-key.js";
 import { baitWarning } from "./spam.js";
-import { entryForSymbol, otherOfThisWord, readAsNote, resolveName, symbolForCollectionName, symbolsForCollectionName, collectionNameKey, findLookalikes, nameForSymbol, LOOKALIKE_WARNING, type Lookalike } from "./names.js";
+import { entryRunTogether, unknownSymbol, entryForSymbol, otherOfThisWord, readAsNote, resolveName, symbolForCollectionName, symbolsForCollectionName, collectionNameKey, findLookalikes, nameForSymbol, LOOKALIKE_WARNING, type Lookalike } from "./names.js";
 import { findSymbolByName, venueNameFor, type DirectConflict } from "./direct-symbol.js";
 import { combineSignals, HttpError } from "./lib/http.js";
 import { borrowedName, signsAgainst, strangeSite } from "./lib/site.js";
@@ -932,7 +932,8 @@ async function runIdentify(q: string, signal: AbortSignal, timedOut: () => boole
     ? entryForSymbol(q)
     : (REGISTRY.find((e) => e.id === q) ??
       (byName.length === 1 ? byName[0] : undefined) ??
-      REGISTRY.find((e) => e.meSymbol === q));
+      REGISTRY.find((e) => e.meSymbol === q) ??
+      (byName.length === 0 ? entryRunTogether(q) : undefined));
   const sharedName = !anotherSymbol && !exact && byName.length > 1 ? byName : null;
   const fuzzy = exact ? [exact] : anotherSymbol ? [] : searchRegistry(q);
   // A fuzzy hit is only an identification when it is the only one. "candy"
@@ -1875,6 +1876,13 @@ async function runIdentify(q: string, signal: AbortSignal, timedOut: () => boole
     identifiers.meSymbol = nameCandidates[0]!;
     summary = `"${candidateLabel}" (${nameCandidates[0]}) is in Magic Eden's directory, but Magic Eden did not answer just now, so whether it is trading was not checked. Ask again for its market.`;
     next.push("get_collection_stats");
+  } else if (nameCandidates.length === 1 && candidateIsNamed && nameForSymbol(nameCandidates[0]!) !== null && checked.some((c) => c.source === "magiceden" && c.result === "not_found")) {
+    // Known by name, and nothing for sale: "nothing matched" hid what the directory says.
+    kind = "marketplace-collection";
+    identifiers.meSymbol = nameCandidates[0]!;
+    const said = unknownSymbol(nameCandidates[0]!);
+    summary = `${said.headline} ${said.next}`;
+    next.push("search_collections");
   } else {
     summary = renamed ? "" : `Nothing matched "${shown}" in the sources this server can see. That is not proof it does not exist - see notChecked for the gaps, and search_collections for close names.${looksLikeAddress(q) ? "" : ` ${INSIDE_A_SET}`}`;
     next.push("search_collections");
