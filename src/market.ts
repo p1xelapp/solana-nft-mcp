@@ -16,7 +16,7 @@
 
 import type { MeCollectionActivity, MeListing, TraitFloor, MeCollectionIndexEntry } from "./sources/magiceden.js";
 import { clean } from "./lib/untrusted.js";
-import { foldName, nameHas } from "./lib/item-name.js";
+import { besideTheTeam, foldName, nameHas } from "./lib/item-name.js";
 import { mePayment, tensorRelayQuote, TENSOR_RELAY_NOTE } from "./lib/reconcile.js";
 import { plainId, venueAddress } from "./sources/solana.js";
 
@@ -974,30 +974,38 @@ export function summarizeSales(
  */
 export function applyNameFilter(
   windowEvents: MeCollectionActivity[],
-  names: Map<string, { name: string | null }> | null,
+  names: Map<string, { name: string | null; traits?: { trait: string; value: string }[] }> | null,
   needle: string | null,
 ): {
   status: "not-requested" | "applied" | "unavailable";
   events: MeCollectionActivity[] | null;
+  /** Of the events, those that have the words as the item's team and not in its name. */
+  byTeam: number;
   /** Events whose item name the index returned, so the filter could judge them. */
   resolved: number;
   /** Events the filter could NOT judge: no mint on the row, or no name for it in the index. Unmatched, not non-matching. */
   unresolved: number;
 } {
-  if (!needle) return { status: "not-requested", events: null, resolved: 0, unresolved: 0 };
-  if (names === null) return { status: "unavailable", events: null, resolved: 0, unresolved: 0 };
+  if (!needle) return { status: "not-requested", events: null, byTeam: 0, resolved: 0, unresolved: 0 };
+  if (names === null) return { status: "unavailable", events: null, byTeam: 0, resolved: 0, unresolved: 0 };
   let resolved = 0;
   let unresolved = 0;
+  let byTeam = 0;
   const rows = (Array.isArray(windowEvents) ? windowEvents : []).filter((e) => {
-    const nm = e?.tokenMint ? names.get(e.tokenMint)?.name : undefined;
+    const item = e?.tokenMint ? names.get(e.tokenMint) : undefined;
+    const nm = item?.name;
     if (typeof nm !== "string") {
       unresolved++;
       return false;
     }
     resolved++;
-    return nameHas(nm, needle);
+    // The name on the chain is cut short; the player and the team are traits of their own.
+    const row: MeListing = { token: { name: nm, attributes: (item?.traits ?? []).map((t) => ({ trait_type: t.trait, value: t.value })) } };
+    const team = teamAsked(row, needle) !== null;
+    if (team) byTeam++;
+    return team || matchesName(row, needle);
   });
-  return { status: "applied", events: rows, resolved, unresolved };
+  return { status: "applied", events: rows, byTeam, resolved, unresolved };
 }
 
 // ----------------------------------------------------------- listings
@@ -1302,7 +1310,9 @@ export function findByName(index: MeCollectionIndexEntry[], query: string): Name
  * came out of. Collector Crypt publishes "Card Name"; sports sets publish a
  * player.
  */
-const NAME_TRAITS = new Set(["card name", "player", "player name", "character", "name", "subject"]);
+const NAME_TRAITS = new Set(["card name", "player", "player name", "character", "character name", "driver", "driver name", "name", "subject"]);
+/** "The cheapest Yankees card": the team is on the item, not in its name. */
+const TEAM_TRAITS = new Set(["team", "team name", "player team"]);
 
 export interface NameMatchDetail {
   /** The text appears somewhere in the item's full name. */
@@ -1313,6 +1323,8 @@ export interface NameMatchDetail {
    * text was found in the surrounding title, not in what the item actually is.
    */
   nameTrait: { traitType: string; value: string; matched: boolean } | null;
+  /** The item's team, when that is what was asked for. */
+  team?: string;
 }
 
 /**
@@ -1338,38 +1350,71 @@ export function nameMatchDetail(listing: MeListing, needle: string): NameMatchDe
   const want = String(needle ?? "");
   const inItemName = nameHas(String(listing?.token?.name ?? ""), want);
   let nameTrait: NameMatchDetail["nameTrait"] = null;
+  let team: string | undefined;
+  let withPlayer: { team: string; player: string } | null = null;
   for (const t of (listing?.token?.attributes ?? []).slice(0, NAME_TRAIT_SCAN_MAX)) {
     if (!t || typeof t.trait_type !== "string") continue;
-    if (!NAME_TRAITS.has(t.trait_type.trim().toLowerCase())) continue;
+    const kind = t.trait_type.trim().toLowerCase();
+    if (team === undefined && TEAM_TRAITS.has(kind) && typeof t.value === "string") {
+      const rest = besideTheTeam(clean(t.value), want);
+      if (rest === "") team = clean(t.value);
+      else if (rest !== null) withPlayer = { team: clean(t.value), player: rest };
+    }
+    if (!NAME_TRAITS.has(kind)) continue;
     // Only a string or a number is a name. A trait whose value is an object
     // would stringify to "[object Object]" and match nothing meaningful.
-    const raw: unknown = t.value;
-    const value = typeof raw === "string" || typeof raw === "number" ? clean(String(raw)) : "";
-    if (!value) continue;
-    nameTrait = { traitType: clean(t.trait_type), value, matched: nameHas(value, want) };
-    break;
+    // A card of two players has two of these traits, or one that holds a list.
+    const all: unknown[] = Array.isArray(t.value) ? (t.value as unknown[]).slice(0, 20) : [t.value];
+    for (const raw of all) {
+      const value = typeof raw === "string" || typeof raw === "number" ? clean(String(raw)) : "";
+      if (!value) continue;
+      const matched = nameHas(value, want);
+      if (nameTrait === null || (matched && (!nameTrait.matched || (insideAWord(nameTrait.value, want) && !insideAWord(value, want))))) nameTrait = { traitType: clean(t.trait_type), value, matched };
+    }
   }
-  return { inItemName, nameTrait };
+  // "Aaron Judge Yankees": of that team, and that player.
+  if (team === undefined && withPlayer && couldBeAName(withPlayer.player)) {
+    const d = nameMatchDetail(listing, withPlayer.player);
+    if (d.nameTrait ? d.nameTrait.matched && !insideAWord(d.nameTrait.value, withPlayer.player) : d.inItemName) team = withPlayer.team;
+  }
+  return { inItemName, nameTrait, ...(team === undefined ? {} : { team }) };
+}
+
+/** "Mew" in "Mewtwo EX": the letters are there, and the card is another's. A plural is the same word. */
+function insideAWord(value: string, needle: string): boolean {
+  const [name, want] = [foldName(value), foldName(needle).trim()];
+  if (!want || !name.includes(want)) return false;
+  const letter = String.raw`\p{Script=Latin}`;
+  return !new RegExp(`(?<!${letter})${want.replace(/[\\^$.*+?()[\]{}|/-]/g, "\\$&")}(?:e?s)?(?!${letter})`, "u").test(name) && /^\p{Script=Latin}|\p{Script=Latin}$/u.test(want);
 }
 
 const asWords = (s: string): string => ` ${foldName(s).replace(/[^\p{L}\p{N}]+/gu, " ").trim()} `;
 /**
  * The row's own name when that is somebody else's: "Ho-Oh" on a card from a
  * "Charizard & Ho-Oh" deck. Null when the words asked for are in it, or it is
- * part of them, as the Character "Batman" is of "Absolute Batman".
+ * part of them, as the Character "Batman" is of "Absolute Batman". "Mewtwo"
+ * is somebody else's where "Mew" was asked for.
  */
 export function otherName(listing: MeListing, needle: string): { traitType: string; value: string } | null {
-  const { nameTrait } = nameMatchDetail(listing, needle);
-  return nameTrait && !nameTrait.matched && !asWords(needle).includes(asWords(nameTrait.value)) ? { traitType: nameTrait.traitType, value: nameTrait.value } : null;
+  const { nameTrait, team } = nameMatchDetail(listing, needle);
+  return nameTrait && (!nameTrait.matched || insideAWord(nameTrait.value, needle)) && team === undefined && !asWords(needle).includes(asWords(nameTrait.value)) ? { traitType: nameTrait.traitType, value: nameTrait.value } : null;
 }
 /** A year, a number or a grade is nobody's name, even where a card's name trait repeats the whole title. */
-const COULD_BE_A_NAME = (needle: string): boolean => /\p{L}{2}/u.test(foldName(needle).replace(/\b(?:psa|cgc|bgs|sgc|gem|mint|mt)\b/g, " "));
-export const ownName = (listing: MeListing, needle: string): boolean => COULD_BE_A_NAME(needle) && nameMatchDetail(listing, needle).nameTrait?.matched === true;
+export const couldBeAName = (needle: string): boolean => /\p{L}{2}/u.test(foldName(needle).replace(/\b(?:psa|cgc|bgs|sgc|gem|mint|mt)\b/g, " "));
+export const ownName = (listing: MeListing, needle: string): boolean => {
+  const own = couldBeAName(needle) ? nameMatchDetail(listing, needle).nameTrait : null;
+  return own?.matched === true && !insideAWord(own.value, needle);
+};
 
-/** True when the listing matches the filter at all, in its name or in a name trait. */
+/** True when the listing matches the filter at all, in its name, in a name trait or as its team. */
 export const matchesName = (listing: MeListing, needle: string): boolean => {
   const d = nameMatchDetail(listing, needle);
-  return d.inItemName || d.nameTrait?.matched === true;
+  return d.inItemName || d.nameTrait?.matched === true || d.team !== undefined;
+};
+/** The team, for a row that has the words nowhere in its name. */
+export const teamAsked = (listing: MeListing, needle: string): string | null => {
+  const d = nameMatchDetail(listing, needle);
+  return d.inItemName || d.nameTrait?.matched ? null : (d.team ?? null);
 };
 
 export interface TraitFilter {

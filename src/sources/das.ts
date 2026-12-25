@@ -24,6 +24,7 @@ import { ambientSignal, budgetLeftMs, noteSourceUse, withAmbient } from "../lib/
 import { BoundedMap } from "../lib/bounded.js";
 import { clean, safeHttpsUrl } from "../lib/untrusted.js";
 import { USER_AGENT } from "../lib/version.js";
+import { withSerial } from "../lib/item-name.js";
 import { objectRows } from "../lib/shapes.js";
 import { isBase58Address, newestSignatures } from "./solana.js";
 import { DasUnsupported, UpstreamUnavailableError } from "../lib/errors.js";
@@ -513,6 +514,7 @@ function standardOf(iface: string, compressed: boolean, token?: RawAsset["token_
 const addr = (v: unknown): string | null => (typeof v === "string" && isBase58Address(v) ? v : null);
 const https = (v: unknown): string | null => safeHttpsUrl(v);
 const str = (v: unknown): string | null => (typeof v === "string" && v.length ? clean(v) : null);
+const itemName = (a: RawAsset): string | null => withSerial(str(a.content?.metadata?.name), a.content?.metadata?.attributes);
 
 /**
  * Traits an index served, reduced to the pairs that are safe to show.
@@ -636,7 +638,7 @@ function normalise(a: RawAsset, endpoint: string, readAt: string): DasAsset {
     interface: iface,
     standard,
     ...(zeroSupply ? { zeroSupply: true as const } : {}),
-    name: str(a.content?.metadata?.name),
+    name: itemName(a),
     symbol: str(a.content?.metadata?.symbol),
     image: https(a.content?.links?.image),
     ...(description ? { description } : {}),
@@ -1184,25 +1186,38 @@ export async function firstItemDay(collection: string, signal?: AbortSignal): Pr
 
 /**
  * The release date Candy writes on its items, from their "Created" values in
- * seconds: the earliest day that one in fifty of them carries, because a few
- * were made weeks ahead ("Justice League Unlimited" #1). Only a year where the
- * items say the first of January at midnight, which is how a year is written.
+ * seconds: the earliest day that one in fifty of them carries. Only a year where
+ * the items say the first of January at midnight, which is how a year is written.
+ *
+ * Part of a comic is often made days or weeks ahead: 38 legendary copies of
+ * "Justice League Unlimited" #1 on 25 October 2024 at 21:21, and the release on
+ * 27 November at 17:00 sharp. So a time on the full hour, at most two months
+ * later, is the release of a comic. All 32 dates this moved landed on a Tuesday,
+ * Wednesday or Thursday, as comics come out (2026-12-25). Not so for cards: a
+ * set of a player a month has its second month on the hour.
  */
-export function earliestRelease(values: readonly unknown[]): string | null {
-  const at = values.map(Number).filter((n) => n > Date.UTC(2021, 0, 2) / 1000 && n < Date.now() / 1000 + 86_400).map((n) => new Date(n * 1000).toISOString());
-  const years = at.filter((d) => d.endsWith("-01-01T00:00:00.000Z")).sort();
-  const days = at.filter((d) => !d.endsWith("-01-01T00:00:00.000Z")).map((d) => d.slice(0, 10)).sort();
-  const day = days.find((d) => (days.lastIndexOf(d) - days.indexOf(d) + 1) * 50 >= days.length);
-  const year = years[0]?.slice(0, 4);
+export function earliestRelease(values: readonly unknown[], comic = false): string | null {
+  const all = values.map(Number).filter((n) => n > Date.UTC(2021, 0, 2) / 1000 && n < Date.now() / 1000 + 86_400).map((n) => new Date(n * 1000).toISOString());
+  const isYear = (d: string): boolean => d.endsWith("-01-01T00:00:00.000Z");
+  const year = all.filter(isYear).sort()[0]?.slice(0, 4);
+  const at = all.filter((d) => !isYear(d) && (year === undefined || d.slice(0, 4) >= year)).sort();
+  const firstOf = (length: number, fits: (d: string) => boolean = () => true): string | undefined => {
+    const count = new Map<string, number>();
+    for (const d of at) count.set(d.slice(0, length), (count.get(d.slice(0, length)) ?? 0) + 1);
+    return [...count].find(([d, n]) => n * 50 >= at.length && fits(d))?.[0];
+  };
+  const first = firstOf(10);
+  const onTheHour = comic && first ? firstOf(19, (d) => d.endsWith(":00:00") && Date.parse(d.slice(0, 10)) - Date.parse(first) <= 60 * 86_400_000) : undefined;
+  const day = onTheHour?.slice(0, 10) ?? first;
   return (year !== undefined && !day?.startsWith(year) ? year : day) ?? null;
 }
 
 /** That date for a collection, from up to a thousand of its items. */
-export async function releaseDay(collection: string, signal?: AbortSignal): Promise<string | null> {
+export async function releaseDay(collection: string, comic: boolean, signal?: AbortSignal): Promise<string | null> {
   refuseIfWithdrawn(await capability({ signal }));
   const { result } = await call<{ items?: unknown }>("getAssetsByGroup", { groupKey: "collection", groupValue: collection, limit: 1000, page: 1 }, signal);
   const rows = objectRows<RawAsset>(SOURCE, "getAssetsByGroup items", result?.items);
-  return earliestRelease(rows.flatMap((r) => (Array.isArray(r.content?.metadata?.attributes) ? r.content.metadata.attributes : []).filter((t) => t?.trait_type === "Created").map((t) => t.value)));
+  return earliestRelease(rows.flatMap((r) => (Array.isArray(r.content?.metadata?.attributes) ? r.content.metadata.attributes : []).filter((t) => t?.trait_type === "Created").map((t) => t.value)), comic);
 }
 
 /** Whether the index files any item under this address: what tells a collection's own token from a single item. */
@@ -1408,7 +1423,7 @@ export async function getAssetNames(
       const id = chunk[idx];
       if (!id || !raw || typeof raw !== "object" || raw.id !== id) return;
       const iface = typeof raw.interface === "string" ? raw.interface : "unknown";
-      names.set(id, { name: str(raw.content?.metadata?.name), standard: standardOf(iface, raw.compression?.compressed === true, raw.token_info, Boolean(raw.content?.json_uri || raw.content?.metadata?.name)), owner: typeof raw.ownership?.owner === "string" ? raw.ownership.owner : null, burnt: raw.burnt === true, ...(opts.traits ? { traits: normaliseAttributes(raw.content?.metadata?.attributes) } : {}) });
+      names.set(id, { name: itemName(raw), standard: standardOf(iface, raw.compression?.compressed === true, raw.token_info, Boolean(raw.content?.json_uri || raw.content?.metadata?.name)), owner: typeof raw.ownership?.owner === "string" ? raw.ownership.owner : null, burnt: raw.burnt === true, ...(opts.traits ? { traits: normaliseAttributes(raw.content?.metadata?.attributes) } : {}) });
     });
   }
   return { names, stale, unresolved: unique.length - names.size + omitted, omitted };

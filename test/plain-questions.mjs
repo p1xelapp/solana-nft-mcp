@@ -11,6 +11,7 @@ const { borrowedName } = await import("../dist/lib/site.js");
 const WANT = {
   "q-next-drop": ["when is the next drop", "next candy drop", "what is the latest candy drop", "new dc comics on candy", "upcoming mints on solana", "are there drops today"],
   "q-sold-but-no-money": ["i sold my nft and never got the money", "my nft sold but where is the sol", "sold my card but no money in my wallet", "when do i get paid after my nft sells"],
+  "q-comic-credits": ["who wrote absolute batman #1", "who drew the cover of batman #608", "who is the penciler of this comic", "comics by jim lee", "who inked it"],
   "q-hardware-wallet": ["can i use a ledger with my nfts", "can i keep my cards on a hardware wallet", "is a cold wallet safer", "how do i move my nfts to my ledger"],
   "q-wallet-drained": ["my NFT was stolen can I get it back", "I signed a transaction and my wallet was drained", "report stolen NFT", "hacked", "stolen", "I got scammed, my NFT is gone"],
   "q-is-this-a-scam": ["scam", "is this a scam", "support asked for my seed phrase", "Magic Eden support DMed me asking for my 12 words", "free NFT says claim reward USDC", "wallet validation sync wallet", "is it safe to swap NFTs directly with someone", "free NFT"],

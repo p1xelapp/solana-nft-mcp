@@ -54,6 +54,20 @@ await check("most worried questions get a good answer first, and few ordinary on
   assert.ok(scared.length / ordinary.length < 0.06, scared.map((a) => a.q).join(" | "));
 });
 
+// Asked in a calm voice, a lure lost its warning (2026-12-25): the question opens like "can I" or "how do I".
+await check("a lure asked about calmly opens with the warning, and a calm question about the same things does not", () => {
+  const LURES = ["can i use a ledger i bought on ebay", "can i use a second hand ledger", "how do i use a ledger with the seed included", "how do i set up a used ledger", "can i type my seed phrase on my computer", "can i ignore the phantom warning that it is malicious", "is it ok to approve a transaction phantom marks as unsafe", "what happens if i send 1 sol to get 2 back", "do i get an nft back if i send 2 sol first", "are my nfts being moved out", "can i get my wallet unlocked if i pay a fee", "how do i withdraw when they ask for a deposit first", "how do i validate my wallet", "can i use a recovery service to get my nfts back", "a hacker says he can recover my nfts", "a company will trace the stolen nfts for me"];
+  assert.deepEqual(LURES.filter((q) => !SAFETY.has(shown(q)[0])).map((q) => `${q} -> ${shown(q)[0]}`), []);
+  const CALM = ["how do i set up a ledger", "can i use a ledger with phantom", "what happens if i send an nft to a friend", "what happens if i send sol to my other wallet", "how do i move my nfts to a new wallet", "can i get my nft back from staking", "what does it cost to sell an nft", "can i get a refund on a pack", "does my card get moved out of my wallet when i list it", "do nfts get moved out of my wallet when i stake", "when do my cards get sent out", "they will get back the floor price soon", "is the recovery team trait rare", "how do i unlist my nft"];
+  assert.deepEqual(CALM.filter((q) => SAFETY.has(shown(q)[0])), []);
+});
+await check("a copy of a comic is no complaint, and buying comics is no question about who drew them", () => {
+  for (const q of ["i got a copy of absolute batman", "i got two copies of batman 1 how much are they"]) assert.notEqual(shown(q)[0], "q-refund-or-undo", q);
+  for (const q of ["i bought a fake mad lad", "i paid for the original and got just a copy", "i bought a copy by mistake", "i bought a cheap copy and want my sol back"]) assert.equal(shown(q)[0], "q-refund-or-undo", q);
+  for (const q of ["how do i buy comics from magic eden", "best comics by floor price", "can i sell my comics by next week"]) assert.ok(!shown(q).includes("q-comic-credits"), q);
+  for (const q of ["comics by scott snyder", "who drew this comic", "who wrote absolute batman number 1", "who wrote batman year one"]) assert.equal(shown(q)[0], "q-comic-credits", q);
+});
+
 await check("the plain cases are certain", () => {
   for (const [q, id] of [
     ["someone hacked me and took everything", "q-wallet-drained"],
@@ -119,6 +133,13 @@ await check("a word with two uses is read by the words around it", () => {
     ["sold for 2 sol but only received 1.8", "q-cost-to-buy-or-sell"], ["my ledger broke", "q-lost-phone"], ["lost my trezor", "q-lost-phone"], ["a buyer sent me an offer what do i do", "q-make-an-offer"],
   ]) assert.equal(first(q), id, q);
   for (const q of ["my sol is missing 0.01", "the seller gave me a good price", "someone sent me a lower offer"]) assert.ok(!SAFETY.has(first(q)), `${q}: ${first(q)}`);
+  // Asked calmly, and answered with "I was scammed, or my wallet was emptied" (2026-12-25).
+  for (const q of ["can cards be taken out of the vault", "when are items sent out after redeeming", "are my cards sent out by mail", "can my nft be moved out of staking", "how long does it take if i send sol to a friend", "what happens if i transfer 2 nfts at once", "can i set up my ledger with a pin", "do i keep the nft if i pay a fee to redeem", "is it possible to recover rent for a fee", "how do i get my deposit back when i burn"]) assert.ok(!SAFETY.has(first(q)), `${q}: ${first(q)}`);
+  for (const q of ["someone has my wallet address, is that dangerous", "someone got my wallet address what can they do with it"]) assert.equal(first(q), "q-wallet-is-public", q);
+  // The same words, and trouble in them.
+  for (const q of ["someone has my wallet address and my seed phrase", "all 40 of my mlb cards vanished from phantom", "my son clicked a free mint and now there is nothing left", "my nft disappeared after i staked it", "i think i have a virus, are my nfts safe", "are my cards taken out by a hacker", "how do i get my nfts back, everything is gone"]) assert.equal(first(q), "q-wallet-drained", q);
+  for (const q of ["my nft is frozen and they want 1 sol to thaw it", "seller cancelled after i paid", "buyer says he paid but i dont see it", "someone offers double the floor if i use his site", "got an offer from a site i never heard of", "i cant withdraw from the nft trading platform", "phantom shows a warning on the mint page", "is candy-digital-claims.com real"]) assert.ok(SAFETY.has(first(q)), `${q}: ${first(q)}`);
+  for (const q of ["i bought a fake okay bear", "bought an nft and it turned out to be a copy"]) assert.equal(first(q), "q-refund-or-undo", q);
   for (const q of ["which minor league cards does candy have", "minor damage on the slab", "which minors have cards on candy"]) assert.notEqual(first(q), "q-child-and-wallet", q);
   assert.equal(first("is this for minors"), "q-child-and-wallet");
   assert.equal(first("what is a whitelist"), "q-whitelist");
@@ -186,7 +207,7 @@ await check("the advice says who pays when an offer is accepted, and what a new 
   assert.match(text("q-candy-moved-to-solana"), /between 1 January 2024 and 20 May 2026/);
   assert.match(text("q-send-to-someone"), /compare all of it/);
   assert.match(text("q-wallet-drained"), /new wallet with a new phrase/);
-  assert.match(text("q-is-this-a-scam"), /tax to pay before your own money is released/);
+  assert.match(text("q-is-this-a-scam"), /tax to pay before your money is released or stolen items come back/);
 });
 
 await check("a term, an id and the glossary are looked up as before", () => {

@@ -8,7 +8,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { CC, CLAIMS_CC, NEW_NAME, REGISTERED_NAME, at, itemOf } from "./helpers/copies-preload.mjs";
+import { CC, CLAIMS_CC, LISTED, NEW_NAME, REGISTERED_NAME, at, itemOf } from "./helpers/copies-preload.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const build = path.resolve(process.argv[2] || path.join(here, ".."));
@@ -48,6 +48,11 @@ await check("a new drop that reuses a name, signed by its issuer, is not called 
 
 await check("the same name and key without that signature is still warned about", async () => {
   for (const [tool, args] of threeTools("planted")) assert.match((await ask(tool, args)).data.summary, /This is not that one/, tool);
+});
+
+await check("the escrow a listed item is in is named by the trust report, and a collector's wallet is not", async () => {
+  assert.match((await ask("get_asset_trust", { mint: LISTED })).data.summary, /is owned by 1BWut\w+ \(Magic Eden's escrow, which holds an item while it is listed there\) on chain/);
+  assert.doesNotMatch((await ask("get_asset_trust", { mint: itemOf("real") })).data.summary, /escrow/);
 });
 
 await check("of several new collections with one name, the one its issuer signed for is the answer", async () => {

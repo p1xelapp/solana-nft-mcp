@@ -38,6 +38,9 @@ const accounts = new Map(Object.entries(COLLECTIONS).flatMap(([label, [key, name
   [at(label), collectionBytes(key, name, 10, 10)],
   [itemOf(label), assetBytes(HOLDER, at(label), "Lantern 3")],
 ]));
+/** One that is listed on Magic Eden: its escrow has the item. */
+export const LISTED = address("copies item that is listed");
+accounts.set(LISTED, assetBytes("1BWutmTvYPwDtmw9abTkS4Ssr8no61spGAvW1X6NDix", at("real"), "Lantern 9"));
 const wire = (b) => (b ? { data: [b.toString("base64"), "base64"], executable: false, lamports: 1, owner: CORE, rentEpoch: 0, space: b.length } : null);
 const history = new Map();
 for (const [label, [key, , day]] of Object.entries(COLLECTIONS)) {

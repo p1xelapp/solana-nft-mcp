@@ -1187,6 +1187,14 @@ const LISTING_PAGE_MAX = 100;
  * nothing was listed. Asked for 100, the same page held 68.
  */
 const LISTING_PAGE_MIN = 100;
+/**
+ * A page can also hold MORE than was asked for. A pool that sells its items at
+ * one price is one block to the venue, which sends all of it or none: asked for
+ * 20 of Alpha Pharaohs it sent the 63 of one pool, asked for 100 it sent 101
+ * (2026-12-25). Refusing that page hid the collection's whole market. The rows
+ * past this many are cut; they are the dearest of the page.
+ */
+const LISTING_ROWS_MAX = 500;
 
 export type ListingSort = "listPrice" | "updatedAt";
 export type SortDirection = "asc" | "desc";
@@ -1230,6 +1238,13 @@ const solAsks = (rows: MeListing[]): MeListing[] => rows.map((l) => (mePayment(l
 
 export interface CollectionListingsRead {
   listings: MeListing[];
+  /** All the rows of the page, a pool's surplus included, for a caller that walks the book. */
+  rows: MeListing[];
+  /**
+   * The page held more than was asked for. The same pool can fill the next page
+   * as well, so there a page with nothing new is not the venue repeating itself.
+   */
+  overfull: boolean;
   /** True unless the venue answered with an empty page: there may be more listings at the next offset. */
   more: boolean;
   /**
@@ -1312,11 +1327,9 @@ export async function collectionListings(
       { fresh: opts.fresh },
     );
   const { data, stale, cachedAt } = await readFrom(offset);
-  const served = solAsks(page<MeListing>("collection listings", data));
-  // The venue has answered 41 rows to a request for 25. Over-delivery below
-  // its documented page cap is the venue's habit, not a shape change; past
-  // the cap it is one, and the guard still refuses it.
-  assertPageSize("Magic Eden", "collection listings", served, LISTING_PAGE_MAX);
+  const full = page<MeListing>("collection listings", data);
+  const overfull = full.length > venueLimit;
+  const served = solAsks(full.slice(0, LISTING_ROWS_MAX));
   const listings = served.slice(0, appliedLimit);
   // A short page is NOT the end of the book. Asked for 100, the venue has
   // answered 99 and then 85 more at the next offset, and treating the 99 as
@@ -1332,7 +1345,7 @@ export async function collectionListings(
   let nextRows: MeListing[] = [];
   if (venueReportedEnd && offset === 0) {
     const next = await readFrom(LISTING_PAGE_MAX);
-    nextRows = solAsks(page<MeListing>("collection listings", next.data));
+    nextRows = solAsks(page<MeListing>("collection listings", next.data).slice(0, LISTING_ROWS_MAX));
     if (next.stale)
       throw new UpstreamUnavailableError("Magic Eden's first listing page came back empty and its next page could not be refreshed.", {
         headline: "Magic Eden did not finish answering just now, so whether anything is listed could not be told.",
@@ -1341,7 +1354,7 @@ export async function collectionListings(
     if (nextRows.length > 0) venueReportedEnd = false;
   }
   const more = !venueReportedEnd;
-  return { listings, more, venueReportedEnd, ...(nextRows.length > 0 ? { firstRowsMissing: true, nextRows } : {}), requestedLimit, appliedLimit, offset, stale, cachedAt };
+  return { listings, rows: served, overfull, more, venueReportedEnd, ...(nextRows.length > 0 ? { firstRowsMissing: true, nextRows } : {}), requestedLimit, appliedLimit, offset, stale, cachedAt };
 }
 
 export interface MeAvailableAttribute {

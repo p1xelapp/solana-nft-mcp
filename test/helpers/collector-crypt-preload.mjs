@@ -8,6 +8,7 @@ import dns from "node:dns/promises";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { address } from "./core-bytes.mjs";
 const metadata = JSON.parse(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "fixtures", "collector-crypt-metadata-2026-12-09.json"), "utf8"));
 const CC_COLLECTION = "CCryptWBYktukHDQ2vHGtVcmtjXxYzvw8XNVY64YN2Yf";
 export const LIVE_CARD = metadata.mint;
@@ -40,6 +41,10 @@ const packBytes = Buffer.from("AQ8E9RlR7PJil5VmQHhVVFMg7ngyGeCH7lhZsx2Wv/fKAqd+o
 const packsBytes = Buffer.from("BWhB1RxHsU44Y0ZnWdOHl5jSu8FjdmrWcgD26Eh1ak1JFAAAAENvbGxlY3RvciBDcnlwdCBQYWNrYQAAAGh0dHBzOi8vYmFmeWJlaWdpZDQzemVjcXJrczRlMmNqYXJsbXRhZnBwY2hmcWhzd2did29wcG91cDVwZ201cXo3bjQuaXBmcy53M3MubGluay9jb2xsZWN0aW9uLmpzb27oAwAA5wMAAANBAQAAAAAAAAD0AQMAAAAyH3RENxyxGldM+QzekIHfOvtFXS+kTsvH7KGoEl0kGwAGQZwGRTD21kJnQtk7/M2bR4LbJ1qfCp5pT9KVv8777Ql4Zi3CmUbTjhhshoux6bYA1pIYwaIDwITfoRePWNJ4m1sABQAEAQAAADIfdEQ3HLEaV0z5DN6Qgd86+0VdL6ROy8fsoagSXSQbBAMAAAAAAq8AAAAAAAAABQIaAQAAAAAAAAQCHAEAAAAAAAAAAAAA", "base64");
 if (process.env.CC_TEST_FROZEN === "pack-collection") packsBytes[283] = 1;
 let ownersRead = false;
+// CC_TEST_DECKS=n puts n cards at 1 USDC before the others: Ho-Oh cards from a deck named after
+// Charizard. The newer card at 40 USDC is then a Charizard by its own name.
+const DECKS = Array.from({ length: Number(process.env.CC_TEST_DECKS ?? 0) }, (_, i) => address(`deck card ${i}`));
+const decks = new Set(DECKS);
 const listing = (seller, mint, price, collection = CC_COLLECTION) => {
   const b = Buffer.alloc(162);
   b.write("da2032492b861a3a", 0, "hex");
@@ -159,7 +164,7 @@ globalThis.fetch = async (input, init) => {
       if (process.env.CC_TEST_MARKET === "hangs") return new Promise((_, no) => init.signal?.addEventListener("abort", () => no(init.signal.reason), { once: true }));
       if (process.env.CC_TEST_MARKET === "slow") await new Promise((r) => setTimeout(r, 2_500));
       const asks = (o) => params[1].filters.find((f) => f.memcmp?.offset === o)?.memcmp.bytes;
-      const rows = process.env.CC_TEST_MARKET ? [[HOLDER, SPOOF_CARD, 90], [HOLDER, LIVE_CARD, 24], [HOLDER, REDEEMED_CARD, 6], [LAST_HOLDER, REDEEMED_CARD, 5], [HOLDER, CORE_CARDS[0], 40, CC_CORE], [HOLDER, CORE_CARDS[1], 3, CC_CORE], [HOLDER, CORE_CARDS[2], 2, CC_CORE]] : [];
+      const rows = process.env.CC_TEST_MARKET ? [[HOLDER, SPOOF_CARD, 90], [HOLDER, LIVE_CARD, 24], [HOLDER, REDEEMED_CARD, 6], [LAST_HOLDER, REDEEMED_CARD, 5], [HOLDER, CORE_CARDS[0], 40, CC_CORE], [HOLDER, CORE_CARDS[1], 3, CC_CORE], [HOLDER, CORE_CARDS[2], 2, CC_CORE], ...DECKS.map((d) => [HOLDER, d, 1])] : [];
       return json({ jsonrpc: "2.0", id, result: rows.filter(([seller, , , c = CC_COLLECTION]) => (!asks(8) || asks(8) === seller) && (!asks(72) || asks(72) === c)).map(([seller, mint, price, c]) => ({ pubkey: mint, account: { data: [listing(seller, mint, price, c).toString("base64"), "base64"], owner: target, lamports: 1, executable: false, rentEpoch: 0 } })) });
     }
     if (method === "getAssetBatch" && process.env.CC_TEST_BATCH === "down") return json({ jsonrpc: "2.0", id, error: { code: -32603, message: "internal error" } });
@@ -168,6 +173,10 @@ globalThis.fetch = async (input, init) => {
     if (method === "getProgramAccounts" && process.env.CC_TEST_OWNERS === "down" && target === "CoREENxT6tW1HoK8ypY1SxRMZTcVPm7R94rH4PZNhX7d") return json({ jsonrpc: "2.0", id, result: { context: { slot: 1 }, value: [{ pubkey: FROZEN_CARD, account: coreAccount(frozenBytes) }] } });
     if ((method === "getAssetsByOwner" || method === "getAssetsByGroup") && process.env.CC_TEST_OWNERS === "down") return json({ jsonrpc: "2.0", id, error: { code: -32603, message: "internal error" } });
     if (method === "getAssetsByOwner") return json({ jsonrpc: "2.0", id, result: { total: 0, limit: 1000, page: 1, items: [] } });
+    if (method === "getAssetBatch" && DECKS.length) {
+      const named = (x, name, card) => asset(x, { supply: 1, owner: HOLDER, name, attributes: [{ trait_type: "Card Name", value: card }] });
+      return json({ jsonrpc: "2.0", id, result: (params.ids ?? []).map((x) => (decks.has(x) ? named(x, "HO-Oh EX Classic Charizard & HO-Oh EX Deck", "HO-Oh EX") : x === CORE_CARDS[0] ? named(x, "1999 #4 Charizard PSA 5 Base", "Charizard") : null)) });
+    }
     if (method === "getAssetBatch") return json({ jsonrpc: "2.0", id, result: (params.ids ?? []).map((x) => (x === SPOOF_CARD || CORE_CARDS.includes(x) ? null : asset(x, { supply: 1, owner: x === LIVE_CARD ? HOLDER : SPOOF_CARD, name: "Named card", attributes: [] }))) });
     // The holder's listing on Collector Crypt's marketplace at 24 USDC. CC_TEST_LISTED:
     // yes, unapproved, fresh (unapproved, but listed moments ago), elsewhere (approved to another address), busy, hangs, or another

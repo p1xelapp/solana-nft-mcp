@@ -174,7 +174,7 @@ check("a number in a search is a whole number", async () => {
 
 check("a card from a deck named after somebody is not the cheapest of them", async () => {
   const [d] = await ask([["find_listings", { symbol: SYMBOL, nameContains: "Skenes" }]], { VENUES_TITLE: "1" });
-  assert.match(d.summary, /2 Magic Eden listing\(s\) shown, cheapest at 201 SOL\./);
+  assert.match(d.summary, /2 Magic Eden listing\(s\) shown, cheapest at 201 SOL \(1 cheaper, from 2\.31 SOL, is another's: that one's own Player is "Tarik Skubal"\)\./);
 });
 
 check("a wallet whose purchases had no usable price reads null, not zero spent", async () => {

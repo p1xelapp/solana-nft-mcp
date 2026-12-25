@@ -396,6 +396,15 @@ check("with Magic Eden down, what is for sale on Collector Crypt's own marketpla
   assert.equal((await call("find_listings", { symbol: "okay_bears" }, { CC_TEST_ME: "down" })).isError, true);
 });
 
+check("a card with the name itself is found on Collector Crypt's own marketplace behind a thousand cheaper ones named after it", async () => {
+  const { data: d } = await call("find_listings", { symbol: "collector_crypt", nameContains: "Charizard", limit: 3 }, { CC_TEST_MARKET: "yes", CC_TEST_DECKS: "1001" });
+  assert.match(d.summary, /own marketplace has a match from 40 USDC, looking through/, d.summary);
+  const rows = d.collectorCryptMarket.listings;
+  assert.deepEqual(rows.map((r) => [r.price, r.matchedTitleOnly]), [[40, undefined], [1, true], [1, true]], JSON.stringify(rows).slice(0, 400));
+  const { data: only } = await call("find_listings", { symbol: "collector_crypt", nameContains: "Classic Charizard", limit: 3 }, { CC_TEST_MARKET: "yes", CC_TEST_DECKS: "4" });
+  assert.match(only.summary, /has a match from 1 USDC, whose own name is "HO-Oh EX"/, only.summary);
+});
+
 check("the older collection's address reaches Collector Crypt in every tool that takes one", async () => {
   const ADDRESS = "CCryptWBYktukHDQ2vHGtVcmtjXxYzvw8XNVY64YN2Yf";
   const id = (await call("identify", { query: ADDRESS })).data;

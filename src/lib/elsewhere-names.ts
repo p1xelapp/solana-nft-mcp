@@ -34,8 +34,14 @@ const ORIGINAL_BY_NAME = new Map(ORIGINALS.flatMap(([what, chain, names]) => nam
 /** The well-known collection of another chain that this is the whole name of; null otherwise. */
 export function originalElsewhere(query: string): string | null {
   const hit = ORIGINAL_BY_NAME.get(plain(query.trim().replace(/\s+(?:nfts?|collection|floor(?: price)?|price)$/i, "")));
-  return hit ? `The well-known ${hit.name} is ${hit.what}, and this server reads Solana only.` : null;
+  return hit ? `The well-known ${hit.name} is ${hit.what}, and this server reads Solana only.${BACKED[plain(hit.name)] ?? ""}` : null;
 }
+
+/** Real things of these projects that trade on Solana, by Collector Crypt's Category trait: 410 Moonbirds boxes and 17 Vibes cards were for sale on 2026-12-25. */
+const BACKED: Readonly<Record<string, string>> = {
+  moonbird: " Boxes of the Moonbirds physical collectible do trade on Solana, as items of Collector Crypt: find_listings with symbol collector_crypt and the trait Category: Moonbirds.",
+  pudgypenguin: " Cards of its Vibes card game do trade on Solana, as items of Collector Crypt: find_listings with symbol collector_crypt and the trait Category: Vibes.",
+};
 
 /** Marketplaces asked for as if they were collections. Matched whole, because collections borrow these names ("Hyperspace Apes"). */
 const MARKETPLACES: readonly [RegExp, string, string][] = [
@@ -75,7 +81,7 @@ export function gradedCards(query: string): string | null {
   return `Graded${printed ? ` ${printed}` : ""} cards trade on Solana as items of Collector Crypt, each with a real card behind it: find_listings with symbol collector_crypt and the card's name in nameContains looks for one${printed ? `, or for all of them with the trait Category: ${printed}` : ""}.`;
 }
 
-/** What Collector Crypt files its cards under on Magic Eden, by its Category trait, read 2026-12-24, and how people ask for each. */
+/** What Collector Crypt files its cards under on Magic Eden, by its Category trait, read 2026-12-25, and how people ask for each. */
 const PRINTED: readonly [RegExp, string][] = [
   [/^(?:pok[eé]mon|charizard|pikachu|mewtwo|umbreon|blastoise|venusaur|eevee|gengar|rayquaza|lugia)$/, "Pokemon"],
   [/^one ?piece$/, "One Piece"],
@@ -83,8 +89,11 @@ const PRINTED: readonly [RegExp, string][] = [
   [/^(?:magic the gathering|mtg|black lotus)$/, "Magic The Gathering"],
   [/^(?:nfl|football|american football)$/, "Football"],
   [/^(?:nba|basketball)$/, "Basketball"],
+  [/^(?:soccer|fifa|world cup)$/, "Soccer"],
+  [/^(?:(?:ice )?hockey|nhl)$/, "Hockey"],
+  [/^(?:vibes|(?:pudgy )?penguins? vibes|pudgy vibes)$/, "Vibes"],
 ];
-const AROUND_A_CARD = /\b(?:tcg|cards?|card game|slabs?|graded|nfts?|cheapest|lowest|best|floor|price|prices|of|a|an|the|find|me|buy|for sale|on solana|sale|psa|cgc|bgs|beckett|gem|mint|grade|10|9|9 5|8|worth|how much|is|are|real)\b/g;
+const AROUND_A_CARD = /\b(?:tcg|cards?|card game|slabs?|graded|nfts?|cheapest|lowest|best|floor|price|prices|of|a|an|the|find|me|buy|for sale|on solana|solana|sale|psa|cgc|bgs|beckett|gem|mint|grade|10|9|9 5|8|worth|how much|is|are|real)\b/g;
 
 /** The kind of printed card a question is about; "" for graded cards of no named kind, null when it is about something else. */
 function printedCards(query: string): string | null {

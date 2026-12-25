@@ -51,6 +51,23 @@ await check("the list is read on past dead listings, to its end", async () => {
   assert.equal(d.staleListings.count, 149);
   assert.deepEqual([d.more, d.venueReportedEnd], [false, true], "the end was reached, so there is no more");
 });
+await check("a pool that comes whole, and makes a page longer than asked, is read and walked past", async () => {
+  const pool = (n, more = 10) => [...Array.from({ length: n }, (_, i) => ({ name: `Pool Bear #${1000 + i}`, price: 0.5 })), ...Array.from({ length: more }, (_, i) => ({ name: `Lone Fox #${i + 1}`, price: 2 + i }))];
+  // One more than a page, as Alpha Pharaohs was.
+  const one = await find({ rows: pool(101), pool: 101 });
+  assert.match(one.summary, /3 Magic Eden listing\(s\) shown, cheapest at 0\.5 SOL/, one.summary);
+  assert.doesNotMatch(JSON.stringify(one), /page size/);
+  // Three pages long: the same pool fills pages two and three, and the ones behind it are still found.
+  const far = await find({ rows: pool(290, 40), pool: 290 }, { nameContains: "Lone Fox" });
+  assert.deepEqual(far.deals.map((x) => x.name), ["Lone Fox #1", "Lone Fox #2", "Lone Fox #3"]);
+  const low = await group({ rows: pool(290, 40), pool: 290 }, { nameContains: "Lone Fox", limit: 3 });
+  assert.match(JSON.stringify(low), /Lone Fox #1\b/);
+  const serials = await ask({ rows: pool(290, 40), pool: 290 }, "find_listings", { symbol, lowestSerials: true, limit: 2 });
+  assert.match(JSON.stringify(serials), /Lone Fox #1\b/);
+  // An absurd page is cut, not refused.
+  const huge = await find({ rows: pool(3000), pool: 3000 });
+  assert.match(huge.summary, /cheapest at 0\.5 SOL/, huge.summary);
+});
 await check("a page refused while reading on is told, with a name search and without one", async () => {
   for (const args of [{}, { nameContains: "Bear" }]) {
     const d = await find({ dead: 100, fail: [100] }, args);
@@ -138,6 +155,88 @@ await check("the lowest serial is the one with the name itself, across two colle
   const d = await ask({ rows: [duo, own] }, "find_in_group", { collections: [symbol, "mad_lads"], nameContains: "Aaron Judge", lowestOnly: true });
   assert.match(d.summary, /the lowest serial with "Aaron Judge" in its name listed on Magic Eden is #40/, d.summary);
   assert.match(d.summary, /A lower one, Duo Aaron Judge \(1\/250\) in Okay Bears, 0\.7 SOL, has "Aaron Judge" in its title only/);
+});
+const hoOh = (i, price, more = {}) => ({ name: `2023 #${i} HO-Oh EX Classic Charizard & HO-Oh EX Deck`, price, traits: { "Card Name": "HO-Oh EX" }, ...more });
+const zard = (price, more = {}) => ({ name: "1999 #4 Charizard PSA 5 Base", price, traits: { "Card Name": "Charizard" }, ...more });
+await check("a name search reads on past cards that have the name in their title only", async () => {
+  const others = Array.from({ length: 90 }, (_, i) => ({ name: `Beedrill #${i}`, price: 0.2 + i / 1000, traits: { "Card Name": "Beedrill" } }));
+  const rows = [...Array.from({ length: 25 }, (_, i) => hoOh(i, 0.1 + i / 1000)), ...others, zard(3)];
+  const d = await find({ rows }, { nameContains: "Charizard" });
+  assert.match(d.summary, /cheapest at 3 SOL \(25 cheaper, from 0\.1 SOL, are others': that one's own Card Name is "HO-Oh EX"\)/, d.summary);
+  assert.deepEqual(d.deals.map((x) => x.priceSol), [3, 0.1, 0.101]);
+  const one = await find({ rows: [hoOh(1, 0.1), zard(3)] }, { nameContains: "Charizard", limit: 1 });
+  assert.deepEqual(one.deals.map((x) => x.priceSol), [3], one.summary);
+});
+await check("Mewtwo is not a Mew, and a plural or a part of a name still finds its card", async () => {
+  const card = (name, price, own) => ({ name, price, traits: { "Card Name": own } });
+  const rows = [card("2013 #54 Mewtwo EX PSA 6", 0.2, "Mewtwo EX"), card("2000 #8 Mew PSA 9", 1.4, "Mew")];
+  for (const d of [await group({ rows }, { nameContains: "Mew" }), await find({ rows }, { nameContains: "mew" })]) {
+    assert.match(d.summary, /1\.4 SOL/, d.summary);
+    assert.match(d.summary, /Mewtwo EX"/, d.summary);
+    assert.equal((d.matches ?? d.deals)[0].priceSol, 1.4);
+  }
+  const part = await group({ rows }, { nameContains: "Mewt" });
+  assert.match(part.summary, /2013 #54 Mewtwo EX PSA 6/, part.summary);
+  const icons = await group({ rows: [card("A #1", 1, "Aaron Judge ICONs"), card("B #2", 2, "Aaron Judge ICON")] }, { nameContains: "Aaron Judge ICON" });
+  assert.deepEqual(icons.matches.map((m) => [m.priceSol, m.nameMatch]), [[1, undefined], [2, undefined]], icons.summary);
+});
+await check("a card of two players is found by either", async () => {
+  const duo = { name: "Dynamic Duos (4/50)", price: 1, traits: { Player: ["Aaron Judge", "Shohei Ohtani"] } };
+  for (const nameContains of ["Judge", "Ohtani"]) {
+    const d = await group({ rows: [duo, { name: "Shohei Ohtani (9/50)", price: 5, traits: { Player: "Shohei Ohtani" } }, { name: "Aaron Judge (8/50)", price: 5, traits: { Player: "Aaron Judge" } }] }, { nameContains });
+    assert.match(d.summary, new RegExp(`the cheapest "${nameContains}" on Magic Eden is Dynamic Duos \\(4/50\\) in Okay Bears, 1 SOL`), d.summary);
+  }
+});
+await check("a card that names nobody is not hidden behind three that are another's", async () => {
+  const bare = { name: "1999 #4 Charizard PSA 1 Base", price: 0.4 };
+  const book = { rows: [hoOh(1, 0.1), hoOh(2, 0.2), hoOh(3, 0.3), bare, zard(9, { in: "mad_lads" })] };
+  const d = await ask(book, "find_in_group", { collections: [symbol, "mad_lads"], nameContains: "Charizard" });
+  assert.match(d.summary, /the cheapest "Charizard" on Magic Eden is 1999 #4 Charizard PSA 1 Base in Okay Bears, 0\.4 SOL/, d.summary);
+});
+await check("the lowest serial of one collection is the one with the name itself, past forty that are not", async () => {
+  const duo = (n) => ({ name: `Duo Aaron Judge (${n}/250)`, price: 0.1 + n / 1000, traits: { "Player Name": "Mike Trout" } });
+  const own = { ...judge(99, 9), traits: { "Player Name": "Aaron Judge" } };
+  const d = await group({ rows: [...Array.from({ length: 120 }, (_, i) => duo(i + 1)).filter((r) => !r.name.includes("(99/")), own] }, { nameContains: "Aaron Judge", lowestOnly: true });
+  assert.match(d.summary, /the lowest serial with "Aaron Judge" in its name listed on Magic Eden is #99/, d.summary);
+  assert.match(d.summary, /A lower one, Duo Aaron Judge \(1\/250\)/, d.summary);
+});
+await check("a player asked for with the team is that player, and not the cheapest of the team", async () => {
+  const card = (name, team, price) => ({ name: `${name} (3/250)`, price, traits: { "Player Name": name, Team: team } });
+  const rows = [card("Anthony Volpe", "New York Yankees", 1), card("Aaron Judge", "New York Yankees", 30), card("Shohei Ohtani", "Angels", 40)];
+  for (const [text, price] of [["Aaron Judge New York Yankees", 30], ["Aaron Judge Yankees", 30], ["Yankees Aaron Judge", 30], ["Shohei Ohtani Angels", 40], ["Shohei Ohtani Los Angeles Angels", 40], ["New York Yankees", 1], ["Los Angeles Angels", 40], ["Shohei Ohtani LA Angels", 40], ["cheapest Yankees card", 1], ["cheapest Aaron Judge Yankees card", 30]]) assert.deepEqual((await find({ rows }, { nameContains: text, limit: 1 })).deals.map((d) => d.priceSol), [price], text);
+  for (const text of ["Mike Trout Yankees", "Aaron Judge Red Sox", "Aaron Judge Boston Yankees"]) assert.equal((await find({ rows }, { nameContains: text })).deals.length, 0, text);
+});
+await check("every cheaper listing that has the text in its title only is counted, shown or not", async () => {
+  const d = await find({ rows: [...Array.from({ length: 12 }, (_, i) => hoOh(i + 1, 0.1 + i / 100)), zard(1), zard(2), zard(3)] }, { nameContains: "Charizard", limit: 5 });
+  assert.match(d.summary, /\(12 cheaper, from 0\.1 SOL, are others'/, d.summary);
+  // The last thirty are passed over and never looked at on the chain, so they are not told as listings that can be bought.
+  const long = await find({ rows: [...Array.from({ length: 130 }, (_, i) => hoOh(i + 1, 0.1 + i / 1000)), zard(1)] }, { nameContains: "Charizard", limit: 5 });
+  assert.match(long.summary, /\(100 or up to 130 cheaper, from 0\.1 SOL, are others'/, long.summary);
+  const few = await find({ rows: [hoOh(1, 0.1), hoOh(2, 0.2, { dead: true }), hoOh(3, 0.3), zard(1)] }, { nameContains: "Charizard", limit: 5 });
+  assert.match(few.summary, /\(2 cheaper, from 0\.1 SOL, are others'/, few.summary);
+  // "Vlad" stands in the name itself, though it is not the whole of it.
+  const vlad = await find({ rows: [{ name: "Vladimir Guerrero Jr. (3/50)", price: 2, traits: { "Player Name": "Vladimir Guerrero Jr." } }] }, { nameContains: "Vlad" });
+  assert.match(vlad.summary, /cheapest at 2 SOL/, vlad.summary);
+  assert.doesNotMatch(vlad.summary, /title around it/);
+});
+await check("a search that found fewer than asked says how much of the book it went through", async () => {
+  const many = Array.from({ length: 900 }, (_, i) => trout(i + 1, 1 + i / 1000));
+  const few = await find({ rows: [judge(7, 0.5), ...many] }, { limit: 3, nameContains: "Aaron Judge" });
+  assert.match(few.summary, /1 Magic Eden listing\(s\) shown, cheapest at 0\.5 SOL\. One call looks through its 500 cheapest listings, so a dearer match can be missing/, few.summary);
+  // The whole book, or as many as were asked for: nothing is missing that has to be said.
+  assert.doesNotMatch((await find({ rows: [judge(7, 0.5), ...many.slice(0, 50)] }, { limit: 3, nameContains: "Aaron Judge" })).summary, /One call looks through/);
+  assert.doesNotMatch((await find({ rows: [judge(7, 0.5), ...many] }, { limit: 1, nameContains: "Aaron Judge" })).summary, /One call looks through/);
+});
+await check("a live serial behind forty dead ones is found, also when titles only stand before it", async () => {
+  const mine = (n, price, more) => ({ ...judge(n, price, more), traits: { "Player Name": "Aaron Judge" } });
+  const duos = Array.from({ length: 60 }, (_, i) => ({ name: `Duo Aaron Judge (${i + 1}/250)`, price: 0.1 + i / 1000, traits: { "Player Name": "Mike Trout" } }));
+  const d = await group({ rows: [...duos, ...Array.from({ length: 41 }, (_, i) => mine(101 + i, 2 + i, { dead: true })), mine(200, 90)] }, { nameContains: "Aaron Judge", lowestOnly: true });
+  assert.match(d.summary, /the lowest serial with "Aaron Judge" in its name listed on Magic Eden is #200/, d.summary);
+});
+await check("the cheaper one with the name in its title is told though three of its collection's places are taken", async () => {
+  const d = await group({ rows: [hoOh(1, 0.1), zard(1), zard(2), zard(3)] }, { nameContains: "Charizard" });
+  assert.deepEqual(d.matches.map((m) => m.priceSol), [1, 2, 3]);
+  assert.match(d.summary, /A cheaper one, 2023 #1 HO-Oh EX Classic Charizard & HO-Oh EX Deck in Okay Bears, 0\.1 SOL, has "Charizard" in its title only/, d.summary);
 });
 await check("a listing that cannot be bought is counted once, and a dead one in USDC is no cheaper one", async () => {
   const d = await group({ rows: [judge(7, 2), judge(2, 0, { usdc: 5, dead: true })] }, { nameContains: "Aaron Judge" });

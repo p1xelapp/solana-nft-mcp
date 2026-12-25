@@ -88,7 +88,7 @@ Three signals, none of which need you to remember to look:
 
 ## MCP protocol migration
 
-The 1.19.0 stdio entry uses SDK v1. In a built checkout, run
+The stdio entry uses SDK v1. In a built checkout, run
 `node test/stdio-clients.mjs` for the June and November 2025 handshakes.
 Each client lists descriptors before making calls. This matters because the
 SDK caches output validators during discovery and checks structured errors too.

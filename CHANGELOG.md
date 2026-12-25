@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.20.0 - 2026-12-25
 
 Items and addresses
 
@@ -25,7 +25,7 @@ Items and addresses
   item without its holder, whether it is locked, who can still change it,
   whether its royalty can be enforced, and whether its collection has verified
   it. A compressed item in a Metaplex Core collection gets that collection's
-  rules.
+  rules. Magic Eden's escrow is named where it holds the item.
 - Every tool takes the link to an item's, a wallet's or a collection's page where
   it took an address or a symbol, from Magic Eden, OpenSea, Tensor and the
   usual explorers. The address is read out of the link and the page is never
@@ -64,19 +64,49 @@ Items and addresses
   items can be kept on a Ledger or another hardware wallet. A question with a known sign
   of trouble in it (a stranger asking for the seed words, a fee to unlock a sale, a
   "support" account that writes first) opens with the warning, whatever else it is about.
-- "What is the latest Candy drop" and "new DC comics on Candy" are answered by the release
-  date Candy writes on its items, and by the chain for drops newer than the list in the
-  package. `identify` says when one of them was released and, for an older release that
-  Candy moved to Solana in the summer of 2026, since when it has been there. A drop
+- "What is the latest Candy drop", "newest Batman comic" and "most recent MLB ICONs" are
+  answered by the release date on Candy's items, and by the chain for drops newer than the
+  list in the package. A comic whose items carry two dates is dated by the day it went on
+  sale. Those that give only a year, or no date, are named. `identify` says when one of
+  them was released and, for an older release that Candy moved to Solana in the summer of
+  2026, since when it has been there. A drop
   that is announced and not minted yet cannot be seen, and the answer says so. A
   collection that only names Candy's key is not called Candy's, and one whose signature
   could not be read is named as not checked.
+- `identify` answers a whole question too. "My wallet was drained, what do I do" and "how
+  do I sell my NFT" get the answer of `explain_mechanics`, and "who owns 9xQe...", "is
+  9xQe... legit" and "CA: 9xQe..." look up the address in them. They got "Nothing matched".
+  "My wallet 9xQe... was drained" says what to do first, and "is Mad Lads legit" that a
+  name or a listing proves nothing and what to compare.
+- "Who wrote Absolute Batman #1" and "who drew the cover" find the comic and say which of
+  its items' traits name the writer and the artists.
+- An address of a Candy set or another collection in the bundled list is named from that
+  list while the chain cannot be read.
 - `find_in_group` looks for a name: "the cheapest Aaron Judge card" across Candy's 91
   MLB sets, twenty sets a call. The group can also be Candy, for all its collections.
 - "What Candy collections are there" is answered with how many there are and of what
   kind. It named two of 403.
-- A question about graded Pokemon, One Piece, football or other cards is told that they
-  trade as items of Collector Crypt, and how to look for one.
+- Candy's sets are also found by what they are about: "WWE NFT", "NASCAR", "Netflix",
+  "comics on Solana". 14 sets of racing, wrestling, basketball, football and general ones
+  were filed as MLB cards, "official MLB license" and all.
+- "Superman #1" and "Batman issue 608" lead to the comic with that number, each run of
+  the series named, with its special editions said beside it. They led to a special
+  edition, whose price is another one.
+- A search by name reads on when the first cards only have that name in their title, as
+  "Mewtwo" does for "Mew", and says how many cheaper ones it passed over. A card with two
+  players on it is found by either. When fewer were found than asked for, the first line
+  says how many of the cheapest listings were looked through.
+- "The cheapest Yankees card" works: `nameContains` in `find_in_group`, `find_listings`
+  and `get_collection_sales` also finds a team, which stands on an item and not in its
+  name. "Aaron Judge Yankees" is that player, and not the cheapest of the team.
+- The chain keeps 32 characters of a name, so an older Candy item reads "2024 MLB AllStar
+  522". Its serial is now read from the item's own Serial Number, "(522/1443)", so copies
+  of one card are counted together in the sales by name, and low serials on OpenSea and
+  Tensor are found.
+- A question about graded Pokemon, One Piece, football, soccer, hockey or other cards is
+  told that they trade as items of Collector Crypt, and how to look for one. "Moonbirds"
+  and "Pudgy Penguins" are Ethereum collections, and their boxes and cards that trade on
+  Solana are named.
 - `find_listings` with a trait or name filter says so in its first sentence, so the
   cheapest of a trait is not read as the collection's floor.
 - `get_collection_holders` counts a whole collection of up to 20,000 items
@@ -120,7 +150,10 @@ Items and addresses
   verified it, which is how a copy looks.
 - `get_trending` reads 32 well-known collections one by one when neither
   marketplace gives a ranking, and says that it is not one.
-- 70 well-known collections that Magic Eden's own directory leaves out, because
+- A collection whose cheapest items sit in one big pool shows its listings again. Magic
+  Eden sends a pool whole, 101 rows for the 100 asked for on Alpha Pharaohs, and that
+  page used to be refused as broken.
+- 99 well-known or older collections that Magic Eden's own directory leaves out, because
   it stops at 30,000, are found by name and by the short names people use:
   Transdimensional Fox Federation ("tFF"), Stoned Ape Crew, Boryoku Dragonz,
   Blocksmith Labs, Thugbirdz and Trippin Ape Tribe among them. A name that only
@@ -337,8 +370,11 @@ Pasted secrets
   or one word short. A list of exactly 32 numbers that could be a key's seed is refused
   unless it is called serials, editions or the like. A key that looks like an address or
   a transaction is refused where the text calls it a private key or a secret, in the
-  common ways of saying so; "my key is ..." alone is not enough, because a public
-  address is a key too.
+  common ways of saying so, misspelled or in Spanish, French, Russian and other languages; "my key is ..."
+  alone is not enough, because a public address is a key too, but `identify` and
+  `search_collections` then send nothing of it anywhere, and say how to ask again if it
+  is an address. "I lost my private key, this is the wallet: ..." is not refused.
+- Offers to recover stolen items for a fee get the warning about scams.
 - A site such as "walletsupport.me" or "nftrefund.help" is warned about by name,
   wherever it stands in a sentence.
 

@@ -7,6 +7,7 @@
  * that never answers and does not stop when told to. QUESTION_ME=nameless
  * leaves the name of Bear #1 out of its listing, and nameless-everywhere has the
  * asset index refuse it too. QUESTION_ME=unpriced leaves its price out.
+ * QUESTION_ME=teams has two of the listed play for the Yankees and one for the Red Sox.
  * QUESTION_ME=dead-cheap has the 120 cheapest listings' items in other wallets.
  */
 import "./endpoint-probes.mjs";
@@ -24,9 +25,11 @@ const USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 const CARD_TRAITS = ["Player Name", "Card Rarity", "Team", "Set", ...Array.from({ length: 26 }, (_, n) => `STAT ${n}`)];
 
 const listed = Array.from({ length: 250 }, (_, n) => ({ serial: 250 - n, price: 1 + n / 100 }));
+const TEAMS = { 240: "New York Yankees", 230: "Boston Red Sox", 9: "New York Yankees" };
+const teamTraits = (serial) => (ME === "teams" ? [{ trait_type: "Player Name", value: `Player ${serial}` }, { trait_type: "Team", value: TEAMS[serial] ?? "Chicago White Sox" }] : null);
 const row = ({ serial, price }) => {
   const mint = address(`bear ${serial}`);
-  return { pdaAddress: address(`listing ${serial}`), tokenMint: mint, tokenAddress: address(`account ${serial}`), seller: WALLET, price, tokenSize: 1, listingSource: "M2", token: { mintAddress: mint, name: `Okay Bear #${serial}`, collection: "okay_bears", attributes: CARD_TRAITS.map((trait_type) => ({ trait_type, value: `v${serial % 3}` })) } };
+  return { pdaAddress: address(`listing ${serial}`), tokenMint: mint, tokenAddress: address(`account ${serial}`), seller: WALLET, price, tokenSize: 1, listingSource: "M2", token: { mintAddress: mint, name: `Okay Bear #${serial}`, collection: "okay_bears", attributes: teamTraits(serial) ?? CARD_TRAITS.map((trait_type) => ({ trait_type, value: `v${serial % 3}` })) } };
 };
 const ESCROW = "1BWutmTvYPwDtmw9abTkS4Ssr8no61spGAvW1X6NDix";
 /** The token account a listing names: in Magic Eden's escrow, or in the wallet of somebody who bought it since. */
@@ -59,6 +62,7 @@ globalThis.fetch = async (input, init) => {
     if (method === "getAsset") return answer(item(params.id, "Okay Bear #7", address("holder 7"), BEARS));
     if (method === "getAssetBatch" && ME === "nameless-everywhere") return json({ jsonrpc: "2.0", id, error: { code: -32603, message: "internal error" } });
     if (method === "getAssetBatch" && ME === "nameless") return answer(params.ids.map((m) => item(m, "Okay Bear #1", WALLET, BEARS)));
+    if (method === "getAssetBatch" && ME === "teams") return answer(params.ids.map((m) => { const i = item(m, "Rookie of the Year Chaser Fu 9", WALLET, BEARS); i.content.metadata.attributes = [...teamTraits(9), { trait_type: "Serial Number", value: "9/250" }]; return i; }));
     if (method === "getAssetBatch") return answer(params.ids.map((m) => item(m, "Okay Bear", WALLET, BEARS)));
     if (method === "getAssetsByGroup") {
       const { groupValue, page = 1, limit = 1000 } = params;

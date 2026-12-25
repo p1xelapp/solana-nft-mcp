@@ -195,7 +195,7 @@ function holdsSeedNumbers(t: string): boolean {
  * key: 7abc..." went to a marketplace as the name of a collection, and so did
  * 60 of 93 other ways to say it, while the words had to stand in a fixed order.
  */
-const A_KEY = String.raw`(?<![\p{L}\p{N}])(?:(?:private|secret|priv|pvt|signing|recovery|backup)[\s_-]{0,3}keys?|privkey|pvtkey|key[\s_-]?pair|sk(?=\s{0,2}[:=])|(?:wallet|phantom|solflare|backpack|ledger)(?:'?s)?[\s_-]{1,3}key|(?:seed|recovery|secret|backup)[\s_-]{1,3}phrase|seed[\s_-]{0,3}(?:key|bytes)|(?:my|wallet(?:'?s)?|phantom|solflare|backpack|ledger)[\s_-]{1,3}(?:(?:wallet|phantom|solflare|backpack|ledger)[\s_-]{1,3})?(?:seed|secret)|clave (?:privada|secreta)|llave privada|chave (?:privada|secreta)|cl[eé] (?:priv[eé]e|secr[eè]te)|privater? schl[uü]ssel|chiave privata|(?:приватный|закрытый|секретный) ключ|[oö]zel anahtar|kunci (?:pribadi|privat)|private?y? klyuch)(?![\p{L}\p{N}])|私钥|私鑰|密钥|秘密鍵|プライベートキー|シークレットキー|개인 ?키|비밀 ?키`;
+const A_KEY = String.raw`(?<![\p{L}\p{N}])(?:(?:my[\s_-]?)?(?:private|privat|privet|prvate|privte|pirvate|priavte|secret|priv|pvt|signing|recovery|backup)[\s_-]{0,3}(?:keys?|kye|ket)|mnemonic|privkey|pvtkey|key[\s_-]?pair|sk(?=\s{0,2}[:=])|(?:wallet|phantom|solflare|backpack|ledger)(?:'?s)?[\s_-]{1,3}key|(?:seed|recovery|secret|backup)[\s_-]{1,3}phrase|seed[\s_-]{0,3}(?:key|bytes)|(?:my|wallet(?:'?s)?|phantom|solflare|backpack|ledger)[\s_-]{1,3}(?:(?:wallet|phantom|solflare|backpack|ledger)[\s_-]{1,3})?(?:seed|secret)|clave (?:privada|secreta)|llave privada|chave (?:privada|secreta)|cl[eé] (?:priv[eé]e|secr[eè]te)|privater? schl[uü]ssel|chiave privata|(?:приватный|закрытый|секретный) ключ|[oö]zel anahtar|kunci (?:pribadi|privat)|private?y? klyuch|codice privato|khoá riêng tư|khóa riêng tư|khóa bí mật|khoá bí mật|klucz prywatny|privésleutel|privat nyckel|المفتاح الخاص|निजी कुंजी)(?![\p{L}\p{N}])|私钥|私鑰|密钥|秘密鍵|プライベートキー|シークレットキー|개인 ?키|비밀 ?키`;
 const KEY_BEFORE = new RegExp(`(?:${A_KEY})(?!.*(?:${A_KEY}))([^]{0,60})$`, "iu");
 const KEY_BEHIND = new RegExp(`^([^]{0,45}?)(?:${A_KEY})([^]{0,30})`, "iu");
 /** The field of a settings file or of JSON: SECRET=..., "seed": "...". */
@@ -210,6 +210,14 @@ const ONLY_JOINING = /^(?:[^\p{L}\p{N}]|(?<!\p{L})(?:is|was|its|it|s|thats|that|
 const GONE = /^\s{0,3}(?:was|is|got|has been|were)\s{1,3}(?:\w{1,10}\s{1,3})?(?:stolen|lost|leaked|compromised|hacked|exposed|gone|missing)\b/i;
 const IS_A_WALLET = /^\s{0,3}["'`)\]]?\s{0,3}(?:is|was)\s[^,.;]{0,20}(?:wallet|address|account)\s{0,3}[,.;]/i;
 
+/** Nothing between the words and the characters: "someone has my private key 7abc..." is the key itself, whoever has it. */
+const STRAIGHT_AFTER = /^\s{0,3}(?:is\s{1,3})?[:=]?\s{0,3}["'`<(]{0,2}$/i;
+/** "I lost my private key: 7abc..." is about the wallet: nobody has a lost key to paste. */
+const LOST = /\b(?:lost|lose|losing|forgot|forgotten|without)(?:\s{1,3}\w{1,10}){0,3}\s{1,3}$/i;
+/** "My private key was compromised, check 7abc...", "my seed was stolen, 7abc... is the wallet". */
+const THEN_AN_ADDRESS = /\b(?:stolen|leaked|compromised|hacked|exposed|exported|imported|gave|asked)\b[^]{0,40}\b(?:check|now|went|at|got)\s{0,3}[:,]?\s{0,3}$/i;
+const IS_THE_WALLET = /^\s{0,3}is\s{1,3}(?:the|my|a|that)\s{1,3}(?:wallet|address|account)(?!\p{L})/iu;
+
 function saidToBeAKey(t: string): boolean {
   for (const m of t.matchAll(/(?<![1-9A-HJ-NP-Za-km-z])(?:[1-9A-HJ-NP-Za-km-z]{42,44}|[1-9A-HJ-NP-Za-km-z]{78,92})(?![1-9A-HJ-NP-Za-km-z])/g)) {
     const before = t.slice(Math.max(0, m.index - 90), m.index);
@@ -217,8 +225,9 @@ function saidToBeAKey(t: string): boolean {
     if (/[/=]$/.test(before) && /https?:\/\/\S*$/i.test(before)) continue;
     if (KEY_SETTING.test(before)) return true;
     const ahead = KEY_BEFORE.exec(before);
-    if (ahead && !NOT_HERE.test(before.slice(0, ahead.index)) && (KEY_OF_A_WALLET.test(ahead[1]!) || !AN_ADDRESS.test(ahead[1]!))) return true;
     const after = t.slice(m.index + m[0].length, m.index + m[0].length + 90);
+    if (ahead && STRAIGHT_AFTER.test(ahead[1]!) && !LOST.test(before.slice(0, ahead.index))) return true;
+    if (ahead && !NOT_HERE.test(before.slice(0, ahead.index)) && (KEY_OF_A_WALLET.test(ahead[1]!) || !(AN_ADDRESS.test(ahead[1]!) || THEN_AN_ADDRESS.test(before.slice(ahead.index)) || IS_THE_WALLET.test(after)))) return true;
     const behind = KEY_BEHIND.exec(after);
     if (behind && ONLY_JOINING.test(behind[1]!) && !GONE.test(behind[2]!) && !IS_A_WALLET.test(behind[1]!)) return true;
   }
@@ -306,6 +315,30 @@ const SHORT = {
   "called-a-key": "something called a private key was pasted",
   "recovery-phrase": "text shaped like a wallet's recovery phrase was pasted",
   "api-key": "text shaped like an API key was pasted",
+} as const;
+
+/** A password or a phrase is nobody else's to know, whatever stands beside it. A "Secret Rare" is a card. */
+const NEVER_PUBLIC = /(?<![\p{L}\p{N}])(?:pass(?:word|code|phrase)s?|pwd|pw|pvk|pvt|priv|private|secrets?(?! rares?)|seeds?|phrase|mnemonic|credentials?|contrase[ñn]a|senha|mot de passe|passwort|пароль)(?![\p{L}\p{N}])|密码|密碼|私钥|私鑰|助记词|秘密鍵|パスワード|암호|비밀번호|개인 ?키|\bmy[_-]?keys?\b|\bunlocks? my wallet\b|\bopens my wallet\b|(?<![\p{L}\p{N}])(?:backup|login|recovery|my pin|my (?:\w+ )?code|k(?=\s*[:=]))(?: code)?(?:\s*(?:is|=|:|-))*\s*$/iu;
+/**
+ * Words that go with a key or a password beside what could be one, looser than
+ * the guard's: "pk: ...", "the key is ...", "my wallet password ...". The guard
+ * lets those through, because a public address is a key too; what stands there
+ * is all the same not sent anywhere until it is asked alone (2026-12-25).
+ */
+const LOOSELY_A_KEY = /(?<![\p{L}\p{N}])(?:keys?|kye|pk|sk|export(?:ed|s)?|import(?:ed|s)?|clave|llave|chave|cl[ée]|schl[üu]ssel|chiave|ключ)(?![\p{L}\p{N}])|密钥|密鑰/iu;
+const PLAINLY_PUBLIC = /(?<![\p{L}\p{N}])(?:public|pubkey|authority|issuer(?:'?s)?|candy'?s)(?![\p{L}\p{N}])/iu;
+/** "I lost my private key, this is the wallet: ..." */
+const SAID_TO_BE_AN_ADDRESS = /\b(?:this|here|that)(?:'?s| is) (?:my |the |our )?(?:public |wallet )*(?:wallet|address|account)\s*[:=-]?\s*$|(?:^|[,.;]|\bpublic)\s*(?:and |but )?(?:my |the )?(?:wallet )?address\s*(?:is\s*)?[:=-]?\s*$/i;
+/** `before` and `behind` are the text around what could be the key. */
+export const looselyAKey = (before: string, behind: string): boolean => {
+  if (SAID_TO_BE_AN_ADDRESS.test(before)) return false;
+  const text = `${before} ${behind}`;
+  return NEVER_PUBLIC.test(before) || NEVER_PUBLIC.test(`${behind} .`) || (LOOSELY_A_KEY.test(text) && !PLAINLY_PUBLIC.test(text));
+};
+/** What is said when an address was left alone for the word beside it. "Nothing matched" was said of one that was never looked for. */
+export const HELD_BACK = {
+  headline: "Something as long as an address stands beside a word for a key or a password, so it was not sent to any source and nothing was looked up.",
+  next: `If it is a public address or a transaction, ask again with it alone. If it is a private key or a password, whoever has it controls the wallet, and it is now in this chat: ${NEW_WALLET} and move everything to it.`,
 } as const;
 
 /** The refusal. It never repeats what was pasted. */

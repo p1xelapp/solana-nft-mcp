@@ -89,7 +89,7 @@ await check("the latest drop is answered by the day each collection was released
   assert.ok(newestAsked("new dc comics on candy").entries.every((e) => e.group === "DC"));
   assert.ok(newestAsked("latest mlb cards").entries.every((e) => e.group === "MLB"));
   // A sale, a price and a name with "new" in it are other questions.
-  for (const q of ["latest candy sales", "candy new york yankees", "new batman comic", "the latest mad lads", "candy", "newest", "new teen titans", "last sold candy card"]) assert.equal(newestAsked(q), null, q);
+  for (const q of ["latest candy sales", "candy new york yankees", "new batman", "the latest mad lads", "candy", "newest", "new teen titans", "last sold candy card"]) assert.equal(newestAsked(q), null, q);
   assert.equal(familyAsked("mlb candy cards").family, "mlb");
   const r = await identify("what is the latest candy drop");
   assert.match(r.summary, /^The newest of Candy Digital's collections on Solana, by the release date on their items: /);
@@ -102,12 +102,12 @@ await check("a drop its issuer signed for and the list does not have yet comes f
   const at = REGISTRY.findIndex((e) => e.group === "MLB" && on.has(e.coreCollection));
   const [gone] = REGISTRY.splice(at, 1);
   try {
-    const read = await newerThanTheList("mlb");
+    const read = await newerThanTheList({ family: "mlb" });
     assert.deepEqual(read.found.map((f) => f.address), [gone.coreCollection]);
     const r = await identify("newest mlb cards");
     assert.ok(r.summary.startsWith("Newer than the list bundled here of "), r.summary);
     assert.ok(r.summary.includes(gone.coreCollection), r.summary);
-    assert.deepEqual((await newerThanTheList("dc")).found, []);
+    assert.deepEqual((await newerThanTheList({ family: "dc" })).found, []);
   } finally {
     REGISTRY.splice(at, 0, gone);
   }

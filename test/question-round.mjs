@@ -12,6 +12,8 @@ import { BEARS, HOLDERS, TOP, WALLET } from "./helpers/question-round-preload.mj
 const here = path.dirname(fileURLToPath(import.meta.url));
 const build = path.resolve(process.argv[2] || path.join(here, ".."));
 const preload = pathToFileURL(path.join(here, "helpers", "question-round-preload.mjs")).href;
+const { isTeam, withSerial } = await import(pathToFileURL(path.join(build, "dist", "lib", "item-name.js")).href);
+const { REGISTRY, comicIssue, searchRegistry } = await import(pathToFileURL(path.join(build, "dist", "registry.js")).href);
 
 let passed = 0;
 let failed = 0;
@@ -199,6 +201,95 @@ check("Candy as a whole, its comics and its cards are answered as families", asy
   assert.match(all.text, /of 40\d/);
 });
 
+// "WWE nft" found nothing beside four sets of WWE: the word is in the items and not in the names.
+check("a set is found by what it is about", async () => {
+  for (const [query, count, one] of [["wwe nft solana", 4, "Undertaker"], ["nascar nft", 6, "Digi-Cast"], ["netflix nfts", 3, "Stranger Things"], ["getty images nft", 2, "Portraits"], ["comics on solana", 278, "Absolute Batman"], ["baseball cards on solana", 91, "ICONs"]]) {
+    const d = await ask("identify", { query });
+    assert.match(d.summary, new RegExp(`^Candy Digital's [^.]* are ${count} collections on Solana in the list bundled here.*${one}`), `${query}: ${d.summary.slice(0, 300)}`);
+    assert.ok((await ask("search_collections", { query })).results.length > 1, query);
+  }
+  assert.match((await ask("identify", { query: "baseball cards on solana" })).summary, /Real graded baseball cards trade there too, as items of Collector Crypt/);
+  assert.doesNotMatch((await ask("identify", { query: "candy baseball cards" })).summary, /Collector Crypt/);
+  assert.match((await ask("identify", { query: "latest wwe nft" })).summary, /^The newest of Candy Digital's WWE sets on Solana, by the release date on their items: 2023 Wrestlemania \(2023-/);
+  // A wrestler, a race or a college in another project's name is not taken for Candy's.
+  for (const query of ["wwe raw nft club", "all collections", "racing"]) assert.doesNotMatch((await ask("identify", { query })).summary, /^Candy Digital's/, query);
+  const few = await ask("find_in_group", { group: "wwe", nameContains: "Rhodes", batch: 1 });
+  assert.match(few.text, /of 4 collection/);
+});
+
+check("the real things of a project of another chain are found where they trade", async () => {
+  assert.match((await ask("identify", { query: "moonbirds" })).summary, /^The well-known Moonbirds is an Ethereum collection, and this server reads Solana only\. Boxes of the Moonbirds physical collectible do trade on Solana.*Category: Moonbirds/);
+  assert.match((await ask("identify", { query: "pudgy penguins" })).summary, /Cards of its Vibes card game do trade on Solana.*Category: Vibes/);
+  assert.doesNotMatch((await ask("identify", { query: "azuki" })).summary, /Collector Crypt/);
+});
+
+// As a run of letters "Superman #1" stands only in "Superman #1 (Multiverse Edition)", and that was the answer.
+check("a comic and its number lead to the comic, not to a special edition", async () => {
+  for (const query of ["Batman #1", "batman 1", "the batman #1", "batman issue 1", "batman number 1 on candy"]) {
+    const d = await ask("identify", { query });
+    assert.match(d.summary, /^"[^"]+" can be 3 of Candy's comics, because the series has started over; each has its own chain address: Candy Digital - Batman \(2025-\) #1 \(id: [^)]*\); Candy Digital - Batman \(2011-2016\) #1 .*Batman \(1940-2011\) #1 .*Special editions with that number are collections of their own: .*Crafted Edition.*Ashcan/, `${query}: ${d.summary.slice(0, 300)}`);
+    assert.equal(d.kind, "ambiguous");
+    assert.ok(!d.identifiers.coreCollection);
+  }
+  for (const [query, id, edition] of [["Batman #608", "candy-batman-1940-2011-608", "Multiverse"], ["absolute batman 1", "candy-absolute-batman-2024-1", "Ashcan"], ["Candy Absolute Batman #1", "candy-absolute-batman-2024-1", "Ashcan"]]) {
+    const d = await ask("identify", { query });
+    assert.equal(d.identifiers.coreCollection, REGISTRY.find((e) => e.id === id)?.coreCollection, `${query}: ${JSON.stringify(d.identifiers)}`);
+    assert.match(d.summary, new RegExp(`A special edition with that number is a collection of its own: [^.]*${edition}`), query);
+  }
+  assert.deepEqual(comicIssue("superman #1").plain.map((e) => e.name.slice(16)), ["Superman (2023) #1", "Superman (1939-2011) #1"]);
+  assert.deepEqual(comicIssue("batman (2016) #158").plain.map((e) => e.name.slice(16)), ["Batman (2016-) #158"]);
+  assert.deepEqual(comicIssue("batman #1 2011").plain.map((e) => e.name.slice(16)), ["Batman (2011-2016) #1"]);
+  assert.equal(comicIssue("dark crisis on infinite earths 1").plain.length, 1, "a year behind the number is not an edition");
+  for (const query of ["detective comics #27", "top 10", "batman 2025", "mad lads #1", "solana monkey business gen 2", "2022 icon chasers", "aaron judge 99", "#1", "batman #"]) assert.equal(comicIssue(query), null, query);
+  // "#1" is not in "#123".
+  assert.ok(searchRegistry("flash #1").every((e) => /#1(?!\d)/.test(e.name)), searchRegistry("flash #1").map((e) => e.name).join("; "));
+  // The price tools took the special edition's price for it.
+  const price = await ask("get_collection_stats", { symbol: "superman #1" });
+  assert.ok(price.isError, price.text.slice(0, 200));
+  assert.match(price.text, /candy-superman-2023-1.*candy-superman-1939-2011-1/s);
+});
+
+// "The cheapest Yankees card" found nothing: the team is on the item, not in its name.
+check("a team is found by what the item says of its team", async () => {
+  const world = { QUESTION_ME: "teams" };
+  const d = await ask("find_in_group", { collections: ["okay_bears"], nameContains: "the Yankees" }, world);
+  assert.match(d.summary, /the cheapest "the Yankees" on Magic Eden is Okay Bear #240 .*2 listing\(s\) have that name or team/, d.summary);
+  assert.deepEqual(d.matches.map((m) => [m.serial, m.team]), [[240, "New York Yankees"], [9, "New York Yankees"]]);
+  assert.equal(d.hunting, 'any listing with "the Yankees" in its name or as its team');
+  assert.ok(d.matches.every((m) => !("nameMatch" in m)), "a team is no title around another item");
+  const one = await ask("find_listings", { symbol: "okay_bears", nameContains: "Red Sox" }, world);
+  assert.match(one.summary, /only items with "Red Sox" in the name or as the team: 1 Magic Eden listing\(s\) shown, cheapest at 1\.2 SOL/, one.summary);
+  assert.doesNotMatch(one.summary, /in the title around/);
+  const sold = await ask("get_collection_sales", { symbol: "okay_bears", nameContains: "NY Yankees" }, world);
+  assert.match(sold.summary, /1 of the 1 sale\(s\) .* has "ny yankees" in the name or as the team/, sold.summary);
+  assert.match(sold.nameFilter.note, /or whose team it is \(1 of them\)/);
+  // The chain cuts the name: the serial and the player are read from the item's own traits.
+  assert.deepEqual(sold.byName.rows.map((r) => r.name), ["Rookie of the Year Chaser Fu"]);
+  assert.match(sold.highest.name, /^Rookie of the Year Chaser Fu \(9\/250\)$/);
+  const player = await ask("get_collection_sales", { symbol: "okay_bears", nameContains: "Player 9" }, world);
+  assert.match(player.summary, /1 of the 1 sale\(s\) .* has a name that contains "player 9"/, player.summary);
+  // Half a team's name is nobody's team, and a player is still a player.
+  for (const nameContains of ["Red", "White", "New York"]) {
+    const none = await ask("find_in_group", { collections: ["okay_bears"], nameContains }, world);
+    assert.match(none.summary, /none has "/, `${nameContains}: ${none.summary}`);
+  }
+  for (const [team, text] of [["Los Angeles Dodgers", "LA Dodgers"], ["Angels", "Los Angeles Angels"], ["Athletics", "Oakland Athletics"], ["St. Louis Cardinals", "st louis cardinals"], ["Toronto Blue Jays", "Jays"]]) assert.ok(isTeam(team, text), `${team} for ${text}`);
+  const serial = (name, value, trait_type = "Serial Number") => withSerial(name, [{ trait_type: "Rarity", value: "CORE" }, { trait_type, value }]);
+  assert.equal(serial("2024 MLB AllStar 1385", "1385/1443"), "2024 MLB AllStar (1385/1443)");
+  assert.equal(serial("Absolute Batman (2024-) #1 348", "348/400"), "Absolute Batman (2024-) #1 (348/400)");
+  // Another number, no size, or a name that says it already: left as it is.
+  for (const [name, value] of [["Mad Lads 2024", "7/10"], ["Card 11", "11/10"], ["Card 5", 5], ["Card 5", "5"], ["Batman #5", "5/10"], ["Judge (5/10)", "5/10"], ["5", "5/10"], ["Card 0", "0/10"]]) assert.equal(serial(name, value), name);
+  assert.equal(withSerial("Card 5", null), "Card 5");
+  assert.equal(withSerial(null, []), null);
+  for (const [team, text] of [["Boston Red Sox", "White Sox"], ["Tampa Bay Rays", "Robbie Ray"], ["New York Yankees", ""], ["", "Yankees"]]) assert.ok(!isTeam(team, text), `${team} for ${text}`);
+});
+
+check("a marketplace at the end of a question is not part of the name", async () => {
+  const d = await ask("identify", { query: "when did absolute batman #12 come out on candy" });
+  assert.match(d.summary, /^"Absolute Batman \(2024-\) #12" was released on 2025-09-10/);
+  assert.doesNotMatch(d.summary, /may not be the one|does not contain/, d.summary);
+});
+
 check("the latest drop is answered in the search too", async () => {
   const d = await ask("search_collections", { query: "latest candy drop" });
   assert.match(d.summary, /^The newest of Candy Digital's collections on Solana, by the release date on their items: /);
@@ -226,7 +317,7 @@ check("one word of a phone token's name is not that token", async () => {
 });
 
 check("a question about graded cards is told where those trade", async () => {
-  for (const [query, kind] of [["cheapest psa 10 charizard", "Pokemon"], ["pokemon cards on solana", "Pokemon"], ["one piece cards", "One Piece"], ["nfl cards", "Football"], ["graded cards", null]]) {
+  for (const [query, kind] of [["cheapest psa 10 charizard", "Pokemon"], ["pokemon cards on solana", "Pokemon"], ["one piece cards", "One Piece"], ["nfl cards", "Football"], ["soccer cards", "Soccer"], ["hockey cards solana", "Hockey"], ["vibes tcg", "Vibes"], ["graded cards", null]]) {
     const d = await ask("identify", { query });
     assert.match(d.summary, kind ? new RegExp(`^Graded ${kind} cards trade on Solana as items of Collector Crypt`) : /^Graded cards trade on Solana as items of Collector Crypt/, `${query}: ${d.summary.slice(0, 200)}`);
     assert.match(d.summary, /find_listings with symbol collector_crypt/);

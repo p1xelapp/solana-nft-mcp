@@ -71,7 +71,11 @@ globalThis.fetch = async (input, init) => {
   const book = rows.filter((_, i) => (conf.rows?.[i].in ?? "okay_bears") === symbol);
   const offset = Number(url.searchParams.get("offset") ?? 0);
   const limit = Number(url.searchParams.get("limit") ?? 100);
-  if (symbol && url.pathname.endsWith("/listings")) return conf.fail?.includes(offset) ? json({ message: "busy" }, 500) : json(book.slice(offset, offset + limit));
+  // A pool (`pool` listings from `poolAt` on) comes whole on every page that touches it, as Magic Eden sends it.
+  const [from, to] = [conf.poolAt ?? 0, (conf.poolAt ?? 0) + (conf.pool ?? 0)];
+  const whole = conf.pool > 0 && offset < to && offset + limit > from;
+  const served = whole ? book.slice(Math.min(offset, from), Math.max(offset + limit, to)) : book.slice(offset, offset + limit);
+  if (symbol && url.pathname.endsWith("/listings")) return conf.fail?.includes(offset) ? json({ message: "busy" }, 500) : json(served);
   if (symbol && url.pathname.endsWith("/stats")) return json({ symbol, floorPrice: 1e9, listedCount: book.length, volumeAll: 0 });
   if (url.pathname.endsWith("/attributes")) return json({ results: { availableAttributes: [] } });
   if (symbol) return json({ symbol, name: symbol === "okay_bears" ? "Okay Bears" : "Mad Lads" });

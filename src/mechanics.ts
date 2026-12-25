@@ -1344,6 +1344,22 @@ export const MECHANICS: MechanicsEntry[] = [
     keywords: ["founder", "team behind", "project team"],
   },
   {
+    id: "q-comic-credits",
+    category: "question",
+    title: "Who wrote or drew this comic?",
+    venue: "candy",
+    plain:
+      "On Candy Digital's DC comics that is written on the items themselves: Writer, Penciler, Inker, Colorist and Cover Artist are traits, and get_asset on any one item of the set shows them. The cover artist goes with the rarity, because each rarity can have its own cover, so look at the item with the cover you mean.",
+    pitfall:
+      "No tool here searches by a creator's name: find the comic by its title first. The names are typed by hand, so one person can be written two ways, and some sets carry none.",
+    observed:
+      "Read on 2026-12-25 from the first items of each of Candy's 278 DC sets: 239 name a writer, 248 a penciler and 239 a cover artist. George Perez is written with and without the accent.",
+    verified: true,
+    source: "https://solscan.io/account/7wixESeixiY4f2A6JaDKNewNoiip9Tk9s5u1dze7nRwL",
+    sourceRead: "2026-12-25",
+    keywords: ["comic writer", "penciler", "inker", "cover artist", "colorist", "illustrator"],
+  },
+  {
     id: "q-who-owns-this-wallet",
     category: "question",
     title: "Who is the person behind this wallet?",
@@ -1561,7 +1577,7 @@ export const MECHANICS: MechanicsEntry[] = [
     category: "question",
     title: "When is the next drop, and what is the newest one?",
     plain:
-      "This server reads what is already on Solana, so it cannot see a drop before it happens, and it knows of no free list of coming ones. A project announces its drops on its own site and social accounts. For what is already out, ask search_collections for \"newest Candy collections\": it gives the latest by the day they appeared on Solana and looks on the chain for any that came after its list.",
+      "This server reads what is already on Solana, so it cannot see a drop before it happens, and it knows of no free list of coming ones. A project announces its drops on its own site and social accounts. For what is already out, ask search_collections for \"newest Candy collections\": it gives the latest by their release date and looks on the chain for any that came after its list.",
     pitfall:
       "A link to a surprise drop, an early mint or a whitelist place from somebody you do not know is one of the usual ways wallets are emptied. Go to the project's own site by an address you already know, and compare the collection's address with the one the project gives.",
     documented: "Observed: the marketplaces' public listings carry no Candy drop before it is on chain.",
@@ -1998,15 +2014,15 @@ export const MECHANICS: MechanicsEntry[] = [
     category: "question",
     title: "Is this message, link or free NFT a scam?",
     plain:
-      "Nobody real needs your recovery phrase or private key: no support, marketplace, wallet or project. A message that your wallet must be validated, synced or upgraded is a scam. So is a fee, deposit or tax to pay before your own money is released. An NFT or token you did not expect, with a prize to claim on a site, is bait: receiving it does no harm, following it does. Open sites by typing their address yourself.",
+      "Nobody real needs your recovery phrase or private key: no support, marketplace, wallet or project. A message that your wallet must be validated, synced or upgraded is a scam. So is a fee or tax to pay before your money is released or stolen items come back. An NFT or token you did not expect, with a prize to claim, is bait: receiving it does no harm, following it does. Open sites by typing their address yourself.",
     pitfall:
-      "This server cannot tell you that a site, a person or an offer is safe. It can say what an item or an address really is: give it the address, not the link. In a direct swap, whoever sends first has only the other side's word; check the item's address, not its picture.",
+      "This server cannot tell you that a site, a person or an offer is safe. It can say what an item or an address really is: give it the address, not the link. In a direct swap, whoever sends first has only the other side's word; check the item's address, not its picture. Offers to recover what was stolen are mostly a second scam: nobody can bring back a signed transfer.",
     documented:
       "Phantom says its support never asks for a recovery phrase, that a scam token does no harm by arriving, and not to follow links in token names or NFT descriptions, nor to swap, sell or send unknown tokens. Its wallet can hide them and report them as spam. The US Federal Trade Commission describes fake investment sites that let people take money out only after paying high fees (consumer.ftc.gov, What To Know About Cryptocurrency and Scams).",
     verified: true,
     source: "https://help.phantom.com/articles/i-was-scammed-or-my-wallet-was-drained-what-can-i-do-5487893286291",
     sourceRead: "2026-12-24",
-    keywords: ["scam","scams","scammer","phishing","fake support","support","support asked","seed phrase","recovery phrase","secret phrase","private key","12 words","24 words","validate wallet","wallet validation","sync wallet","verify wallet","free nft","claim reward","claim","reward","you won","giveaway","suspicious","is it safe","safe","legit","is it real","discord message","spam nft","spam","swap directly","directly","trade directly","fake site"],
+    keywords: ["scam","scams","scammer","phishing","fake support","support","support asked","seed phrase","recovery phrase","secret phrase","private key","12 words","24 words","validate wallet","wallet validation","sync wallet","verify wallet","free nft","claim reward","claim","reward","you won","giveaway","suspicious","is it safe","safe","legit","is it real","discord message","spam nft","spam","swap directly","directly","trade directly","fake site","recovery service","recovery expert"],
   },
   {
     id: "q-is-it-genuine",
@@ -2549,7 +2565,11 @@ export function explainMechanics(topic: string): MechanicsEntry[] {
 
 /** The words of a topic that no entry has anywhere: what the entries found are not about. */
 export function unknownWords(topic: string): string[] {
-  if (routesFor(topic).length > 0) return [];
+  return routesFor(topic).length > 0 ? [] : wordsInNoEntry(topic);
+}
+
+/** Up to three words of a text that no entry here uses, a project's name for one. */
+export function wordsInNoEntry(topic: string): string[] {
   const { phrase } = terms(topic);
   return phrase
     .split(" ")
