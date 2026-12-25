@@ -289,7 +289,7 @@ const jsonResponse = (body, headers = {}) =>
     const pool = await me.collectionListings("probe_b13_pool", { limit: 100, offset: 0 });
     assert.deepStrictEqual([pool.listings.length, pool.rows.length, pool.overfull], [100, 250, true]);
     const flood = await me.collectionListings("probe_b13_flood", { limit: 100, offset: 0 });
-    assert.deepStrictEqual([flood.listings.length, flood.rows.length, flood.overfull], [100, 500, true]);
+    assert.deepStrictEqual([flood.listings.length, flood.rows.length, flood.overfull, flood.cut], [100, 2000, true, true]);
   } finally {
     restore();
   }
