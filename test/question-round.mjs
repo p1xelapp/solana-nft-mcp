@@ -47,6 +47,8 @@ check("how many people hold an older collection is counted over all of it", asyn
   const d = await ask("get_collection_holders", { collection: BEARS });
   assert.equal(d.matched, 2_500, d.summary);
   assert.match(d.summary, new RegExp(`2500 item\\(s\\) held by ${HOLDERS} address\\(es\\)`));
+  // "The top 10 holders" comes with max 10: ten items read would answer nothing.
+  assert.equal((await ask("get_collection_holders", { collection: BEARS, max: 10 })).matched, 2_500);
 });
 
 check("a Magic Eden page that fails after the first leaves the listings read before it", async () => {
@@ -82,6 +84,13 @@ check("what a wallet holds is named, and a junk item's sales pitch is not", asyn
   const d = await ask("get_wallet_holdings", { wallet: WALLET });
   assert.match(d.summary, /From collections this server knows: "Mad Lads #12"\. /, d.summary);
   assert.doesNotMatch(d.summary, /free-sol|candyhelp/);
+});
+
+check("a list cut at its limit says so, and a wallet with no trades is told in a whole sentence", async () => {
+  const d = await ask("get_wallet_holdings", { wallet: WALLET, limit: 3 }, { QUESTION_ME: "many-items" });
+  assert.match(d.summary, /3 shown on Magic Eden \(as many as were asked for; limit reads up to 100\)/, d.summary);
+  assert.doesNotMatch((await ask("get_wallet_holdings", { wallet: WALLET })).summary, /as many as were asked for/);
+  assert.match((await ask("get_wallet_activity", { wallet: WALLET })).summary, /^No buys and no sales, on Magic Eden\. /);
 });
 
 check("purchases in dollars are told in dollars, beside the ones in SOL", async () => {

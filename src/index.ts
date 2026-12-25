@@ -4811,7 +4811,7 @@ registerTool(
     const ccHeld = isEscrow ? null : ccRead === "unread" ? { summary: "", block: { note: "Whether this wallet has items listed on Collector Crypt's own marketplace could not be read just now." } } : await ccHeldAsked;
     const holdingsSummary =
       (addressNote ? `${addressNote} ` : "") +
-      `Wallet ${wallet}: ${marketplace ? `${meKept.length} shown on Magic Eden` : "Magic Eden unavailable"}, ` +
+      `Wallet ${wallet}: ${marketplace ? `${meKept.length} shown on Magic Eden${meChecked.length >= limit ? ` (as many as were asked for${limit < 100 ? "; limit reads up to 100" : ""})` : ""}` : "Magic Eden unavailable"}, ` +
       `${coreOnly ? `${idxCount} Metaplex Core item(s) read from the chain (the asset index did not answer, so other standards are missing)` : index ? `${idxCount} indexed on chain${index.truncated ? " (truncated)" : ""}` : "asset index unavailable"}` +
       (tally["not-held"] ? ` (${tally["not-held"]} index row(s) no longer held on chain)` : "") +
       venueListings.map((v) => v.summary).join("") +
@@ -4915,11 +4915,13 @@ registerTool(
       trait: z.string().trim().min(1).max(64).optional().describe("Trait name to filter on, e.g. 'Item Type'. Case-insensitive. Needs `value` too."),
       value: z.string().trim().min(1).max(128).optional().describe("Trait value to keep, e.g. 'Pack'. Case-insensitive."),
       namePrefix: z.string().trim().min(1).max(120).optional().describe("Keep only assets whose name starts with this, e.g. 'Gold Series - Aces'. Case-insensitive."),
-      max: z.number().int().finite().min(1).max(5000).optional().describe("Most assets to read when the asset index is used. Left out, a collection of up to 20,000 is read whole when there is no filter, and 2000 otherwise. A chain read is always whole."),
+      max: z.number().int().finite().min(1).max(5000).optional().describe("Not how many holders to list: the most items to read with a trait or name filter, or of a collection above 20,000. Default 2000, never fewer than 1000. Without a filter, up to 20,000 items are read whole whatever this says."),
     },
   },
   guard(async ({ collection: typed, trait, value, namePrefix, max: maxAsked }) => {
-    const max = maxAsked ?? 2000;
+    // "The top 10 holders" comes with max 10, and ten items read say nothing about
+    // who holds the most. One page of the index is 1,000 and costs the same.
+    const max = Math.max(maxAsked ?? 2000, 1000);
     const pasted = fromLink(typed);
     const asked = pasted.text;
     const lower = foldName;
@@ -5012,7 +5014,7 @@ registerTool(
     // "How many people hold it" about 9,968 items was answered from the first
     // 2,000. Owners alone are a quick read of the whole collection; names and
     // traits, which a filter needs, are not in it.
-    const whole = !census && coreSize <= das.HOLDERS_MAX_ITEMS && maxAsked === undefined && !wantTrait && !wantName && authorityRead.account?.kind !== "asset"
+    const whole = !census && coreSize <= das.HOLDERS_MAX_ITEMS && !wantTrait && !wantName && authorityRead.account?.kind !== "asset"
       ? await das.holdersByGroup(collection, AbortSignal.timeout(20_000)).then((h) => ("tooLarge" in h || h.items.length === 0 ? null : h), () => null)
       : null;
     const page: HolderPage =
@@ -5643,7 +5645,8 @@ function activityLead(s: ReturnType<typeof summarizeActivity>): string {
   const paid = s.otherCurrencies ?? [];
   const bought = side("buy", s.buys.count, s.buys.pricedInSol, s.buys.totalSol, paid.filter((o) => o.buys > 0).map((o) => ({ n: o.buys, amount: o.boughtAmount, currency: o.currency, unread: o.buyAmountsUnread })));
   const sold = side("sale", s.sells.count, s.sells.pricedInSol, s.sells.totalSol, paid.filter((o) => o.sells > 0).map((o) => ({ n: o.sells, amount: o.soldAmount, currency: o.currency, unread: o.amountsUnread - o.buyAmountsUnread })));
-  return `${span}${bought}${/: /.test(bought + sold) ? "; " : " and "}${sold}, on Magic Eden. `;
+  const told = `${span}${bought}${/: /.test(bought + sold) ? "; " : " and "}${sold}, on Magic Eden. `;
+  return `${told[0]!.toUpperCase()}${told.slice(1)}`;
 }
 
 registerTool(
@@ -7241,6 +7244,8 @@ registerTool(
           ? "The entries here are in English, and this question is not, so nothing was looked up. Ask again with the question in English, and give the person the answer in their own language."
           : entries.length === 0 && vocabulary.length > 0
             ? `Matched ${vocabulary.length} glossary ${vocabulary.length === 1 ? "term" : "terms"} in vocabulary below (no mechanics entry matched).`
+            : entries.length === 0
+            ? "No entry here answers this. Entries explain how things work; what is true of one collection, item or wallet comes from the other tools: get_collection_stats for its floor and supply, get_collection_holders for who holds the most, get_collection_sales for what sold, get_asset for one item and get_wallet_profile for one wallet."
             : `${!elsewhere && unknown.length && !(entries[0] && mentions(`${entries[0].title} ${entries[0].keywords.join(" ")}`, q)) ? `Nothing here mentions ${unknown.map((w) => `"${w}"`).join(" or ")}; what follows matched the other words. ` : entries[0] ? `${entries[0].title}${/[?!.]$/.test(entries[0].title) ? "" : ":"} ${firstSentences(entries[0].plain)} ` : ""}Matched ${entries.length} mechanics ${entries.length === 1 ? "entry" : "entries"}${entries.length > SHOWN ? `, showing the first ${SHOWN}` : ""} and ${vocabulary.length} glossary ${vocabulary.length === 1 ? "term" : "terms"}.`),
         entries: entries.slice(0, SHOWN),
         ...(pointer ? { ifMoneyIsAtRisk: pointer } : {}),

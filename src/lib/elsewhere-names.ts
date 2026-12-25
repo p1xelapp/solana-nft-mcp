@@ -10,6 +10,8 @@ const ELSEWHERE: readonly [RegExp, string][] = [
   [/\bcrypto ?punks?\b/i, "CryptoPunks is an Ethereum collection"],
   [/\btop ?shot\b/i, "NBA Top Shot is on the Flow chain"],
   [/\bnfl all ?day\b/i, "NFL All Day is on the Flow chain"],
+  // collecttrumpcards.com, read on 2026-12-24.
+  [/\btrump (?:digital )?(?:trading )?cards?\b|\btrump nfts?\b/i, "Trump Digital Trading Cards are on the Polygon chain, by their own site"],
   [/\bveve\b/i, "VeVe sells its collectibles in its own app, and none of its collections was found on Solana"],
   [/\b(?:topps|upper deck|bowman chrome|fleer|donruss)\b/i, "That names a maker of printed cards. A graded printed card can stand behind an item of Collector Crypt: find_listings with symbol collector_crypt and the card's name in nameContains looks for one"],
 ];

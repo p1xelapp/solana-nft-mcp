@@ -50,6 +50,16 @@ Items and addresses
 - A name one letter off a well-known one, such as "Mad Ladz", is told as that, and as
   the way copies are named.
 - `get_asset` says in its first line whether Magic Eden shows the item for sale.
+- `explain_mechanics` answers for this server too: what it can and cannot do, what
+  it keeps, where it runs, how it is updated. "Is this server safe" got the advice
+  on scams. It also says what happens to an item while Solana is down, and names
+  the right tool when a question is about facts and no entry fits.
+- `get_collection_holders` counts a whole collection of up to 20,000 items
+  whatever `max` says. "The top 10 holders" came with `max` 10 and was answered
+  from ten items.
+- `get_wallet_holdings` says when its Magic Eden list was cut at `limit`.
+- `identify` leads with the chain a name belongs to when no Solana collection has
+  it, Trump Digital Trading Cards (Polygon) among them.
 - `get_asset` says first when an item only names a collection that has not
   verified it, which is how a copy looks.
 - `get_trending` reads 32 well-known collections one by one when neither

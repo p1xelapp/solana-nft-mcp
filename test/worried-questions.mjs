@@ -95,6 +95,20 @@ await check("a word with two uses is read by the words around it", () => {
   assert.notEqual(first("how do I get a refund"), "q-how-to-buy");
 });
 
+await check("the server answers for itself, and a question about somebody else's service is not read as one", () => {
+  const first = (q) => explainMechanics(q)[0]?.id;
+  for (const [id, asked] of Object.entries({
+    "q-your-data-here": ["is this server safe", "do you save my wallet address", "do you track me", "is this mcp legit"],
+    "q-about-this-server": ["what can you do", "is this free to use", "who made this tool", "do i need an api key", "can you buy it for me", "can you alert me when the price drops", "can you sell my nft for me", "what questions can i ask you"],
+    "q-where-it-runs": ["does this work on mac", "can I use this on my phone", "how do i update this", "is there an app for this"],
+    "q-solana-down": ["what happens if solana goes down", "is solana down right now", "is the network congested"],
+    "q-paper-or-digital": ["can i turn my digital comic into a real one", "can i redeem my candy comic for a physical copy"],
+  })) for (const q of asked) assert.equal(first(q), id, q);
+  const own = new Set(["q-your-data-here", "q-about-this-server", "q-where-it-runs"]);
+  for (const q of ["does candy keep my data", "can someone send me an nft", "is it free to list on magic eden", "do i have to pay taxes", "does magic eden work on my phone", "can you check if this link is safe", "is this site safe", "is this collection legit", "how do i update my nft", "can the project take it back", "what does the server say about royalties"]) assert.ok(!own.has(first(q)), `${q}: ${first(q)}`);
+  assert.equal(first("can i turn my slab card into cash"), "venue-collector-crypt");
+});
+
 await check("the advice says who pays when an offer is accepted, and what a new wallet needs", () => {
   const text = (id) => { const e = MECHANICS.find((m) => m.id === id); return `${e.plain} ${e.pitfall} ${e.documented ?? ""}`; };
   for (const id of ["venue-tensor", "q-make-an-offer", "q-cost-to-buy-or-sell", "q-who-gets-paid"]) assert.match(text(id), /accept/, id);
@@ -134,6 +148,9 @@ await check("the running server gives the pointer, and its description names the
     const plain = (await client.callTool({ name: "explain_mechanics", arguments: { topic: "someone hacked me and took everything" } })).structuredContent;
     assert.equal(plain.entries[0].id, "q-wallet-drained");
     assert.ok(!/Nothing here mentions/.test(JSON.stringify(plain)));
+    // A question about facts gets the way to the facts, and not "what follows matched" with nothing behind it.
+    const whales = (await client.callTool({ name: "explain_mechanics", arguments: { topic: "who are the biggest whales in mad lads" } })).structuredContent;
+    assert.match(whales.summary, /^No entry here answers this\. .*get_collection_holders for who holds the most/);
   } finally {
     await client.close();
   }

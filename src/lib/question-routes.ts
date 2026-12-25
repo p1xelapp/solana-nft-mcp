@@ -26,6 +26,28 @@ const FAMILY = "(?:son|daughter|kid|kids|child|children|grandson|granddaughter|n
 const BROWSING = /\bhow (?:do|can|to|does|should)\b(?: \w+){0,2} (?:list|sell|buy|see|find|make|view|bid|offer|check|sort|filter)\b|\b(?:collection|item|marketplace|listing|card|asset) page\b|\blink (?:to|of|for) (?:the|my|a|this|that)(?: \w+){0,2} (?:collection|card|item|nft|listing)\b|\b(?:picture|image|photo)s?\b(?: \w+){0,3} (?:blank|missing|broken|not load\w*)\b|\b(?:swept|sweeps?|sweeping)\b(?: \w+){0,3} floor\b/;
 
 const ROUTES: readonly Route[] = [
+  // About this server itself: "is this server safe" got the scam entry and "is this free to use" the one on copyright.
+  {
+    show: ["q-your-data-here", "q-about-this-server"],
+    when: /\b(?:is|are) (?:this|your|the) (?:mcp|server|tool|plugin|extension|connector)\b(?: \w+){0,2} (?:safe|secure|private|legit|trustworthy|trusted|open source)\b|\b(?:do|does|can|will|are|is) (?:you|this (?:server|tool|mcp)|it)(?: \w+){0,1} (?:(?:track|tracking|log|logging|record|recording) (?:me|users)\b|(?:save|store|keep|log|track|collect|record|share|sell|send|tracking|storing|collecting|recording|logging)\b(?: \w+){0,3} (?:my (?:wallet|address|data|questions?|info\w*|ip|activity|searches|history)|personal|user|data)\b)|\bwhat (?:do you|does this (?:server|tool|mcp)) (?:know|keep|store|save) about me\b/,
+  },
+  {
+    show: ["q-where-it-runs", "q-about-this-server"],
+    when: /\b(?:do|does|can|will) (?:this|i use this|i run this|it|i use it|i run it|you|the server|this server|this tool|this mcp)(?: \w+){0,2} (?:on|with) (?:my |a |an |the )?(?:mac|macos|macbook|windows|linux|pc|phone|iphone|android|ipad|tablet|mobile|chatgpt|claude|cursor|gemini|copilot|codex|vs ?code)\b|\b(?:how (?:do|can|to)|where)(?: \w+){0,2} (?:update|upgrade|install|download|set up|uninstall|reinstall) (?:this(?: (?:server|tool|mcp|plugin))?|the (?:server|mcp)|you|solana nft mcp)$|\b(?:is there|do you have) (?:a |an )?(?:mobile |phone )?(?:app|website) (?:for|of) this\b/,
+  },
+  {
+    show: ["q-about-this-server", "q-your-data-here"],
+    when: /\bwhat (?:else )?(?:can|do) (?:you|this (?:server|tool|mcp))(?: \w+){0,1} (?:do|answer|cover|support|help(?: me)? with)\b|\bwhat (?:questions|things|kinds? of \w+) (?:can|could|should) i ask\b|\bis (?:this|it|this (?:server|tool|mcp)|the server) (?:really |actually |completely )?free(?: to use| of charge)?$|\bdo i (?:need|have) (?:to pay|an? (?:api ?key|account|subscription))\b(?: (?:for|to use) (?:this|it|you))?$|\bwho (?:made|makes|built|runs|owns|is behind) (?:this|the) (?:server|tool|mcp|plugin)\b|\b(?:can|could|will|do|does) (?:you|this (?:server|tool|mcp)|it) (?:please )?(?:buy|sell|bid|list|send|transfer|sign|mint|alert|notify|warn|ping|text|email|message|tell|watch|monitor)\b(?: \w+){0,4} (?:for me|on my behalf|when|as soon as|every (?:day|hour|week)|if (?:the|a|it|something))\b/,
+  },
+  {
+    show: ["q-solana-down"],
+    when: /\b(?:solana|the (?:network|chain|blockchain))(?: \w+){0,2} (?:down|offline|halt\w*|stop(?:s|ped)?|crash\w*|congested|slow|outage|goes? down|broken)\b|\b(?:outage|congestion) (?:on|of|at) (?:solana|the (?:network|chain))\b/,
+  },
+  {
+    show: ["q-paper-or-digital"],
+    when: /\b(?:turn|change|convert|trade|swap|exchange|redeem|get)\b(?: \w+){0,6} (?:into|for|as) (?:a |an |the |its )?(?:real|physical|paper|printed|actual)\b/,
+    unless: /\b(?:slabs?|graded|collector crypt|money|cash|dollars|vault\w*)\b/,
+  },
   // Candy's own key can move a card without its holder, and did: that is the first thing to rule out, and a theft the second.
   {
     show: ["venue-candy-custody", "q-wallet-drained"],

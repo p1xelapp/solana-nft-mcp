@@ -450,6 +450,8 @@ await check("the wallet that received Candy's buyback is named, not called misty
 await check("a coin and collectibles from elsewhere are said to be that", async () => {
   assert.match((await call("identify", { query: "BONK" })).data.summary, /also the name of a coin/);
   assert.match((await call("identify", { query: "NBA Top Shot" })).data.summary, /on the Flow chain/);
+  // First, and not behind the Candy set that shares the word "cards".
+  assert.match((await call("identify", { query: "trump digital trading cards" })).data.summary, /^Trump Digital Trading Cards are on the Polygon chain/);
   assert.doesNotMatch((await call("identify", { query: "Mad Lads" })).data.summary, /name of a coin|Solana only/);
 });
 

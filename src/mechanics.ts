@@ -1288,7 +1288,7 @@ export const MECHANICS: MechanicsEntry[] = [
     category: "question",
     title: "Paper comics and printed cards are not what this reads",
     plain:
-      "This server knows nothing about printed comics or cards: it reads digital collectibles on Solana. A digital card can carry the same name as a printed one, such as Absolute Batman #1, and its price says nothing about the paper copy. For a graded copy, look at sold prices for the same issue, printing and grade on an auction site or in a price guide.",
+      "This server knows nothing about printed comics or cards: it reads digital collectibles on Solana. A digital card can carry the same name as a printed one, such as Absolute Batman #1, and its price says nothing about the paper copy. Owning one does not give you the other, unless the project's own terms offer an exchange. For a graded copy, look at sold prices for the same issue and grade on an auction site.",
     pitfall:
       "A few tokens do stand for a real graded card kept in a vault, such as Collector Crypt's. Those are read here, and each names its grading company and certificate number.",
     documented:
@@ -1540,6 +1540,62 @@ export const MECHANICS: MechanicsEntry[] = [
     source: "https://blog.candy.io/candy-collectibles-migration-to-solana-what-fans-need-to-know/",
     sourceRead: "2026-12-24",
     keywords: ["palm", "palm network", "root network", "candy move", "candy moved", "moved to solana", "candy migration", "migrate my candy", "old candy account", "deadline", "not migrated", "legacy", "reactivate", "when did candy"],
+  },
+  {
+    id: "q-about-this-server",
+    category: "question",
+    title: "What can this server do, and what can it not?",
+    plain:
+      "It reads Solana collectibles from the chain and from marketplaces: what an item is, who held it, what is for sale, what sold and for how much, who holds a collection and what a wallet has. It is free and needs no account or key. It cannot buy, sell, send, list or sign, it gives no advice on what to buy, and it answers only when asked, so it sends no alerts.",
+    pitfall:
+      "Anyone who writes to you as this server's support is a fraud: questions go to its public issues page on GitHub, and nobody there needs your wallet, a payment or a recovery phrase. To build a bot that posts sales, start from get_integration_recipe.",
+    documented: "The project's README lists the tools and gives questions to start with.",
+    verified: true,
+    source: "https://github.com/p1xelapp/solana-nft-mcp#readme",
+    sourceRead: "2026-12-24",
+    keywords: ["about this server", "price alert", "price alerts", "notification"],
+  },
+  {
+    id: "q-your-data-here",
+    category: "question",
+    title: "Is this server safe, and what does it keep about me?",
+    plain:
+      "It runs on your own computer, with no account, no tracking and no server of its own. A question sends the address or name in it to the service that can answer: a Solana node, Magic Eden, OpenSea or the host of an item's details. Each of them sees your internet address. Answers stay in memory. The one file it writes holds a free OpenSea key.",
+    pitfall:
+      "Your AI app is separate: what you type goes to its maker, under that company's rules. Never paste a recovery phrase or a private key into a chat. This server refuses them, but the app has sent the text by then. A wallet's address is public and safe to give.",
+    documented: "The project's privacy page lists every request it makes, every file it writes and how to turn each off.",
+    verified: true,
+    source: "https://github.com/p1xelapp/solana-nft-mcp/blob/main/PRIVACY.md",
+    sourceRead: "2026-12-24",
+    keywords: ["privacy", "privacy policy", "telemetry"],
+  },
+  {
+    id: "q-where-it-runs",
+    category: "question",
+    title: "Where does this server run, and how is it updated?",
+    plain:
+      "It is a small program that an AI app on your computer starts, on Windows, macOS or Linux, with Node.js 22 or newer. A phone app cannot start it. get_source_status says when a newer version is out and how to get it, and which sources answer right now.",
+    pitfall:
+      "Get it only under the name solana-nft-mcp on npm or from its GitHub page. A download from a message, or a site that asks you to connect a wallet to use it, is not this server: it never asks for a wallet connection.",
+    documented: "The project's README has the setup for each app.",
+    verified: true,
+    source: "https://github.com/p1xelapp/solana-nft-mcp#install",
+    sourceRead: "2026-12-24",
+    keywords: ["node.js", "node version", "claude desktop"],
+  },
+  {
+    id: "q-solana-down",
+    category: "question",
+    title: "What happens to my items if Solana is slow or stops?",
+    plain:
+      "They stay yours. What each wallet holds is recorded, and while the network is stopped nothing can be bought, sold, sent or taken. When it runs again it goes on from there. Something you sent just before may not have gone through: a transaction that is not taken up expires, so look at the wallet or an explorer before sending it again.",
+    pitfall:
+      "A wallet or a marketplace that does not load is often down by itself. status.solana.com is the network's own page. Nobody needs your recovery phrase, a payment or a \"sync\" to bring your items back.",
+    documented: "Solana docs: a transaction is valid for 150 blocks after the block it names, then it can no longer go through.",
+    verified: true,
+    source: "https://solana.com/docs/core/transactions",
+    sourceRead: "2026-12-24",
+    keywords: ["solana down", "solana outage", "network outage", "network congestion", "solana status"],
   },
   {
     id: "q-times-are-utc",

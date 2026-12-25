@@ -34,7 +34,7 @@ import { entryForSymbol, otherOfThisWord, readAsNote, resolveName, symbolForColl
 import { findSymbolByName, venueNameFor, type DirectConflict } from "./direct-symbol.js";
 import { combineSignals, HttpError } from "./lib/http.js";
 import { borrowedName, signsAgainst, strangeSite } from "./lib/site.js";
-import { knownElsewhere, marketplaceNamed, originalElsewhere } from "./lib/elsewhere-names.js";
+import { knownElsewhere, marketplaceNamed, notOnSolana, originalElsewhere } from "./lib/elsewhere-names.js";
 import { LISTING_VENUES, listingAddress } from "./lib/chain-listings.js";
 import { BadInputError, NotFoundError, WrongKindError, type Wording } from "./lib/errors.js";
 import { clean, inspectUntrusted } from "./lib/untrusted.js";
@@ -1899,7 +1899,7 @@ async function runIdentify(q: string, signal: AbortSignal, timedOut: () => boole
   if (market) {
     if (kind === "unknown") summary = `${market} No collection of that name was found.`;
     next.unshift("explain_mechanics");
-  } else if (elsewhere && (kind === "unknown" || !originalElsewhere(q))) summary = kind === "unknown" ? `${elsewhere} ${summary}` : `${summary} ${elsewhere}`;
+  } else if (elsewhere && (kind === "unknown" || !originalElsewhere(q))) summary = kind === "unknown" || (/^No exact match/.test(summary) && notOnSolana(q) !== null) ? `${elsewhere} ${summary}` : `${summary} ${elsewhere}`;
 
   // One loose match is still a guess: "2025 World Series ICONs" was answered as
   // the Tokyo Series set with nothing said about the word it lacks.

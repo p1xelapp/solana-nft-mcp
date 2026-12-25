@@ -74,6 +74,7 @@ globalThis.fetch = async (input, init) => {
   // Four purchases, one of them in SOL, and one sale in dollars.
   if (p.endsWith(`/wallets/${WALLET}/activities`) && ME === "dollars") return json(offset > 0 ? [] : [["b", 2], ["b", 900, 1], ["b", 950, 1], ["b", 1100, 1], ["s", 2500, 1]].map(([side, price, usdc], n) => ({ signature: `d${n}`, type: "buyNow", source: "magiceden_v2", tokenMint: address(`bear ${n}`), collection: "okay_bears", slot: 1, blockTime: now - 60 * n, buyer: side === "b" ? WALLET : TOP, seller: side === "b" ? TOP : WALLET, price: usdc ? price / 150 : price, ...(usdc ? { priceInfo: { splPrice: { address: USDC, symbol: "USDC", rawAmount: String(price * 1e6), decimals: 6 } } } : {}) })));
   if (p.includes("/activities")) return json([]);
+  if (p.endsWith(`/wallets/${WALLET}/tokens`) && ME === "many-items") return json(Array.from({ length: limit }, (_, n) => ({ mintAddress: address(`bear ${n}`), name: `Okay Bear #${n}`, collection: "okay_bears", owner: WALLET })));
   if (p.includes("/tokens")) return json([]);
   return json({ message: "not found" }, 404);
 };
