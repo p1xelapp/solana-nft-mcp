@@ -1092,7 +1092,7 @@ function withTheAdvice(said: string, read: Identification): Identification {
   if (!entry) return read;
   return {
     ...read,
-    summary: `"${entry.title}" ${entry.plain} explain_mechanics with the same words has the rest. The address in it: ${read.summary}`,
+    summary: `"${entry.title}" ${entry.plain} explain_mechanics with the same words has the rest. ${read.summary.startsWith(HELD_BACK.headline) ? "" : "The address in it: "}${read.summary}`,
     suggestedNextTools: ["explain_mechanics", ...read.suggestedNextTools.filter((t) => t !== "explain_mechanics")],
   };
 }

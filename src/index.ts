@@ -6815,7 +6815,13 @@ registerTool(
             ? `None of ${needle ? `the ${staleRows.length} matching among its` : "its"} ${listingsSeen} cheapest listings can be bought. Its list goes on past them, and one call reads no further.`
             : // "1 listing shown" for Mew, with 468 of some 2,900 read.
               needle && stopReason === "budget" && (liveRows.length < limit || notItsName)
-              ? `One call looks through ${listings.firstRowsMissing ? `${listingsSeen} of its listings, so a match` : `its ${listingsSeen} cheapest listings, so a dearer match`} can be missing; a trait filter narrows it.`
+              ? `One call looks through ${
+                  listings.firstRowsMissing
+                    ? `${listingsSeen} of its listings, so a match can be missing`
+                    : meName && !titleOnly
+                      ? `its ${listingsSeen} cheapest listings, so a dearer match can be missing`
+                      : `its ${listingsSeen} cheapest listings, so a match further on can be missing${listingQuotes.length > 0 ? ", also one cheaper than those elsewhere" : ""}`
+                }; a trait filter narrows it.`
               : null;
     const listingsSummary =
       // Without the filter named, the cheapest of a trait reads as the collection's floor.

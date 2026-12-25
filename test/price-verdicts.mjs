@@ -119,7 +119,7 @@ await check("a listings page that is missing, or a search that stopped early, na
   assert.match(gone.summary, /Magic Eden left out its cheapest listings/);
   const [stopped] = await ask([{ meListings: [row(b.mint, "Filler Silver (998/999)", 0.05), row(c.mint, "Filler Silver (997/999)", 0.06), ...filler(520, 0.1), ask1(a, 1.9)] }], [["find_listings", { symbol: V.SYMBOL, nameContains: "Gold" }]]);
   assert.doesNotMatch(stopped.summary, LEAST);
-  assert.match(stopped.summary, /Magic Eden's list goes on past the 500 listing\(s\) read/);
+  assert.match(stopped.summary, /its 500 cheapest listings, so a match further on can be missing, also one cheaper than those elsewhere/);
 });
 
 await check("one listing priced in USDC does not switch the floor check off", async () => {

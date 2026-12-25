@@ -281,19 +281,19 @@ const jsonResponse = (body, headers = {}) =>
 }
 
 // ------------------------------------------------------------------ b13 (live path)
-// The same rule, through a real source: a venue over-serving a page is refused.
+// The listings endpoint is the exception: Magic Eden sends a pool whole, so a
+// longer page is real. It stays bounded, and a caller gets no more than it asked for.
 {
-  globalThis.fetch = () => Promise.resolve(jsonResponse(new Array(250).fill({ tokenMint: "m", price: 1 })));
+  globalThis.fetch = (url) => Promise.resolve(jsonResponse(new Array(String(url).includes("probe_b13_pool") ? 250 : 50_000).fill({ tokenMint: "m", price: 1 })));
   try {
-    await assert.rejects(
-      me.collectionListings("some_collection_probe_b13", { limit: 100, offset: 0 }),
-      /not honouring its own page size/,
-      "250 listings for a request of 100 must be refused, not appended",
-    );
+    const pool = await me.collectionListings("probe_b13_pool", { limit: 100, offset: 0 });
+    assert.deepStrictEqual([pool.listings.length, pool.rows.length, pool.overfull], [100, 250, true]);
+    const flood = await me.collectionListings("probe_b13_flood", { limit: 100, offset: 0 });
+    assert.deepStrictEqual([flood.listings.length, flood.rows.length, flood.overfull], [100, 500, true]);
   } finally {
     restore();
   }
-  ok("b13 an over-served listings page is refused at the source boundary");
+  ok("b13 an over-served listings page is cut at the source boundary");
 }
 
 // ------------------------------------------------------------------ b14
