@@ -26,6 +26,24 @@ const FAMILY = "(?:son|daughter|kid|kids|child|children|grandson|granddaughter|n
 const BROWSING = /\bhow (?:do|can|to|does|should)\b(?: \w+){0,2} (?:list|sell|buy|see|find|make|view|bid|offer|check|sort|filter)\b|\b(?:collection|item|marketplace|listing|card|asset) page\b|\blink (?:to|of|for) (?:the|my|a|this|that)(?: \w+){0,2} (?:collection|card|item|nft|listing)\b|\b(?:picture|image|photo)s?\b(?: \w+){0,3} (?:blank|missing|broken|not load\w*)\b|\b(?:swept|sweeps?|sweeping)\b(?: \w+){0,3} floor\b/;
 
 const ROUTES: readonly Route[] = [
+  {
+    show: ["q-cost-to-buy-or-sell", "q-who-gets-paid"],
+    when: /\bsold for\b.*\b(?:less|lower|only (?:got|received)|but (?:got|received|i got|i received))\b|\b(?:got|received|paid) less than (?:the |my )?(?:price|listing|listed|sold|i (?:listed|sold))\b/,
+  },
+  {
+    show: ["q-next-drop"],
+    when: /\b(?:next|upcoming|coming|future|latest|newest|new|recent)\b(?: \w+){0,4} (?:drops?|releases?|mints?)\b|\b(?:latest|newest|upcoming)\b(?: \w+){0,3} (?:sets?|collections?|cards?|comics?)\b|\bnew (?:\w+ )?(?:cards?|comics?|sets?|collections?|nfts?) (?:on|from|by|at) (?:candy|solana)\b|\bwhen (?:is|are|does|do|will)\b(?: \w+){0,5} (?:drop|drops|release|releases|come out|coming out|launch)\b|\b(?:drops?|releases?|mints?) (?:today|tonight|tomorrow|this week|next week|soon)\b|\b(?:what|anything|something)\b(?: \w+){0,4} (?:release|released|dropping|dropped|coming out|come out|came out)\b|\b(?:drop|release|mint) (?:calendar|schedule|dates?)\b/,
+    unless: /\b(?:airdrop\w*|link|connect|dm|dms|price|floor|my|phone|wallet|brand new)\b/,
+  },
+  {
+    show: ["q-hardware-wallet"],
+    when: /\b(?:safe\w*|better|best|good|secure)\b.*\b(?:keep|store|hold|put|leave|storing|keeping)\b.*\b(?:ledger|trezor|hardware wallets?|cold (?:wallets?|storage))\b/,
+  },
+  {
+    show: ["q-sold-but-no-money"],
+    when: /\b(?:sold|my sale|sale went through|after (?:a|the|my) sale)\b.*\b(?:never|didnt|did not|havent|hasnt|not|no|where|wheres|when|waiting)\b(?: \w+){0,5} (?:money|paid|sol|payment|funds|usdc|proceeds|payout|pay)\b|\bwhen (?:do|will|does) (?:i|the seller|sellers) (?:get|receive) (?:paid|the money|my money|the sol|my sol)\b|\b(?:where|wheres)(?: is| are)? (?:my|the) (?:sale )?(?:proceeds|payout|money from)\b/,
+    unless: /\bnot in sol\b|\b(?:how much|worth|tax\w*|floor|bought|recently|collections?|other (?:coin|token))\b/,
+  },
   // About this server itself: "is this server safe" got the scam entry and "is this free to use" the one on copyright.
   {
     show: ["q-your-data-here", "q-about-this-server"],
@@ -190,7 +208,7 @@ const ROUTES: readonly Route[] = [
   {
     show: ["q-is-this-a-scam", "q-hide-spam"],
     when: /\b(?:random|unknown|strange|weird|mystery|mysterious|unexpected|unsolicited|surprise)\b(?: \w+){0,4} (?:nfts?|tokens?|coins?|items?|cards?|airdrops?|things?|pictures?|collectibles?|drops?)\b|\b(?:nfts?|tokens?|coins?|items?|cards?|airdrop|something|things?|stuff)\b(?: \w+){0,6} (?:i (?:never|didnt|did not|dont|do not) (?:buy|bought|buyed|ask\w*|order\w*|know|recogni[sz]e|remember|want\w*)|out of nowhere|showed up|appeared|just popped)\b|\b(?:stranger|someone|somebody|random (?:person|guy|wallet)|nobody i know)\b(?: \w+){0,2} (?:sent|airdropped|dropped|gave) me\b/,
-    unless: /\b(?:tax|metadata|token.?2022|standard)\b|\b(?:address|wallet) i (?:dont|do not) (?:know|recogni[sz]e)\b|\b(?:birthday|christmas|wedding|anniversary|as a (?:gift|present))\b/,
+    unless: /\b(?:tax|metadata|token.?2022|standard)\b|\b(?:address|wallet) i (?:dont|do not) (?:know|recogni[sz]e)\b|\b(?:birthday|christmas|wedding|anniversary|as a (?:gift|present))\b|\bsent me (?:an? |the |his |her |their )?(?:\w+ )?(?:offers?|bids?)\b(?!.*\b(?:link|site|website|page|dm|discord|telegram|connect|sign)\b)/,
   },
   {
     show: ["q-is-this-a-scam"],
@@ -323,7 +341,7 @@ const ROUTES: readonly Route[] = [
   },
   {
     show: ["q-lost-phone", "q-is-this-a-scam"],
-    when: /\b(?:which|what|best|good|recommended|right|safest) (?:\w+ )?wallet\b(?: \w+){0,4} (?:should|do|can|to|is|use|for|app)\b|\bis (?:phantom|solflare|backpack|coinbase wallet|metamask|trust wallet) (?:\w+ )?(?:safe|good|secure|ok|legit)\b|\bcan i use (?:my )?(?:\w+ )?(?:coinbase|metamask|trust|solflare|backpack|phantom|exodus|ledger|robinhood)\b/,
+    when: /\b(?:which|what|best|good|recommended|right|safest) (?:\w+ )?wallet\b(?: \w+){0,4} (?:should|do|can|to|is|use|for|app)\b|\bis (?:phantom|solflare|backpack|coinbase wallet|metamask|trust wallet) (?:\w+ )?(?:safe|good|secure|ok|legit)\b|\bcan i use (?:my )?(?:\w+ )?(?:coinbase|metamask|trust|solflare|backpack|phantom|exodus|robinhood)\b/,
   },
   {
     show: ["q-collection-looks-quiet", "q-company-closes"],
@@ -381,6 +399,10 @@ const ROUTES: readonly Route[] = [
     show: ["q-cash-out"],
     when: /\b(?:cash(?:ing)? (?:it |them |this |my \w+ )?out|cashout|off ?ramp|bank|paypal|venmo|zelle|revolut|cash ?app|(?:into|in|to|for) (?:real |actual |us )?(?:dollars|usd|cash|money|euros?|pounds|fiat)|real (?:money|cash|dollars)|money out|where(?:s| is| did)(?: \w+){0,2} money|(?:to|on|in|into) (?:coinbase|kraken|binance|robinhood|an exchange)|get paid|got (?:paid in )?usdc|withdraw (?:my |the )?(?:money|sol|usdc|funds|cash)|sol (?:in)?to (?:dollars|usd|cash|money|bank))\b/,
     unless: /\b(?:floor|convert\w* the (?:floor|price)|prices? in (?:dollars|usd)|show\w*(?: \w+){0,3} (?:dollars|usd)|buy (?:it |one |nfts? )?with)\b/,
+  },
+  {
+    show: ["q-is-this-a-scam", "q-hide-spam"],
+    when: /\b(?:came|come|comes|appeared|arrived|turned up|showed up|popped up)\b(?: \w+){0,3} (?:from )?(?:nowhere|by itself|on its own|out of the blue)\b/,
   },
   {
     show: ["q-picture-missing"],
@@ -511,6 +533,16 @@ const ROUTES: readonly Route[] = [
     show: ["q-lost-phone", "q-worth-buying"],
     when: /\bwhat(?:s| is| are) (?:a |an |my )?(?:crypto |solana )?wallets?\b|\bneed (?:a |an )?wallet\b|\b(?:how do i|how to|where do i) (?:start|begin|get started|get into)\b/,
   },
+  // Last: whatever else is asked of a device, a theft among it, comes before whether one can be used.
+  {
+    show: ["q-lost-phone", "q-hardware-wallet"],
+    when: /\b(?:ledger|trezor|hardware wallet)\b(?: \w+){0,4} (?:broke|broken|died|dead|lost|stolen|reset|wont turn on)\b|\b(?:broke|lost|reset)\b(?: \w+){0,3} (?:ledger|trezor|hardware wallet)\b/,
+  },
+  {
+    show: ["q-hardware-wallet"],
+    when: /\b(?:ledger|trezor|hardware wallets?|cold (?:wallets?|storage))\b/,
+    unless: /\b(?:support|phrase|seed|e ?mail|letter|texted|called|public ledger|ledger (?:show|shows|say|says|record))\b/,
+  },
 ];
 
 /** The text as the rules read it: lower case, no accents, no apostrophes, single spaces. */
@@ -564,28 +596,43 @@ function trouble(q: string): { id: string; first: boolean } | null {
 }
 
 /**
- * Entries that say all is well, or only how a thing works. "Is this tool safe, it
- * asked for my seed phrase" opened with "no account, no tracking": a sentence with a
- * sign of trouble in it never opens with one of these, whatever else it is about.
+ * Entries that are a warning themselves, or are about a loss or a fake already. "Is this tool safe, it asked for my seed
+ * phrase" opened with "no account, no tracking", and "my nft is frozen and support
+ * says i must pay" with what a frozen account is: a sentence with a sign of trouble
+ * in it opens with one of these or with a warning before it, whatever else it is
+ * about. A list of the calm ones left out every heading nobody had thought of.
  */
-const CALM: ReadonlySet<string> = new Set(["q-your-data-here", "q-about-this-server", "q-where-it-runs", "q-helium-hotspot", "q-solana-down", "q-paper-or-digital", "q-who-made-this", "q-listed-on-one-site", "q-can-i-list-this", "q-whitelist", "q-who-owns-this-wallet", "q-wallet-is-public", "q-slow-or-partial", "q-get-a-collection-listed", "q-prove-ownership", "q-does-an-nft-last", "q-share-one", "q-my-collection-worth", "q-few-wallets-hold-most"]);
-const DONE = /\b(?:stole|stolen|stealing|robbed|theft|thief|hack(?:ed|er|ers)|drained|draining|emptied|compromised|took (?:my|all|our))\b|\b(?:sent|paid|bought|gave|ordered)\b.*\b(?:never (?:got|came|arrived|received)|got nothing|nothing (?:came|arrived))\b/;
+const WARNS: ReadonlySet<string> = new Set(["q-wallet-drained", "q-is-this-a-scam", "q-refund-or-undo", "q-cancel-approval", "q-hide-spam", "q-lost-phone", "q-moved-to-unknown-wallet", "q-art-copied", "q-child-and-wallet", "q-wash-trading", "q-taxes"]);
+const DONE = /\b(?:stole|stolen|stealing|robbed|theft(?! auto)|thief|hack(?:ed|ers?(?! house))|drained|draining|emptied|compromised|took (?:my|our|all (?:of )?(?:my|our)))\b|\b(?:sent|paid|bought|gave|ordered)\b.*\b(?:never (?:got|came|arrived|received)|got nothing|nothing (?:came|arrived))\b|\bminted\b.*\bgot nothing\b/;
+/** Gone after something was done with it, in words that name no thief. */
+const GONE = /\beverything (?:left|is gone|gone|disappeared|vanished)\b|\bmy (?:sol|money|funds|coins?|balance)\b(?: \w+){0,3} (?:gone|missing(?! \d)|disappeared|vanished)\b|\ball (?:of )?my (?:nfts?|cards?|items?|collectibles?|tokens?|stuff|sol)\b(?: \w+){0,2} (?:gone|missing|disappeared|vanished|moved)\b|\bwallet(?: \w+){0,2} empty (?:after|since)\b|\b(?:moved|left|sent|transferred|sold|taken|gone)\b.*\b(?:did not|didnt|never) (?:sign|send|do|approve|sell|move)\b|\b(?:balance|wallet|sol)\b(?: \w+){0,3} to (?:zero|0|nothing)\b|\b(?:website|site|app|page|link|pool|staking|staked)\b.*\b(?:now|and) (?:its|it is|it|theyre|they are|all|everything|my \w+ (?:is|are))\b(?: \w+){0,2} (?:gone|missing|disappeared)\b|\b(?:swapped|traded|exchanged)\b.*\b(?:gave|sent|got)\b.*\b(?:fake|worthless|nothing)\b/;
+const HELD = "(?:ledger|trezor|hardware wallet|cold wallet)";
 const LURE = new RegExp(
   "\\b(?:scam\\w*|phish\\w*|fraud\\w*|fake)\\b|" +
     // Asked, told or wanted, and then what only a thief needs.
-    `\\b(?:asks?|asked|asking|wants?|wanted|told|tells|telling|says?|said|needs? me|makes? me)\\b.*(?:${SECRET}|\\b(?:connect|sync|synchroni[sz]e|validate|verify|remote|screen ?share|anydesk|teamviewer)\\b)|` +
+    `\\b(?:asks?|asked|asking|wants?|wanted|told|tells|telling|says?|said|needs? me|makes? me)\\b.*(?:${SECRET}|\\b(?:connect(?:ing|ion)?|sync(?:ing)?|synchroni[sz]e|validat(?:e|ed|ing)|verify(?! (?:the|a|an|this|that) (?:collection|address|item|nft|card))|remote|screen ?share|anydesk|teamviewer)\\b)|` +
     `(?:${SECRET}).*\\b(?:asks?|asked|asking|wants?|wanted)\\b|` +
     // Somebody, or a page, that wants money first.
-    "\\b(?:man|guy|woman|lady|person|someone|somebody|friend online|support|admin|mod|agent|he|she|they|site|website|page|app|bot|message|email|server|tool|mcp|plugin|extension)\\b.*\\b(?:asks?|asked|says?|said|told|wants?|wanted)\\b.*\\b(?:pay|send|fee|deposit|unlock|gas)\\b|" +
+    "\\b(?:man|guy|woman|lady|person|someone|somebody|friend online|buyer|seller|support|admin|mod|agent|he|she|they|site|website|page|app|bot|message|email|server|tool|mcp|plugin|extension)\\b.*\\b(?:asks?|asked|says?|said|told|wants?|wanted)\\b.*\\b(?:pay|send|fee|deposit|unlock|gas)\\b|" +
     // A favour with a price on it.
     "\\b(?:man|guy|woman|lady|person|someone|somebody|he|she|they|support|admin|mod|agent|company|service)\\b.*\\b(?:offer\\w*|says?|said|promis\\w*|can|will|claims?)\\b.*\\b(?:for (?:a |an |the )?(?:\\w+ )?(?:fee|payment|price|\\d)|fee|upfront|up front)\\b|" +
+    // A sale by hand, and no money, or money that cannot be had.
+    "\\b(?:man|guy|woman|person|someone|somebody|buyer|he|she|they|telegram|discord|whatsapp|twitter|instagram|facebook|paypal)\\b.*\\b(?:never (?:paid|got the)|no money came|reversed|charge ?back|charged back)\\b|\\bmiddle ?m[ae]n\\b|" +
+    "\\b(?:site|website|platform|app|exchange|balance)\\b.*\\b(?:cannot|cant|can not|unable to|wont let me)\\b(?: \\w+){0,2} withdraw|\\bwithdraw\\w*\\b(?: \\w+){0,3} (?:needs?|requires?|wants?) (?:a |an )?(?:fee|tax|deposit|payment)\\b|" +
+    // A drop one has to pay or connect for before it is there.
+    "\\b(?:early (?:access|mint|release)|next drop|drop)\\b.*\\b(?:costs? \\d|send sol|must connect|admin|minted from a (?:tweet|link|dm))\\b|\\b(?:e ?mail|message|dm|mail)\\b(?: \\w+){0,2} (?:real|legit|genuine)\\b|\\basks?(?: me)? for my (?:seed|words|phrase|key)\\b|" +
+    // A hardware wallet somebody else has had in hand, or words that are typed where they must never be.
+    `\\b(?:used|second ?hand|free|gifted|refurbished|opened) ${HELD}|${HELD}\\b.*\\b(?:ebay|second ?hand|already (?:set up|set|used|had|has|written|filled)|pre ?(?:set|configured))\\b|\\b(?:words?|phrase|seed)\\b(?: \\w+){0,3} (?:already|filled in|written|printed|scratched)\\b|\\b(?:wrote|filled in|printed)\\b(?: \\w+){0,3} (?:words|phrase|seed)\\b|\\b(?:type|enter|put|write|import)\\b(?: \\w+){0,4} (?:words|phrase|seed)\\b(?: \\w+){0,4} (?:computer|laptop|pc|site|website|app|online|browser|page|phone)\\b|` +
     // Got from a stranger.
-    "\\b(?:man|guy|someone|somebody|he|she|they|stranger|support|admin|mod)(?: \\w+){0,2} (?:sent|send|gave|dmed|messaged) me\\b|" +
-    "\\b(?:downloaded|installed|clicked|sent me|got)\\b.*\\b(?:discord|telegram|twitter|whatsapp|dm|email|message|link)\\b|\\b(?:support|admin|mod|agent)\\b(?: \\w+){0,2} (?:messaged|contacted|wrote|called|dmed|dmd|emailed) me\\b",
+    "\\b(?:man|guy|someone|somebody|he|she|they|stranger|buyer|seller|support|admin|mod)(?: \\w+){0,2} (?:sent|send|gave|dmed|messaged) me\\b(?! (?:an? |the |his |her |their )?(?:\\w+ )?(?:offers?|bids?|price|deal|discount)\\b)(?!.*\\b(?:birthday|christmas|wedding)\\b)|" +
+    "\\b(?:downloaded|installed|clicked|sent me|got)\\b.*\\b(?:discord|telegram|twitter|whatsapp|dm|email|message|link(?! to (?:the|a|this|my) (?:collection|item|listing|card|nft)))\\b|\\b(?:support|admin|mod|agent)\\b(?: \\w+){0,2} (?:messaged|contacted|wrote|called|dmed|dmd|emailed) me\\b",
 );
 
 /** The safety entry a question under a calm heading needs, or null. */
-const worryIn = (q: string): string | null => (DONE.test(q) ? "q-wallet-drained" : LURE.test(q) ? "q-is-this-a-scam" : null);
+const worryIn = (q: string): string | null => (DONE.test(q) || GONE.test(q) ? "q-wallet-drained" : LURE.test(q) ? "q-is-this-a-scam" : null);
+
+/** The same for a question no rule knows, or one about telling a real item from a fake. "How to spot a fake nft" is about telling one, unless the fake is a message or a page. */
+const worryAlone = (q: string): string | null => worryIn(/\bfake\b.*\b(?:e ?mails?|messages?|sites?|websites?|links?|support|dms?|pages?|apps?|mints?|usdc|sol|coins?|money|payments?)\b/.test(q) ? q : q.replace(/\bfakes?\b/g, " "));
 
 /** How many entries the rules may put in front. */
 const MOST = 3;
@@ -613,8 +660,8 @@ export function routesFor(topic: string): string[] {
   // Something already done outranks "is this a scam", unless only the second is asked.
   if (sign?.first && !ids.includes(sign.id) && !(ids.includes("q-wallet-drained") && sign.id === "q-is-this-a-scam")) ids.unshift(sign.id);
   else if (sign && !ids.some((id) => SAFETY.has(id))) ids.splice(Math.min(ids.length, MOST - 1), 0, sign.id);
-  if (ids.length > 0 && CALM.has(ids[0]!)) {
-    const id = worryIn(q);
+  if (ids.length === 0 || !WARNS.has(ids[0]!)) {
+    const id = ids.length === 0 || ids[0] === "q-is-it-genuine" ? worryAlone(q) : worryIn(q);
     if (id !== null) return [id, ...ids.filter((x) => x !== id)].slice(0, MOST);
   }
   return ids.slice(0, MOST);

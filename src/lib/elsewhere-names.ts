@@ -65,13 +65,40 @@ export function knownElsewhere(query: string): string | null {
   if (COINS.test(q)) return `"${q}" is also the name of a coin. This server reads collectibles and gives no coin prices.`;
   const market = marketplaceNamed(q);
   if (market) return market;
-  if (PRINTED_GAMES.test(q)) return `Printed cards of that game stand behind items of Collector Crypt on Solana: find_listings with symbol collector_crypt and the card's or the game's name in nameContains looks for them.`;
-  if (/^sorare(?: cards?| nfts?| football| nba| mlb)?$/i.test(q)) return SORARE;
-  return notOnSolana(q);
+  return gradedCards(q) ?? (/^sorare(?: cards?| nfts?| football| nba| mlb)?$/i.test(q) ? SORARE : notOnSolana(q));
 }
 
-/** Printed card games whose graded cards were found for sale on Collector Crypt on 2026-12-24. */
-const PRINTED_GAMES = /^(?:pok[eé]mon|one ?piece|yu-?gi-?oh!?)(?: (?:tcg|cards?|card game|slabs?|graded|nfts?))*$/i;
+/** Where a question about real graded cards is answered on Solana; null for anything else. */
+export function gradedCards(query: string): string | null {
+  const printed = printedCards(query);
+  if (printed === null) return null;
+  return `Graded${printed ? ` ${printed}` : ""} cards trade on Solana as items of Collector Crypt, each with a real card behind it: find_listings with symbol collector_crypt and the card's name in nameContains looks for one${printed ? `, or for all of them with the trait Category: ${printed}` : ""}.`;
+}
+
+/** What Collector Crypt files its cards under on Magic Eden, by its Category trait, read 2026-12-24, and how people ask for each. */
+const PRINTED: readonly [RegExp, string][] = [
+  [/^(?:pok[eé]mon|charizard|pikachu|mewtwo|umbreon|blastoise|venusaur|eevee|gengar|rayquaza|lugia)$/, "Pokemon"],
+  [/^one ?piece$/, "One Piece"],
+  [/^yu ?gi ?oh$/, "Yu-Gi-Oh!"],
+  [/^(?:magic the gathering|mtg|black lotus)$/, "Magic The Gathering"],
+  [/^(?:nfl|football|american football)$/, "Football"],
+  [/^(?:nba|basketball)$/, "Basketball"],
+];
+const AROUND_A_CARD = /\b(?:tcg|cards?|card game|slabs?|graded|nfts?|cheapest|lowest|best|floor|price|prices|of|a|an|the|find|me|buy|for sale|on solana|sale|psa|cgc|bgs|beckett|gem|mint|grade|10|9|9 5|8|worth|how much|is|are|real)\b/g;
+
+/** The kind of printed card a question is about; "" for graded cards of no named kind, null when it is about something else. */
+function printedCards(query: string): string | null {
+  const q = query.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+  const bare = q.replace(AROUND_A_CARD, " ").replace(/\s+/g, " ").trim();
+  if (!bare) return /\b(?:graded|slabs?|psa|cgc|bgs|beckett)\b/.test(q) ? "" : null;
+  // "PSA 9 Mike Trout" is a graded card of whoever it names, and "Charizard base set PSA 10" one of a kind known here.
+  const graded = /\b(?:psa|cgc|bgs|beckett)\s?\d/.test(q);
+  const kind = PRINTED.find(([re]) => re.test(bare)) ?? (graded ? PRINTED.find(([re]) => bare.split(" ").some((w) => re.test(w))) : undefined);
+  if (!kind && graded) return "";
+  // One word on its own may be a collection's name: "Pokemon" is asked for, "Football" and "Lugia" may not be.
+  if (!kind || (bare === q && !/^(?:pok[eé]mon|one ?piece|yu ?gi ?oh|charizard|magic the gathering|mtg)$/.test(q))) return null;
+  return kind[1];
+}
 const SORARE =
   "Sorare announced in October 2025 that it was moving its cards to Solana. They trade on Sorare's own marketplace, which is not read here, and the Sorare collections Magic Eden files had nothing for sale on 24 December 2026.";
 

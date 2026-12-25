@@ -44,7 +44,8 @@ setInterval(() => {}, 1_000).unref();
 const later = (ms) => { ahead += ms; };
 
 const MAIN = "https://api.mainnet-beta.solana.com";
-const LIMITS = { getTransaction: 10, getSignaturesForAddress: 10, getAccountInfo: 50 };
+const LIMITS = { getAsset: 5, getTransaction: 10, getSignaturesForAddress: 10, getAccountInfo: 50 };
+const MAIN_ID = "11111111111111111111111111111111";
 /** An endpoint that counts as the real one does: each kind apart, over ten seconds, the refused ones too. */
 function endpoint({ others = {}, plain = false } = {}) {
   const sent = {};
@@ -63,6 +64,7 @@ function endpoint({ others = {}, plain = false } = {}) {
     log.push({ method, refused: left < 0, at: now });
     if (left < 0) return new Response("{}", { status: 429, headers: { ...headers, "retry-after": "10" } });
     if (method === "getTransaction") return reply({ slot: 5, transaction: { signatures: [params[0]] }, meta: { err: null } }, headers);
+    if (method === "getAsset") return reply({ id: params.id, interface: "V1_NFT", content: { metadata: { name: "x" } }, grouping: [], ownership: { owner: MAIN_ID } }, headers);
     if (method === "getSignaturesForAddress") return reply([{ signature: `s-${params[0]}`, slot: 5, err: null, blockTime: 1 }], headers);
     return reply({ context: { slot: 9 }, value: { owner: "11111111111111111111111111111111", data: ["", "base64"], lamports: 1, executable: false } }, headers);
   };
@@ -111,6 +113,31 @@ await check("twenty-five transactions are read without one refusal", async () =>
   for (let i = 0; i < 25; i++) assert.ok(await sol.getParsedTransaction(`pace-${i}`), `transaction ${i}`);
   assert.equal(e.refusals(), 0, `${e.refusals()} refused`);
   assert.ok(Date.now() - began < 32_000, `${Date.now() - began} ms`);
+});
+await check("with too little time left to wait for room, nothing is sent only to be refused", async () => {
+  fresh();
+  const e = endpoint();
+  for (let i = 0; i < 9; i++) assert.ok(await sol.getParsedTransaction(`full-${i}`));
+  const { runMeasured } = await load("lib/context.js");
+  const soon = (fn) => runMeasured(undefined, new Map(), () => fn().then(Boolean, () => false), { budgetMs: 4_000 });
+  // Asked together, each sees the one place that is left, and only the first gets it.
+  await Promise.all(Array.from({ length: 6 }, (_, i) => soon(() => sol.getParsedTransaction(`late-${i}`))));
+  assert.equal(e.refusals(), 0, `${e.refusals()} refused`);
+  const das = await load("sources/das.js");
+  for (let i = 0; i < 4; i++) await das.getAsset(`${i + 1}bCandyCardOfTheIndexUnderTest111111111111`);
+  await Promise.all(Array.from({ length: 5 }, (_, i) => soon(() => das.getAsset(`${i + 1}cCandyCardOfTheIndexUnderTest111111111111`))));
+  assert.ok(e.log.some((l) => l.method === "getAsset"), "the index was asked");
+  assert.equal(e.refusals(), 0, `${e.refusals()} refused by the index`);
+});
+await check("the asset index is asked as often as it allows and no more", async () => {
+  fresh();
+  const e = endpoint();
+  const das = await load("sources/das.js");
+  const ids = Array.from({ length: 12 }, (_, i) => `${"123456789ABC"[i]}aCandyCardOfTheIndexUnderTest111111111111`);
+  for (const id of ids) assert.ok((await das.getAsset(id)).asset ?? true, id);
+  const asked = e.log.filter((l) => l.method === "getAsset");
+  assert.ok(asked.length >= 12, String(asked.length));
+  assert.equal(e.refusals(), 0, `${e.refusals()} refused`);
 });
 await check("a refused transaction list is waited for once and then read", async () => {
   fresh();

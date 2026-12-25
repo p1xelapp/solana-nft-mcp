@@ -149,24 +149,25 @@ function holdsApiKey(t: string, isSymbol: (s: string) => boolean): boolean {
 /** Words that say the numbers beside them are a key, whatever else is said. */
 const SURELY_A_KEY =
   /\b(?:private|secret|priv)[\s_-]{0,3}keys?\b|\bkey[\s_-]?pairs?\b|\b(?:recovery|secret|seed|backup)\s{1,3}(?:phrase|bytes|words?|numbers?)\b(?!\s{1,3}(?:in|of)\b)|\buint8array\b|\b(?:wallet|phantom|solflare|backpack|ledger)(?:'?s)?\s{1,3}(?:key|seed)\b|\b(?:import|recover|restore|unlock)\w*\s{1,3}(?:\w+\s{1,3}){0,2}(?:wallet|account|phantom|solflare|backpack)\b/i;
-/** A label straight in front of the numbers: "key: 41, 138", "seed = 41 138". */
-const KEY_LABEL = /(?:\b|_)(?:keys?|secrets?|private|priv|seeds?)["'`]?[\s:=>-]{0,6}["'`({[]?\s{0,3}$|(?:secret|private)keys?["'`]?[\s:=>-]{0,6}["'`({[]?\s{0,3}$/i;
-/** A collector's words for a list of numbers. Such a list has the ring of a key too: "key issues", a "private collection", a "seed list". */
-const COLLECTING =
-  /\b(?:serials?|issues?|cards?|comics?|editions?|moments?|books?|collections?|collectibles?|cop(?:y|ies)|mints?|minted|items?|nfts?|tokens?|players?|rookies?|packs?|sets?|slabs?|grades?|graded|floors?|listings?|listed|sales?|sold|prices?|cheapest|available|missing|burned|rares?|variants?|covers?|ranks?|rarity|scores?|numbered|playoffs?|tournament|draft|rounds?|pulls?|dates?|worth|numbers i (?:need|want|have|own|am missing))\b/i;
+/** What a collector calls such a list. "Issue" alone is not here: "I have an issue with my wallet" had a seed behind it. */
+const SERIALS = "(?:serials?(?: numbers?)?|editions?(?: numbers?)?|issues|issue numbers?|(?:card|item|token|jersey|mint|print) numbers?|numbered)";
+/** Straight in front of the numbers, with "I own" or "that I need" between at most, and nothing about a wallet or a key. */
+const LABELLED_BEFORE = new RegExp(`\\b${SERIALS}(?:[\\s:=>#-]{1,4}(?!(?:keys?|seeds?|secrets?|private|wallets?|phantom|solflare|backpack|ledger|trezor|phrase|password|backup|bytes)\\b)[\\w']{1,12}){0,3}[\\s:=>#,-]{0,6}["'\`({[]?\\s{0,3}$`, "i");
+const LABELLED_BEHIND = new RegExp(`^["'\`)}\\]]?[\\s,:-]{0,4}(?:(?:are|were|as)\\s)?(?:(?:the|my|all|of|their|its)\\s){0,2}${SERIALS}\\b`, "i");
 
 /** 32 numbers from 0 to 255 in no order, many past 100: how the bytes of a seed look, and a list of serial numbers seldom does. */
 const likeSeedBytes = (n: readonly number[]): boolean => n.every((x) => x <= 255) && n.filter((x) => x > 100).length >= 8 && n.some((x, i) => i > 0 && x < n[i - 1]!);
 /**
- * What stands around the numbers. Called a key, it is one; a collector's list says
- * what it is a list of; and 32 numbers like these with neither are taken for a seed,
- * because "key:", "my phantom key" and "phantom gave me this" each passed once.
+ * What stands around the numbers. Nearly every list of exactly 32 such numbers is
+ * a seed, and everyday words around it say nothing: "recover my cards", "my
+ * password is" and "what tokens are in this" each had one behind them. So only a
+ * list that is called serials, right where it stands, is taken for one.
  */
-const seedContext = (before: string, after: string): boolean => KEY_LABEL.test(before) || SURELY_A_KEY.test(`${before} ${after}`) || !COLLECTING.test(`${before} ${after}`);
+const seedContext = (before: string, after: string): boolean => SURELY_A_KEY.test(`${before} ${after}`) || !(LABELLED_BEFORE.test(before.slice(-120)) || LABELLED_BEHIND.test(after.slice(0, 80)));
 
 /** A seed with each byte on its own numbered line: "1: 12", "2: 240". */
 function numberedSeed(t: string): boolean {
-  const rows = [...t.matchAll(/(?<![\d.])(\d{1,2})\s?(?:[:.)=>|\u2013\u2014-]|->|=>)\s?(\d{1,3})(?![\d.:])/g)];
+  const rows = [...t.matchAll(/(?<![\d.])(\d{1,2})["']?\s?(?:[:.)=>|\u2013\u2014-]|->|=>)\s?(\d{1,3})(?![\d.:])/g)];
   // A spreadsheet's two columns have only the space between them, and a chat may put all of them on one line.
   if (rows.length < 32) rows.splice(0, rows.length, ...t.matchAll(/(?<![\d.])(\d{1,2})[ \t]{1,4}(\d{1,3})(?![\d.])/g));
   for (let i = 0; i + 32 <= rows.length; i++) {
@@ -183,10 +184,19 @@ function numberedSeed(t: string): boolean {
 function holdsSeedNumbers(t: string): boolean {
   const list = /\[\s{0,3}(\d{1,3}(?:\s{0,3},\s{0,3}\d{1,3}){31})\s{0,3},?\s{0,3}\]/.exec(t);
   if (list !== null && likeSeedBytes(list[1]!.split(",").map(Number))) return true;
-  const run = /(?<![\d.#]|\d[\s,;|/+_-]{1,4})\d{1,3}(?:[\s,;|/+_-]{1,4}\d{1,3}){31}(?![\s,;|/+_-]{0,4}\d)/.exec(t);
+  const run = /(?<![\d.#]|\d[\s,;|/+_"'-]{1,6})\d{1,3}(?:[\s,;|/+_"'-]{1,6}\d{1,3}){31}(?![\s,;|/+_"'-]{0,6}\d)/.exec(t);
   if (run === null) return numberedSeed(t);
-  return likeSeedBytes(run[0].split(/[\s,;|/+_-]+/).map(Number)) && seedContext(t.slice(0, run.index), t.slice(run.index + run[0].length));
+  return likeSeedBytes(run[0].split(/\D+/).map(Number)) && seedContext(t.slice(0, run.index), t.slice(run.index + run[0].length));
 }
+
+/**
+ * 32 bytes in base58 have the form of an address, so only what is said of them
+ * tells. "private key: 7abc..." went to a marketplace as the name of a collection.
+ */
+const SAID_KEY_BEFORE = /(?:\b|_)(?:(?:private|secret|priv|signing)[\s_-]{0,3}(?:key|seed)s?|seed(?:[\s_-]{0,3}(?:key|bytes))?|secret)["'`]?\s{0,3}(?:is|was|=|:|->|=>|-)?\s{0,3}["'`([{]?\s{0,2}[1-9A-HJ-NP-Za-km-z]{42,44}(?![1-9A-HJ-NP-Za-km-z])/i;
+const SAID_KEY_BEHIND = /(?<![1-9A-HJ-NP-Za-km-z/])[1-9A-HJ-NP-Za-km-z]{42,44}["'`)\]}]?,?\s{0,3}(?:(?:is|was|=|<-|that is|thats|that's)\s{0,3})(?:(?:my|the|his|her|their|our|a)\s)?(?:(?:wallet|phantom|solflare|account)(?:'?s)?\s)?(?:private|secret)\s?(?:key|seed)\b/i;
+/** The name of a field whose value is a key. */
+const KEY_FIELD = /^(?:(?:wallet|my)?_?(?:private|secret|signing)_?key|seed|secret|private)$/i;
 
 /** What secret this text carries, or null. A key is certain where it can be derived; the rest is judged by shape. */
 export function walletSecretIn(text: string, isSymbol: (s: string) => boolean = () => false): PastedSecret | null {
@@ -212,15 +222,18 @@ export function walletSecretIn(text: string, isSymbol: (s: string) => boolean = 
     if (isSecretKey(Buffer.from(token, "base64"))) return "private-key";
   }
   // The form Solana's own command line writes: 64 numbers from 0 to 255.
-  for (const [token] of t.matchAll(/(?<!\d)\d{1,3}(?:[\s,;]{1,4}\d{1,3}){63}(?!\d)/g)) {
-    const numbers = token.split(/[\s,;]+/).map(Number);
+  for (const [token] of t.matchAll(/(?<!\d)\d{1,3}(?:[\s,;|/+_"'-]{1,6}\d{1,3}){63}(?!\d)/g)) {
+    const numbers = token.split(/\D+/).map(Number);
     if (numbers.every((n) => n <= 255) && isSecretKey(Buffer.from(numbers))) return "private-key";
   }
   if (keyInPieces(t)) return "private-key";
   if (/(?<![0-9a-f])(?:0x)?[0-9a-f]{64}(?![0-9a-f])/i.test(t)) return "hex-key";
+  // The same in groups of four, eight or sixteen.
+  for (const [groups] of t.matchAll(/(?<![0-9a-z])(?:[0-9a-f]{4,32}[\s:-]{1,2}){1,15}[0-9a-f]{4,32}(?![0-9a-z])/gi)) if (/[a-f]/i.test(groups) && /\d/.test(groups) && groups.replace(/[\s:-]/g, "").length === 64) return "hex-key";
   // The same 32 bytes in pairs, or in base64. Nothing that can be looked up here is written so.
   const pairs = /(?<![0-9a-z])(?:(?:0x)?[0-9a-f]{2}[\s:,-]{1,2}){31}(?:0x)?[0-9a-f]{2}(?![0-9a-z])/i.exec(t);
   if ((pairs && /[a-f]/i.test(pairs[0])) || /(?<![A-Za-z0-9+/_=-]|[?&]\w{1,30}=)[A-Za-z0-9+/]{43}=(?![A-Za-z0-9+/=])/.test(t) || /\b(?:[Kk]ey|KEY|[Ss]ecret|SECRET|[Ss]eed|SEED)\s{0,2}[=:]\s{0,2}(?:[A-Za-z0-9+/_-]{43}=|(?![1-9A-HJ-NP-Za-km-z]{43}(?![A-Za-z0-9+/_-]))[A-Za-z0-9+/_-]{43})(?![A-Za-z0-9+/=_-])/.test(t) || holdsSeedNumbers(t)) return "key-shape";
+  if (SAID_KEY_BEFORE.test(t) || SAID_KEY_BEHIND.test(t)) return "key-shape";
   if (holdsRecoveryPhrase(t)) return "recovery-phrase";
   return holdsApiKey(t, isSymbol) ? "api-key" : null;
 }
@@ -239,7 +252,7 @@ const WORDING = {
   },
   "key-shape": {
     headline: "That has the form of a wallet's private key, so it was not sent to any source and nothing was looked up.",
-    next: `If it is one, whoever has it controls the wallet, and it is now in this chat: ${NEW_WALLET} and move everything to it. A wallet or an item is looked up by its public address, which is 32 to 44 letters and digits.`,
+    next: `If it is one, whoever has it controls the wallet, and it is now in this chat: ${NEW_WALLET} and move everything to it. A wallet or an item is looked up by its public address, which is 32 to 44 letters and digits. If these are serial numbers, write "serials" right in front of them.`,
   },
   "api-key": {
     headline: "That holds what looks like an API key or access token, so it was not sent to any source and nothing was looked up.",
@@ -276,20 +289,37 @@ export function refuseWalletSecrets(args: unknown, isSymbol?: (s: string) => boo
   let left = 2_000;
   // Longer than all the text any call here takes. The rest is refused for its length and goes nowhere.
   let letters = 60_000;
-  const walk = (v: unknown, depth: number): void => {
+  /** Every single word in the call, in order, with the names of fields that no tool here has. Twelve words as six filters went to a marketplace. */
+  const words: string[] = [];
+  const NAMES_HERE = /^(?:trait_?types?|traits?|attributes?|values?|names?|keys?|options?|types?|category|word\d*|\d+)$/i;
+  const walk = (v: unknown, depth: number, field = ""): void => {
     if (--left < 0 || depth > 6) return;
     if (typeof v === "string") {
-      const found = v.length >= 20 && letters > 0 ? walletSecretIn(v.slice(0, letters), isSymbol) : null;
+      if (words.length < 100 && /^\s{0,3}\p{L}{3,8}\s{0,3}$/u.test(v)) words.push(v.trim());
+      const found = v.length >= 20 && letters > 0 ? (walletSecretIn(v.slice(0, letters), isSymbol) ?? (KEY_FIELD.test(field) && /^\s{0,3}[1-9A-HJ-NP-Za-km-z]{42,44}\s{0,3}$/.test(v) ? "key-shape" : null)) : null;
       letters -= v.length;
       if (found) throw new WalletSecretError(found);
     } else if (Array.isArray(v)) {
-      if (v.length === 64 && v.every((n) => Number.isInteger(n) && n >= 0 && n <= 255) && isSecretKey(Buffer.from(v as number[]))) throw new WalletSecretError("private-key");
+      const numbers = v.length === 64 || v.length === 32 ? v.map((n) => (typeof n === "number" || (typeof n === "string" && /^\s{0,3}\d{1,3}\s{0,3}$/.test(n)) ? Number(n) : -1)) : [];
+      const bytes = numbers.length > 0 && numbers.every((n) => Number.isInteger(n) && n >= 0 && n <= 255);
+      if (bytes && v.length === 64 && isSecretKey(Buffer.from(numbers))) throw new WalletSecretError("private-key");
+      // As the value of `serials` they are what they are called.
+      if (bytes && v.length === 32 && !/serial|number|edition|issue/i.test(field) && likeSeedBytes(numbers)) throw new WalletSecretError("key-shape");
       // One word per element, the way a list argument takes a pasted phrase.
       if (v.length >= 12 && v.length <= 100 && v.every((a) => typeof a === "string") && holdsRecoveryPhrase(v.join(" "))) throw new WalletSecretError("recovery-phrase");
-      for (const a of v) walk(a, depth + 1);
+      for (const a of v) walk(a, depth + 1, field);
     } else if (v && typeof v === "object") {
-      for (const a of Object.values(v)) walk(a, depth + 1);
+      // The name of a field is text as well: { "<the key>": "x" } was read as a trait.
+      const names = Object.keys(v);
+      // A Uint8Array written as JSON is { "0": 41, "1": 138 }.
+      if ((names.length === 32 || names.length === 64) && names.every((n) => /^\d{1,2}$/.test(n))) walk(Object.values(v), depth + 1, field);
+      if (names.length >= 12 && names.length <= 100 && holdsRecoveryPhrase(names.join(" "))) throw new WalletSecretError("recovery-phrase");
+      for (const [name, a] of Object.entries(v)) {
+        if (depth === 0 || !NAMES_HERE.test(name)) walk(name, depth + 1);
+        walk(a, depth + 1, name);
+      }
     }
   };
   walk(args, 0);
+  if (words.length >= 12 && holdsRecoveryPhrase(words.join(" "))) throw new WalletSecretError("recovery-phrase");
 }

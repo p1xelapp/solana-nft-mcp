@@ -678,7 +678,9 @@ const serverEnvBase = () => {
   const mint = "BA56URSgTmXFdh83i125szydnvVTuN8U1VSQSckqcnP2";
   const collection = "JkJA4yUBweFQdKAWNDhoFj8zHMZrQ1uZEYfjbkc3p8n";
   const fixture = fs.readFileSync(path.join(here, "fixtures", "core-asset.b64"), "utf8").trim();
-  const accounts = [mint, collection, address("payer"), address("authority"), address("new-owner"), SYSTEM, NOOP];
+  // The wallet the saved account names: a last move to anybody else is a history with a move missing.
+  const owner = "1BWutmTvYPwDtmw9abTkS4Ssr8no61spGAvW1X6NDix";
+  const accounts = [mint, collection, address("payer"), address("authority"), owner, SYSTEM, NOOP];
   process.env.SOLANA_RPC_URL = "https://provenance-mock.invalid";
 
   /** One synthetic RPC per scenario: the account is real fixture bytes, the transactions are the scenario's. */
@@ -813,7 +815,8 @@ const serverEnvBase = () => {
   const SYSTEM = "11111111111111111111111111111111";
   const mint = "BA56URSgTmXFdh83i125szydnvVTuN8U1VSQSckqcnP2";
   const collection = "JkJA4yUBweFQdKAWNDhoFj8zHMZrQ1uZEYfjbkc3p8n";
-  const buyer = address("the-buyer");
+  // The wallet the saved account names, so that the last move fits it.
+  const buyer = "1BWutmTvYPwDtmw9abTkS4Ssr8no61spGAvW1X6NDix";
   const fixture = fs.readFileSync(path.join(here, "fixtures", "core-asset.b64"), "utf8").trim();
   const accounts = [mint, collection, address("payer"), address("authority"), buyer, SYSTEM];
   process.env.SOLANA_RPC_URL = "https://provenance-gap.invalid";

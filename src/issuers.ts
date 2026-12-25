@@ -135,6 +135,8 @@ export interface CollectionIssuer {
   numMinted: number | null;
   /** Present when the verdict rests on a mint the key signed, for a collection newer than the table. */
   signedItem?: { signature: string; at: string | null };
+  /** Present when the items could not be read, so no signature was looked for: that settles nothing either way. */
+  signatureUnread?: true;
   /** Present with no-items: the collection exists and nothing has been minted into it. */
   label?: "no items yet";
   note: string;
@@ -217,7 +219,7 @@ export async function collectionIssuerLive(collection: string, updateAuthority: 
   const known = knownIssuer(updateAuthority);
   if (verdict.verdict !== "not-in-registry" || !known) return verdict;
   const signedItem = await itemSignedInto(collection, updateAuthority, opts);
-  if (signedItem === "unread") return { ...verdict, note: `${verdict.note} Whether the key signed an item into it, which would settle that, could not be read just now; ask again in a minute.` };
+  if (signedItem === "unread") return { ...verdict, signatureUnread: true, note: `${verdict.note} Whether the key signed an item into it, which would settle that, could not be read just now; ask again in a minute.` };
   if (!signedItem) return verdict;
   // A key its issuer has stopped using proves nothing it signed since.
   if (known.former && known.formerAsOf && !(signedItem.at && signedItem.at.slice(0, 10) <= known.formerAsOf)) {

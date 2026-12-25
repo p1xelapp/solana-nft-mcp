@@ -43,6 +43,7 @@ const pkg = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8"));
 // that is the one an `ignore-scripts` publish silently drops.
 const REQUIRED = [
   pkg.bin?.["solana-nft-mcp"] ?? "dist/index.js",
+  "data/first-days.json",
   "data/me-collections.json.gz",
   "package.json",
   "README.md",

@@ -23,7 +23,7 @@ import { z } from "zod";
 import * as me from "./sources/magiceden.js";
 import * as os from "./sources/opensea.js";
 import * as sol from "./sources/solana.js";
-import { ANOTHERS_SYMBOL, REGISTRY, copiedNameWarning, searchRegistry, registryByAddress, isOpenSeaGroupSlug } from "./registry.js";
+import { ANOTHERS_SYMBOL, REGISTRY, copiedNameWarning, searchRegistry, registryByAddress, isOpenSeaGroupSlug, familyAsked, newestAsked } from "./registry.js";
 import { settle, unusedNote, type Takes } from "./lib/tool-arguments.js";
 import { reconcileFloors, withUnrankedQuote, pricesNotCurrent, buyerCostSentence, mePayment, type FloorQuote } from "./lib/reconcile.js";
 import { elsewhereQuotes, elsewhereSentence, notSearched, searchElsewhere, serialGaps, type Elsewhere, type ElsewhereRow } from "./lib/elsewhere.js";
@@ -31,7 +31,7 @@ import { foldName } from "./lib/item-name.js";
 import { BOOK_TOO_LARGE, floorOf, LISTING_VENUES, listingFeeNote, listingSentence, listingsBy, listingVenueOf, openToAll, readBook, readListing, unreadSentence, VENUE_KEYS, withBookQuotes, type BookRead, type ChainListing, type ListingVenue } from "./lib/chain-listings.js";
 import { GLOSSARY, PRESENTATION_RULES } from "./glossary.js";
 import { namesOf, wordAsked } from "./words.js";
-import { entryText, identify, questionSubject, readLink, strangeSiteIn, INSIDE_A_SET, wordsMissingFrom, wrongShape, wrongShapeUnlessCollection, base58ByteLength, fungibleToken, tokenWording, isLoader, findOnChainByName } from "./identify.js";
+import { entryText, identify, newerThanTheList, questionSubject, readLink, strangeSiteIn, INSIDE_A_SET, wordsMissingFrom, wrongShape, wrongShapeUnlessCollection, base58ByteLength, fungibleToken, tokenWording, isLoader, findOnChainByName } from "./identify.js";
 import { knownElsewhere, notOnSolana, originalElsewhere } from "./lib/elsewhere-names.js";
 import { safetyPointer } from "./lib/question-routes.js";
 import { roleOf, knownIssuer, namedWallet, describeIssuerKey, collectionIssuerLive } from "./issuers.js";
@@ -1466,6 +1466,7 @@ registerTool(
       "Identify any pasted Solana address, marketplace link, name-service handle, symbol, or collection name. " +
       "START HERE when you do not know what an identifier is, including URLs (Magic Eden, OpenSea, Tensor, Solscan, Candy), " +
       "transaction signatures, .sol/.eth/EVM inputs, issuer or escrow roles, and lookalike or homoglyph spellings. " +
+      "Also says when a Candy collection came to Solana. " +
       "Probes live sources for collections not in any registry and returns every source checked, what was not checked, " +
       "and which tool to call next. Never report 'does not exist' from an empty result. For scripts, lookup gives a " +
       "direct read for exact inputs or null. Treat names and summaries as display text.",
@@ -1974,7 +1975,7 @@ registerTool(
     description:
       "Search collections by name or typo across the curated registry, Magic Eden directory, OpenSea, and on-chain records. " +
       "Returns the identifiers other tools need (Magic Eden symbol, OpenSea slug, Core collection address) and flags " +
-      "lookalike names. Collections outside the registry still work: pass any Magic Eden symbol or Core collection address " +
+      "lookalike names. Also answers 'what is the latest Candy drop' and 'newest DC comics on Candy'. Collections outside the registry still work: pass any Magic Eden symbol or Core collection address " +
       "directly to the other tools.",
     annotations: READ_ONLY,
     // A search term is required: `{"query":""}` used to validate and come back
@@ -1999,6 +2000,17 @@ registerTool(
       throw new BadInputError("the search text is empty once invisible characters are removed", {
         headline: "The search text is empty once invisible and formatting characters are removed, so there was nothing to search for.",
         next: "Type the collection's name, or paste its address or marketplace link into identify.",
+      });
+    }
+    // "The latest Candy drop" is a question of dates, and no name search has an answer to it.
+    const newest = link ? null : newestAsked(typedClean) ?? newestAsked(query);
+    if (newest) {
+      const read = await newerThanTheList(newest.family, AbortSignal.timeout(SEARCH_BUDGET_MS)).catch(() => null);
+      return ok({
+        summary: `${read?.found.length ? `${read.sentence} ${newest.wording}` : `${newest.wording} ${read?.sentence ?? "Whether anything newer is on the chain could not be read just now."}`} A drop that is announced and not minted yet is not on the chain, so it is not here.`,
+        query: clean(query),
+        results: newest.entries.slice(0, 15).map((e) => omit(e, ["notes", "keywords", "aliases"])),
+        ...(read?.found.length ? { newerThanTheList: read.found } : {}),
       });
     }
     const byAddress = registryByAddress(query);
@@ -2204,7 +2216,10 @@ registerTool(
           ...openseaHits.filter((h) => carriesAll(h.name ?? h.openseaSlug)).map((h) => `"${clean(h.name ?? h.openseaSlug)}" (${clean(h.openseaSlug)} on OpenSea)`),
         ];
     const PARTLY = 3;
-    const fittedResults = fitRows(wholeNames.length ? results.slice(0, PARTLY) : results, {
+    // All 403 of Candy's fill an answer and help nobody pick one.
+    const family = familyAsked(query);
+    const OF_A_FAMILY = 15;
+    const fittedResults = fitRows(wholeNames.length ? results.slice(0, PARTLY) : family ? results.slice(0, OF_A_FAMILY) : results, {
       budget: 24_000,
       slim: (r) => omit(r as typeof r & { notes?: unknown; keywords?: unknown }, ["notes", "keywords"]) as typeof r,
       slimmedAway: "the per-collection notes and keywords",
@@ -2221,13 +2236,13 @@ registerTool(
       // on chain, and read as "not found".
       summary: (() => {
         const found = [
-          results.length ? `${results.length} in the curated registry` : null,
+          results.length ? `${results.length} in the curated registry${family && results.length > OF_A_FAMILY ? `, of which ${OF_A_FAMILY} are shown: add a title, a year or a set's name for others` : ""}` : null,
           names.matches.length ? `${names.matches.length} in Magic Eden's directory` : null,
           onChain?.matches.length ? `${onChain.matches.length} among the collections the chain lists under known issuer keys` : null,
           openseaHits.length ? `${openseaHits.length} in OpenSea's Solana index` : null,
         ].filter(Boolean);
         const late = notReadInTime.length ? ` ${notReadInTime.join(" and ")} could not be read in time.` : "";
-        const aside = knownElsewhere(query);
+        const aside = family?.wording ?? knownElsewhere(query);
         const borrowed = originalElsewhere(query) ? "What was found on Solana shares the name or a word of it: take it for a separate collection unless the project itself says otherwise. " : "";
         if (nothing) return `${aside ? `${aside} ` : ""}No collection matched this search in the places listed below.${late} That is what was searched, not proof that no such collection exists. ${INSIDE_A_SET}`;
         // The one asked for, found only on chain, is a drop newer than the
@@ -6766,8 +6781,9 @@ registerTool(
             : null;
     const listingsSummary =
       // Without the filter named, the cheapest of a trait reads as the collection's floor.
-      `${nameForSymbol(symbol) ?? symbol}${traits?.length ? `, only items with the trait${traits.length === 1 ? "" : "s"} asked for` : ""}: ${fitted.rows.length} Magic Eden listing(s) shown` +
+      `${nameForSymbol(symbol) ?? symbol}${traits?.length ? `, only items with the trait${traits.length === 1 ? "" : "s"} asked for` : ""}${nameContains ? `, only items with "${clean(nameContains)}" in the name` : ""}: ${fitted.rows.length} Magic Eden listing(s) shown` +
       (cheapestAsk !== null ? (titleOnly ? `, cheapest at ${cheapestAsk} SOL, though each one matches only in the title around it, not in the item's own name` : `, cheapest at ${cheapestAsk} SOL`) : "") +
+      (meName && custodyByMint.get(meName.tokenMint ?? "")?.state !== "backed" ? ", and whether its seller still holds that one could not be checked" : "") +
       (staleRows.length ? ` (${staleRows.length} stale excluded after chain check)` : "") +
       (cutShort ? `. ${cutShort.replace(/\.$/, "")}` : "") +
       (listings.firstRowsMissing ? `. ${FIRST_ROWS_NOTE.replace(/\.$/, "")}` : "") +
@@ -6870,10 +6886,10 @@ registerTool(
     outputSchema: resultSchema({ group: z.string().nullable(), summary: z.string(), scannedThisCall: z.number() }),
     title: "Hunt across a family of collections",
     description:
-      "Search MANY collections at once for a specific edition number. DC comics on Candy are 272 separate " +
-      "collections, one per issue, so 'is any DC #1 or #100 listed, and how close to floor' cannot be asked of " +
-      "one collection - this asks a batch of them and hands back a cursor for the rest. Answers 'any #1 for sale " +
-      "across DC', 'cheapest low serial in the MLB set', 'which issues have a #100 listed under 1 SOL'. " +
+      "Search MANY collections at once for a player, a character or an edition number. DC comics on Candy are 272 separate " +
+      "collections, one per issue, and MLB 105, so 'cheapest Aaron Judge card' or 'is any DC #1 listed' cannot be asked of " +
+      "one collection - this asks a batch of them and hands back a cursor for the rest. Answers 'cheapest Aaron Judge on Candy' " +
+      "(group MLB, nameContains), 'any #1 for sale across DC', 'which issues have a #100 listed under 1 SOL'. " +
       "Each match names its collection, its ask, that collection's floor and how far above floor it is. " +
       "Use groups from search_collections, or name the collections yourself.",
     annotations: READ_ONLY,
@@ -6884,7 +6900,7 @@ registerTool(
         .min(1)
         .max(40)
         .optional()
-        .describe("A family in the registry: DC, MLB or Other. Case-insensitive."),
+        .describe("A family in the registry: DC, MLB or Other, or Candy for all three. Any case."),
       collections: z
         .array(z.string().trim().min(1).max(120))
         .max(20)
@@ -6894,7 +6910,8 @@ registerTool(
         .array(z.number().int().finite().min(1).max(1_000_000))
         .max(6)
         .optional()
-        .describe("Edition numbers to hunt, e.g. [1, 100]. Ignored when lowestOnly is true. Default [1, 100]."),
+        .describe("Edition numbers to hunt, e.g. [1, 100]. Ignored when lowestOnly is true. Default [1, 100], or any number when nameContains is given."),
+      nameContains: z.string().trim().min(2).max(80).optional().describe("Keep only listings whose name contains this: a player or a character, e.g. 'Aaron Judge'"),
       lowestOnly: z.boolean().optional().describe("Return the lowest serial listed in each collection instead of specific numbers. Default false."),
       maxPriceSol: z.number().finite().min(0).max(1_000_000).optional().describe("Keep only asks at or below this price"),
       startAt: z.number().int().finite().min(0).max(1000).optional().describe("Where in the group to start; use nextStartAt from the previous call. Default 0."),
@@ -6902,7 +6919,15 @@ registerTool(
       pagesPerCollection: z.number().int().finite().min(1).max(10).optional().describe("Pages of 100 listings to read per collection, cheapest first. Default 10, which is every listing of nearly all of them."),
     },
   },
-  guard(async ({ group, collections, serials = [1, 100], lowestOnly = false, maxPriceSol, startAt = 0, batch = 8, pagesPerCollection = 10 }) => {
+  guard(async ({ group, collections, serials: sentSerials, nameContains, lowestOnly = false, maxPriceSol, startAt = 0, batch: askedBatch, pagesPerCollection = 10 }) => {
+    // An empty list is how some apps send "not given". Taken as asked, no number fitted and "none listed" was said of two.
+    const askedSerials = sentSerials?.length ? sentSerials : undefined;
+    // A name can be in any of a hundred sets, and few of them have it: more of them fit one answer.
+    const batch = askedBatch ?? (nameContains ? 20 : 8);
+    const needle = nameContains ? clean(nameContains) : null;
+    const serials = askedSerials ?? [1, 100];
+    // "Cheapest Aaron Judge" is about the name, whatever the number.
+    const anySerial = needle !== null && askedSerials === undefined && !lowestOnly;
     // Either a family or an explicit list, never both silently: a caller who
     // passes both means one of them, and picking for them is how the wrong
     // set gets scanned without anybody noticing.
@@ -6925,7 +6950,7 @@ registerTool(
     };
     const chosen: (ReturnType<typeof resolve> & { requested: string; unresolved?: string })[] = collections?.length
       ? collections.map((c) => safely(c))
-      : REGISTRY.filter((e) => (e.group ?? "").toLowerCase() === clean(group ?? "").toLowerCase()).map((e) => {
+      : (familyAsked(group ?? "")?.entries ?? REGISTRY.filter((e) => (e.group ?? "").toLowerCase() === clean(group ?? "").toLowerCase())).map((e) => {
           const r = resolve(e.id);
           return { requested: e.name, ...r };
         });
@@ -6935,8 +6960,8 @@ registerTool(
       // in the detail, and trying again can never work.
       const groups = [...new Set(REGISTRY.map((e) => e.group).filter(Boolean))].sort();
       throw group
-        ? new BadInputError(`No collections are filed under "${clean(group)}". The groups this registry knows are: ${groups.join(", ")}.`, {
-            headline: `There is no group called "${clean(group).slice(0, 40)}". The groups are ${groups.join(", ")}.`,
+        ? new BadInputError(`No collections are filed under "${clean(group)}". The groups this registry knows are: ${groups.join(", ")}, and Candy for all of them.`, {
+            headline: `There is no group called "${clean(group).slice(0, 40)}". The groups are ${groups.join(", ")}, and Candy for all of them.`,
             next: "Pass one of those as group (any case), or name the collections yourself with collections. Nothing was read.",
           })
         : new BadInputError("Pass a group or a list of collections to scan.", {
@@ -7013,22 +7038,29 @@ registerTool(
       listings.sort((a, b) => (usableAsk(a.price) ?? Infinity) - (usableAsk(b.price) ?? Infinity));
       // The cheapest hundred settle the floor; beyond them only the rows that could be an answer are checked.
       const serialOf = new Map(listings.map((l) => [l, parseSerial(l.token?.name ?? null)] as const));
+      const named = (l: me.MeListing) => needle === null || matchesName(l, needle);
+      // "Charizard & HO-Oh EX Deck" is a Ho-Oh card: a row whose own name trait says otherwise comes after the ones it does not.
+      const detailOf = (l: me.MeListing) => (needle === null ? null : nameMatchDetail(l, needle));
+      const titleOnly = (l: me.MeListing) => { const d = detailOf(l); return d !== null && d.nameTrait !== null && !d.nameTrait.matched; };
+      const itselfFirst = (rows: me.MeListing[]) => (needle === null ? rows : [...rows.filter((l) => !titleOnly(l)), ...rows.filter(titleOnly)]);
+      /** By its name and number alone, whatever it costs. */
+      const asked = (l: me.MeListing) => named(l) && (anySerial || (serialOf.get(l) !== null && (lowestOnly || wanted.has(serialOf.get(l)!.serial))));
       const fits = (l: me.MeListing) => {
         const price = usableAsk(l.price);
-        return serialOf.get(l) !== null && (maxPriceSol === undefined || (price !== null && price <= maxPriceSol));
+        return named(l) && (anySerial || serialOf.get(l) !== null) && (maxPriceSol === undefined || (price !== null && price <= maxPriceSol));
       };
-      // Left out by maxPriceSol because the price is in another token or unreadable, which is not "dearer".
-      const unpriced = maxPriceSol === undefined ? 0 : listings.filter((l) => usableAsk(l.price) === null && serialOf.get(l) !== null && (lowestOnly || wanted.has(serialOf.get(l)!.serial))).length;
       const wantedRows = lowestOnly
         ? listings.filter(fits).sort((a, b) => serialOf.get(a)!.serial - serialOf.get(b)!.serial).slice(0, 40)
-        : listings.filter((l) => fits(l) && wanted.has(serialOf.get(l)!.serial)).slice(0, 100);
-      const toCheck = [...new Set([...listings.slice(0, 100), ...wantedRows])];
+        : itselfFirst(listings.filter((l) => fits(l) && asked(l))).slice(0, anySerial ? 40 : 100);
+      // Nothing by that name in this set: its floor is not what was asked.
+      const toCheck = needle !== null && wantedRows.length === 0 ? [] : [...new Set([...listings.slice(0, 100), ...wantedRows])];
       const judge = (rows: me.MeListing[]) => custodyOfListings(rows.map((l) => ({ mint: l.tokenMint, seller: l.seller, tokenAccount: l.tokenAddress, listingSource: l.listingSource })), { explainOwners: Math.max(100, rows.length) });
-      const custody = await judge(toCheck);
+      const custody = toCheck.length ? await judge(toCheck) : [];
       // All of the forty lowest can be dead: "the lowest listed is #151" was said past a live #46.
       let serialsLeft = false;
-      if (lowestOnly) {
-        const bySerial = listings.filter(fits).sort((a, b) => serialOf.get(a)!.serial - serialOf.get(b)!.serial);
+      if (lowestOnly || anySerial) {
+        const bySerial = itselfFirst(listings.filter(fits));
+        if (lowestOnly) bySerial.sort((a, b) => serialOf.get(a)!.serial - serialOf.get(b)!.serial);
         const verdict = new Map(toCheck.map((l, i) => [l, custody[i]!.state] as const));
         for (let at = 40; at < bySerial.length && bySerial.slice(0, at).every((l) => verdict.get(l) === "not-backed"); at += 40) {
           if (Date.now() - startedAt >= FIND_IN_GROUP_BUDGET_MS) { serialsLeft = true; break; }
@@ -7037,7 +7069,11 @@ registerTool(
           next.forEach((l, i) => { verdict.set(l, states[i]!.state); toCheck.push(l); custody.push(states[i]!); });
         }
       }
-      const deadSerials = lowestOnly ? 0 : toCheck.filter((l, i) => custody[i]!.state === "not-backed" && fits(l) && wanted.has(serialOf.get(l)!.serial)).length;
+      // A price in another token or an unreadable one is not "dearer": it is said, or the cheapest in SOL reads as the cheapest.
+      // With lowestOnly and no limit the price decides nothing.
+      const dead = new Set(toCheck.filter((_, i) => custody[i]!.state === "not-backed"));
+      const unpriced = lowestOnly && maxPriceSol === undefined ? 0 : listings.filter((l) => usableAsk(l.price) === null && asked(l) && !dead.has(l)).length;
+      const deadSerials = lowestOnly ? 0 : toCheck.filter((l, i) => custody[i]!.state === "not-backed" && fits(l) && asked(l)).length;
       const available = toCheck.map((l, i) => ({ l, custody: custody[i]! })).filter(row => row.custody.state !== "not-backed");
       const cheapHundred = new Set(listings.slice(0, 100));
       const cheapest = available.find((row) => cheapHundred.has(row.l));
@@ -7047,6 +7083,7 @@ registerTool(
         collection: c.name ?? c.requested,
         symbol: c.meSymbol,
         listingsRead: listings.length,
+        ...(needle !== null ? { listingsWithThatName: listings.filter(named).length } : {}),
         sawWholeBook: sawWholeBook && !firstRowsMissing && !serialsLeft,
         ...(firstRowsMissing ? { firstRowsNote: FIRST_ROWS_NOTE } : {}),
         listingsChecked: toCheck.length,
@@ -7068,21 +7105,22 @@ registerTool(
       });
       const withSerials = available
         .flatMap(({ l, custody }) => {
-          const s = parseSerial(l.token?.name ?? null);
-          const price = usableAsk(l.price);
-          return s && (maxPriceSol === undefined || (price !== null && price <= maxPriceSol)) ? [{ l, s, price, custody }] : [];
+          const s = serialOf.get(l) ?? null;
+          return fits(l) ? [{ l, s, price: usableAsk(l.price), custody }] : [];
         })
-        .sort((a, b) => a.s.serial - b.s.serial || (a.price ?? Infinity) - (b.price ?? Infinity));
-      const keep = lowestOnly ? withSerials.slice(0, 1) : withSerials.filter((x) => wanted.has(x.s.serial));
+        .sort((a, b) => Number(titleOnly(a.l)) - Number(titleOnly(b.l)) || (anySerial ? 0 : a.s!.serial - b.s!.serial) || (a.price ?? Infinity) - (b.price ?? Infinity));
+      const keep = lowestOnly ? withSerials.slice(0, 1) : anySerial ? withSerials.slice(0, 3) : withSerials.filter((x) => wanted.has(x.s!.serial));
       for (const { l, s, price, custody } of keep) {
         matches.push({
           collection: c.name ?? c.requested,
           symbol: c.meSymbol,
-          serial: s.serial,
-          editionSize: s.of,
+          serial: s?.serial ?? null,
+          editionSize: s?.of ?? null,
           name: clean(l.token?.name ?? ""),
+          ...(titleOnly(l) ? { nameMatch: `only in the title: its own ${detailOf(l)!.nameTrait!.traitType} is ${detailOf(l)!.nameTrait!.value}` } : {}),
           tokenMint: sol.venueAddress(l.tokenMint),
           priceSol: price,
+          ...(price === null ? { priceNote: l.otherToken ? "asked in another token than SOL; Magic Eden's page shows the amount" : "no readable price came with this listing" } : {}),
           floorSol: floor,
           // Only arithmetic on two numbers from the SAME read, so it cannot
           // describe a moment that never existed.
@@ -7094,16 +7132,20 @@ registerTool(
         });
       }
     }
-    matches.sort((a, b) => ((a.priceSol as number | null) ?? Infinity) - ((b.priceSol as number | null) ?? Infinity));
+    const byTitleOnly = (a: Record<string, unknown>, b: Record<string, unknown>) => Number("nameMatch" in a) - Number("nameMatch" in b);
+    matches.sort((a, b) => byTitleOnly(a, b) || ((a.priceSol as number | null) ?? Infinity) - ((b.priceSol as number | null) ?? Infinity));
     const nextStartAt = startAt + processed;
     const remaining = Math.max(0, chosen.length - nextStartAt);
     return ok({
       group: group ? clean(group) : null,
       summary: (() => {
         if (startAt >= chosen.length) return `Nothing was read: startAt ${startAt} is past the end of this set of ${chosen.length} collection(s).`;
-        const label = serials.map((n) => `#${n}`).join(" or ");
-        const one = (m: Record<string, unknown>) => `${typeof m.name === "string" && m.name ? m.name : `#${String(m.serial)}`} in ${String(m.collection)}${typeof m.priceSol === "number" ? `, ${m.priceSol} SOL` : ""}`;
-        const best = lowestOnly ? [...matches].sort((a, b) => (a.serial as number) - (b.serial as number))[0] : matches[0];
+        const numbers = serials.map((n) => `#${n}`).join(" or ");
+        const label = needle === null ? numbers : anySerial ? `"${needle}"` : `"${needle}" with ${numbers}`;
+        const byName = needle !== null && lowestOnly ? ` with "${needle}" in its name` : "";
+        const withThatName = scanned.reduce((n, s) => n + (typeof s.listingsWithThatName === "number" ? s.listingsWithThatName : 0), 0);
+        const one = (m: Record<string, unknown>) => `${typeof m.name === "string" && m.name ? m.name : `#${String(m.serial)}`} in ${String(m.collection)}${typeof m.priceSol === "number" ? `, ${m.priceSol} SOL` : ", at a price that is not in SOL or could not be read"}`;
+        const best = lowestOnly ? [...matches].sort((a, b) => byTitleOnly(a, b) || (a.serial as number) - (b.serial as number))[0] : matches[0];
         const under = maxPriceSol !== undefined ? ` at or below ${maxPriceSol} SOL` : "";
         // A collection whose read was refused before a single row came was counted as read, and "none has #1 listed" was said of it.
         const failedReads = scanned.filter((s) => s.error && !s.listingsRead).length;
@@ -7112,12 +7154,12 @@ registerTool(
         const total = (key: "listingsWithoutName" | "listingsWithoutSolPrice" | "serialsNotForSale") => scanned.reduce((n, s) => n + (typeof s[key] === "number" ? s[key] : 0), 0);
         const [unnamed, unpriced] = [total("listingsWithoutName"), total("listingsWithoutSolPrice")];
         const dead = total("serialsNotForSale");
-        const all = reached > 0 && partly === 0 && unnamed === 0 && unpriced === 0;
+        const all = reached > 0 && partly === 0 && unnamed === 0 && (unpriced === 0 || maxPriceSol === undefined);
         const goOn = remaining > 0 ? `The other ${remaining} are not read yet: call again with startAt ${nextStartAt}.` : null;
         const missed = [
           dead ? `${dead} ${best ? "more " : ""}listing(s) of ${label} on its book cannot be bought: the seller no longer holds the item.` : null,
-          unnamed ? `${unnamed} listing(s) came without a name, so their serials are not in this.` : null,
-          unpriced ? `${unpriced} listing(s) ${lowestOnly ? "with a serial" : `of ${label}`} ask a price in another token or one that could not be read, so they were not held against the limit.` : null,
+          unnamed ? `${unnamed} listing(s) came without a name, so ${needle === null ? "their serials are" : "they are"} not in this.` : null,
+          unpriced && !(best && anySerial && best.priceSol === null) ? `${unpriced} listing(s) ${lowestOnly ? "with a serial" : `of ${label}`} ask a price in another token or one that could not be read, so ${maxPriceSol === undefined ? "a cheaper one can be among them" : "they were not held against the limit"}.` : null,
           failedReads ? `${failedReads} could not be read just now: ask again in a minute.` : null,
           noSymbol.length ? `${noSymbol.length} have no Magic Eden page this server could match.` : null,
         ];
@@ -7125,23 +7167,28 @@ registerTool(
         return [
           `${reached} of ${chosen.length} collection(s) read${startAt > 0 ? `, from number ${startAt + 1}` : ""}: ${
             lowestOnly
-              ? best ? `the lowest serial ${all ? "listed" : "seen"} on Magic Eden${under} is #${String(best.serial)} (${one(best)})` : `no numbered listing${scanned.some((s) => typeof s.staleListingsExcluded === "number" && s.staleListingsExcluded > 0) ? " that can be bought" : ""} was ${all ? "found" : "seen in what was read"} on Magic Eden${under}`
+              ? best ? `the lowest serial${byName} ${all ? "listed" : "seen"} on Magic Eden${under} is #${String(best.serial)} (${one(best)})` : `no numbered listing${byName}${scanned.some((s) => typeof s.staleListingsExcluded === "number" && s.staleListingsExcluded > 0) ? " that can be bought" : ""} was ${all ? "found" : "seen in what was read"} on Magic Eden${under}`
+              : best && anySerial && best.priceSol === null ? `${withThatName} listing(s) have ${label} in the name on Magic Eden, and none that can be bought has a price in SOL that could be read; one is ${String(best.name)} in ${String(best.collection)}`
+              : best && anySerial ? `the cheapest ${label} on Magic Eden${under} ${remaining > 0 || startAt > 0 ? "in these " : ""}is ${one(best)}; ${withThatName} listing(s) have that name, and the cheapest three of each collection are shown`
               : best ? `${matches.length} listing(s) of ${label} on Magic Eden${under}, the cheapest ${one(best)}` : all ? `none has ${label} ${dead ? "for sale" : "listed"} on Magic Eden${under}` : `no ${label} was seen on Magic Eden${under} in what was read`
           }.`,
+          best && "nameMatch" in best ? "Every one of them has the name only in the title around it, not as its own." : null,
+          best && (best.chainCheck as { state?: string } | undefined)?.state !== "backed" ? "Whether its seller still holds that one could not be checked, so it may not be for sale." : null,
           goOn,
           partly ? `${partly} of them were read only in part, cheapest first, so a dearer listing can be missing.` : null,
           ...missed,
           "OpenSea and Tensor were not searched: find_listings does that for one collection.",
         ].filter(Boolean).join(" ");
       })(),
-      hunting: lowestOnly ? "the lowest serial listed in each collection" : `serial ${serials.join(" or ")}`,
+      hunting: (anySerial ? "any listing" : lowestOnly ? "the lowest serial listed in each collection" : `serial ${serials.join(" or ")}`) + (needle !== null ? ` with "${needle}" in its name` : ""),
       collectionsInGroup: chosen.length,
       scannedThisCall: processed,
       startAt,
       nextStartAt: remaining > 0 ? nextStartAt : null,
       remaining,
       matches,
-      scanned,
+      // A set without the name asked for is worth a line, not a report: twenty of them were most of the answer.
+      scanned: needle === null ? scanned : scanned.map((s) => (s.listingsWithThatName || s.error ? s : { collection: s.collection, listingsRead: s.listingsRead, listingsWithThatName: 0, sawWholeBook: s.sawWholeBook, ...(s.listingsWithoutName ? { listingsWithoutName: s.listingsWithoutName } : {}), ...(s.stale ? { stale: true } : {}) })),
       ...(stoppedForBudget
         ? {
             timeBudget: {

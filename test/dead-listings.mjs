@@ -82,6 +82,44 @@ await check("a listing that names no seller is not called dead for being in a wa
   assert.equal(d.deals.length, 3);
   for (const x of d.deals) assert.equal(x.chainCheck.state, "not-checked", x.chainCheck.why);
 });
+const judge = (n, price, more = {}) => ({ name: `Aaron Judge (${n}/250)`, price, ...more });
+const trout = (n, price) => ({ name: `Mike Trout (${n}/250)`, price });
+await check("a name search with an empty list of serials is a name search", async () => {
+  const d = await group({ rows: [trout(5, 1), judge(7, 2), judge(1, 3)] }, { player: "Aaron Judge", serials: [] });
+  assert.deepEqual(d.matches.map((m) => m.serial), [7, 1], d.summary);
+  assert.match(d.summary, /the cheapest "Aaron Judge" on Magic Eden is Aaron Judge \(7\/250\) in Okay Bears, 2 SOL/);
+});
+await check("a card whose own name is another's comes after the ones that are asked for", async () => {
+  const deck = { name: "2023 Aaron Judge & Shohei Ohtani Deck #12", price: 1, traits: { "Card Name": "Shohei Ohtani" } };
+  const own = { name: "2023 Series #13", price: 2, traits: { "Card Name": "Aaron Judge" } };
+  const d = await group({ rows: [deck, own] }, { nameContains: "Aaron Judge" });
+  assert.deepEqual(d.matches.map((m) => m.priceSol), [2, 1], d.summary);
+  assert.match(d.summary, /the cheapest "Aaron Judge" on Magic Eden is 2023 Series #13 in Okay Bears, 2 SOL/);
+  assert.match(d.matches[1].nameMatch, /title/);
+  const only = await group({ rows: [deck] }, { nameContains: "Aaron Judge" });
+  assert.match(only.summary, /has the name only in the title around it, not as its own/, only.summary);
+});
+await check("a price in another token is said beside the cheapest in SOL, and never called the cheapest", async () => {
+  const d = await group({ rows: [judge(7, 2), judge(2, 0, { usdc: 5 })] }, { nameContains: "Aaron Judge" });
+  assert.match(d.summary, /the cheapest "Aaron Judge" on Magic Eden is Aaron Judge \(7\/250\) in Okay Bears, 2 SOL/);
+  assert.match(d.summary, /1 listing\(s\) .*(?:another token|could not be read).*a cheaper one can be among them/, d.summary);
+  const only = await group({ rows: [trout(5, 1), judge(2, 0, { usdc: 5 })] }, { nameContains: "Aaron Judge" });
+  assert.match(only.summary, /none that can be bought has a price in SOL that could be read; one is Aaron Judge \(2\/250\)/, only.summary);
+  assert.doesNotMatch(only.summary, /the cheapest|null/);
+});
+await check("a listing nobody could check for its seller is not told as one that can be bought", async () => {
+  const d = await group({ rows: [judge(7, 2)], noChain: true }, { nameContains: "Aaron Judge" });
+  assert.match(d.summary, /Whether its seller still holds that one could not be checked, so it may not be for sale\./, d.summary);
+  const one = await find({ rows: [judge(7, 2)], noChain: true });
+  assert.match(one.summary, /whether its seller still holds that one could not be checked/, one.summary);
+});
+await check("a name is found the way people write it", async () => {
+  const rows = [{ name: "J.D. Martinez (4/250)", price: 1 }, { name: "Spider-Man #1", price: 2 }, judge(4, 3), { name: "Ronald Acu\u00f1a Jr. (1/250)", price: 4 }];
+  for (const [asked, price] of [["JD Martinez", 1], ["Spiderman", 2], ["Judge, Aaron", 3], ["Acuna", 4]]) {
+    const d = await group({ rows }, { nameContains: asked });
+    assert.deepEqual(d.matches.map((m) => m.priceSol), [price], `${asked}: ${d.summary}`);
+  }
+});
 
 console.log(`dead-listings: ${passed} passed, ${failed} failed`);
 if (failed > 0) process.exitCode = 1;

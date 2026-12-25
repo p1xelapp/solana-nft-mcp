@@ -264,7 +264,7 @@ without raising an error.
 | `get_wallet_profile` | holdings by collection, share of wallet and of supply, listed and compressed counts, floor ceiling with assumptions, wallet age |
 | `get_wallet_activity` | buys and sells, net flow, marketplace split, every flip with hold time and P&L, a behaviour label with its reason |
 | `get_collection_sales` | sales over a window: count, volume, median, buyers, sellers, per-day series, per-name breakdown, how far back the feed was read |
-| `find_in_group` | one edition number hunted across a whole family of collections, each match against its own floor |
+| `find_in_group` | a player, a character or an edition number hunted across a whole family of collections, each match against its own floor |
 | `find_listings` | cheapest-first listings, trait filters, a name filter that says what it matched, a lowest-serials mode, each ask against its trait floor on both marketplaces |
 | `get_top_traders` | the largest wallets in a collection by Magic Eden volume |
 | `get_trending` | Magic Eden's trending list and OpenSea's order; when neither has one, the busiest of the well-known collections, labelled as that |

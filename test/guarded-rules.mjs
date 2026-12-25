@@ -265,7 +265,15 @@ await check("a sale that failed on chain is not counted as the item changing han
   // The list calls it successful; the transaction itself says that it failed.
   const failedSale = changed("5wrdbZQq", (t) => { t.meta.err = { InstructionError: [0, { Custom: 6004 }] }; });
   const quiet = history.slice(3);
+  // With the moves left out and the sale failed, the account names the wallet the item was minted to.
+  const first = transactions.get(history.at(-1).signature);
+  const minted = [...first.transaction.message.instructions, ...(first.meta.innerInstructions ?? []).flatMap((i) => i.instructions)].find((i) => i.accounts?.[0] === CARD);
+  const after = HISTORY.getAccountInfo[CARD].result.value;
+  const bytes = Buffer.from(after.data[0], "base64");
+  unbase58(minted.accounts[4]).copy(bytes, 1);
+  accounts.set(CARD, { ...after, data: [bytes.toString("base64"), "base64"] });
   const r = await neverSold([{ ...history[0], signature: failedSale }, ...quiet]);
+  accounts.set(CARD, after);
   assert.equal(r.verdict, "confirmed", r.explanation);
   // Control: had it gone through, the item would have been sold.
   assert.equal((await neverSold([{ ...history[0], signature: real("5wrdbZQq") }, ...quiet])).verdict, "contradicted");

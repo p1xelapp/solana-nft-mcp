@@ -61,7 +61,8 @@ holds any is refused: nothing is sent, the text is not repeated, and the answer
 says to move what the wallet holds. A private key is told from a transaction
 signature by deriving its public half, so an ordinary signature is never refused.
 The check knows the usual ways of writing these, among them keys split over lines
-or in hexadecimal and phrases without spaces. It cannot take back what was typed:
+or in hexadecimal, a seed as 32 numbers and phrases without spaces. It does not
+know every way, a key cut into pieces for one. It cannot take back what was typed:
 the chat itself already has it, and the answer says that too.
 
 Links are relayed only as ordinary public https pages on the standard port:

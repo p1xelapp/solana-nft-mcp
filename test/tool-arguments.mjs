@@ -49,29 +49,56 @@ await check("null means not given, and text is read as the number, choice or lis
   is({ symbols: "Mad Lads" }, FLOORS, { symbols: ["Mad Lads"] });
   is({ group: "DC", serials: "1, 25", maxPriceSol: "0.5" }, GROUP, { group: "DC", serials: [1, 25], maxPriceSol: 0.5 });
   is({ serials: 1 }, GROUP, { serials: [1] });
+  // One number, or two?
+  is({ serials: "1,234" }, GROUP, { serials: "1,234" });
   is({ symbol: "x", traits: '[{"trait_type":"Fur","value":7}]' }, LISTINGS, { symbol: "x", traits: [{ traitType: "Fur", value: "7" }] });
   const choice = { properties: { claim: { type: "string", enum: ["supply", "never-traded"] } }, required: ["claim"] };
   is({ claim: "Never Traded" }, choice, { claim: "never-traded" });
 });
 await check("what could mean something else is left as it came, for the tool's own check", () => {
   is({ symbol: "x", limit: "three", lowestSerials: "yes" }, LISTINGS, { symbol: "x", limit: "three", lowestSerials: "yes" });
-  is({ symbol: "x", limit: "" }, LISTINGS, { symbol: "x", limit: "" });
+  is({ symbol: "x", limit: "" }, LISTINGS, { symbol: "x" });
   is({ symbols: "[broken" }, FLOORS, { symbols: ["[broken"] });
   for (const odd of [null, undefined, 5, [], "text", "[1]"]) is(odd, LISTINGS, {});
 });
 await check("another word for an argument is taken for it, the one the tool needs first", () => {
   is({ collection: "mad_lads" }, LISTINGS, { symbol: "mad_lads" });
   is({ name: "mad lads" }, LISTINGS, { symbol: "mad lads" });
-  is({ collection: "okay_bears", name: "Bear", name_contains: null }, LISTINGS, { symbol: "okay_bears", nameContains: "Bear" });
+  is({ collection: "okay_bears", player: "Bear", name_contains: null }, LISTINGS, { symbol: "okay_bears", nameContains: "Bear" });
+  // A word that may be the collection again, or no filter at all, is told and not used: it emptied the answer.
+  for (const word of ["name", "query", "search", "filter"]) is({ symbol: "okay_bears", [word]: "Okay Bears" }, LISTINGS, { symbol: "okay_bears" }, [word]);
+  // How many rows to show is not how much of a wallet to read.
+  is({ wallet: "w", limit: 100 }, { properties: { wallet: { type: "string" }, maxItems: { type: "integer" } }, required: ["wallet"] }, { wallet: "w" }, ["limit"]);
+  // A price in dollars is not one in SOL.
+  for (const word of ["currency", "currencyCode", "price_currency", "denomination", "unit"]) is({ group: "DC", maxPrice: 20, [word]: "USD" }, GROUP, { group: "DC" }, ["maxPrice", word]);
+  is({ group: "DC", maxPrice: 20 }, GROUP, { group: "DC", maxPriceSol: 20 });
   is({ Symbol: "mad_lads", lowest_serials: true }, LISTINGS, { symbol: "mad_lads", lowestSerials: true });
+  const group = { properties: { group: { type: "string" }, collections: { type: "array", items: { type: "string" } }, nameContains: { type: "string" } } };
+  for (const word of ["family", "league", "issuer", "brand"]) is({ [word]: "MLB" }, group, { group: "MLB" });
+  is({ collections: ["okay_bears"], brand: "Candy" }, group, { collections: ["okay_bears"] }, ["brand"]);
+  is({ collection: "okay_bears", league: "MLB" }, group, { collections: ["okay_bears"] }, ["league"]);
+  // "Nothing" is written in many ways.
+  for (const none of ["", " ", "N/A", "null", "undefined"]) {
+    is({ group: "MLB", nameContains: none }, group, { group: "MLB" });
+    is({ claim: "supply", collection: "C", signature: none }, { properties: { claim: { type: "string" }, subject: { type: "string" } }, required: ["claim", "subject"] }, { claim: "supply", subject: "C" });
+  }
+  // A sale is claimed of a transaction and an item: neither takes the other's place.
+  const claim = { properties: { claim: { type: "string" }, subject: { type: "string" }, item: { type: "string" } }, required: ["claim", "subject"] };
+  is({ claim: "sale", mint: "M", signature: "S" }, claim, { claim: "sale", subject: "S", item: "M" });
   // The tool's own name wins, and the other word is said to be unused.
   is({ symbol: "mad_lads", collection: "okay_bears" }, LISTINGS, { symbol: "mad_lads" }, ["collection"]);
 });
 await check("a trait filter is read in the ways it is written", () => {
   const filter = (traits, wanted, unused = []) => is({ symbol: "x", traits }, LISTINGS, { symbol: "x", traits: wanted }, unused);
   const red = [{ traitType: "Fur", value: "Red" }];
-  for (const way of [{ Fur: "Red" }, [{ Fur: "Red" }], "Fur: Red", "Fur=Red", ["Fur: Red"], ["Fur", "Red"], [["Fur", "Red"]], { trait_type: "Fur", value: "Red" }, [{ name: "Fur", value: "Red" }], '{"Fur":"Red"}']) filter(way, red);
-  filter({ Fur: "Red", Eyes: "Blue" }, [...red, { traitType: "Eyes", value: "Blue" }]);
+  for (const way of [{ Fur: "Red" }, [{ Fur: "Red" }], "Fur: Red", "Fur=Red", ["Fur: Red"], [["Fur", "Red"]], { trait_type: "Fur", trait_value: "Red" }, { trait: "Fur", option: "Red" }, { traitName: "Fur", traitValue: "Red" }, { trait_type: "Fur", value: "Red" }, [{ name: "Fur", value: "Red" }], [{ type: "Fur", option: "Red" }], [{ name: "Fur", val: "Red" }], { category: "Fur", trait_value: "Red" }, '{"Fur":"Red"}']) filter(way, red);
+  // The same words can be traits themselves.
+  filter({ Type: "Fire", Category: "Pokemon" }, [{ traitType: "Type", value: "Fire" }, { traitType: "Category", value: "Pokemon" }]);
+  for (const way of [{ Fur: "Red", Eyes: "Blue" }, "Fur: Red, Eyes: Blue", ["Fur: Red", "Eyes: Blue"]]) filter(way, [...red, { traitType: "Eyes", value: "Blue" }]);
+  // Two values, or a trait and its value: the tool refuses it with the right form.
+  filter(["Red", "Blue"], ["Red", "Blue"]);
+  filter("Mouth: Grin, wide", ["Mouth: Grin, wide"]);
+  filter({ attribute: "Fur", is: "Red" }, [{ traitType: "Fur" }], ["is"]);
   // What it does not have is told, and a half filter is left for the tool to refuse.
   filter([{ traitType: "Fur", value: "Red", operator: "not" }], red, ["operator"]);
   filter("Red", ["Red"]);

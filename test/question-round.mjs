@@ -87,7 +87,7 @@ check("a Magic Eden page that fails after the first leaves the listings read bef
   assert.match(d.text, /then Magic Eden did not answer for the next page: dearer listings were not read/);
   // #7 is on a page that was refused: "0 listing(s) shown" alone reads as "not for sale".
   const seven = await ask("find_listings", { symbol: "okay_bears", nameContains: "#7" }, { QUESTION_ME: "page-two-down" });
-  assert.match(seven.summary, /Okay Bears: 0 Magic Eden listing\(s\) shown\. Magic Eden did not answer for the rest of its list, so only its 100 cheapest listings were looked through and a match can be missing: ask again in a minute\./, seven.summary);
+  assert.match(seven.summary, /Okay Bears, only items with "#7" in the name: 0 Magic Eden listing\(s\) shown\. Magic Eden did not answer for the rest of its list, so only its 100 cheapest listings were looked through and a match can be missing: ask again in a minute\./, seven.summary);
 });
 
 check("a card of thirty traits is told by the ones that say what it is", async () => {
@@ -159,6 +159,79 @@ check("sales on every marketplace: what is missing is said, for a collection the
   assert.match(plain.summary, /Tensor's own sales are not in these lists/, plain.summary);
   const scan = await ask("get_recent_sales", { collection: "okay_bears", chainScan: true });
   assert.match(scan.summary, /not Metaplex Core, and the chain scan reads sales of Core collections only/, scan.summary);
+});
+
+check("the cheapest of a name is found across collections, and the answer keeps to that name", async () => {
+  const d = await ask("find_in_group", { collections: ["okay_bears"], nameContains: "bear" });
+  assert.match(d.summary, /1 of 1 collection\(s\) read: the cheapest "bear" on Magic Eden is Okay Bear #250 in [^,]*, 1 SOL; 250 listing\(s\) have that name/, d.summary);
+  assert.deepEqual(d.matches.map((m) => m.serial), [250, 249, 248]);
+  assert.equal(d.hunting, 'any listing with "bear" in its name');
+  // The assistant's own word for it, together with a number, and with the lowest number.
+  const numbered = await ask("find_in_group", { collections: ["okay_bears"], player: "Bear", serials: [24] });
+  assert.match(numbered.summary, /1 listing\(s\) of "Bear" with #24 on Magic Eden/, numbered.summary);
+  const lowest = await ask("find_in_group", { collections: ["okay_bears"], nameContains: "Bear", lowestOnly: true });
+  assert.match(lowest.summary, /the lowest serial with "Bear" in its name listed on Magic Eden is #1 \(/, lowest.summary);
+  const none = await ask("find_in_group", { collections: ["okay_bears"], nameContains: "Aaron Judge" });
+  assert.match(none.summary, /none has "Aaron Judge" listed on Magic Eden/, none.summary);
+  assert.equal(none.matches.length, 0);
+  assert.equal(none.scanned[0].listingsWithThatName, 0);
+});
+
+check("a name sent beside the collection does not empty the answer", async () => {
+  const d = await ask("find_listings", { symbol: "okay_bears", name: "Okay Bears", limit: 3 });
+  assert.match(d.summary, /3 Magic Eden listing\(s\) shown/, d.summary);
+  assert.match(d.summary, /Not used: "name"/, d.summary);
+});
+
+check("Candy as a whole, its comics and its cards are answered as families", async () => {
+  for (const [query, count] of [["what candy collections are there", 403], ["candy digital", 403], ["DC Comics NFTs", 272], ["all mlb cards", 105]]) {
+    for (const tool of ["identify", "search_collections"]) {
+      const d = await ask(tool, { query });
+      const said = /(\d+) collections on Solana in the list bundled here/.exec(d.summary);
+      assert.ok(said && Number(said[1]) >= count, `${tool} ${query}: ${d.summary.slice(0, 200)}`);
+      assert.ok(d.text.length < 30_000, `${tool} ${query}: ${d.text.length}`);
+    }
+  }
+  // One of them by name is still that one.
+  assert.doesNotMatch((await ask("search_collections", { query: "candy batman" })).summary, /has \d+ collections on Solana/);
+  const all = await ask("find_in_group", { group: "candy", nameContains: "Judge", batch: 1 });
+  assert.ok(!all.isError, all.text.slice(0, 300));
+  assert.match(all.text, /of 40\d/);
+});
+
+check("the latest drop is answered in the search too", async () => {
+  const d = await ask("search_collections", { query: "latest candy drop" });
+  assert.match(d.summary, /^The newest of Candy Digital's collections on Solana, by the day the first item of each appeared there: /);
+  assert.ok(d.results.length > 0 && d.results.length <= 15);
+  for (let i = 1; i < d.results.length; i++) assert.ok(d.results[i - 1].onSolanaSince >= d.results[i].onSolanaSince);
+});
+
+check("when a collection came out is said first, and never made up", async () => {
+  const d = await ask("identify", { query: "when did 2026 MLB Postseason ICONs come out" });
+  assert.match(d.summary, /^The first item of "2026 MLB Postseason ICONs" appeared on Solana on 2026-12-23\. (?!Candy moved)/, d.summary);
+  assert.equal(d.query, "when did 2026 MLB Postseason ICONs come out");
+  // An older release was moved there, so its day is not the day it came out.
+  assert.match((await ask("identify", { query: "when did 2022 All-Star ICONs come out" })).summary, /^(?:The first item of [^.]* appeared on Solana on 2026-0[678]-\d\d\. Candy moved its older releases to Solana from June to August 2026, so that can be the day it arrived there|The day it came out is not in the list bundled here)/);
+  // DeGods is from 2021, and the oldest item under its address of today from May 2024: no other project's day is told.
+  for (const other of ["mad lads", "degods"]) assert.match((await ask("identify", { query: `when did ${other} come out` })).summary, /^The day it came out is not in the list bundled here; get_asset_provenance on one of its earliest items/, other);
+  assert.doesNotMatch((await ask("identify", { query: "mad lads" })).summary, /appeared on Solana on|came out/);
+  assert.doesNotMatch((await ask("identify", { query: "when did zorblax nine come out" })).summary, /appeared on Solana on/);
+});
+
+check("one word of a phone token's name is not that token", async () => {
+  const d = await ask("identify", { query: "saga" });
+  assert.doesNotMatch(d.summary, /no market and no floor/, d.summary);
+  assert.match(d.text, /saga-genesis-token/, "it is named as another thing");
+  assert.match((await ask("identify", { query: "saga genesis token" })).summary, /no market and no floor/);
+});
+
+check("a question about graded cards is told where those trade", async () => {
+  for (const [query, kind] of [["cheapest psa 10 charizard", "Pokemon"], ["pokemon cards on solana", "Pokemon"], ["one piece cards", "One Piece"], ["nfl cards", "Football"], ["graded cards", null]]) {
+    const d = await ask("identify", { query });
+    assert.match(d.summary, kind ? new RegExp(`^Graded ${kind} cards trade on Solana as items of Collector Crypt`) : /^Graded cards trade on Solana as items of Collector Crypt/, `${query}: ${d.summary.slice(0, 200)}`);
+    assert.match(d.summary, /find_listings with symbol collector_crypt/);
+  }
+  for (const query of ["football", "mad lads", "magic eden cards"]) assert.doesNotMatch((await ask("identify", { query })).summary, /^Graded/, query);
 });
 
 check("a number that is in no collection's name comes first", async () => {

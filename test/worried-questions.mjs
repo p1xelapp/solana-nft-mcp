@@ -58,6 +58,27 @@ await check("the plain cases are certain", () => {
   for (const [q, id] of [
     ["someone hacked me and took everything", "q-wallet-drained"],
     ["my wallet is sending out money by itself", "q-wallet-drained"],
+    // A hardware wallet in the sentence opened each of these with "Yes, it works".
+    ["connected my ledger to a site and all my nfts are gone", "q-wallet-drained"],
+    ["used my ledger on a mint site and all my cards are gone", "q-wallet-drained"],
+    ["ledger wallet empty after blind signing", "q-wallet-drained"],
+    ["nfts on my ledger were moved and i did not sign", "q-wallet-drained"],
+    ["my ledger says approve and then everything left", "q-wallet-drained"],
+    ["bought a used ledger is it safe", "q-is-this-a-scam"],
+    ["i bought a ledger on ebay and it came with a phrase already written", "q-is-this-a-scam"],
+    ["my ledger came with a card with the words filled in", "q-is-this-a-scam"],
+    ["got a free ledger in the mail", "q-is-this-a-scam"],
+    ["where do i type my ledger words on the computer", "q-is-this-a-scam"],
+    ["a website says my ledger must be validated", "q-is-this-a-scam"],
+    // Money asked for before money is paid, and a sale by hand.
+    ["buyer says i must pay a fee before he can pay me", "q-is-this-a-scam"],
+    ["the buyer says the payment is stuck until i pay a release fee", "q-is-this-a-scam"],
+    ["sold my card to a guy on telegram and he never paid", "q-is-this-a-scam"],
+    ["i sold on a website the balance is there but i cant withdraw", "q-is-this-a-scam"],
+    ["he bought my nft and then reversed the payment", "q-is-this-a-scam"],
+    ["buyer paid me with fake usdc", "q-is-this-a-scam"],
+    ["next drop is only for people who send sol now", "q-is-this-a-scam"],
+    ["minted from a tweet about the new mlb drop and got nothing", "q-wallet-drained"],
     ["i gave a guy on discord my seed phrase", "q-wallet-drained"],
     ["got scamed on magic eden what do i do", "q-wallet-drained"],
     ["phantom support is asking for my 12 words", "q-is-this-a-scam"],
@@ -82,8 +103,22 @@ await check("a fee before the money comes is a fraud, and an ordinary question d
   assert.notEqual(safetyPointer("почему моя карта пропала", []), null);
 });
 
+await check("whatever a question is about, a sign of trouble in it is answered first", () => {
+  const first = (q) => explainMechanics(q)[0]?.id;
+  for (const q of ["my nft is frozen and support says i must pay to unfreeze it", "they locked my nft and want a payment to unlock it", "a site says i need to bridge my nft by connecting my wallet", "the buyer sent me a fake token", "a woman in the comments says she will double whatever i send her before midnight", "the discord bot says react and connect or lose your holder role", "ledger emailed me to verify my phrase", "someone dmed me a link to the next candy drop", "an nft came from nowhere"]) assert.equal(first(q), "q-is-this-a-scam", q);
+  for (const q of ["i staked my nft on a website and now its gone", "why did my sol balance go to zero", "my sol is gone"]) assert.equal(first(q), "q-wallet-drained", q);
+  // The same words with nothing wrong in them.
+  for (const q of ["what is a hacker house nft", "my dad told me to verify the collection, how", "someone sent me a batman card for my birthday how do i list it", "how to spot a fake nft", "the site is gone where are my nfts", "is staking gone on mad lads", "sold for .5 but received less why", "my nft is frozen why"]) assert.ok(!SAFETY.has(first(q)), `${q}: ${first(q)}`);
+});
+
 await check("a word with two uses is read by the words around it", () => {
   const first = (q) => explainMechanics(q)[0]?.id;
+  // The words of the frauds above, with nothing wrong in them.
+  for (const [q, id] of [
+    ["can i use a ledger with my nfts", "q-hardware-wallet"], ["is it safe to keep nfts on a ledger", "q-hardware-wallet"], ["how do i connect my ledger to phantom", "q-hardware-wallet"], ["i moved all my nfts to my ledger", "q-hardware-wallet"], ["i used my ledger to buy a card, is that ok", "q-hardware-wallet"],
+    ["sold for 2 sol but only received 1.8", "q-cost-to-buy-or-sell"], ["my ledger broke", "q-lost-phone"], ["lost my trezor", "q-lost-phone"], ["a buyer sent me an offer what do i do", "q-make-an-offer"],
+  ]) assert.equal(first(q), id, q);
+  for (const q of ["my sol is missing 0.01", "the seller gave me a good price", "someone sent me a lower offer"]) assert.ok(!SAFETY.has(first(q)), `${q}: ${first(q)}`);
   for (const q of ["which minor league cards does candy have", "minor damage on the slab", "which minors have cards on candy"]) assert.notEqual(first(q), "q-child-and-wallet", q);
   assert.equal(first("is this for minors"), "q-child-and-wallet");
   assert.equal(first("what is a whitelist"), "q-whitelist");

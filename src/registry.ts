@@ -27,6 +27,8 @@ export interface RegistryEntry {
    * listed on Magic Eden (12 to 40 each), whose own records are verified members.
    */
   collectionMint?: string;
+  /** The day its first item appeared on Solana. For an older release that was moved here, that is the day it arrived. */
+  onSolanaSince?: string;
   /** Its items cannot be sold, so whatever a marketplace has under its name is something else. `notes` says why. */
   noMarket?: true;
   /** Other addresses of the same project, for one that keeps its items in more than one collection. */
@@ -448,11 +450,29 @@ interface CandyRow {
   category: string;
 }
 
+/**
+ * The three groups the file uses, from the words Candy puts in a collection's
+ * name; "Other" when the name does not tell. A comic is written with the years
+ * of its run and the number of the issue: "Aquaman (2025-) #4".
+ */
+export const candyGroup = (name: string): "MLB" | "DC" | "Other" =>
+  /\bdc\b|\bcomics?\b|\(\d{4}(?:\s?-\s?(?:\d{4})?)?\)\s*#\s?\d|\ball-star superman\b/i.test(name)
+    ? "DC"
+    : /\b(?:mlb|baseball|icons?|stadium|world series|all-star|postseason|home run|opening day|hall of fame|play(?:er)?s? of the (?:day|week|month))\b|^20\d\d (?:tickets|jerseys|gems|(?:inaugural|milestone) mark)\b/i.test(name)
+      ? "MLB"
+      : /\b(?:batman|superman|wonder woman|absolute|joker|justice league)\b/i.test(name)
+        ? "DC"
+        : "Other";
+
+/** The day the bundled list of Candy's collections was read. */
+export let candyListReadOn: string | null = null;
+
 function loadCandyCollections(): RegistryEntry[] {
   let rows: CandyRow[] = [];
   try {
-    const file = createRequire(import.meta.url)("../data/candy-collections.json") as { collections?: CandyRow[] };
+    const file = createRequire(import.meta.url)("../data/candy-collections.json") as { takenAt?: string; collections?: CandyRow[] };
     rows = Array.isArray(file.collections) ? file.collections : [];
+    if (typeof file.takenAt === "string") candyListReadOn = file.takenAt;
   } catch {
     return [];
   }
@@ -548,6 +568,27 @@ function loadKnownCollections(): RegistryEntry[] {
 
 REGISTRY.push(...loadKnownCollections());
 
+/**
+ * The day the first item of each Candy collection appeared on Solana, by the
+ * collection's address: read once from that item's oldest transaction, because
+ * it never changes. scripts/first-days.mjs reads the ones that are missing, and
+ * says why no other project's collections are in it.
+ */
+function addFirstDays(): void {
+  let days: Record<string, unknown> = {};
+  try {
+    days = (createRequire(import.meta.url)("../data/first-days.json") as { days?: Record<string, unknown> }).days ?? {};
+  } catch {
+    return;
+  }
+  for (const e of REGISTRY) {
+    const day = days[e.coreCollection ?? ""];
+    if (e.group && typeof day === "string" && /^20\d\d-\d\d-\d\d$/.test(day)) e.onSolanaSince = day;
+  }
+}
+
+addFirstDays();
+
 /** True when the registry records that OpenSea files several collections under this slug. */
 export function isOpenSeaGroupSlug(slug: string): boolean {
   return REGISTRY.some((e) => e.openseaGroup === true && e.openseaSlug === slug);
@@ -604,6 +645,62 @@ const parted = (s: string) => (/[a-z][A-Z]/.test(s) ? `${s} ${s.replace(/([a-z])
 /** Whether a run-together key is this entry's name, one of its other names, or its symbol. */
 export const namedRunTogether = (e: Pick<RegistryEntry, "name" | "meSymbol" | "aliases">, key: string): boolean => key !== "" && [e.name, e.meSymbol, ...(e.aliases ?? [])].some((n) => n !== undefined && runTogetherKey(n) === key);
 
+/** Words around a family's name that say nothing about which collection is meant. */
+const AROUND_A_FAMILY = /\b(?:comics?|cards?|comic ?books?|baseball|collectibles?|nfts?|collections?|digital|items?|sets?|drops?|all|every|each|which|what|how many|are|is|there|exist|does|do|you|have|has|the|list|of|show|me|by|from|on|solana|and|s)\b/g;
+
+/**
+ * A whole family asked for by name: "Candy", "all DC comics", "what Candy
+ * collections are there". The last was answered with the two collections that
+ * have the word "Collections" in their own name, out of 403 (2026-12-24).
+ */
+export function familyAsked(query: string): { family: "candy" | "dc" | "mlb"; entries: RegistryEntry[]; wording: string } | null {
+  const bare = query.normalize("NFKC").toLowerCase().replace(/[^a-z0-9]+/g, " ").replace(/\bcandys\b/g, "candy").replace(AROUND_A_FAMILY, " ").replace(/\s+/g, " ").trim();
+  const said = /^(?:candy )?(dc|mlb)(?: candy)?$|^candy$/.exec(bare);
+  // "MLB The Show" is a video game.
+  if (!said || /\bmlb the show\b/i.test(query)) return null;
+  // Candy's comics are DC's and its baseball cards MLB's, also when only the kind is said.
+  const family = (said[1] ?? (/\bcomics?\b|\bcomic ?books?\b/i.test(query) ? "dc" : /\bbaseball\b/i.test(query) ? "mlb" : "candy")) as "candy" | "dc" | "mlb";
+  const of = (g: string) => REGISTRY.filter((e) => e.group === g);
+  const entries = family === "candy" ? REGISTRY.filter((e) => e.group) : of(family.toUpperCase());
+  const what =
+    family === "candy"
+      ? `Candy Digital has ${entries.length} collections on Solana in the list bundled here: ${of("DC").length} of DC comics, ${of("MLB").length} of MLB and ${of("Other").length} others`
+      : `Candy Digital's ${family === "dc" ? "DC comics" : "MLB cards"} are ${entries.length} collections on Solana in the list bundled here`;
+  return { family, entries, wording: `${what}, and a newer drop can be missing from it. Each comic issue or card set is a collection of its own.` };
+}
+
+const NEWEST = /\b(?:latest|newest|new|recent|recently|last|just|released?|releases|dropped|launched|came out|come out|added|any|anything|something|this (?:week|month)|today|yesterday|now|when|was|were|did|has|been|most|put out|out)\b/g;
+/** Collections Candy named as a try-out of its own. */
+const A_TRIAL = /\b(?:test|prototype)\b/i;
+
+/**
+ * "What is the latest Candy drop", "new DC comics on Candy": the family, the
+ * newest first. It was answered with whatever has the word "new" in its name.
+ */
+export function newestAsked(query: string): ReturnType<typeof familyAsked> {
+  const q = query.normalize("NFKC").toLowerCase().replace(/[^a-z0-9]+/g, " ");
+  if (!/\b(?:latest|newest|new|recent|recently|last|dropped|released|launched|this (?:week|month))\b/.test(q) || /\b(?:sales?|sold|buyers?|sellers?|prices?|listings?)\b/.test(q)) return null;
+  const family = familyAsked(q.replace(NEWEST, " "));
+  if (!family) return null;
+  const known = family.entries.filter((e) => e.onSolanaSince);
+  const trials = known.filter((e) => A_TRIAL.test(e.name)).length;
+  const entries = known.filter((e) => !A_TRIAL.test(e.name)).sort((a, b) => b.onSolanaSince!.localeCompare(a.onSolanaSince!) || a.name.localeCompare(b.name));
+  const whose = family.family === "candy" ? "Candy Digital's collections" : family.family === "dc" ? "Candy Digital's DC comics" : "Candy Digital's MLB cards";
+  if (entries.length === 0) {
+    return { family: family.family, entries, wording: `On which day each of ${whose} first appeared on Solana is not known in this copy of the list, so which of the ${family.entries.length} is the newest cannot be said from it.` };
+  }
+  const undated = family.entries.length - known.length;
+  return {
+    family: family.family,
+    entries,
+    wording:
+      `The newest of ${whose} on Solana, by the day the first item of each appeared there: ${entries.slice(0, 5).map((e) => `${e.name.replace(/^Candy Digital - /, "")} (${e.onSolanaSince})`).join(", ")}. ` +
+      `Candy moved nearly all of its older releases to Solana from June to August 2026, so a day in those months can be when an old release arrived there, not when it first came out.` +
+      (undated ? ` The day of ${undated} of the ${family.entries.length} is not known, and they are not in this order.` : "") +
+      (trials ? ` ${trials} that Candy named as a test or a prototype are left out.` : ""),
+  };
+}
+
 export function searchRegistry(query: string): RegistryEntry[] {
   // "Gen 2" and "Gen2" are one token, and a one-character token that is a
   // number is kept: dropping it ranked SMB Gen3 first for "SMB Gen 2".
@@ -611,8 +708,8 @@ export function searchRegistry(query: string): RegistryEntry[] {
   const q = norm(query).trim();
   if (!q) return REGISTRY;
   // "DC comics" and "MLB cards" name a whole group, as "DC" and "MLB" do.
-  const bare = q.replace(/\b(?:comics?|cards?|collectibles?|nfts?|collections?)\b/g, " ").trim();
-  if (bare !== q && /^(?:dc|mlb)$/.test(bare)) return searchRegistry(bare);
+  const family = familyAsked(query) ?? newestAsked(query);
+  if (family?.entries.length) return family.entries;
   // "The Bullpen" matched 89 collections on "the" alone, and the right one sat
   // below them. A query made of nothing but such words still searches them.
   const words = q.split(/\s+/).filter((t) => t.length > 1 || /\d/.test(t));
@@ -629,7 +726,10 @@ export function searchRegistry(query: string): RegistryEntry[] {
   // Where it is sold is not its name: "popular on opensea" matched the one
   // entry with OpenSea in its id, on that word alone.
   const unsold = q.replace(/\b(?:magic\s*eden|opensea|tensor)\b/g, " ").split(/\s+/);
-  const naming = terms.filter((t) => unsold.includes(t));
+  const named = terms.filter((t) => unsold.includes(t));
+  // Nor is the kind of thing it is: "the watchmen comics" was offered Whiz Comics #2 for the word they share.
+  const telltale = named.filter((t) => !/^(?:comics?|cards?|nfts?|collections?|collectibles?|series|digital|issues?)$/.test(t));
+  const naming = telltale.length ? telltale : named;
   const key = collectionNameKey(query);
   const together = runTogetherKey(query);
   const scored = REGISTRY.map((e) => {

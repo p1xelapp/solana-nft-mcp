@@ -645,10 +645,12 @@ async function rpc<T>(method: string, params: unknown[], trace?: RpcTrace, pin?:
       // Others that were queued with this one may have taken the room it waited for.
       for (let room = untilRoomMs(ep.url, method); room > 0 && room <= SHORT_PAUSE_MS && room + 1_000 < budgetLeftMs() && originPauseLeftMs(ep.url, method) === 0; room = untilRoomMs(ep.url, method)) await sleep(room, signal);
       // Another caller may have received a pause while this one was queued.
+      // And with no time left to wait for room, a request sent anyway is refused and pauses the next question.
       const queuedPause = originPauseLeftMs(ep.url, method);
-      if (queuedPause > 0) {
+      const noRoom = untilRoomMs(ep.url, method);
+      if (queuedPause > 0 || noRoom > 0) {
         pausedHere.add(ep.url);
-        lastErr = new RateLimitedEndpoint(`asked for a pause; ${Math.ceil(queuedPause / 1000)} s of it is left`);
+        lastErr = new RateLimitedEndpoint(queuedPause > 0 ? `asked for a pause; ${Math.ceil(queuedPause / 1000)} s of it is left` : `has a rate limit for this kind of read, and it is used up for ${Math.ceil(noRoom / 1000)} s`);
         break;
       }
       const ms = attemptMs(ep.url, HISTORY_METHODS.has(method) ? HISTORY_ATTEMPT_MS : 12_000);

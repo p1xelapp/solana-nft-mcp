@@ -1,7 +1,9 @@
 // One older collection (okay_bears) whose list on Magic Eden is built from BOOK,
 // a JSON object in the environment: n listings at 1 SOL and up, `dead` of them in
 // somebody else's wallet (a count of the cheapest, or a list of positions), and
-// `fail`, the offsets of the listing page that are refused.
+// `fail`, the offsets of the listing page that are refused. Or `rows`, each with
+// its own name, price, traits, a price in USDC, and whether it is dead; with
+// `noChain` nobody can say who holds an item.
 import "./endpoint-probes.mjs";
 import dns from "node:dns/promises";
 import { address, unbase58 } from "./core-bytes.mjs";
@@ -13,8 +15,8 @@ const BUYER = "HaRn6167N9tRH3XazRYfKmioE4okKhhxJ56FDirUnSq4";
 const SELLER = address("a seller of bears");
 const GROUP = address("the group the bears belong to");
 const conf = JSON.parse(process.env.BOOK ?? "{}");
-const N = conf.n ?? 250;
-const isDead = (i) => (Array.isArray(conf.dead) ? conf.dead.includes(i) : i < (conf.dead ?? 0));
+const N = conf.rows?.length ?? conf.n ?? 250;
+const isDead = (i) => conf.rows ? conf.rows[i].dead === true : (Array.isArray(conf.dead) ? conf.dead.includes(i) : i < (conf.dead ?? 0));
 const rows = Array.from({ length: N }, (_, i) => ({
   pdaAddress: address(`listing ${i}`),
   tokenMint: address(`bear ${i}`),
@@ -26,6 +28,12 @@ const rows = Array.from({ length: N }, (_, i) => ({
   // The dearest has the lowest number, as it often is.
   token: { mintAddress: address(`bear ${i}`), name: `Okay Bear #${N - i}`, collection: "okay_bears" },
 }));
+for (const [i, own] of (conf.rows ?? []).entries()) {
+  rows[i].price = own.usdc ? 0 : own.price;
+  if (own.usdc) rows[i].priceInfo = { splPrice: { rawAmount: String(own.usdc * 1e6), address: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", decimals: 6 } };
+  rows[i].token.name = own.name;
+  if (own.traits) rows[i].token.attributes = Object.entries(own.traits).map(([trait_type, value]) => ({ trait_type, value }));
+}
 const accounts = new Map(rows.map((r, i) => [r.tokenAddress, [r.tokenMint, isDead(i) ? BUYER : ESCROW]]));
 const mints = new Set(rows.map((r) => r.tokenMint));
 
@@ -49,6 +57,7 @@ globalThis.fetch = async (input, init) => {
     const { id = 1, method, params } = JSON.parse(init.body);
     const answer = (result) => json({ jsonrpc: "2.0", id, result });
     const context = { slot: 100 };
+    if (conf.noChain) return json({ jsonrpc: "2.0", id, error: { code: 429, message: "Too many requests" } }, 429);
     if (method === "getMultipleAccounts") return answer({ context, value: params[0].map((a) => account(a, params[1]?.dataSlice)) });
     if (method === "getAccountInfo") return answer({ context, value: account(params[0], params[1]?.dataSlice) });
     if (method === "getAsset")

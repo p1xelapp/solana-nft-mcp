@@ -10,11 +10,14 @@
  * a transaction is found in which the key itself signed an item into it, and
  * the rest are listed and left out. An address is never taken out here. Run
  * scripts/issuers.mjs after --write, then npm test.
+ * scripts/first-days.mjs then reads the day each new one appeared, which is
+ * what "the newest drop" is answered by.
  */
 import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import * as sol from "../dist/sources/solana.js";
+import { candyGroup as group } from "../dist/registry.js";
 import { collectionIssuerLive, currentIssuerKeys } from "../dist/issuers.js";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -35,8 +38,6 @@ if (fresh.length === 0) {
   console.log("Nothing new.");
   process.exit(0);
 }
-/** The three groups the file uses, from the words Candy puts in a collection's name. */
-const group = (name) => (/\b(?:mlb|baseball|icons?|stadium|world series|all-star)\b/i.test(name) ? "MLB" : /\b(?:dc|batman|superman|wonder woman|absolute|joker|comics?|justice league)\b/i.test(name) ? "DC" : "Other");
 const signed = [];
 for (const c of fresh.sort((a, b) => a.name.localeCompare(b.name))) {
   const { verdict, signedItem } = await collectionIssuerLive(c.address, c.key, c.numMinted, { deadlineMs: 30_000 });
@@ -51,4 +52,4 @@ const collections = [...data.collections, ...signed.map((c) => ({ address: c.add
 const categories = {};
 for (const c of collections) categories[c.category] = (categories[c.category] ?? 0) + 1;
 writeFileSync(file, `${JSON.stringify({ ...data, takenAt: new Date().toISOString().slice(0, 10), count: collections.length, categories, collections }, null, 1)}\n`);
-console.log(`Wrote ${collections.length} collections. Next: node scripts/issuers.mjs`);
+console.log(`Wrote ${collections.length} collections. Next: node scripts/issuers.mjs, then node scripts/first-days.mjs`);

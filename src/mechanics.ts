@@ -1557,6 +1557,20 @@ export const MECHANICS: MechanicsEntry[] = [
     keywords: ["palm", "palm network", "root network", "candy move", "candy moved", "moved to solana", "candy migration", "migrate my candy", "old candy account", "deadline", "not migrated", "legacy", "reactivate", "when did candy"],
   },
   {
+    id: "q-next-drop",
+    category: "question",
+    title: "When is the next drop, and what is the newest one?",
+    plain:
+      "This server reads what is already on Solana, so it cannot see a drop before it happens, and it knows of no free list of coming ones. A project announces its drops on its own site and social accounts. For what is already out, ask search_collections for \"newest Candy collections\": it gives the latest by the day they appeared on Solana and looks on the chain for any that came after its list.",
+    pitfall:
+      "A link to a surprise drop, an early mint or a whitelist place from somebody you do not know is one of the usual ways wallets are emptied. Go to the project's own site by an address you already know, and compare the collection's address with the one the project gives.",
+    documented: "Observed: the marketplaces' public listings carry no Candy drop before it is on chain.",
+    verified: true,
+    source: "https://blog.candy.io/candy-collectibles-migration-to-solana-what-fans-need-to-know/",
+    sourceRead: "2026-12-24",
+    keywords: ["next drop", "upcoming drop", "drop calendar", "release date"],
+  },
+  {
     id: "q-about-this-server",
     category: "question",
     title: "What can this server do, and what can it not?",
@@ -1612,11 +1626,26 @@ export const MECHANICS: MechanicsEntry[] = [
     keywords: ["concentration", "concentrated", "top holders"],
   },
   {
+    id: "q-hardware-wallet",
+    category: "question",
+    title: "Can I keep my items on a Ledger or another hardware wallet?",
+    plain:
+      "Yes. A hardware wallet keeps the key off your phone and computer. A wallet app such as Phantom connects to it and shows what its address holds. That address is a new one, so your items go there by an ordinary transfer: send one first and look it up with get_asset before you send the rest. This server reads the address like any other.",
+    pitfall:
+      "The device guards the key, not the decision: a bad transaction approved on it still goes through. Turn blind signing, where it cannot show everything, on only when you need it. The recovery phrase goes into the device alone, never into an app, a site or a chat. A device that arrives with its words already written is a trap: whoever wrote them can empty it.",
+    documented:
+      "Phantom's help page: some transactions may require blind signing, and the Ledger recovery phrase is never entered into Phantom, a website or any app.",
+    verified: true,
+    source: "https://help.phantom.com/articles/how-to-use-ledger-with-phantom-on-desktop-4406388670483",
+    sourceRead: "2026-12-24",
+    keywords: ["hardware", "ledger", "trezor", "cold storage"],
+  },
+  {
     id: "q-prove-ownership",
     category: "question",
     title: "How do I prove that an item is mine, or that I bought it?",
     plain:
-      "The chain shows which address holds an item, so what is left to prove is that the address is yours. The usual way is to sign a short message with that wallet, which costs nothing and moves nothing. For a purchase, keep the transaction's signature: verify_claim reads from it who paid, how much and when. get_asset_provenance lists the item's holders.",
+      "The chain shows which address holds an item, so what is left to prove is that the address is yours. The usual way is to sign a short message with that wallet, which costs nothing and moves nothing. For a purchase, keep the transaction's signature: with that and the item's address, verify_claim reads who paid, how much and when. get_asset_provenance lists the item's holders.",
     pitfall:
       "Sign only on a site you reached yourself, and only plain text you can read. A wallet that shows a transaction in place of a message is asking for more than proof. Nobody needs your recovery phrase to check that an item is yours, and a screenshot proves nothing.",
     verified: true,
@@ -1657,7 +1686,7 @@ export const MECHANICS: MechanicsEntry[] = [
     category: "question",
     title: "What is my collection worth, and did I gain or lose?",
     plain:
-      "Give your wallet's address. get_wallet_profile multiplies what you hold by each collection's floor, which is a ceiling and not a price: nobody has offered it, and fees and royalty come off a sale. For one item, what similar ones sold for lately says more. get_wallet_activity lists what the wallet bought and sold, and the difference is up to you or your tax software.",
+      "Give your wallet's address. get_wallet_profile multiplies what you hold in your largest collections, five unless you ask for up to ten, by each one's floor. That is not a price: nobody has offered it, fees and royalty come off a sale, and a rare item can sell above it. For one item, what similar ones sold for lately says more. get_wallet_activity lists what the wallet bought and sold, and the difference is up to you or your tax software.",
     pitfall:
       "Items a wallet holds and has listed for sale can be counted in two places, and a purchase made off the chain, on Candy's own site with a card for one, leaves no price there. This server does not work out profit or tax.",
     verified: true,
@@ -2238,6 +2267,20 @@ export const MECHANICS: MechanicsEntry[] = [
     source: "https://www.chainalysis.com/blog/2022-crypto-crime-report-preview-nft-wash-trading-money-laundering/",
     sourceRead: READ,
     keywords: ["self-fill", "selffill", "self fill", "same wallet", "buyer is seller", "own listing", "painting"],
+  },
+  {
+    id: "q-sold-but-no-money",
+    category: "question",
+    title: "Where is the money from my sale?",
+    plain:
+      "In a sale on chain the item and the payment move in one transaction, so there is no waiting time: either both moved or neither did. get_wallet_activity with your address lists the sales, with the price and the seller's address, and that address was paid, less the fee and the royalty. Open that account in your wallet app and look for USDC and other tokens as well as SOL. If no sale is there, the listing ended without one.",
+    pitfall:
+      "Nobody has to pay a fee, a tax or a deposit to receive money from a sale: a page or a person who says so is a thief. If you sent the item first because of a promise in a chat, no sale took place, and the item is gone unless the other side returns it.",
+    documented: "Solana's documentation: a transaction is atomic, so all of its instructions succeed or all revert.",
+    verified: true,
+    source: "https://github.com/solana-foundation/solana-com/blob/main/apps/docs/content/docs/en/core/transactions/index.mdx",
+    sourceRead: "2026-12-24",
+    keywords: ["proceeds", "payout", "unpaid"],
   },
   {
     id: "q-paid-in-another-token",

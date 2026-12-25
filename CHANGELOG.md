@@ -60,8 +60,23 @@ Items and addresses
 - `explain_mechanics` also answers why an answer is slow or only partly there, whether
   other people can see a wallet, what to do about a copy of your own art, how a
   collection gets onto a marketplace, and that this server sends no alerts.
-- `find_listings` with a trait filter says so in its first sentence, so the cheapest
-  of a trait is not read as the collection's floor.
+- `explain_mechanics` also answers "I sold my NFT and never got the money", and whether
+  items can be kept on a Ledger or another hardware wallet. Any question with a sign of
+  trouble in it opens with the warning, whatever else it is about.
+- "What is the latest Candy drop" and "new DC comics on Candy" are answered by the day the
+  first item of each collection appeared on Solana, and by the chain for drops newer than
+  the list in the package. `identify` says when one of them came to Solana. A drop
+  that is announced and not minted yet cannot be seen, and the answer says so. A
+  collection that only names Candy's key is not called Candy's, and one whose signature
+  could not be read is named as not checked.
+- `find_in_group` looks for a name: "the cheapest Aaron Judge card" across Candy's 105
+  MLB sets, twenty sets a call. The group can also be Candy, for all its collections.
+- "What Candy collections are there" is answered with how many there are and of what
+  kind. It named two of 403.
+- A question about graded Pokemon, One Piece, football or other cards is told that they
+  trade as items of Collector Crypt, and how to look for one.
+- `find_listings` with a trait or name filter says so in its first sentence, so the
+  cheapest of a trait is not read as the collection's floor.
 - `get_collection_holders` counts a whole collection of up to 20,000 items
   whatever `max` says. "The top 10 holders" came with `max` 10 and was answered
   from ten items.
@@ -317,7 +332,8 @@ Pasted secrets
   before anything is looked up, is not repeated, and comes with what to do next.
   That holds for a key split over lines, in hexadecimal or with an invisible
   character in it, and for a phrase run together, shortened to four letters a word,
-  or one word short. A key's seed written as 32 numbers is known by the words around it.
+  or one word short. A list of exactly 32 numbers that could be a key's seed is refused
+  unless it is called serials, and so is a key of 43 or 44 characters that is called one.
 - A site such as "walletsupport.me" or "nftrefund.help" is warned about by name,
   wherever it stands in a sentence.
 

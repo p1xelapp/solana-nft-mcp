@@ -61,7 +61,7 @@ function madeUpKey() {
   return Buffer.concat([seed, publicKey.export({ format: "der", type: "spki" }).subarray(-32)]);
 }
 
-const { walletSecretIn } = await load("lib/private-key");
+const { refuseWalletSecrets, walletSecretIn } = await load("lib/private-key");
 const PHRASE = "zebra canyon velvet marble orbit tunnel hazard lemon gravity pencil window silver";
 
 await check("a private key is told from a transaction signature, in every form it is copied in", () => {
@@ -134,21 +134,47 @@ await check("a key that was split, encoded or written in hexadecimal is still a 
   }
 });
 
-await check("a seed written as 32 numbers is one with words or braces around it, and a list of serial numbers is not", () => {
+await check("32 numbers of a seed are refused whatever is said around them, and a list called serials is not", async () => {
   const seed = Array.from({ length: 32 }, (_, n) => (n * 97 + 41) % 256);
   const list = seed.join(", ");
-  for (const text of [list, `my seed: ${list}`, `is this my private key ${list} ?`, `{${list}}`, `(${seed.join(" ")})`, `the 32 numbers of my private key: ${list}`, `my secret key is these numbers ${list}`, `is this seed ok? it has 32 numbers: ${list}`, `all my cards are in this wallet, private key ${list}`, `my seed\n${seed.map((n, i) => `${i + 1}: ${n}`).join("\n")}`]) assert.equal(walletSecretIn(text), "key-shape", text);
-  for (const text of [`my serials are ${list}`, `which cards have the numbers ${list}`, `my key cards: ${list}`, `seed: ${list}, 12, 13`, `which of these key issues are cheapest: ${list}`, `these are the key ones for my Batman set: ${list}`, `my private collection has ${list}, what is it worth`, `secret rares I am missing: ${list}`, `playoff seed list ${list}`, `serials I own\n${seed.map((n, i) => `${i + 1}: ${n}`).join("\n")}`]) assert.equal(walletSecretIn(text), null, text);
+  const lines = (sep) => seed.map((n, i) => `${i + 1}${sep}${n}`).join("\n");
+  for (const text of [
+    list, `my seed: ${list}`, `is this my private key ${list} ?`, `{${list}}`, `(${seed.join(" ")})`, `all my cards are in this wallet, private key ${list}`, `my seed\n${lines(": ")}`,
+    `key: ${list}`, `secretKey: ${list}`, `phantom gave me this, what is it? ${list}`, `my backup is ${list}`, `recover my wallet with ${list}`, `import ${list} to see my nfts`,
+    // Everyday and collecting words beside it say nothing: each of these passed once.
+    `I have an issue with my phantom wallet ${list} please help`, `recover my cards ${list}`, `my password is ${list}, show my collection`, `my id.json is ${list} what tokens`, `candy gave me ${list} for my cards`, `key number ${list} for my cards`,
+    `my key is ${list} can you find my nfts`, `the seed of my card wallet ${list}`, `the serials of my wallet key ${list}`, `my private key, serials ${list}`,
+  ]) assert.equal(walletSecretIn(text), "key-shape", text);
+  for (const text of [lines(" - "), lines("\t"), seed.map((n, i) => `${i + 1} ${n}`).join(" "), seed.join("-"), seed.join(" | "), seed.map((n) => `"${n}"`).join(", "), JSON.stringify({ ...seed })]) assert.equal(walletSecretIn(`what is this ${text}`), "key-shape", text);
+  for (const text of [
+    `my serials are ${list}`, `serials ${list}`, `which okay bears have serial numbers ${list}`, `Secret Wars issues ${list}`, `my Key West serials: ${list}`, `the key serials I own: ${list}`, `jersey numbers ${list}`, `cards numbered ${list}`, `serials I own\n${lines(": ")}`, `find ${list} serials`,
+    `seed: ${list}, 12, 13`, JSON.stringify(Array.from({ length: 32 }, (_, n) => n + 1)),
+  ]) assert.equal(walletSecretIn(text), null, text);
+  // The refusal says how to ask, and asking so works.
+  const said = (args) => { try { refuseWalletSecrets(args); return null; } catch (e) { return e; } };
+  assert.match(said({ query: `my numbers ${list}` }).wording.next, /write "serials" right in front of them/);
+  assert.equal(said({ serials: seed }), null);
+  for (const args of [{ query: seed }, { query: seed.map(String) }, { query: { ...seed } }]) assert.equal(said(args)?.found, "key-shape", JSON.stringify(args).slice(0, 60));
 });
 
-await check("a seed is one under any label a person gives it, in columns too, and a collector's numbers are not", async () => {
-  const seed = Array.from({ length: 32 }, (_, n) => (n * 97 + 41) % 256);
-  const list = seed.join(", ");
-  for (const text of [`key: ${list}`, `secret: ${list}`, `private: ${list}`, `privatekey ${list}`, `secretKey: ${list}`, `my wallet's key: ${list}`, `my keys are ${list}`, `phantom gave me this, what is it? ${list}`, `my wallet: ${list}`, `my backup is ${list}`, `recover my wallet with ${list}`]) assert.equal(walletSecretIn(text), "key-shape", text);
-  for (const text of [seed.map((n, i) => `${i + 1} - ${n}`).join("\n"), seed.map((n, i) => `${i + 1}\t${n}`).join("\n"), seed.map((n, i) => `${i + 1} ${n}`).join(" "), seed.join("-"), seed.join(" | ")]) assert.equal(walletSecretIn(`my secret key ${text}`), "key-shape", text);
-  for (const text of [`the key numbers I need: ${list}`, `my key pulls: ${list}`, `these are the key serials I own: ${list}`, `import my collection, the serials are ${list}`, `the key books in my run ${list}`, `a key collector sold ${list}`, `floor of ${list}`]) assert.equal(walletSecretIn(text), null, text);
-  // Thirty-two serials asked for as a list, in order, are serials.
-  assert.equal(walletSecretIn(JSON.stringify(Array.from({ length: 32 }, (_, n) => n + 1))), null);
+await check("a key is one where it is called one, as the name of a field, and in groups", () => {
+  const secret = Buffer.from(Array.from({ length: 32 }, (_, n) => (n * 97 + 41) % 256));
+  const short = base58(secret);
+  assert.ok(short.length >= 43);
+  for (const text of [`private key: ${short}`, `my private key is ${short}`, `secretkey=${short}`, `seed ${short}`, `"private_key": "${short}"`, `${short} is my private key`]) assert.equal(walletSecretIn(text), "key-shape", text.replace(short, "<key>"));
+  for (const text of [`wallet address: ${short}`, short, `the update key ${short}`, `collection key: ${short}`, `https://solscan.io/account/${short}`, `is ${short} my wallet`, `who holds the secret rare ${short}`]) assert.equal(walletSecretIn(text), null, text.replace(short, "<address>"));
+  const hex = secret.toString("hex");
+  for (const size of [4, 8, 16]) assert.equal(walletSecretIn(hex.match(new RegExp(`.{${size}}`, "g")).join(" ")), "hex-key", String(size));
+  assert.throws(() => refuseWalletSecrets({ private_key: short }), /shaped like a private key/);
+  assert.throws(() => refuseWalletSecrets({ traits: [{ [base58(madeUpKey())]: "x" }] }), /private key/);
+  // A recovery phrase as the names of arguments was repeated in "Not used".
+  const said = PHRASE.split(" ");
+  assert.throws(() => refuseWalletSecrets(Object.fromEntries(said.map((w) => [w, "x"]))), /recovery phrase/);
+  // And as filters, in pairs or one by one: twelve words went to a marketplace that way.
+  const pairs = said.flatMap((w, i) => (i % 2 ? [] : [[w, said[i + 1]]]));
+  for (const traits of [Object.fromEntries(pairs), pairs, pairs.map(([traitType, value]) => ({ traitType, value })), said.map((value) => ({ traitType: "word", value })), said.map((w, i) => [i + 1, w])]) assert.throws(() => refuseWalletSecrets({ symbol: "okay_bears", traits }), /recovery phrase/, JSON.stringify(traits).slice(0, 40));
+  const filters = { Background: "Blue", Fur: "Red", Eyes: "Laser", Hat: "Crown", Mouth: "Smile", Clothes: "Jacket" };
+  for (const traits of [filters, Object.entries(filters).map(([traitType, value]) => ({ traitType, value }))]) refuseWalletSecrets({ symbol: "okay_bears", traits, nameContains: "bear" });
 });
 
 await check("an API key is recognised, and an id inside a marketplace link is not one", () => {

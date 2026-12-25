@@ -19,7 +19,13 @@ export interface Takes {
   required?: string[];
 }
 
-/** Other words for an argument, best first, spelled without capitals or underscores. */
+/**
+ * Other words for an argument, best first, spelled without capitals or underscores.
+ *
+ * A word that would narrow the answer is here only when it can mean nothing
+ * else: `name: "Okay Bears"` beside the symbol became a filter on item names,
+ * and 250 listings were answered as none.
+ */
 const ALSO_CALLED: Record<string, string[]> = {
   symbol: ["collection", "collectionsymbol", "slug", "collectionslug", "collectionname", "name", "query"],
   collection: ["symbol", "collectionsymbol", "collectionaddress", "address", "collectionmint", "slug", "collectionname", "name", "id", "query"],
@@ -30,15 +36,23 @@ const ALSO_CALLED: Record<string, string[]> = {
   collections: ["collection", "symbols", "symbol", "names"],
   serials: ["serial", "serialnumbers", "serialnumber", "numbers", "number"],
   topic: ["question", "query", "q", "term", "subject", "name", "text"],
-  subject: ["mint", "address", "collection", "symbol", "asset", "nft", "signature", "transaction", "id"],
+  subject: ["signature", "transaction", "mint", "address", "collection", "symbol", "asset", "nft", "id"],
   item: ["mint", "asset", "nft"],
-  nameContains: ["name", "itemname", "search", "filter", "query"],
+  nameContains: ["itemname", "player", "playername", "character", "contains"],
+  group: ["family", "league", "issuer", "brand"],
   maxPriceSol: ["maxprice", "pricemax", "maxsol"],
-  traitType: ["trait", "type", "name", "key", "attribute", "category"],
+  traitType: ["trait", "traitname", "type", "name", "key", "attribute", "category"],
   limit: ["maxresults", "count", "top", "max"],
-  max: ["limit", "maxitems"],
-  maxItems: ["limit", "max"],
+  max: ["maxitems"],
+  value: ["traitvalue", "option", "val"],
 };
+/** The words a trait's name is given under when its value has a word of its own beside it. */
+const NAMES_A_TRAIT = /^(?:trait|traittype|traitname|attribute|key)$/;
+/** Those, and words that are as often a trait of their own: { Type: "Fire", Category: "Pokemon" } is two traits, { type: "Fur", option: "Red" } one. */
+const MAY_NAME_A_TRAIT = /^(?:trait|traittype|traitname|attribute|key|type|name|category)$/;
+const HOLDS_A_VALUE = /^(?:value|traitvalue|option|val)$/;
+/** How an assistant writes that it has nothing to give. */
+const NOTHING = /^\s{0,3}(?:n\/a|null|undefined)?\s{0,3}$/i;
 
 /** A stretch of time, which one tool takes as days and another as "7d". */
 const TIME = ["timerange", "timeframe", "timewindow", "period", "window", "range", "interval", "days", "hours", "weeks"];
@@ -69,19 +83,22 @@ function parsed(text: string, open: "[" | "{"): unknown {
   }
 }
 
-/** Trait filters are written in many ways: { Fur: "Red" }, "Fur: Red", ["Fur", "Red"]. */
+/** Trait filters are written in many ways: { Fur: "Red" }, "Fur: Red, Eyes: Blue", [["Fur", "Red"]]. */
 function traitsIn(list: unknown): unknown {
   const one = (v: unknown): unknown => {
     if (typeof v === "string") {
-      const at = v.search(/[:=]/);
-      return at > 0 ? { traitType: v.slice(0, at).trim(), value: v.slice(at + 1).trim() } : v;
+      const pairs = v.length > 2_000 ? [v] : v.split(/[,;&]/);
+      // "Mouth: Grin, wide" is one trait, or two of which one is half written: the tool refuses it with the right form.
+      if (!pairs.every((p) => /^[^:=]+[:=][^:=]+$/.test(p))) return v;
+      return pairs.map((p) => p.split(/[:=]/)).map(([traitType, value]) => ({ traitType: traitType!.trim(), value: value!.trim() }));
     }
     if (Array.isArray(v) && v.length === 2 && v.every((x) => typeof x === "string")) return { traitType: v[0], value: v[1] };
-    if (!isRecord(v) || Object.keys(v).some((k) => plain(k) === "value")) return v;
+    const words = isRecord(v) ? Object.keys(v).map(plain) : [];
+    if (words.length === 2 && words.some((w) => MAY_NAME_A_TRAIT.test(w)) && words.some((w) => HOLDS_A_VALUE.test(w))) return v;
+    if (!isRecord(v) || Object.keys(v).some((k) => plain(k) === "value" || (NAMES_A_TRAIT.test(plain(k)) && Object.keys(v).length > 1))) return v;
     const pairs = Object.entries(v).filter(([, x]) => typeof x === "string" || typeof x === "number");
     return pairs.length > 0 && pairs.length === Object.keys(v).length ? pairs.map(([traitType, value]) => ({ traitType, value })) : v;
   };
-  if (Array.isArray(list) && list.length === 2 && list.every((x) => typeof x === "string" && !/[:=]/.test(x))) return [one(list)];
   return (Array.isArray(list) ? list : [list]).flatMap(one);
 }
 
@@ -104,8 +121,9 @@ function inForm(value: unknown, takes: Takes, lost: string[]): unknown {
       let list = value;
       if (typeof list === "string") {
         const written = parsed(list, "[") ?? parsed(list, "{");
-        // "1, 25" and "mad_lads, okay_bears"; a name with spaces in it stays whole.
+        // "1, 25" and "mad_lads, okay_bears"; a name with spaces in it stays whole, and "1,234" is one number or two.
         if (written !== undefined) list = written;
+        else if (/^\s{0,3}\d{1,3}(?:,\d{3}){1,4}\s{0,3}$/.test(list)) return list;
         else if (/^\s{0,3}[\w.-]{1,120}(?:\s{0,3},\s{0,3}[\w.-]{1,120}){1,200}\s{0,3}$/.test(list)) list = list.split(",").map((s) => s.trim());
       }
       if (list === undefined || list === null) return list;
@@ -138,6 +156,8 @@ export function settle(given: unknown, takes: Takes): { args: Record<string, unk
   for (const [key, value] of Object.entries(whole)) {
     // Null is how some assistants say "not given".
     if (value === null || value === undefined) continue;
+    // So is an empty text, unless the tool cannot do without that argument: then it says so.
+    if (typeof value === "string" && NOTHING.test(value) && !(takes.required ?? []).includes(key)) continue;
     if (Object.hasOwn(properties, key)) args[key] = value;
     else left.set(key, value);
   }
@@ -152,8 +172,12 @@ export function settle(given: unknown, takes: Takes): { args: Record<string, unk
   }
   // What the tool cannot do without comes first, so a lone `name` is the collection and not a filter.
   const required = takes.required ?? [];
+  // A price in another currency is not a price in SOL.
+  const otherMoney = [...left].some(([k, v]) => /currency|denomination|^(?:price)?unit$/.test(plain(k)) && !/^(?:sol|solana)$/i.test(String(v).trim()));
   for (const name of [...required, ...names.filter((n) => !required.includes(n))]) {
-    if (Object.hasOwn(args, name)) continue;
+    if (Object.hasOwn(args, name) || (name === "maxPriceSol" && otherMoney)) continue;
+    // "Candy" beside a list of collections says whose they are. As a group it would be a second set, and the call was refused.
+    if (name === "group" && (Object.hasOwn(args, "collections") || [...left.keys()].some((k) => ALSO_CALLED.collections!.includes(plain(k))))) continue;
     const other = (ALSO_CALLED[name] ?? []).map((word) => [...left.keys()].find((k) => plain(k) === word)).find((k) => k !== undefined);
     if (other !== undefined) take(other, name);
   }

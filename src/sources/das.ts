@@ -25,7 +25,7 @@ import { BoundedMap } from "../lib/bounded.js";
 import { clean, safeHttpsUrl } from "../lib/untrusted.js";
 import { USER_AGENT } from "../lib/version.js";
 import { objectRows } from "../lib/shapes.js";
-import { isBase58Address } from "./solana.js";
+import { isBase58Address, newestSignatures } from "./solana.js";
 import { DasUnsupported, UpstreamUnavailableError } from "../lib/errors.js";
 import { registerUrlCredentials, redactSecrets } from "../lib/secrets.js";
 
@@ -118,9 +118,9 @@ async function call<T>(method: string, params: Record<string, unknown>, signal?:
     await turnAt(gateFor(ep.url), "the asset index", signal);
     if (signal?.aborted) throw new AbortedError(`${SOURCE} was not reached before the caller's deadline passed`);
     for (let room = untilRoomMs(ep.url, method); room > 0 && room + 1_000 < budgetLeftMs(); room = untilRoomMs(ep.url, method)) await sleep(room, signal);
-    const queuedPause = originPauseLeftMs(ep.url, method);
+    const queuedPause = Math.max(originPauseLeftMs(ep.url, method), untilRoomMs(ep.url, method));
     if (queuedPause > 0) {
-      last = `${ep.id} asked for a pause; ${Math.ceil(queuedPause / 1000)} s of it is left, so it was not asked`;
+      last = `${ep.id} has a rate limit, and it is used up for ${Math.ceil(queuedPause / 1000)} s more, so it was not asked`;
       continue;
     }
     let j: { result?: T; error?: RpcError } | null = null;
@@ -1164,6 +1164,22 @@ export interface GroupHolders {
   standards: DasAsset["standard"][];
   stale: boolean;
   cachedAt: string;
+}
+
+/**
+ * The day a collection's first item appeared on Solana: the oldest transaction
+ * of the item the index lists as made first. Null when either cannot be read,
+ * or when that item has more transactions than one page holds.
+ */
+export async function firstItemDay(collection: string, signal?: AbortSignal): Promise<string | null> {
+  refuseIfWithdrawn(await capability({ signal }));
+  const { result } = await call<{ items?: { id?: unknown }[] }>("getAssetsByGroup", { groupKey: "collection", groupValue: collection, sortBy: { sortBy: "created", sortDirection: "asc" }, limit: 1, page: 1 }, signal);
+  const id = result?.items?.[0]?.id;
+  if (typeof id !== "string") return null;
+  const rows = await newestSignatures(id, 1000, { signal });
+  if (!Array.isArray(rows) || rows.length === 0 || rows.length >= 1000) return null;
+  const at = (rows.at(-1) as { blockTime?: unknown }).blockTime;
+  return typeof at === "number" && at > 0 ? new Date(at * 1000).toISOString().slice(0, 10) : null;
 }
 
 /** Whether the index files any item under this address: what tells a collection's own token from a single item. */
