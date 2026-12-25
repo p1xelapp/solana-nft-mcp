@@ -27,6 +27,8 @@ export interface RegistryEntry {
    * listed on Magic Eden (12 to 40 each), whose own records are verified members.
    */
   collectionMint?: string;
+  /** Its items cannot be sold, so whatever a marketplace has under its name is something else. `notes` says why. */
+  noMarket?: true;
   /** Other addresses of the same project, for one that keeps its items in more than one collection. */
   alsoAt?: string[];
   /** OpenSea collection slug - used only when OPENSEA_API_KEY is set (optional cross-marketplace view). */
@@ -382,6 +384,26 @@ export const REGISTRY: RegistryEntry[] = [
       "Needs OPENSEA_API_KEY. Covers every Candy MLB series at once - use the per-series Core entries for a single series.",
   },
   {
+    id: "seeker-genesis-token",
+    name: "Seeker Genesis Token",
+    platform: "Solana Mobile (one per Seeker phone)",
+    collectionMint: "GT22s89nU4iWFkNXj1Bw6uYhJJWDRPpShHt4Bk8f99Te",
+    noMarket: true,
+    aliases: ["Seeker Genesis", "Solana Mobile Seeker Genesis Token", "SGT"],
+    keywords: ["seeker genesis", "seeker phone"],
+    notes: "Solana Mobile makes one per Seeker phone, to show that a wallet belongs to an owner of the phone. It moves only between the wallets on that phone, so it has no market and no floor, and an offer to buy or sell one is not genuine.",
+  },
+  {
+    id: "saga-genesis-token",
+    name: "Saga Genesis Token",
+    platform: "Solana Mobile (one per Saga phone)",
+    collectionMint: "46pcSL5gmjBrPqGKFaLbbCmR6iVuLJbnQy13hAe7s6CC",
+    noMarket: true,
+    aliases: ["Saga Genesis", "Solana Mobile Saga Genesis Token"],
+    keywords: ["saga genesis", "saga phone"],
+    notes: "Solana Mobile made one per Saga phone. It cannot leave the wallet it was made in, so it has no market and no floor, and an offer to buy or sell one is not genuine.",
+  },
+  {
     id: "collector-crypt",
     name: "Collector Crypt",
     platform: "Solana (graded physical cards, vaulted)",
@@ -580,7 +602,7 @@ const parted = (s: string) => (/[a-z][A-Z]/.test(s) ? `${s} ${s.replace(/([a-z])
 
 /** Simple scored search over names/keywords/ids. */
 /** Whether a run-together key is this entry's name, one of its other names, or its symbol. */
-export const namedRunTogether = (e: RegistryEntry, key: string): boolean => key !== "" && [e.name, e.meSymbol, ...(e.aliases ?? [])].some((n) => n !== undefined && runTogetherKey(n) === key);
+export const namedRunTogether = (e: Pick<RegistryEntry, "name" | "meSymbol" | "aliases">, key: string): boolean => key !== "" && [e.name, e.meSymbol, ...(e.aliases ?? [])].some((n) => n !== undefined && runTogetherKey(n) === key);
 
 export function searchRegistry(query: string): RegistryEntry[] {
   // "Gen 2" and "Gen2" are one token, and a one-character token that is a

@@ -54,12 +54,37 @@ Items and addresses
   it keeps, where it runs, how it is updated. "Is this server safe" got the advice
   on scams. It also says what happens to an item while Solana is down, and names
   the right tool when a question is about facts and no entry fits.
+- `explain_mechanics` says what a word means: floor sweep, rug pull, whale, gas fee,
+  PFP, open edition and about seventy more. "What is a whale" was answered with
+  Candy's update key.
+- `explain_mechanics` also answers why an answer is slow or only partly there, whether
+  other people can see a wallet, what to do about a copy of your own art, how a
+  collection gets onto a marketplace, and that this server sends no alerts.
+- `find_listings` with a trait filter says so in its first sentence, so the cheapest
+  of a trait is not read as the collection's floor.
 - `get_collection_holders` counts a whole collection of up to 20,000 items
   whatever `max` says. "The top 10 holders" came with `max` 10 and was answered
   from ten items.
 - `get_wallet_holdings` says when its Magic Eden list was cut at `limit`.
 - `search_collections` leads with the collections whose names carry every word.
   "Star atlas" came back with fifteen Candy All-Star sets on top.
+- Histories asked for one after another all come back. The free Solana endpoint allows
+  ten transactions and ten transaction lists in ten seconds; the third history in a row
+  was "not listed", and nothing else was read for ten seconds. This server now keeps to
+  the allowance the endpoint names, a refusal of one kind of read stops that kind only,
+  and a short pause is waited out where no other source has the answer.
+- Arguments are read the way different AI apps send them: a number as text, one value
+  where a list belongs, a list as text, null for "not given", or another word for the
+  same argument. These calls were refused. An argument a tool does not take is named
+  in the answer, where `hours: 24` was dropped without a word.
+- `identify`, `get_asset`, `get_collection_stats` and `get_collection_holders` tell a
+  collection's own address from an item and from a coin, for older collections and for
+  Token-2022 ones, with how many items a Token-2022 one has.
+- Solana Mobile's Seeker and Saga Genesis Tokens are known: they belong to one phone
+  each and have no market. A listing under either name is a copy or another project,
+  and asking for one by name used to lead there.
+- When every cheap listing of a collection is dead, the answer says so and reads on.
+  `find_in_group` does the same for low serial numbers.
 - A Magic Eden listing whose item sits in another person's wallet is left out as dead,
   and `find_listings` reads on past dead ones to listings that can be bought. 44 of
   the 68 Collector Crypt cards checked there were of that kind.
@@ -69,6 +94,9 @@ Items and addresses
 - An item's holder is told as current only when that was checked. Two sources that
   agree can both be old, and an item's own account can be newer than its list.
 - `explain_mechanics` says who is behind a project, as far as a chain can show it.
+- A question that is calm in its words but tells of a loss or a demand for money, such as
+  "this server says I need to pay to unlock my NFT", opens with the safety entry.
+- An item's holder is not told from a list that is older than the item's own account.
 - `identify` leads with the chain a name belongs to when no Solana collection has
   it, Trump Digital Trading Cards (Polygon) among them.
 - `get_asset` says first when an item only names a collection that has not
@@ -236,6 +264,13 @@ Names
 - A well-known name typed without its spaces finds the real collection in every tool.
   "okaybears" led to two copies with that word in their symbol, and "madlads" had no
   price. A symbol that is somebody else's stays theirs.
+- When the directory's symbol for a name has nothing left, the living collection of
+  that name is looked for: Pixel Penguins has nine listings under another symbol.
+- The bundled list of Magic Eden's collections was read again: 459 new ones. Magic Eden
+  gives its newest 30,000 only, so the 457 older ones it has no room for are kept, each
+  with the date it was last listed.
+- A name in that list is found when two better known collections share one word each
+  with it.
 - A collection Magic Eden has nothing left for is named, with the date of the list that
   holds it, where the answer was that nothing matched.
 

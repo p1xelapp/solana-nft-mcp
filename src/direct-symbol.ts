@@ -155,6 +155,18 @@ export async function venueNameFor(symbol: string, opts: { signal?: AbortSignal 
   return named ?? (fromItem || null);
 }
 
+/**
+ * Where a name is alive when the directory's symbol for it is not. "Pixel
+ * Penguins" is filed as pixel_penguins_, which has nothing left, and was told to
+ * have no listings: nine were for sale as pixel_penguins, past the directory's end.
+ */
+export async function aliveUnderAnother(name: string, symbol: string, opts: { signal?: AbortSignal } = {}): Promise<DirectSymbolOutcome & { found: true } | null> {
+  // A check that could not be made is no sign that the symbol is dead.
+  if (await me.symbolIsKnown(symbol).catch(() => true)) return null;
+  const direct = await findSymbolByName(name, opts);
+  return direct.found && !direct.provisional && direct.symbol !== symbol ? direct : null;
+}
+
 export async function findSymbolByName(name: string, opts: { signal?: AbortSignal } = {}): Promise<DirectSymbolOutcome> {
   const deadline = Date.now() + PROBE_BUDGET_MS;
   const outOfTime = () => Date.now() > deadline;

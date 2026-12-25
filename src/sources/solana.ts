@@ -24,6 +24,7 @@
 import { createHash } from "node:crypto";
 import { CC_PROGRAMS } from "../lib/phygital.js";
 import { AbortedError, attemptMs, cached, liveOrLast, noConnection, noteNoReply, noteReach, originGate, outOfTime, turnAt, readBoundedJson, OversizedBodyError, sleep, assertOnline, combineSignals, requireSecureEndpoint, retryAfterMs, pauseOrigin, originPauseLeftMs, plainReason, sourceName } from "../lib/http.js";
+import { noteAllowance, noteSent, untilRoomMs } from "../lib/allowance.js";
 import { ambientSignal, budgetLeftMs, noteSourceUse, runDetached, runWithSignal, withAmbient } from "../lib/context.js";
 import { clean, inspectUntrusted } from "../lib/untrusted.js";
 import { PUBLIC_RPC_ENDPOINTS } from "./catalog.js";
@@ -213,6 +214,8 @@ const HISTORY_ATTEMPT_MS = 20_000;
 
 /** The longest rate-limit pause worth waiting out inside one read. The public node asks for about 10 s. */
 const SHORT_PAUSE_MS = 12_000;
+/** A wait for room this short is taken before another endpoint is asked. */
+const SOON_MS = 1_500;
 
 /**
  * Endpoints that paused again after a pause was waited out: how many times
@@ -230,9 +233,9 @@ const waitIsWorthIt = (url: string): boolean => {
   const w = waitsWasted.get(url);
   return !w || w.times < WAITS_BEFORE_GIVING_UP || Date.now() - w.at > WAITS_FORGOTTEN_MS;
 };
-function noteWait(url: string, served: boolean): void {
+function noteWait(url: string, method: string, served: boolean): void {
   if (served) waitsWasted.delete(url);
-  else if (originPauseLeftMs(url) > 0) {
+  else if (originPauseLeftMs(url, method) > 0) {
     const w = waitsWasted.get(url);
     const now = Date.now();
     if (w && now - w.at < SAME_PAUSE_MS) return;
@@ -279,8 +282,9 @@ const younger = (at: number, ttlMs: number): boolean => at <= Date.now() && Date
 async function askEndpoint(ep: RpcEndpoint, method: string, params: unknown[], opts: { maxBytes?: number; signal?: AbortSignal } = {}): Promise<unknown> {
   try {
     assertOnline(ep.url);
-    if (originPauseLeftMs(ep.url) > 0) return undefined;
+    if (originPauseLeftMs(ep.url, method) > 0 || untilRoomMs(ep.url, method) > 0) return undefined;
     await gateFor(ep.url)();
+    noteSent(ep.url, method);
     const res = await fetch(ep.url, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -288,9 +292,10 @@ async function askEndpoint(ep: RpcEndpoint, method: string, params: unknown[], o
       redirect: "manual",
       signal: opts.signal ? AbortSignal.any([opts.signal, AbortSignal.timeout(5_000)]) : AbortSignal.timeout(5_000),
     });
+    noteAllowance(ep.url, method, res.headers);
     if (!res.ok) {
       const pause = res.status === 429 ? retryAfterMs(res.headers.get("retry-after")) : 0;
-      if (pause > 0) pauseOrigin(ep.url, pause);
+      if (pause > 0) pauseOrigin(ep.url, pause, { kind: method, headers: res.headers });
       await res.body?.cancel().catch(() => undefined);
       return undefined;
     }
@@ -595,16 +600,28 @@ async function rpc<T>(method: string, params: unknown[], trace?: RpcTrace, pin?:
   let tlsFailures = 0;
   /** Endpoints that were pausing when this read reached them, even if the pause has ended since. */
   const pausedHere = new Set<string>();
+  /** One endpoint alone serves this read: a list of transactions, or a walk pinned to it. */
+  const alone = list.filter((ep) => ep.aliasOf === undefined || ep === pin?.ep).length === 1;
   for (const ep of list) {
     // The same node under its other name: only worth asking while the first name fails.
     if (ep.aliasOf && ep !== pin?.ep && !believed(unreachable, ep.aliasOf)) continue;
     const wasCooling = isCooling(ep);
-    const pausedFor = originPauseLeftMs(ep.url);
-    if (pausedFor > 0) {
-      pausedHere.add(ep.url);
-      noteSourceUse(sourceName(ep.url), { skippedForPause: 1 });
-      problems.push(`${label(ep)} asked for a pause after a rate limit; ${Math.ceil(pausedFor / 1000)} s of it is left, so it was not asked`);
-      continue;
+    const pausedFor = originPauseLeftMs(ep.url, method);
+    const busyFor = Math.max(pausedFor, untilRoomMs(ep.url, method));
+    let waitedOut = false;
+    if (busyFor > 0) {
+      // Where no other endpoint serves this read, a short wait is the answer
+      // and giving up is not: the third history in a row was "not listed" for
+      // a pause with eight seconds left.
+      const wait = busyFor <= SHORT_PAUSE_MS && busyFor + 1_000 < budgetLeftMs() && (pausedFor > 0 ? alone && waitIsWorthIt(ep.url) : alone || waited || busyFor <= SOON_MS);
+      if (!wait) {
+        pausedHere.add(ep.url);
+        noteSourceUse(sourceName(ep.url), { skippedForPause: 1 });
+        problems.push(`${label(ep)} ${pausedFor > 0 ? "asked for a pause after a rate limit" : "has a rate limit for this kind of read, and it is used up"}; ${Math.ceil(busyFor / 1000)} s of it is left, so it was not asked`);
+        continue;
+      }
+      waitedOut = pausedFor > 0;
+      await sleep(busyFor + 50, signal);
     }
     endpointsAsked++;
     let lastErr: unknown;
@@ -625,15 +642,19 @@ async function rpc<T>(method: string, params: unknown[], trace?: RpcTrace, pin?:
       assertOnline(ep.url);
       await turnAt(gateFor(ep.url), "the Solana endpoint", signal);
       if (signal?.aborted) throw new AbortedError("the Solana read was abandoned: the caller's deadline passed");
+      // Others that were queued with this one may have taken the room it waited for.
+      for (let room = untilRoomMs(ep.url, method); room > 0 && room <= SHORT_PAUSE_MS && room + 1_000 < budgetLeftMs() && originPauseLeftMs(ep.url, method) === 0; room = untilRoomMs(ep.url, method)) await sleep(room, signal);
       // Another caller may have received a pause while this one was queued.
-      const queuedPause = originPauseLeftMs(ep.url);
+      const queuedPause = originPauseLeftMs(ep.url, method);
       if (queuedPause > 0) {
+        pausedHere.add(ep.url);
         lastErr = new RateLimitedEndpoint(`asked for a pause; ${Math.ceil(queuedPause / 1000)} s of it is left`);
         break;
       }
       const ms = attemptMs(ep.url, HISTORY_METHODS.has(method) ? HISTORY_ATTEMPT_MS : 12_000);
       if (ms <= 0) throw outOfTime("the Solana endpoint");
       const limit = combineSignals(ms, signal);
+      noteSent(ep.url, method);
       try {
         const res = await fetch(ep.url, {
           method: "POST",
@@ -646,6 +667,7 @@ async function rpc<T>(method: string, params: unknown[], trace?: RpcTrace, pin?:
           signal: limit,
         });
         noteReach(ep.url, "headers");
+        noteAllowance(ep.url, method, res.headers);
         if (res.status >= 300 && res.status < 400) {
           await res.body?.cancel().catch(() => undefined);
           throw new EndpointError(`HTTP ${res.status} redirect refused`);
@@ -656,7 +678,8 @@ async function rpc<T>(method: string, params: unknown[], trace?: RpcTrace, pin?:
         const asked = res.status === 429 ? retryAfterMs(res.headers.get("retry-after")) : 0;
         if (asked > 0) {
           await res.body?.cancel().catch(() => undefined);
-          const wait = pauseOrigin(ep.url, asked);
+          const wait = pauseOrigin(ep.url, asked, { kind: method, headers: res.headers });
+          if (waitedOut) noteWait(ep.url, method, false);
           throw new RateLimitedEndpoint(`HTTP 429: asked for a ${Math.round(wait / 1000)} s pause`);
         }
         // publicnode answers an account scan with 403 and "requires a personal
@@ -762,6 +785,7 @@ async function rpc<T>(method: string, params: unknown[], trace?: RpcTrace, pin?:
           }
         }
         cooldown.delete(ep.id);
+        if (waitedOut) noteWait(ep.url, method, true);
         const holdsAll = saysMissing(method, j.result) ? await orGivenUp(holdsAllAccounts(ep), signal) : true;
         // No answer about itself is no reason to believe the person's own
         // endpoint about an absence: a partial index says "no such account".
@@ -869,18 +893,18 @@ async function rpc<T>(method: string, params: unknown[], trace?: RpcTrace, pin?:
           : String(lastErr);
     problems.push(`${label(ep)}${wasCooling ? " (tried as a last resort after a recent failure)" : ""} ${why}`);
   }
-  // Old transactions and account scans are served keylessly by one endpoint
-  // only. When it asked for a short pause, that is waited out once instead of
+  // Old transactions, their lists and account scans are served keylessly by one
+  // endpoint only, and a pinned walk has one. When it asked for a short pause, that is waited out once instead of
   // reporting nothing. A longer pause, or a second failure, leaves the answer
   // as it was: a null every caller words as "not returned", never as "does
   // not exist", or the failure below.
-  if (!waited && !pin && (prunedNull || SCAN_METHODS.has(method))) {
+  if (!waited && (alone || (!pin && (prunedNull || SCAN_METHODS.has(method))))) {
     // Only an endpoint that ASKED for a pause is worth waiting for. One that is
     // failing (a person's own SOLANA_RPC_URL included) has none, and asking the
     // whole list again at once only doubled the cost of the failure.
     const pausing = all
       .filter((ep) => ep.keepsHistory !== false && pausedHere.has(ep.url) && waitIsWorthIt(ep.url))
-      .map((ep) => ({ url: ep.url, left: originPauseLeftMs(ep.url) }))
+      .map((ep) => ({ url: ep.url, left: Math.max(originPauseLeftMs(ep.url, method), untilRoomMs(ep.url, method)) }))
       .sort((a, b) => a.left - b.left)[0];
     // Waited out only when there is time left to ask afterwards.
     if (pausing && pausing.left <= SHORT_PAUSE_MS && pausing.left + 1_000 < budgetLeftMs()) {
@@ -891,7 +915,7 @@ async function rpc<T>(method: string, params: unknown[], trace?: RpcTrace, pin?:
         served = answer !== null;
         return answer;
       } finally {
-        noteWait(pausing.url, served);
+        noteWait(pausing.url, method, served);
       }
     }
   }
@@ -1750,6 +1774,8 @@ export interface MintFacts {
   own: { name: string; updateAuthority: string | null; royaltyBps: number | null } | null;
   /** The group (collection) it was made a member of, which that group's authority has to sign. */
   group: string | null;
+  /** It is itself a group (a collection): how many items were made in it, and how many can be. */
+  holds: { size: number; max: number } | null;
   /** The accounts it says hold its metadata and its membership, which can be itself or another program's. */
   pointsTo: { metadata: string | null; membership: string | null };
 }
@@ -1787,7 +1813,7 @@ export function mintFacts(account: { data: string; owner: string; slot?: number 
   if (!isSplTokenProgram(account.owner) || (b.length !== 82 && (b.length < 170 || b[165] !== 1)) || b[45] !== 1) return null;
   const authority = (at: number): string | null => (b.readUInt32LE(at) === 1 ? base58Encode(b.subarray(at + 4, at + 36)) : null);
   const extensions = new Map<number, string | null>();
-  const facts: Pick<MintFacts, "paused" | "takesFee" | "canTurnOn" | "own" | "group" | "pointsTo"> = { paused: false, takesFee: false, canTurnOn: { fee: null, hook: null }, own: null, group: null, pointsTo: { metadata: null, membership: null } };
+  const facts: Pick<MintFacts, "paused" | "takesFee" | "canTurnOn" | "own" | "group" | "holds" | "pointsTo"> = { paused: false, takesFee: false, canTurnOn: { fee: null, hook: null }, own: null, group: null, holds: null, pointsTo: { metadata: null, membership: null } };
   // Each extension: its number, its length, its data. A permanent delegate and
   // a pause authority are the address itself; a transfer hook is its
   // authority, then its program, and so is a pointer to another account.
@@ -1812,6 +1838,8 @@ export function mintFacts(account: { data: string; owner: string; slot?: number 
     if (kind === 18) facts.pointsTo.metadata = who;
     if (kind === 19) facts.own = ownMetadata(data);
     if (kind === 22) facts.pointsTo.membership = who;
+    // Its updater, its mint, then two counts.
+    if (kind === 21 && data.length >= 80) facts.holds = { size: Number(data.readBigUInt64LE(64)), max: Number(data.readBigUInt64LE(72)) };
     if (kind === 23) facts.group = who;
     o += 4 + length;
   }
@@ -3302,9 +3330,15 @@ export async function getProvenance(
     // The slots say which is newer; this computer's clock is asked only where one is missing.
     const moveSlot = sigs.find((s) => s.signature === lastMove?.signature)?.slot;
     const moveIsLater = anchorSlot !== null && typeof moveSlot === "number" ? moveSlot > anchorSlot : typeof lastMove?.time === "string" && cachedCopies?.accountReadAt ? Date.parse(lastMove.time) > Date.parse(cachedCopies.accountReadAt) - 30_000 : false;
-    const movedTo = cachedCopies?.accountReadAt && !cachedCopies.listReadAt && abandoned === 0 && !burned && (moveIsLater || (lastMove?.newOwner ?? lastMove?.firstOwner) === account.owner) ? (lastMove?.newOwner ?? lastMove?.firstOwner ?? null) : null;
+    const lastTo = lastMove?.newOwner ?? lastMove?.firstOwner ?? null;
+    const listIsNew = Boolean(cachedCopies?.accountReadAt) && !cachedCopies?.listReadAt && abandoned === 0 && !burned;
+    const movedTo = listIsNew && moveIsLater ? lastTo : null;
+    // The list has nothing later than the old copy. That is no proof that it stayed: a list can be a sale behind.
+    const noMoveSince = listIsNew && !moveIsLater && lastTo !== null && lastTo === account.owner;
+    // The account is newer than the list: a move that is not listed yet put the item where it is.
+    const newestMissing = !cachedCopies && !burned && lastTo !== null && lastTo !== account.owner;
     if (cachedCopies && (movedTo || burnedSince)) cachedCopies.accountReadAt = null;
-    return { account: burnedSince ? { ...account, owner: null } : movedTo ? { ...account, owner: movedTo } : account, ownerFromList: movedTo !== null || burnedSince, burned: burned || burnedSince, events, skipped, abandoned, unreadable, logsDisagreed, walk, okCount: ok.length, anchorSlot, slotFloorHonoured, slotNote, issuerRead, decodedRows, cachedCopies };
+    return { account: burnedSince ? { ...account, owner: null } : movedTo ? { ...account, owner: movedTo } : account, ownerFromList: movedTo !== null || burnedSince, noMoveSince, newestMissing, burned: burned || burnedSince, events, skipped, abandoned, unreadable, logsDisagreed, walk, okCount: ok.length, anchorSlot, slotFloorHonoured, slotNote, issuerRead, decodedRows, cachedCopies };
   };
 
   // A fresh read is a verification walk: one endpoint for the whole thing, or
@@ -3325,7 +3359,7 @@ export async function getProvenance(
     const retry = await walkOnce().catch(() => null);
     if (retry && retry.value.okCount > 0) ({ value, endpointPinned } = retry);
   }
-  const { account, ownerFromList, burned, events, skipped, abandoned, unreadable, logsDisagreed, walk, okCount, anchorSlot, slotFloorHonoured, slotNote, issuerRead, decodedRows, cachedCopies } = value;
+  const { account, ownerFromList, noMoveSince, newestMissing, burned, events, skipped, abandoned, unreadable, logsDisagreed, walk, okCount, anchorSlot, slotFloorHonoured, slotNote, issuerRead, decodedRows, cachedCopies } = value;
 
   // OpenSea opens one account per listing, so unlike Magic Eden's escrow the
   // recipient cannot be recognised by address. Its owning program says it.
@@ -3426,16 +3460,19 @@ export async function getProvenance(
      */
     /** Transactions the wall-clock budget ran out on. Above zero means the newest end of the trail is unknown. */
     abandonedTransactions: abandoned,
-    historyComplete: !cachedCopies && walk.complete && unreadable === 0 && skipped === 0 && abandoned === 0 && okCount > 0,
+    historyComplete: !cachedCopies && !newestMissing && walk.complete && unreadable === 0 && skipped === 0 && abandoned === 0 && okCount > 0,
+    /** The newest move listed does not end with the wallet that holds it now, so a later one is not here. */
+    ...(newestMissing ? { newestMoveMissing: true } : {}),
     ...(cachedCopies
       ? {
           stale: true,
           /** When the account that names the owner was read, for an old copy. Null when the owner is not from one. */
           ownerReadAt: cachedCopies.accountReadAt,
+          ...(noMoveSince ? { noMoveListedSince: true } : {}),
           listReadAt: cachedCopies.listReadAt,
           staleNote: ownerFromList ? "The item's own account could not be read just now, so what became of it is taken from the newest move in its transaction list, which was read." :
             `The Solana endpoint did not answer just now, so ${[cachedCopies.accountReadAt ? `the item's account is the copy read at ${cachedCopies.accountReadAt}` : null, cachedCopies.listReadAt ? `its transaction list is the copy read at ${cachedCopies.listReadAt}` : null].filter(Boolean).join(" and ")}. ` +
-            "The owner and the history are as they stood then: a transfer or sale since is not in them. Ask again in a minute for a live read.",
+            (noMoveSince ? "Its transaction list was read and has no move since. " : "The owner and the history are as they stood then: a transfer or sale since is not in them. ") + "Ask again in a minute for a live read.",
         }
       : {}),
     /**

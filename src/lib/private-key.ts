@@ -146,24 +146,35 @@ function holdsApiKey(t: string, isSymbol: (s: string) => boolean): boolean {
   return false;
 }
 
-/** Words that say the numbers beside them are a key. A collector has "key issues", a "private collection", "secret rares" and a "seed list" too. */
-const ABOUT_A_KEY =
-  /\b(?:private|secret|wallet)\s{1,3}(?:key|seed|numbers?)\b|\bkey\s?pairs?\b|\bseed\b(?!\s{1,3}(?:lists?|cards?|numbers? (?:in|of) the|rounds?))(?<!\b(?:playoff|top|draft|tournament)\s{1,3}seed)|\b(?:my|the|as|this|a|is|wallet)\s{1,3}key\b(?!\s{1,3}(?:issues?|ones?|cards?|comics?|books?|dates?|moments?|serials?|players?|numbers? (?:in|of) the|to\b))|\bimport(?:s|ed|ing)?\b/i;
+/** Words that say the numbers beside them are a key, whatever else is said. */
+const SURELY_A_KEY =
+  /\b(?:private|secret|priv)[\s_-]{0,3}keys?\b|\bkey[\s_-]?pairs?\b|\b(?:recovery|secret|seed|backup)\s{1,3}(?:phrase|bytes|words?|numbers?)\b(?!\s{1,3}(?:in|of)\b)|\buint8array\b|\b(?:wallet|phantom|solflare|backpack|ledger)(?:'?s)?\s{1,3}(?:key|seed)\b|\b(?:import|recover|restore|unlock)\w*\s{1,3}(?:\w+\s{1,3}){0,2}(?:wallet|account|phantom|solflare|backpack)\b/i;
+/** A label straight in front of the numbers: "key: 41, 138", "seed = 41 138". */
+const KEY_LABEL = /(?:\b|_)(?:keys?|secrets?|private|priv|seeds?)["'`]?[\s:=>-]{0,6}["'`({[]?\s{0,3}$|(?:secret|private)keys?["'`]?[\s:=>-]{0,6}["'`({[]?\s{0,3}$/i;
+/** A collector's words for a list of numbers. Such a list has the ring of a key too: "key issues", a "private collection", a "seed list". */
+const COLLECTING =
+  /\b(?:serials?|issues?|cards?|comics?|editions?|moments?|books?|collections?|collectibles?|cop(?:y|ies)|mints?|minted|items?|nfts?|tokens?|players?|rookies?|packs?|sets?|slabs?|grades?|graded|floors?|listings?|listed|sales?|sold|prices?|cheapest|available|missing|burned|rares?|variants?|covers?|ranks?|rarity|scores?|numbered|playoffs?|tournament|draft|rounds?|pulls?|dates?|worth|numbers i (?:need|want|have|own|am missing))\b/i;
 
 /** 32 numbers from 0 to 255 in no order, many past 100: how the bytes of a seed look, and a list of serial numbers seldom does. */
 const likeSeedBytes = (n: readonly number[]): boolean => n.every((x) => x <= 255) && n.filter((x) => x > 100).length >= 8 && n.some((x, i) => i > 0 && x < n[i - 1]!);
-/** The numbers stand alone, in braces, or beside words that call them a key. */
-const seedContext = (around: string): boolean => /^[\s,;(){}]*$/.test(around) || ABOUT_A_KEY.test(around);
+/**
+ * What stands around the numbers. Called a key, it is one; a collector's list says
+ * what it is a list of; and 32 numbers like these with neither are taken for a seed,
+ * because "key:", "my phantom key" and "phantom gave me this" each passed once.
+ */
+const seedContext = (before: string, after: string): boolean => KEY_LABEL.test(before) || SURELY_A_KEY.test(`${before} ${after}`) || !COLLECTING.test(`${before} ${after}`);
 
 /** A seed with each byte on its own numbered line: "1: 12", "2: 240". */
 function numberedSeed(t: string): boolean {
-  const rows = [...t.matchAll(/(?<![\d.])(\d{1,2})\s?[:.)=]\s?(\d{1,3})(?![\d.:])/g)];
+  const rows = [...t.matchAll(/(?<![\d.])(\d{1,2})\s?(?:[:.)=>|\u2013\u2014-]|->|=>)\s?(\d{1,3})(?![\d.:])/g)];
+  // A spreadsheet's two columns have only the space between them, and a chat may put all of them on one line.
+  if (rows.length < 32) rows.splice(0, rows.length, ...t.matchAll(/(?<![\d.])(\d{1,2})[ \t]{1,4}(\d{1,3})(?![\d.])/g));
   for (let i = 0; i + 32 <= rows.length; i++) {
     const first = Number(rows[i]![1]);
     if (first > 1) continue;
     const run = rows.slice(i, i + 32);
     if (!run.every((r, n) => Number(r[1]) === first + n) || !likeSeedBytes(run.map((r) => Number(r[2])))) continue;
-    if (seedContext(`${t.slice(0, run[0]!.index)} ${t.slice(run[31]!.index + run[31]![0].length)}`)) return true;
+    if (seedContext(t.slice(0, run[0]!.index), t.slice(run[31]!.index + run[31]![0].length))) return true;
   }
   return false;
 }
@@ -171,10 +182,10 @@ function numberedSeed(t: string): boolean {
 /** The seed alone, as some tools write it: see likeSeedBytes for how it is told from a list of serial numbers. */
 function holdsSeedNumbers(t: string): boolean {
   const list = /\[\s{0,3}(\d{1,3}(?:\s{0,3},\s{0,3}\d{1,3}){31})\s{0,3},?\s{0,3}\]/.exec(t);
-  if (list !== null && list[1]!.split(",").every((n) => Number(n) <= 255)) return true;
-  const run = /(?<![\d.#]|\d[\s,;]{1,4})\d{1,3}(?:[\s,;]{1,4}\d{1,3}){31}(?![\s,;]{0,4}\d)/.exec(t);
+  if (list !== null && likeSeedBytes(list[1]!.split(",").map(Number))) return true;
+  const run = /(?<![\d.#]|\d[\s,;|/+_-]{1,4})\d{1,3}(?:[\s,;|/+_-]{1,4}\d{1,3}){31}(?![\s,;|/+_-]{0,4}\d)/.exec(t);
   if (run === null) return numberedSeed(t);
-  return seedContext(`${t.slice(0, run.index)} ${t.slice(run.index + run[0].length)}`) && likeSeedBytes(run[0].split(/[\s,;]+/).map(Number));
+  return likeSeedBytes(run[0].split(/[\s,;|/+_-]+/).map(Number)) && seedContext(t.slice(0, run.index), t.slice(run.index + run[0].length));
 }
 
 /** What secret this text carries, or null. A key is certain where it can be derived; the rest is judged by shape. */

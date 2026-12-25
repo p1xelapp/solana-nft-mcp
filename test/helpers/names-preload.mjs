@@ -18,6 +18,9 @@ for (const [s, n] of [["okay_bears", "Okay Bears"], ["famous_fox_federation", "F
 for (const [s, c] of Object.entries(SOMEBODY_ELSES)) market.set(s, c);
 /** In the bundled directory, and nothing of it is left on Magic Eden. */
 market.delete("sagamonkes");
+/** The same, and the living one of that name has a symbol the directory leaves out. */
+market.delete("pixel_penguins_");
+market.set("pixel_penguins", ["Pixel Penguins", 0.697]);
 
 if (process.env.NAMES_LOG !== undefined) {
   dns.lookup = async () => [{ address: "93.184.216.34", family: 4 }];

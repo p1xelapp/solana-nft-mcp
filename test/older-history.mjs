@@ -752,6 +752,49 @@ check("a Core item in an address only a program can sign for may still be the wa
   assert.doesNotMatch(sold, /may still be its owner|staked/, sold);
   assert.match(sold, /its last move there was a sale\. Before that it was held by/);
 });
+check("a Core item bought and then staked is not told as sold, when the staking is not in the list or not read", async () => {
+  const { getProvenance } = await import(pathToFileURL(path.join(build, "dist", "sources", "solana.js")).href);
+  const { coreHistorySummary } = await import(pathToFileURL(path.join(build, "dist", "lib", "core-history.js")).href);
+  const card = w.placeCore("a core card bought and staked at once", ALICE);
+  card.move(ALICE, BOB);
+  card.move(BOB, VAULT);
+  // The purchase is a sale; every other row is as it was read.
+  const bought = (read) => ({ ...read, events: read.events.map((e) => (e.newOwner === BOB ? { ...e, sale: { seller: ALICE, buyer: BOB, price: 1, currency: "SOL", venue: "Magic Eden" } } : e)) });
+  card.lag(true);
+  const behind = await getProvenance(card.mint, 15);
+  assert.equal(behind.newestMoveMissing, true);
+  assert.equal(behind.historyComplete, false, "a list that stops before the holder is not complete");
+  const unlisted = coreHistorySummary(bought(behind));
+  assert.match(unlisted, new RegExp(`${BOB}, who held it before, may still be its owner`), unlisted);
+  assert.match(unlisted, /the newest move listed does not end with the address that holds it now/);
+  assert.doesNotMatch(unlisted, /its last move there was a sale/);
+  card.lag(false);
+  const whole = await getProvenance(card.mint, 15);
+  assert.equal(whole.newestMoveMissing, undefined);
+  // The staking is listed, and its transaction could not be read.
+  const gap = bought({ ...whole, historyComplete: false, events: whole.events.map((e) => (e.newOwner === VAULT ? { event: "unread_gap", reason: "unreadable", signature: e.signature, label: "not read" } : e)) });
+  const unread = coreHistorySummary(gap);
+  assert.match(unread, new RegExp(`${BOB}, who held it before, may still be its owner`), unread);
+  assert.doesNotMatch(unread, /its last move there was a sale/);
+});
+check("an old copy of the account with nothing listed since is not told as the holder now", async () => {
+  const { getProvenance } = await import(pathToFileURL(path.join(build, "dist", "sources", "solana.js")).href);
+  const { coreHistorySummary } = await import(pathToFileURL(path.join(build, "dist", "lib", "core-history.js")).href);
+  const card = w.placeCore("a core card with an old copy and nothing since", ALICE);
+  await getProvenance(card.mint, 15);
+  w.chain.slot = 400;
+  w.world.down = ["getAccountInfo", "getMultipleAccounts"];
+  try {
+    const read = await getProvenance(card.mint, 15);
+    const summary = coreHistorySummary(read);
+    assert.doesNotMatch(summary, /holds it now/, summary);
+    assert.match(summary, new RegExp(`${ALICE} held it when its account was last read, at .+ UTC\\. No move since then is in the list of its transactions, which was read just now`), summary);
+    assert.match(read.staleNote, /Its transaction list was read and has no move since/);
+  } finally {
+    w.world.down = null;
+    w.chain.slot = 100;
+  }
+});
 check("a swap with no money in it is told as a trade", async () => {
   const item = w.place("swapped for another item", BOB);
   item.add({ to: ALICE });

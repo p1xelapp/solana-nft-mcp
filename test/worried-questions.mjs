@@ -125,6 +125,24 @@ await check("a listing seen on one marketplace and not on another is explained, 
   for (const q of ["why is the floor on tensor not the same as the listings on magic eden", "fee for listing on tensor and not magic eden", "someone from opensea support says my listing is not verified on magic eden", "how do i list on tensor"]) assert.notEqual(first(q), "q-listed-on-one-site", q);
 });
 
+await check("a sentence with trouble in it never opens with an entry that says all is well", () => {
+  const first = (q) => explainMechanics(q)[0]?.id;
+  for (const [id, asked] of Object.entries({
+    "q-is-this-a-scam": [
+      "is this tool safe it asked for my seed phrase", "someone wants to buy my helium hotspot and asks for my seed phrase", "helium support messaged me to migrate my hotspot", "solana is down and support told me to sync my wallet",
+      "the network is broken, a man says i must pay to unlock my nft", "can i exchange my nft for a real one, a guy asks for shipping fee first", "redeem my card for a physical one, site asks to connect wallet", "is this extension safe that i downloaded from discord",
+      "is your plugin legit someone sent me a link to it", "your tool asked me to send 0.1 sol to activate", "does this work on my phone, a guy sent me an apk", "who is behind this scam",
+      "a guy says he can get my collection listed on magic eden for 5 sol", "someone offered to put my collection on opensea for a fee", "someone can see my wallet and is threatening me", "i was told to move everything to a new wallet", "merge my wallets support told me to",
+    ],
+    "q-wallet-drained": ["who created the token that drained me", "my helium hotspot nft was stolen", "listed on both tensor and magic eden and someone stole it", "i sent sol for a helium hotspot and never got it", "can you warn me if my wallet gets hacked", "someone stole my art nft", "opened a pack and my wallet was empty after"],
+  })) for (const q of asked) assert.equal(first(q), id, q);
+  // The calm entry is still there, behind it.
+  assert.ok(explainMechanics("is this tool safe it asked for my seed phrase").some((e) => e.id === "q-your-data-here"));
+  for (const [q, id] of Object.entries({ "is this server safe": "q-your-data-here", "do you store my private key": "q-your-data-here", "does this mcp steal my wallet": "q-your-data-here", "can i sell my helium hotspot": "q-helium-hotspot", "solana is slow and my transaction never arrived": "q-solana-down", "is there a fee to use this server": "q-about-this-server", "how do i install this on mac": "q-where-it-runs" })) assert.equal(first(q), id, q);
+  for (const q of ["can you list the cheapest cards for me", "will it sell for me if i list on tensor", "can you list all the cards for me"]) assert.notEqual(first(q), "q-about-this-server", q);
+  assert.match(MECHANICS.find((m) => m.id === "q-your-data-here").plain, /asks npm whether there is a newer version/);
+});
+
 await check("the advice says who pays when an offer is accepted, and what a new wallet needs", () => {
   const text = (id) => { const e = MECHANICS.find((m) => m.id === id); return `${e.plain} ${e.pitfall} ${e.documented ?? ""}`; };
   for (const id of ["venue-tensor", "q-make-an-offer", "q-cost-to-buy-or-sell", "q-who-gets-paid"]) assert.match(text(id), /accept/, id);

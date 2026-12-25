@@ -11,6 +11,7 @@
 import { inspectUntrusted } from "./untrusted.js";
 import { type Budget, budgetLeftMs, noteOldCopy, noteQueued, noteSourceUse, runShared, shareBudget, withAmbient } from "./context.js";
 import { redactSecrets } from "./secrets.js";
+import { onlyThisKind } from "./allowance.js";
 import { BadInputError, UpstreamUnavailableError } from "./errors.js";
 
 export interface CacheHit<T> {
@@ -500,16 +501,19 @@ function urlOrigin(url: string): string {
  * probe went on asking the same host twelve more times inside a 600 s pause.
  * Returns the pause actually recorded, clamped to between ten seconds and an hour.
  */
-export function pauseOrigin(url: string, askedMs: number): number {
+export function pauseOrigin(url: string, askedMs: number, only?: { kind: string; headers: Headers }): number {
   const wait = Math.min(Math.max(askedMs, ORIGIN_PAUSE_MIN_MS), ORIGIN_PAUSE_MAX_MS);
-  const origin = urlOrigin(url);
+  // Where the host counts each kind of read apart and says that this one ran out, the others go on.
+  const origin = only && onlyThisKind(only.headers) ? `${urlOrigin(url)} ${only.kind}` : urlOrigin(url);
   originPauses.set(origin, Math.max(originPauses.get(origin) ?? 0, Date.now() + wait));
   return wait;
 }
 
-/** Milliseconds left of a pause this origin asked for, or 0 when it may be asked. */
-export function originPauseLeftMs(url: string): number {
-  const origin = urlOrigin(url);
+/** Milliseconds left of a pause this origin asked for, for everything or for one kind of read, or 0 when it may be asked. */
+export function originPauseLeftMs(url: string, kind?: string): number {
+  return Math.max(pauseLeft(urlOrigin(url)), kind === undefined ? 0 : pauseLeft(`${urlOrigin(url)} ${kind}`));
+}
+function pauseLeft(origin: string): number {
   const left = (originPauses.get(origin) ?? 0) - Date.now();
   // More than the longest pause there is: the computer's clock was set back.
   if (left > 0 && left <= ORIGIN_PAUSE_MAX_MS) return left;

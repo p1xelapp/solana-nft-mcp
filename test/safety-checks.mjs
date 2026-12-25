@@ -141,6 +141,16 @@ await check("a seed written as 32 numbers is one with words or braces around it,
   for (const text of [`my serials are ${list}`, `which cards have the numbers ${list}`, `my key cards: ${list}`, `seed: ${list}, 12, 13`, `which of these key issues are cheapest: ${list}`, `these are the key ones for my Batman set: ${list}`, `my private collection has ${list}, what is it worth`, `secret rares I am missing: ${list}`, `playoff seed list ${list}`, `serials I own\n${seed.map((n, i) => `${i + 1}: ${n}`).join("\n")}`]) assert.equal(walletSecretIn(text), null, text);
 });
 
+await check("a seed is one under any label a person gives it, in columns too, and a collector's numbers are not", async () => {
+  const seed = Array.from({ length: 32 }, (_, n) => (n * 97 + 41) % 256);
+  const list = seed.join(", ");
+  for (const text of [`key: ${list}`, `secret: ${list}`, `private: ${list}`, `privatekey ${list}`, `secretKey: ${list}`, `my wallet's key: ${list}`, `my keys are ${list}`, `phantom gave me this, what is it? ${list}`, `my wallet: ${list}`, `my backup is ${list}`, `recover my wallet with ${list}`]) assert.equal(walletSecretIn(text), "key-shape", text);
+  for (const text of [seed.map((n, i) => `${i + 1} - ${n}`).join("\n"), seed.map((n, i) => `${i + 1}\t${n}`).join("\n"), seed.map((n, i) => `${i + 1} ${n}`).join(" "), seed.join("-"), seed.join(" | ")]) assert.equal(walletSecretIn(`my secret key ${text}`), "key-shape", text);
+  for (const text of [`the key numbers I need: ${list}`, `my key pulls: ${list}`, `these are the key serials I own: ${list}`, `import my collection, the serials are ${list}`, `the key books in my run ${list}`, `a key collector sold ${list}`, `floor of ${list}`]) assert.equal(walletSecretIn(text), null, text);
+  // Thirty-two serials asked for as a list, in order, are serials.
+  assert.equal(walletSecretIn(JSON.stringify(Array.from({ length: 32 }, (_, n) => n + 1))), null);
+});
+
 await check("an API key is recognised, and an id inside a marketplace link is not one", () => {
   const hex = (n) => randomBytes(n).toString("hex");
   const uuid = randomUUID();

@@ -15,8 +15,9 @@
  * A compressed NFT has no account at all; the asset index is the only record
  * of who holds it, so it is judged by that.
  * A Token Metadata or programmable NFT is judged by the token account a
- * Magic Eden order or pool listing names, and is called stale only when that
- * account is closed or empty and the seller holds no unit of the item at all.
+ * Magic Eden order or pool listing names. It is called stale when that account
+ * is closed or empty and the seller holds no unit of the item at all, or when
+ * the item is in it and it belongs to another person's wallet.
  * Anything else that is not Core is never guessed at, and a read that failed
  * is reported as unread, never as either verdict.
  */
@@ -172,6 +173,7 @@ export async function custodyOfListings(
       // cards on Magic Eden were in such wallets, moved there months before,
       // and the cheapest of them was given as the price to buy at (2026-12-24).
       if (t.amount === 1n && sol.isOnEd25519Curve(t.owner)) {
+        if (typeof r.seller !== "string") return { state: "not-checked", nonCore: true, why: `the item is in the wallet ${short(t.owner)}, and the listing does not name its seller, so whether that is the seller was not checked` };
         return { state: "not-backed", reason: "moved", chainOwner: t.owner, why: `the token account this listing names (${short(ta)}) belongs to another wallet now (${short(t.owner)}), and the item is in it, so the seller no longer holds it and this listing cannot be bought` };
       }
       return { state: "not-checked", nonCore: true, why: `the item is in a token account owned by ${short(t.owner)}, which may be a per-listing escrow, so whether this listing can be bought was not checked` };
@@ -180,7 +182,7 @@ export async function custodyOfListings(
     if (record?.standard === "compressed") {
       if (record.burnt) return { state: "not-backed", reason: "burned", chainOwner: null, why: "the asset index, the only record of a compressed NFT, has it as burned, so this listing cannot be bought" };
       if (record.owner === sol.MAGIC_EDEN_COMPRESSED_ESCROW) return { state: "backed", heldBy: "magic-eden-escrow", chainOwner: record.owner, why: "the asset index, the only record of who holds a compressed NFT, names Magic Eden's escrow for them, where a live Magic Eden listing keeps it" };
-      if (record.owner && record.owner !== r.seller && sol.isOnEd25519Curve(record.owner))
+      if (record.owner && typeof r.seller === "string" && record.owner !== r.seller && sol.isOnEd25519Curve(record.owner))
         return { state: "not-backed", reason: "moved", chainOwner: record.owner, why: `the asset index, the only record of who holds a compressed NFT, names another wallet (${short(record.owner)}), so the seller cannot deliver it` };
       return { state: "not-checked", nonCore: true, why: `the asset index names ${record.owner === null ? "no holder" : record.owner === r.seller ? "the seller, and not Magic Eden's escrow, where a live listing of a compressed NFT is kept" : `${short(record.owner)}, a program's account`}, so whether this listing can be bought was not established` };
     }

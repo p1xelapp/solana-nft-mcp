@@ -36,7 +36,10 @@ interface Snapshot {
   complete: boolean;
   /** True when the walk stopped at Magic Eden's offset ceiling rather than at the end of the catalogue. */
   atVenuePagingLimit?: boolean;
-  collections: { s: string; n: string; b: number }[];
+  /** How many rows are kept from earlier lists, because Magic Eden's own stops before them. */
+  fromEarlier?: number;
+  /** `o` is the date of the list a kept row was last on. */
+  collections: { s: string; n: string; b: number; o?: string }[];
 }
 
 /**
@@ -498,9 +501,9 @@ export function symbolForCollectionName(name: string): SymbolFromDirectory | nul
   const distinct = symbolsForCollectionName(name);
   if (distinct.length !== 1) return null;
   const snap = loadSnapshot();
-  const inSnapshot = snap?.collections.some((row) => row.s === distinct[0] && nameKey(row.n) === nameKey(name));
+  const inSnapshot = snap?.collections.find((row) => row.s === distinct[0] && nameKey(row.n) === nameKey(name));
   const origin = inSnapshot
-    ? `the bundled directory snapshot${snap?.takenAt ? ` taken ${snap.takenAt}` : ""}`
+    ? `the bundled directory snapshot${snap?.takenAt ? ` taken ${inSnapshot.o ?? snap.takenAt}` : ""}`
     : `the live directory read ${liveReady?.cachedAt ?? "at an unrecorded time"}`;
   return {
     symbol: distinct[0]!,
@@ -537,7 +540,12 @@ export function entryRunTogether(typed: string): RegistryEntry | undefined {
   const key = runTogetherKey(typed);
   if (key === "" || nameForSymbol(directorySpelling(typed.trim())) !== null) return undefined;
   const so = REGISTRY.filter((e) => namedRunTogether(e, key));
-  return so.length === 1 ? so[0] : undefined;
+  if (so.length === 1) return so[0];
+  // "degod" is DeGods, unless the directory has a collection of just that name.
+  if (so.length > 1 || symbolsForCollectionName(typed).length > 0) return undefined;
+  const one = (k: string) => k.replace(/s?\|/, "|");
+  const near = REGISTRY.filter((e) => [e.name, e.meSymbol, ...(e.aliases ?? [])].some((n) => n !== undefined && one(runTogetherKey(n)) === one(key)));
+  return near.length === 1 ? near[0] : undefined;
 }
 
 /**
@@ -548,7 +556,8 @@ export function entryRunTogether(typed: string): RegistryEntry | undefined {
 export function unknownSymbol(symbol: string): Wording & { named: boolean } {
   const name = nameForSymbol(symbol);
   const snap = loadSnapshot();
-  const list = snap?.collections.some((c) => c.s === symbol) ? `the list of Magic Eden collections that comes with this server, taken ${snap.takenAt.slice(0, 10)}` : "this server's own list of well-known collections";
+  const row = snap?.collections.find((c) => c.s === symbol);
+  const list = snap && row ? `the list of Magic Eden collections that comes with this server, taken ${row.o ?? snap.takenAt.slice(0, 10)}` : "this server's own list of well-known collections";
   if (name !== null) return {
     named: true,
     headline: `${name} (${symbol}) is on ${list}, and Magic Eden gives no floor, listings or sales for it now.`,
@@ -577,7 +586,7 @@ export function readAsNote(typed: string, entry: Pick<RegistryEntry, "id" | "nam
   const said = nameKey(t) === nameKey(entry.name) ? `This is ${named}.` : `"${clean(t).slice(0, 80)}" was read as ${named}.`;
   if (other && other.symbol !== entry.meSymbol) return `${said} Another collection there, ${other.name}, has the symbol "${other.symbol}": for that one, paste https://magiceden.io/marketplace/${other.symbol} as the collection.`;
   // The well-known one is meant far more often, and a copy can file the same name.
-  const filed = nameKey(t) === nameKey(entry.name) || (entry.aliases ?? []).some((a) => nameKey(a) === nameKey(t)) ? symbolsForCollectionName(t).filter((s) => s !== entry.meSymbol) : [];
+  const filed = namedRunTogether(entry, runTogetherKey(t)) || nameKey(t) === nameKey(entry.name) || (entry.aliases ?? []).some((a) => nameKey(a) === nameKey(t)) ? symbolsForCollectionName(t).filter((s) => s !== entry.meSymbol) : [];
   if (filed.length > 0 && !entry.id.startsWith("candy-")) return `${said} Magic Eden files ${filed.length === 1 ? "another collection" : `${filed.length} other collections`} under that name (${filed.slice(0, 3).join(", ")}), which can be a copy: pass that symbol only if it is the one meant.`;
   return /^[A-Za-z0-9.-]*_[A-Za-z0-9_.-]*$/.test(t) || (isCollectionSymbol(t) && nameKey(t) !== nameKey(entry.name) && !(entry.aliases ?? []).some((a) => nameKey(a) === nameKey(t))) ? `${said} If you mean a collection whose symbol is exactly "${t}", paste its Magic Eden page.` : null;
 }
@@ -628,7 +637,7 @@ export function resolveName(query: string, limit = 8): NameResolution {
     out.push(...toMatches(findByName(index, q).slice(0, limit), "snapshot"));
     fuzzyIndex = index;
     searched.push(
-      `Magic Eden directory snapshot (${snap.count.toLocaleString("en-US")} collections, taken ${snap.takenAt.slice(0, 10)}${snapshotComplete ? "" : ", short of the full catalogue"})`,
+      `Magic Eden directory snapshot (${snap.count.toLocaleString("en-US")} collections, taken ${snap.takenAt.slice(0, 10)}${snap.fromEarlier ? `, ${snap.fromEarlier.toLocaleString("en-US")} of them on earlier lists only` : ""}${snapshotComplete ? "" : ", short of the full catalogue"})`,
     );
   } else {
     notSearched.push("bundled directory snapshot (file missing from this install)");

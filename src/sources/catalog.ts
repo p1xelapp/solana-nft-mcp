@@ -121,7 +121,7 @@ export const SOURCES: readonly SourceEntry[] = [
     fallback: "rpc-publicnode",
     retention:
       "unknown (not documented for the public endpoint); a transaction old enough to be pruned returns null and is counted as unreadable, never as 'did not happen'",
-    note: "Rate-limited hard on bursts. This is the default first endpoint because it is the canonical one, not the fastest.",
+    note: "Counts each kind of read apart, for one internet connection: on 2026-12-24 its headers allowed 10 transactions, 10 transaction lists, 50 accounts and 150 asset-index reads in ten seconds. This server keeps to that, so a long history takes longer than a short one, and a bot on the same connection uses the same allowance. This is the default first endpoint because it is the canonical one, not the fastest.",
   },
   {
     id: "rpc-publicnode",

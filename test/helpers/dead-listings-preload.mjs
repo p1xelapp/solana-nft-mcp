@@ -1,0 +1,67 @@
+// One older collection (okay_bears) whose list on Magic Eden is built from BOOK,
+// a JSON object in the environment: n listings at 1 SOL and up, `dead` of them in
+// somebody else's wallet (a count of the cheapest, or a list of positions), and
+// `fail`, the offsets of the listing page that are refused.
+import "./endpoint-probes.mjs";
+import dns from "node:dns/promises";
+import { address, unbase58 } from "./core-bytes.mjs";
+
+const TOKEN = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
+const ESCROW = "1BWutmTvYPwDtmw9abTkS4Ssr8no61spGAvW1X6NDix";
+/** An ordinary wallet: its address is a real point on the curve. */
+const BUYER = "HaRn6167N9tRH3XazRYfKmioE4okKhhxJ56FDirUnSq4";
+const SELLER = address("a seller of bears");
+const GROUP = address("the group the bears belong to");
+const conf = JSON.parse(process.env.BOOK ?? "{}");
+const N = conf.n ?? 250;
+const isDead = (i) => (Array.isArray(conf.dead) ? conf.dead.includes(i) : i < (conf.dead ?? 0));
+const rows = Array.from({ length: N }, (_, i) => ({
+  pdaAddress: address(`listing ${i}`),
+  tokenMint: address(`bear ${i}`),
+  tokenAddress: address(`account ${i}`),
+  seller: conf.noSeller ? undefined : SELLER,
+  price: Math.round((1 + i / 100) * 100) / 100,
+  tokenSize: 1,
+  listingSource: "M2",
+  // The dearest has the lowest number, as it often is.
+  token: { mintAddress: address(`bear ${i}`), name: `Okay Bear #${N - i}`, collection: "okay_bears" },
+}));
+const accounts = new Map(rows.map((r, i) => [r.tokenAddress, [r.tokenMint, isDead(i) ? BUYER : ESCROW]]));
+const mints = new Set(rows.map((r) => r.tokenMint));
+
+dns.lookup = async () => [{ address: "93.184.216.34", family: 4 }];
+const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+const account = (at, slice) => {
+  const [mint, owner] = accounts.get(at) ?? [];
+  if (!mint && !mints.has(at)) return null;
+  const bytes = Buffer.alloc(mint ? 165 : 82);
+  if (mint) {
+    unbase58(mint).copy(bytes, 0);
+    unbase58(owner).copy(bytes, 32);
+    bytes.writeBigUInt64LE(1n, 64);
+    bytes[108] = 1;
+  }
+  return { data: [(slice ? bytes.subarray(slice.offset, slice.offset + slice.length) : bytes).toString("base64"), "base64"], owner: TOKEN, executable: false, lamports: 1, rentEpoch: 0 };
+};
+globalThis.fetch = async (input, init) => {
+  const url = new URL(typeof input === "string" ? input : (input.url ?? input.href));
+  if (typeof init?.body === "string" && init.body.includes("jsonrpc")) {
+    const { id = 1, method, params } = JSON.parse(init.body);
+    const answer = (result) => json({ jsonrpc: "2.0", id, result });
+    const context = { slot: 100 };
+    if (method === "getMultipleAccounts") return answer({ context, value: params[0].map((a) => account(a, params[1]?.dataSlice)) });
+    if (method === "getAccountInfo") return answer({ context, value: account(params[0], params[1]?.dataSlice) });
+    if (method === "getAsset")
+      return answer({ interface: "V1_NFT", id: params.id, content: { json_uri: "", metadata: { name: "x", symbol: "" }, links: {} }, grouping: [{ group_key: "collection", group_value: GROUP, verified: true }], ownership: { owner: ESCROW, frozen: false, delegated: false }, burnt: false, token_info: { supply: 1, decimals: 0 } });
+    if (method === "getProgramAccounts") return answer([]);
+    if (method === "getProgramAccountsV2") return answer({ accounts: [], paginationKey: null });
+    return json({ jsonrpc: "2.0", id, error: { code: -32601, message: "Method not found" } });
+  }
+  const offset = Number(url.searchParams.get("offset") ?? 0);
+  const limit = Number(url.searchParams.get("limit") ?? 100);
+  if (url.pathname.endsWith("/collections/okay_bears/listings")) return conf.fail?.includes(offset) ? json({ message: "busy" }, 500) : json(rows.slice(offset, offset + limit));
+  if (url.pathname.endsWith("/collections/okay_bears/stats")) return json({ symbol: "okay_bears", floorPrice: 1e9, listedCount: N, volumeAll: 0 });
+  if (url.pathname.endsWith("/attributes")) return json({ results: { availableAttributes: [] } });
+  if (url.pathname.endsWith("/collections/okay_bears")) return json({ symbol: "okay_bears", name: "Okay Bears" });
+  return json({ message: "not found" }, 404);
+};

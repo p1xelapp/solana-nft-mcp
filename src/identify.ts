@@ -31,7 +31,7 @@ import { collectionIssuer, collectionIssuerLive, currentIssuerKeys, describeIssu
 import { WalletSecretError, walletSecretIn } from "./lib/private-key.js";
 import { baitWarning } from "./spam.js";
 import { entryRunTogether, unknownSymbol, entryForSymbol, otherOfThisWord, readAsNote, resolveName, symbolForCollectionName, symbolsForCollectionName, collectionNameKey, findLookalikes, nameForSymbol, LOOKALIKE_WARNING, type Lookalike } from "./names.js";
-import { findSymbolByName, venueNameFor, type DirectConflict } from "./direct-symbol.js";
+import { aliveUnderAnother, findSymbolByName, venueNameFor, type DirectConflict } from "./direct-symbol.js";
 import { combineSignals, HttpError } from "./lib/http.js";
 import { borrowedName, signsAgainst, strangeSite } from "./lib/site.js";
 import { knownElsewhere, marketplaceNamed, notOnSolana, originalElsewhere } from "./lib/elsewhere-names.js";
@@ -244,6 +244,7 @@ export interface Identification {
     | "core-collection"
     | "indexed-asset"
     | "fungible-token"
+    | "collection-address"
     | "marketplace-collection"
     | "wallet-or-unknown-account"
     | "no-account"
@@ -673,6 +674,9 @@ const LOADERS = new Set([
 ]);
 export const isLoader = (owner: string | null | undefined): boolean => typeof owner === "string" && LOADERS.has(owner);
 
+/** A mint that is no single item. `group` is set when it is a Token-2022 collection, with how many items were made in it. */
+export interface TokenMint { name: string | null; decimals: number | null; group?: { size: number; max: number } }
+
 /**
  * Whether a mint is a fungible token rather than a collectible.
  *
@@ -688,24 +692,34 @@ export async function fungibleToken(
   mint: string,
   indexed: das.DasAsset | null,
   opts: { signal?: AbortSignal } = {},
-): Promise<{ name: string | null; decimals: number | null } | null> {
+): Promise<TokenMint | null> {
   if (indexed && (indexed.compressed || (indexed.standard !== "fungible" && indexed.standard !== "other"))) return null;
-  if (indexed?.standard === "fungible") return { name: indexed.name, decimals: null };
   try {
     const raw = await sol.getAccountRaw(mint, opts.signal);
+    // The Seeker Genesis Token's collection address, supply 0, was called a token with many holders (2026-12-24).
+    const facts = raw ? sol.mintFacts(raw) : null;
+    if (facts?.holds) return { name: indexed?.name ?? (facts.own ? clean(facts.own.name) : null), decimals: null, group: facts.holds };
+    if (indexed?.standard === "fungible") return { name: indexed.name, decimals: null };
     if (!raw || splMintAuthority(raw.data, raw.owner) === undefined) return null;
     const bytes = Buffer.from(raw.data, "base64");
     // An SPL mint is 82 bytes before any extension; decimals sit at byte 44.
     const decimals = bytes[44]!;
     return decimals > 0 ? { name: indexed?.name ?? null, decimals } : null;
   } catch {
-    return null;
+    return indexed?.standard === "fungible" ? { name: indexed.name, decimals: null } : null;
   }
 }
 
 /** The answer for a token mint, worded once for identify and get_asset. */
-export function tokenWording(mint: string, token: { name: string | null; decimals: number | null }): Wording {
+export function tokenWording(mint: string, token: TokenMint): Wording {
   const named = token.name ? `"${clean(token.name).slice(0, 60)}" (${mint})` : mint;
+  if (token.group) {
+    const known = registryByAddress(mint);
+    return {
+      headline: `${named} is the address of a collection made with Token-2022, not a single item, so nobody holds it. ${token.group.size.toLocaleString("en-US")} item(s) have been made in it, of at most ${token.group.max.toLocaleString("en-US")}.${known?.notes ? ` ${known.notes}` : ""}`,
+      next: "Each item in it has its own address: get_asset reads one, and get_asset_trust says whether it can be frozen, taken or sold. A real item names this address as its group; a copy can only copy the name.",
+    };
+  }
   return {
     headline:
       `${named} is a fungible token, not a collectible: it has many holders, each with a balance${token.decimals !== null ? ` in units of ${token.decimals} decimal places` : ""}, so there is no single owner to report. ` +
@@ -1056,7 +1070,9 @@ async function runIdentify(q: string, signal: AbortSignal, timedOut: () => boole
   const ordinaryWord = /^([a-z]+|\d+)$/i.test(q);
   const calledThat = symbolName !== null && squash(symbolName) === squash(q) && symbolsForCollectionName(q).every((s) => collectionNameKey(nameForSymbol(s) ?? "") === collectionNameKey(symbolName));
   const typedSymbol = (anotherSymbol && !exact) || (symbolName !== null && (calledThat || (!ordinaryWord && !(curated && !/[_-]/.test(q) && named.includes(curated)))));
-  const listedByName = typedSymbol ? [q] : filedSo.length > 0 && !chainFound ? filedSo : guess && !chainFound ? symbolsForCollectionName(q) : [];
+  // Two bundled entries that each share a word with it are no better a guess than one.
+  const onlyWords = guess || (!curated && !sharedName && fuzzy.length > 1 && named.length === 0);
+  const listedByName = typedSymbol ? [q] : filedSo.length > 0 && !chainFound ? filedSo : onlyWords && !chainFound ? symbolsForCollectionName(q) : [];
   // Magic Eden refuses to list its catalogue past 30,000 collections, and some
   // busy ones are beyond that. A bundled entry that lacks a word of the question
   // hid them: "Transdimensional Fox Federation" was answered with Famous Fox
@@ -1082,7 +1098,7 @@ async function runIdentify(q: string, signal: AbortSignal, timedOut: () => boole
   // `absolute_batman_2024_1_candy_digital` for a collection Magic Eden lists
   // as `absolute_batman_2024_1`, and the empty answer read as "never traded".
   let symbolFromDirectory: string | undefined;
-  if (entry && !entry.meSymbol) {
+  if (entry && !entry.meSymbol && !entry.noMarket) {
     const found = [entry.name, ...(entry.aliases ?? [])].map((n) => symbolForCollectionName(n)).find(Boolean);
     if (found) {
       // Checked against the chain before it is handed over, because two
@@ -1328,6 +1344,14 @@ async function runIdentify(q: string, signal: AbortSignal, timedOut: () => boole
     const exactlyNamed = onlyMatch !== null && norm(onlyMatch.name ?? "") === nq;
     candidateLabel = onlyMatch ? clean(onlyMatch.name ?? onlyMatch.symbol) : null;
     candidateIsNamed = exactlyNamed;
+    const alive = exactlyNamed && !chainFound ? await aliveUnderAnother(q, onlyMatch.symbol, { signal }) : null;
+    if (alive) {
+      nameCandidates = [alive.symbol];
+      candidateNames = [q];
+      candidateLabel = alive.venueName;
+      lookalikes = [];
+      checked.push({ source: "magiceden-direct", looked_for: `a live Magic Eden collection named "${shown}", as nothing is left under ${onlyMatch!.symbol}`, result: "found", detail: alive.note });
+    }
     if (!exactlyNamed && !sameName) {
       const direct = await findSymbolByName(q, { signal });
       if (!direct.found) renamed = direct.conflict ?? null;
@@ -1561,6 +1585,12 @@ async function runIdentify(q: string, signal: AbortSignal, timedOut: () => boole
   // Only an account another program owns can be a token mint, and the index
   // has already said whether it is a legacy NFT, so this is at most one read.
   const token = looksLikeAddress(q) && coreKind === null && coreAbsence === "other-owner" ? await fungibleToken(q, indexed, { signal }) : null;
+  // The token of an older collection reads like any single item of its kind: what
+  // the index files under it is what tells them apart. An item names its own collection.
+  const holdsItems =
+    !token && indexed && !indexed.collection && !indexed.compressed && !indexed.zeroSupply && coreKind === null && coreAbsence === "other-owner" && !olderCollection
+      ? await das.groupHasItems(q, signal).catch(() => false)
+      : false;
 
   // An item outside every collection that names an issuer's key as its own
   // authority. A copy of a Candy card minted this way, under the card's real
@@ -1648,7 +1678,7 @@ async function runIdentify(q: string, signal: AbortSignal, timedOut: () => boole
     identifiers.collection = q;
     if (olderCollection.meSymbol) identifiers.meSymbol = olderCollection.meSymbol;
     if (olderCollection.openseaSlug) identifiers.openseaSlug = olderCollection.openseaSlug;
-    summary = `${q} is the collection address of ${olderCollection.name}, a collection of the older Token Metadata standard, from the bundled registry. It is not a single item. ${olderCollection.notes ?? ""}`.trim();
+    summary = `${q} is the collection address of ${olderCollection.name}, a collection ${olderCollection.noMarket ? "" : "of the older Token Metadata standard, "}from the bundled registry. It is not a single item. ${olderCollection.notes ?? ""}`.trim();
     confidence = "high";
     next.push("get_collection_stats", "get_recent_sales");
   } else if (burnedCore || indexed?.burnt) {
@@ -1671,8 +1701,9 @@ async function runIdentify(q: string, signal: AbortSignal, timedOut: () => boole
     summary += " A group links items, collections and other groups. Use an individual item's address to look up its holder.";
     confidence = coreGroup ? "high" : indexedStale ? "low" : "medium";
   } else if (token) {
-    kind = "fungible-token";
-    identifiers.mint = q;
+    kind = token.group ? "collection-address" : "fungible-token";
+    if (token.group) identifiers.collection = q;
+    else identifiers.mint = q;
     const w = tokenWording(q, token);
     summary = `${w.headline} ${w.next}`;
     confidence = "high";
@@ -1688,6 +1719,12 @@ async function runIdentify(q: string, signal: AbortSignal, timedOut: () => boole
       "Its own account was not read just now, so its size and who issued it are not given here; the key the index lists for it is its update authority, not a holder, and naming a key proves nothing about who made it. Ask again for those.";
     confidence = indexedStale ? "low" : "medium";
     next.push("get_collection_stats");
+  } else if (indexed && holdsItems) {
+    kind = "collection-address";
+    identifiers.collection = q;
+    summary = `${indexed.name ? `"${indexed.name}"` : q} is the address of a collection, not a single item: the asset index files other items under it. The wallet that holds this token is usually the project's own, and says nothing about who holds the items.`;
+    confidence = indexedStale ? "low" : "high";
+    next.push("get_collection_stats", "get_collection_holders");
   } else if (indexed?.zeroSupply) {
     kind = "indexed-asset";
     identifiers.mint = q;
@@ -1768,6 +1805,13 @@ async function runIdentify(q: string, signal: AbortSignal, timedOut: () => boole
     confidence = "high";
     followUpQuestion = "Do you mean a Solana collection with that name? If so, paste its marketplace link or the address of one of its items.";
     next.push("search_collections");
+  } else if (entry?.noMarket) {
+    kind = "registry-entry";
+    delete identifiers.meSymbol;
+    delete identifiers.openseaSlug;
+    summary = `${entry.name} is a collection from the bundled registry, at ${entry.collectionMint}. ${entry.notes} A listing on a marketplace under this name is a copy or another project.`;
+    confidence = "high";
+    next.push("explain_mechanics", "get_asset_trust");
   } else if (tradesOn.length > 0) {
     kind = "marketplace-collection";
     // Named by what was found, never by what was typed: "Mad Lads #4321" is
@@ -1785,7 +1829,7 @@ async function runIdentify(q: string, signal: AbortSignal, timedOut: () => boole
     summary = `"${entry.name}" is a curated registry entry, but no live source confirmed it just now. Treat the identifiers as a starting point, not as confirmation it is currently trading.`;
     confidence = "low";
     next.push("get_collection_stats");
-  } else if (fuzzy.length > 1) {
+  } else if (fuzzy.length > 1 && listedByName.length === 0) {
     kind = "ambiguous";
     const { full, missing, nearest } = wordFit(q, fuzzy.map(entryText));
     // Entries that share only a word with the name are not matches for it.

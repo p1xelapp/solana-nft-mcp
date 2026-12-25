@@ -1575,7 +1575,7 @@ export const MECHANICS: MechanicsEntry[] = [
     category: "question",
     title: "Is this server safe, and what does it keep about me?",
     plain:
-      "It runs on your own computer, with no account, no tracking and no server of its own. A question sends the address or name in it to the service that can answer: a Solana node, Magic Eden, OpenSea or the host of an item's details. Each of them sees your internet address. Answers stay in memory. The one file it writes holds a free OpenSea key.",
+      "It runs on your own computer, with no account, no tracking and no server of its own. A question sends the address or name in it to the service that can answer: a Solana node, Magic Eden, OpenSea or the host of an item's details. Each of them sees your internet address. At start it asks npm whether there is a newer version. Answers stay in memory. The one file it writes holds a free OpenSea key.",
     pitfall:
       "Your AI app is separate: what you type goes to its maker, under that company's rules. Never paste a recovery phrase or a private key into a chat. This server refuses them, but the app has sent the text by then. A wallet's address is public and safe to give.",
     documented: "The project's privacy page lists every request it makes, every file it writes and how to turn each off.",
@@ -1597,6 +1597,133 @@ export const MECHANICS: MechanicsEntry[] = [
     source: "https://github.com/p1xelapp/solana-nft-mcp#install",
     sourceRead: "2026-12-24",
     keywords: ["node.js", "node version", "claude desktop"],
+  },
+  {
+    id: "q-few-wallets-hold-most",
+    category: "question",
+    title: "Is it bad when a few wallets hold most of a collection?",
+    plain:
+      "It can be. Whoever holds many items can push the floor down by selling, and can make a quiet collection look wanted by trading with themselves. First see who those wallets are: a large one is often a marketplace, a vault or the project itself, which is no collector. get_collection_holders names the ones it knows and gives each wallet's share.",
+    pitfall:
+      "One person can use many wallets, so a list that looks spread out may not be, and the chain does not show it. Many holders do not make an item easy to sell either: look at how many sold lately with get_collection_sales.",
+    verified: true,
+    source: "https://github.com/p1xelapp/solana-nft-mcp#readme",
+    sourceRead: "2026-12-24",
+    keywords: ["concentration", "concentrated", "top holders"],
+  },
+  {
+    id: "q-prove-ownership",
+    category: "question",
+    title: "How do I prove that an item is mine, or that I bought it?",
+    plain:
+      "The chain shows which address holds an item, so what is left to prove is that the address is yours. The usual way is to sign a short message with that wallet, which costs nothing and moves nothing. For a purchase, keep the transaction's signature: verify_claim reads from it who paid, how much and when. get_asset_provenance lists the item's holders.",
+    pitfall:
+      "Sign only on a site you reached yourself, and only plain text you can read. A wallet that shows a transaction in place of a message is asking for more than proof. Nobody needs your recovery phrase to check that an item is yours, and a screenshot proves nothing.",
+    verified: true,
+    source: "https://github.com/p1xelapp/solana-nft-mcp#readme",
+    sourceRead: "2026-12-24",
+    keywords: ["prove", "proof of ownership", "receipt"],
+  },
+  {
+    id: "q-does-an-nft-last",
+    category: "question",
+    title: "Can an NFT expire or be deleted, and can its picture change?",
+    plain:
+      "The record on the chain does not expire. It ends when it is burned, which its owner can do, and on some items the project too. The picture is another matter: it is usually a file somewhere else, which can go offline, and the project can point the item at another one unless its details are locked. get_asset_trust says which of these holds for one item.",
+    pitfall:
+      "An item that is gone from a wallet's screen has not been deleted: it may be hidden, listed for sale or moved. What a project promised beside the item, such as entry or rewards, can end while the item stays.",
+    documented: "Metaplex: a permanent burn delegate can burn the item without its owner, and immutable metadata locks the name and the link for good.",
+    verified: true,
+    source: `${CORE_SC}/plugins/immutableMetadata`,
+    sourceRead: "2026-12-24",
+    keywords: ["expiry", "last forever", "permanent record"],
+  },
+  {
+    id: "q-share-one",
+    category: "question",
+    title: "Can I sell part of an NFT, or own one together with somebody?",
+    plain:
+      "Not on the chain itself: an NFT is a single unit that cannot be split, and one address holds it. A shared wallet that needs several people to approve is one way to hold it together. Some projects lock an item in a program and issue tokens as shares of it. Whoever buys those holds the tokens and not the item.",
+    pitfall:
+      "Sharing one recovery phrase is not shared ownership: either person can take everything, and the chain cannot tell them apart. An agreement on who gets what from a sale is between the people, and nothing here can enforce it.",
+    documented: "Metaplex: an NFT is a mint account with a supply of 1 and zero decimals, so there cannot be such a thing as 0.5 of one.",
+    verified: true,
+    source: "https://www.metaplex.com/docs/smart-contracts/token-metadata",
+    sourceRead: "2026-12-24",
+    keywords: ["fractional", "fractionalized", "fraction", "half of my nft", "co-own"],
+  },
+  {
+    id: "q-my-collection-worth",
+    category: "question",
+    title: "What is my collection worth, and did I gain or lose?",
+    plain:
+      "Give your wallet's address. get_wallet_profile multiplies what you hold by each collection's floor, which is a ceiling and not a price: nobody has offered it, and fees and royalty come off a sale. For one item, what similar ones sold for lately says more. get_wallet_activity lists what the wallet bought and sold, and the difference is up to you or your tax software.",
+    pitfall:
+      "Items a wallet holds and has listed for sale can be counted in two places, and a purchase made off the chain, on Candy's own site with a card for one, leaves no price there. This server does not work out profit or tax.",
+    verified: true,
+    source: "https://github.com/p1xelapp/solana-nft-mcp#readme",
+    sourceRead: "2026-12-24",
+    keywords: ["portfolio", "portfolio value", "profit and loss", "pnl"],
+  },
+  {
+    id: "q-slow-or-partial",
+    category: "question",
+    title: "Why is an answer slow, or only part of it there?",
+    plain:
+      "This server reads free public sources, and each allows only so many reads. The public Solana endpoint is the tightest: in December 2026 it let one internet connection read about ten transactions in ten seconds. A long history is therefore read a few at a time and can take most of a minute, and other programs in your home that read Solana use the same allowance. When the time runs out, the answer says what was not read.",
+    pitfall:
+      "\"Could not be read\" is not a no: it never means not listed, not sold or not owned. Ask again after a minute, or ask about one item in place of a whole collection. get_source_status shows which sources answer now.",
+    documented: "Solana docs: the public RPC endpoints are not intended for production applications, and rate limits may change without prior notice.",
+    observed: "The allowance per kind of read was taken from the endpoint's own response headers on 2026-12-24.",
+    verified: true,
+    source: "https://solana.com/docs/references/clusters",
+    sourceRead: "2026-12-24",
+    keywords: ["rate limit", "rate limited", "timed out", "timeout"],
+  },
+  {
+    id: "q-wallet-is-public",
+    category: "question",
+    title: "Can other people see what my wallet holds and what I paid?",
+    plain:
+      "Yes, anybody who has the address can. What it holds, what it sent and received, and what it paid or was paid on the chain are all public, and stay so. Who you are is not on the chain. An address gets tied to a person when they post it, use a name of their own with it, or show it on a profile.",
+    pitfall:
+      "Seeing an address gives nobody a way to take anything: that needs your key or your approval. A second wallet keeps things apart only until something is sent between the two, because that transfer is public as well.",
+    documented:
+      "Accounts have 5 fields: lamports, data, owner, executable, and rent_epoch. Any of them can be read from a public node with the address alone.",
+    verified: true,
+    source: "https://github.com/solana-foundation/solana-com/blob/main/apps/docs/content/docs/en/core/accounts/account-structure.mdx",
+    sourceRead: "2026-12-24",
+    keywords: ["public wallet", "private wallet", "anonymous"],
+  },
+  {
+    id: "q-art-copied",
+    category: "question",
+    title: "Somebody is selling a copy of my art. What can I do?",
+    plain:
+      "Report it to each site that shows it, with a link to the copy and proof that the work is yours. In the United States a copyright owner can send a site a takedown notice, and a site that wants the law's protection must act on a complete one quickly. The token itself stays in whoever's wallet holds it: no site can delete that, only stop showing it.",
+    pitfall:
+      "Use the form on the site's own pages, with the address typed by you. People who offer to remove a fake for a fee, or who need your wallet for it, are frauds. A notice states under penalty of perjury that you may act for the owner, so send one only for work that is yours. This server cannot report or remove anything.",
+    documented:
+      "The US Copyright Office on section 512: once a provider has received a compliant notice, it must act expeditiously to remove or disable access to the infringing material.",
+    verified: true,
+    source: "https://www.copyright.gov/512/",
+    sourceRead: "2026-12-24",
+    keywords: ["takedown", "dmca", "infringement"],
+  },
+  {
+    id: "q-get-a-collection-listed",
+    category: "question",
+    title: "How does a new collection get onto Magic Eden and the other marketplaces?",
+    plain:
+      "Its maker applies for it: Magic Eden does this in its Creator Hub, where the maker of a collection sends in its details. Before that, make sure every item names your collection on the chain and that the collection is verified, because sites and indexes group items by it. A holder cannot do this for a project.",
+    pitfall:
+      "Nobody can sell you a place on a marketplace, and a message that offers one is a fraud. Go to the site by its address, not by a link you were sent. Until a site carries the collection, its items can be held and sent but not listed there.",
+    verified: false,
+    unverifiedReason:
+      "Magic Eden's help pages refuse automated reading, so the Creator Hub step comes from search summaries of them on 2026-12-24. Read its guide for creators before starting.",
+    source: "https://help.magiceden.io/en/articles/6006558-how-to-list-your-nft-collection-on-magic-eden-a-guide-for-creators",
+    sourceRead: "2026-12-24",
+    keywords: ["creator hub", "hashlist", "submit my collection"],
   },
   {
     id: "q-solana-down",
@@ -2222,6 +2349,7 @@ const STOPWORDS = new Set([
   "some", "just", "also", "only", "still", "even", "now", "new", "old", "own", "very", "more",
   "about", "after", "before", "than", "because", "been", "being", "over", "under", "such", "like",
   "nft", "nfts", "item", "items", "card", "cards", "thing", "things", "tell", "know", "want",
+  "define", "explain", "whats",
   // "plugin" appears in the title of every plugin entry; as a search term it
   // selects the whole knowledge base and adds nothing to the words beside it.
   "plugin", "plugins",

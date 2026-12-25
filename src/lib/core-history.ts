@@ -53,7 +53,9 @@ export function coreHistorySummary(h: History): string {
   // An address only a program can sign for: a stake, a loan, a shared vault. The older kinds of item say the same.
   const inProgram = owner !== null && !inVenue && !sol.isOnEd25519Curve(owner);
   // Sold into it, as into a marketplace's pool: whoever was paid has no claim to it.
-  const soldInto = moves[moves.length - 1]?.sale !== undefined && moves[moves.length - 1]?.sale !== null && !h.burned;
+  // The sale has to be the one that put it there: bought and then staked, with the stake unread, it was told as sold.
+  const newest = moves[moves.length - 1];
+  const soldInto = !!newest?.sale && newest.newOwner === owner && !h.burned && !h.events.slice(h.events.indexOf(newest) + 1).some((e) => e.event === "unread_gap");
   // In a listing the seller is the last wallet that held it; otherwise that one is the owner itself.
   const previous = inVenue || last?.wallet === owner ? held[held.length - 2] : last ? { ...last, sure: false } : undefined;
   const sale = sales[sales.length - 1];
@@ -69,6 +71,8 @@ export function coreHistorySummary(h: History): string {
     ? h.mintObserved
       ? "This is its complete history."
       : "This is every transaction the endpoint listed; the mint itself was not recognised."
+    : h.newestMoveMissing
+    ? "Not complete: the newest move listed does not end with the address that holds it now, so a later one is missing here. Ask again in a minute."
     : "Not complete: unread_gap rows mark what was not read.";
   return [
     `${name}${h.burned ? " (burned)" : ""}: ${moves.length} move(s) read, ${sales.length} of them sales. ${coverage}`,
@@ -77,7 +81,7 @@ export function coreHistorySummary(h: History): string {
       : inVenue
         ? `It ${ownerAt ? `was in a marketplace's own account when that was last read, at ${ownerAt}` : "is in a marketplace's own account now"}${last?.sure ? `, put there by ${last.wallet}` : ""}, which is where a listing keeps an item.`
         : ownerAt
-          ? `${owner} held it when its account was last read, at ${ownerAt}. A sale or a transfer since then is not in this.`
+          ? `${owner} held it when its account was last read, at ${ownerAt}. ${h.noMoveListedSince ? "No move since then is in the list of its transactions, which was read just now." : "A sale or a transfer since then is not in this."}`
           : inProgram
             ? `It is held by ${owner} now, an address only a program can sign for${soldInto ? ", and its last move there was a sale" : `, as when an item is staked or borrowed against${previous ? `. ${previous.wallet}, who held it before, may still be its owner` : ""}`}.`
             : `${owner} holds it now.`,

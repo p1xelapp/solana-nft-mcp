@@ -353,7 +353,7 @@ export async function holderNowOf(
   if (newest !== null && denied(newest)) {
     const later = await proveLater();
     if (later) return { now: later, indexBehind: null, doubt: null };
-    return { now: null, indexBehind: null, doubt: `Its newest listed transaction left it with ${newest}, and that wallet no longer holds it${index !== null && denied(index) ? `; neither does ${index}, whom the asset index names` : ""}. It has moved on since, in a transfer that does not name the item, and who has it is not known yet. Ask again in a few minutes.` };
+    return { now: null, indexBehind: null, doubt: `Its newest listed transaction left it with ${newest}, and that wallet no longer holds it${index !== null && index !== newest && denied(index) ? `; neither does ${index}, whom the asset index names` : ""}. It has moved on since, in a transfer that does not name the item, and who has it is not known yet. Ask again in a few minutes.` };
   }
   const unread = "own token accounts could not be read just now, so whether it is still there was not checked. Ask again in a few minutes.";
   if (newest !== null && index !== null && denied(index)) return { now: newest, indexBehind: index, doubt: null, unconfirmed: `${newest} had it after its newest listed transaction. The asset index still names ${index}, who no longer holds it, and ${newest}'s ${unread}` };
@@ -711,9 +711,9 @@ export async function olderHistory(mint: string, depth: number, budgetMs = 42_00
         : holderNow === null
         ? "Who holds it now could not be read."
         : atVenue
-          ? `${holderNow} is ${atVenue}'s own account: the item is listed there, and still belongs to the wallet that listed it until it sells${heldFor ? ` (${heldFor}${byMagicEden ? ", by Magic Eden's own record" : ""})` : ""}.`
+          ? `${holderNow} is ${atVenue}'s own account: the item is listed there, and still belongs to the wallet that listed it until it sells${heldFor ? ` (${heldFor}${byMagicEden ? ", by Magic Eden's own record" : ""})` : ""}.${unconfirmed ? ` ${unconfirmed}` : ""}`
           : program(holderNow)
-            ? `${holderNow} is an address only a program can sign for: a staking or lending program, a marketplace, or a shared wallet.${heldFor ? ` ${heldFor} put it there, and may still be its owner.` : ""}`
+            ? `${holderNow} is an address only a program can sign for: a staking or lending program, a marketplace, or a shared wallet.${heldFor ? ` ${heldFor} put it there, and may still be its owner.` : ""}${unconfirmed ? ` ${unconfirmed}` : ""}`
             : unconfirmed
             ? unconfirmed
             : `${holderNow} holds it now.${indexBehind ? ` The asset index still names ${indexBehind}: it has not caught up with the newest transaction.` : ""}`,

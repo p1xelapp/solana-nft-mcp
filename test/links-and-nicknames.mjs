@@ -64,7 +64,7 @@ await check("a nickname that is another collection's symbol says what it was rea
 });
 
 await check("a well-known name typed without its spaces is that collection, not a copy that has it in its symbol", async () => {
-  for (const [typed, symbol, name] of [["okaybears", "okay_bears", "Okay Bears"], ["madlads", "mad_lads", "Mad Lads"], ["FamousFoxFederation", "famous_fox_federation", "Famous Fox Federation"], ["solana monkeybusiness", "solana_monkey_business", "Solana Monkey Business"]]) {
+  for (const [typed, symbol, name] of [["okaybears", "okay_bears", "Okay Bears"], ["madlads", "mad_lads", "Mad Lads"], ["FamousFoxFederation", "famous_fox_federation", "Famous Fox Federation"], ["solana monkeybusiness", "solana_monkey_business", "Solana Monkey Business"], ["degod", "degods", "DeGods"]]) {
     const i = await identify(typed);
     assert.equal(i.identifiers.meSymbol, symbol, `${typed}: ${i.summary}`);
     assert.equal((await floor(typed)).symbol, symbol, typed);
@@ -88,7 +88,18 @@ await check("run together, a bundled name is that collection or nothing, and a n
     assert.ok(got === undefined || got.id === e.id, `${e.name} was read as ${got?.name}`);
   }
   assert.ok(found > 300, String(found));
-  for (const typed of ["absolutebatman20241", "Absolute Batman 2024 1 1", "mad", "bears", ""]) assert.equal(entryRunTogether(typed), undefined, typed);
+  for (const typed of ["absolutebatman20241", "Absolute Batman 2024 1 1", "mad", "bears", "bozo", "portal", ""]) assert.equal(entryRunTogether(typed), undefined, typed);
+});
+
+await check("a name whose filed symbol has nothing left is answered with the living collection of that name", async () => {
+  const i = await identify("Pixel Penguins");
+  assert.equal(i.identifiers.meSymbol, "pixel_penguins", i.summary);
+  assert.deepEqual(i.tradesOn, ["Magic Eden"]);
+  const row = await floor("pixel penguins");
+  assert.equal(row.floorSol, 0.697, JSON.stringify(row));
+  assert.match(row.readAs ?? "", /pixel_penguins on Magic Eden/);
+  assert.equal((await call("get_collection_stats", { collection: "Pixel Penguins" })).market?.floorPriceSol, 0.697);
+  assert.equal((await floor("pixel_penguins_")).symbolKnown, false, "a symbol typed whole is that symbol");
 });
 
 await check("a collection Magic Eden has nothing for any more is named, not called unknown", async () => {
@@ -103,6 +114,20 @@ await check("a collection Magic Eden has nothing for any more is named, not call
   const rows = await call("get_floor_prices", { symbols: ["sagamonkes", "mad_lads"] });
   assert.match(rows.summary, /1 returned a price in SOL: mad_lads .*Nothing on Magic Eden for: sagamonkes/);
   assert.match((await call("find_listings", { symbol: "saga_monkes" })).next ?? "", /under that name with another symbol: sagamonkes/);
+});
+
+await check("a name in Magic Eden's directory is not lost to two better known ones that each share a word", async () => {
+  // "Saga" is in Saga Genesis Token and "monke" near Solana Monkey Business.
+  const i = await identify("saga monkes");
+  assert.equal(i.identifiers.meSymbol, "sagamonkes", i.summary);
+});
+
+await check("a new list keeps what Magic Eden's own has no room for, and drops what was taken down", async () => {
+  const { keepOlder } = await import("../scripts/keep-older.mjs");
+  const row = (s, o) => ({ s, n: s.toUpperCase(), b: 0, ...(o ? { o } : {}) });
+  const old = { takenAt: "2026-09-11T00:00:00Z", collections: [row("a"), row("scam"), row("b"), row("c"), row("d", "2026-07-01")] };
+  assert.deepEqual(keepOlder(old, [row("new"), row("a"), row("b")]), [row("c", "2026-09-11"), row("d", "2026-07-01")]);
+  assert.deepEqual(keepOlder(old, [row("x")]), [], "two lists with nothing in common are not one list");
 });
 
 await check("one word that is a symbol and another collection's name gives both", async () => {

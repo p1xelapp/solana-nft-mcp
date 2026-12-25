@@ -53,8 +53,10 @@ const meta = (name, attributes) => ({ content: { metadata: { name, attributes } 
 
 /** Pages per collection, in the order the index serves them. */
 const cases = new Map();
-cases.set(col("cap-short"), [[asset("cap-1", col("cap-short")), asset("cap-2", col("cap-short")), asset("cap-3", col("cap-short"))]]);
-cases.set(col("cap-filter"), [[asset("filter-card", col("cap-filter"), ownerA, meta("Card", [{ trait_type: "Item Type", value: "Card" }])), asset("filter-pack", col("cap-filter"), ownerB)]]);
+const full = (label, extra = {}) => Array.from({ length: 1000 }, (_, i) => asset(`${label}-${i}`, col(label), ownerA, extra));
+cases.set(col("small"), [[asset("small-1", col("small")), asset("small-2", col("small")), asset("small-3", col("small"))]]);
+cases.set(col("cap-short"), [full("cap-short"), [asset("cap-1", col("cap-short")), asset("cap-2", col("cap-short"))]]);
+cases.set(col("cap-filter"), [full("cap-filter", meta("Card", [{ trait_type: "Item Type", value: "Card" }])), [asset("filter-pack", col("cap-filter"), ownerB)]]);
 const first = Array.from({ length: 1000 }, (_, i) => asset(`dup-${i}`, col("duplicate")));
 cases.set(col("duplicate"), [first, [asset("dup-0", col("duplicate")), asset("dup-1000", col("duplicate"), ownerB)]]);
 cases.set(col("conflict"), [

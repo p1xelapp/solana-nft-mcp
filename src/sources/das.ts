@@ -18,7 +18,8 @@
 
 import { createHash } from "node:crypto";
 
-import { AbortedError, assertOnline, attemptMs, cached, noConnection, noteNoReply, noteReach, outOfTime, turnAt, combineSignals, originGate, readBoundedJson, OversizedBodyError, requireSecureEndpoint, retryAfterMs, pauseOrigin, originPauseLeftMs, sourceName } from "../lib/http.js";
+import { AbortedError, assertOnline, attemptMs, cached, noConnection, noteNoReply, noteReach, outOfTime, turnAt, combineSignals, originGate, readBoundedJson, OversizedBodyError, requireSecureEndpoint, retryAfterMs, pauseOrigin, originPauseLeftMs, sleep, sourceName } from "../lib/http.js";
+import { noteAllowance, noteSent, untilRoomMs } from "../lib/allowance.js";
 import { ambientSignal, budgetLeftMs, noteSourceUse, withAmbient } from "../lib/context.js";
 import { BoundedMap } from "../lib/bounded.js";
 import { clean, safeHttpsUrl } from "../lib/untrusted.js";
@@ -106,7 +107,7 @@ async function call<T>(method: string, params: Record<string, unknown>, signal?:
     if (signal?.aborted) throw new AbortedError(`${SOURCE} was not reached before the caller's deadline passed`);
     // A pause the host asked for binds this reader too: the plain RPC reads
     // share the host, and a 429 with a Retry-After was addressed to both.
-    const pausedFor = originPauseLeftMs(ep.url);
+    const pausedFor = originPauseLeftMs(ep.url, method);
     if (pausedFor > 0) {
       noteSourceUse(sourceName(ep.url), { skippedForPause: 1 });
       last = `${ep.id} asked for a pause after a rate limit; ${Math.ceil(pausedFor / 1000)} s of it is left, so it was not asked`;
@@ -116,7 +117,8 @@ async function call<T>(method: string, params: Record<string, unknown>, signal?:
     // meant a caller who had already left still waited out the whole queue.
     await turnAt(gateFor(ep.url), "the asset index", signal);
     if (signal?.aborted) throw new AbortedError(`${SOURCE} was not reached before the caller's deadline passed`);
-    const queuedPause = originPauseLeftMs(ep.url);
+    for (let room = untilRoomMs(ep.url, method); room > 0 && room + 1_000 < budgetLeftMs(); room = untilRoomMs(ep.url, method)) await sleep(room, signal);
+    const queuedPause = originPauseLeftMs(ep.url, method);
     if (queuedPause > 0) {
       last = `${ep.id} asked for a pause; ${Math.ceil(queuedPause / 1000)} s of it is left, so it was not asked`;
       continue;
@@ -125,6 +127,7 @@ async function call<T>(method: string, params: Record<string, unknown>, signal?:
     const ms = attemptMs(ep.url, 20_000);
     if (ms <= 0) throw outOfTime("the asset index");
     const limit = combineSignals(ms, signal);
+    noteSent(ep.url, method);
     try {
       const r = await fetch(ep.url, {
         method: "POST",
@@ -136,6 +139,7 @@ async function call<T>(method: string, params: Record<string, unknown>, signal?:
         signal: limit,
       });
       noteReach(ep.url, "headers");
+      noteAllowance(ep.url, method, r.headers);
       if (r.status >= 300 && r.status < 400) {
         await r.body?.cancel().catch(() => undefined);
         last = `${ep.id} answered HTTP ${r.status}, a redirect this server refuses to follow`;
@@ -146,7 +150,7 @@ async function call<T>(method: string, params: Record<string, unknown>, signal?:
         noteSourceUse(sourceName(ep.url), r.status === 429 ? { rateLimited: 1 } : { failed: 1 });
         const asked = r.status === 429 ? retryAfterMs(r.headers.get("retry-after")) : 0;
         await r.body?.cancel().catch(() => undefined);
-        last = asked > 0 ? `${ep.id} answered HTTP 429 and asked for a ${Math.round(pauseOrigin(ep.url, asked) / 1000)} s pause` : `${ep.id} answered HTTP ${r.status}`;
+        last = asked > 0 ? `${ep.id} answered HTTP 429 and asked for a ${Math.round(pauseOrigin(ep.url, asked, { kind: method, headers: r.headers }) / 1000)} s pause` : `${ep.id} answered HTTP ${r.status}`;
         continue;
       }
       // Bounded read: a hostile or broken endpoint answering a one-line
@@ -1160,6 +1164,21 @@ export interface GroupHolders {
   standards: DasAsset["standard"][];
   stale: boolean;
   cachedAt: string;
+}
+
+/** Whether the index files any item under this address: what tells a collection's own token from a single item. */
+export async function groupHasItems(address: string, signal?: AbortSignal): Promise<boolean> {
+  refuseIfWithdrawn(await capability({ signal }));
+  const { data } = await cached<boolean>(
+    `das:has-items:${address}`,
+    HOLDERS_TTL_MS,
+    async (producer) => {
+      const { result } = await call<{ items?: unknown }>("getAssetsByGroup", { groupKey: "collection", groupValue: address, page: 1, limit: 1, displayOptions: { showFungible: false } }, combineSignals(READ_DEADLINE_MS, producer));
+      return objectRows<RawAsset>(SOURCE, "getAssetsByGroup items", result?.items).some((r) => typeof r.id === "string" && r.id !== address && (Array.isArray(r.grouping) ? r.grouping : []).some((g) => g?.group_key === "collection" && g.group_value === address && g.verified !== false));
+    },
+    { signal },
+  );
+  return data;
 }
 
 /**

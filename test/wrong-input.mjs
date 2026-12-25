@@ -181,6 +181,36 @@ await check("identify names a token mint a token", async () => {
   assert.equal(r.data.kind, "fungible-token");
   assert.doesNotMatch(r.data.summary, /current holder/);
 });
+await check("a collection's own address is told as one, and not as an item or a token", async () => {
+  // The Saga and Seeker phone tokens' collections were "a single asset" and "a fungible token" (2026-12-24).
+  const older = await call("identify", { query: F.OLDER_COL });
+  assert.equal(older.data.kind, "collection-address", older.data.summary);
+  assert.equal(older.data.identifiers.collection, F.OLDER_COL);
+  assert.match(older.data.summary, /"The Older Set" is the address of a collection, not a single item/);
+  const group = await call("identify", { query: F.TOKEN_GROUP });
+  assert.equal(group.data.kind, "collection-address", group.data.summary);
+  assert.match(group.data.summary, /made with Token-2022, not a single item, so nobody holds it\. 1,234 item\(s\) have been made in it, of at most 5,000/);
+  for (const [tool, args] of [["get_asset", { mint: F.TOKEN_GROUP }], ["get_collection_holders", { collection: F.TOKEN_GROUP }], ["get_collection_stats", { collection: F.TOKEN_GROUP }]]) {
+    const r = await call(tool, args);
+    assert.match(JSON.stringify(r.data), /1,234 item\(s\) have been made in it/, `${tool}: ${JSON.stringify(r.data).slice(0, 300)}`);
+    assert.doesNotMatch(JSON.stringify(r.data), /fungible/);
+  }
+  assert.match(JSON.stringify((await call("get_asset", { mint: F.OLDER_COL })).data), /is the address of a collection, not a single item: other items are filed under it/);
+  // Control: an item that nothing is filed under is an item.
+  assert.equal((await call("get_asset", { mint: F.LEGACY })).data.error, undefined);
+  assert.equal((await call("identify", { query: F.LEGACY })).data.kind, "indexed-asset");
+});
+await check("a phone token has no market, whatever a marketplace lists under its name", async () => {
+  for (const query of ["seeker genesis token", "Solana Mobile Saga Genesis Token"]) {
+    const r = await call("identify", { query });
+    assert.match(r.data.summary, /has no market and no floor.*A listing on a marketplace under this name is a copy/, r.data.summary);
+    assert.equal(r.data.identifiers.meSymbol, undefined);
+  }
+  for (const [tool, args] of [["find_listings", { symbol: "seeker genesis token" }], ["get_recent_sales", { collection: "saga genesis token" }], ["get_collection_sales", { symbol: "46pcSL5gmjBrPqGKFaLbbCmR6iVuLJbnQy13hAe7s6CC" }], ["get_top_traders", { symbol: "saga genesis" }]]) {
+    const r = await call(tool, args);
+    assert.match(JSON.stringify(r.data), /There are no prices, listings or sales to read for S\w+ Genesis Token/, `${tool}: ${JSON.stringify(r.data).slice(0, 300)}`);
+  }
+});
 await check("identify does not call an address with no account a wallet", async () => {
   const r = await call("identify", { query: F.MISSING });
   assert.equal(r.data.kind, "no-account");

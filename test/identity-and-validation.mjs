@@ -257,6 +257,7 @@ const realFetch = globalThis.fetch;
   {
     const c = await spawnClient({ SOLANA_NFT_MCP_NO_AUTO_KEYS: "1" });
     const r = parse(await call(c, "find_listings", { symbol: "trait-fixture", traits: [{ traitType: "Grade", value: "10" }], limit: 10 }));
+    assert.match(r.summary, /, only items with the trait asked for: \d+ Magic Eden listing/, "the cheapest of a trait is not told as the collection's");
     const names = r.deals.map((d) => d.name);
     assert.ok(!names.some((n) => /CGC 9 /.test(n)), `a Grade 9 row survived a Grade 10 filter: ${names.join(", ")}`);
     assert.strictEqual(names.length, 2, `expected both Grade 10 rows: ${names.join(", ")}`);
