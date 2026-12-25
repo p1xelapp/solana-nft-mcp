@@ -64,9 +64,39 @@ await check("a pool that comes whole, and makes a page longer than asked, is rea
   assert.match(JSON.stringify(low), /Lone Fox #1\b/);
   const serials = await ask({ rows: pool(290, 40), pool: 290 }, "find_listings", { symbol, lowestSerials: true, limit: 2 });
   assert.match(JSON.stringify(serials), /Lone Fox #1\b/);
-  // An absurd page is cut, not refused.
-  const huge = await find({ rows: pool(3000), pool: 3000 });
+  // An absurd page is cut, not refused, and what was left out keeps every list from being called whole.
+  const huge = await find({ rows: pool(2100), pool: 2100 });
   assert.match(huge.summary, /cheapest at 0\.5 SOL/, huge.summary);
+  const partly = await group({ rows: pool(2100), pool: 2100 }, { serials: [3095] });
+  assert.equal(partly.scanned[0].sawWholeBook, false);
+  const lowOf = await ask({ rows: pool(2100, 0), pool: 2100 }, "find_listings", { symbol, lowestSerials: true, limit: 2 });
+  assert.doesNotMatch(lowOf.summary, /the lowest listed is/, lowOf.summary);
+  const named = await find({ rows: pool(2100, 0), pool: 2100 }, { nameContains: "Bear #3095" });
+  assert.doesNotMatch(JSON.stringify(named), /returned no further page/);
+});
+await check("the pool of 788 behind 32 single listings that Moose Crew has is read whole", async () => {
+  const rows = [
+    ...Array.from({ length: 32 }, (_, i) => ({ name: `Lone Fox #${500 + i}`, price: 0.0095 + i / 2000 })),
+    ...Array.from({ length: 788 }, (_, i) => ({ name: `Pool Bear #${i === 700 ? 7 : 1000 + i}`, price: 0.0303 })),
+    ...Array.from({ length: 40 }, (_, i) => ({ name: `Lone Fox #${i + 20}`, price: 0.05 + i / 1000 })),
+  ];
+  const book = { rows, poolAt: 32, pool: 788 };
+  const seven = await group(book, { serials: [7] });
+  assert.match(JSON.stringify(seven.results ?? seven), /Pool Bear #7\b/);
+  const low = await ask(book, "find_listings", { symbol, lowestSerials: true, limit: 2 });
+  assert.match(low.summary, /the lowest listed is #7 /, low.summary);
+  // Behind a pool that fills every one of the five pages.
+  const behind = await find({ rows: [...Array.from({ length: 550 }, (_, i) => ({ name: `Pool Bear #${1000 + i}`, price: 0.5 })), ...rows.slice(820)], pool: 550 }, { nameContains: "Lone Fox" });
+  assert.deepEqual(behind.deals.map((x) => x.name), ["Lone Fox #20", "Lone Fox #21", "Lone Fox #22"], behind.summary);
+  // 788 matches on one page: enough are looked at on the chain, and all are counted.
+  const bears = await find(book, { nameContains: "Pool Bear" });
+  assert.equal(bears.search.matched, 788);
+  assert.match(bears.summary, /3 Magic Eden listing\(s\) shown, cheapest at 0\.0303 SOL/, bears.summary);
+  // The first 300 of a pool cannot be bought: the next ones are looked at, on the same page and past it.
+  const gone = await find({ rows: rows.slice(32).map((r, i) => (i < 500 ? { ...r, dead: true } : r)), pool: 788 }, { nameContains: "Pool Bear" });
+  assert.equal(gone.deals.length, 3, gone.summary);
+  const past = await find({ rows: [...rows.slice(32, 332).map((r) => ({ ...r, dead: true })), ...rows.slice(820)], pool: 300 });
+  assert.deepEqual(past.deals.map((x) => x.name), ["Lone Fox #20", "Lone Fox #21", "Lone Fox #22"], past.summary);
 });
 await check("a page refused while reading on is told, with a name search and without one", async () => {
   for (const args of [{}, { nameContains: "Bear" }]) {
@@ -203,7 +233,7 @@ await check("the lowest serial of one collection is the one with the name itself
 await check("a player asked for with the team is that player, and not the cheapest of the team", async () => {
   const card = (name, team, price) => ({ name: `${name} (3/250)`, price, traits: { "Player Name": name, Team: team } });
   const rows = [card("Anthony Volpe", "New York Yankees", 1), card("Aaron Judge", "New York Yankees", 30), card("Shohei Ohtani", "Angels", 40)];
-  for (const [text, price] of [["Aaron Judge New York Yankees", 30], ["Aaron Judge Yankees", 30], ["Yankees Aaron Judge", 30], ["Shohei Ohtani Angels", 40], ["Shohei Ohtani Los Angeles Angels", 40], ["New York Yankees", 1], ["Los Angeles Angels", 40], ["Shohei Ohtani LA Angels", 40], ["cheapest Yankees card", 1], ["cheapest Aaron Judge Yankees card", 30]]) assert.deepEqual((await find({ rows }, { nameContains: text, limit: 1 })).deals.map((d) => d.priceSol), [price], text);
+  for (const [text, price] of [["Aaron Judge New York Yankees", 30], ["Aaron Judge Yankees", 30], ["Yankees Aaron Judge", 30], ["Shohei Ohtani Angels", 40], ["Shohei Ohtani Los Angeles Angels", 40], ["New York Yankees", 1], ["Los Angeles Angels", 40], ["Shohei Ohtani LA Angels", 40], ["cheapest Yankees card", 1], ["cheapest Aaron Judge Yankees card", 30], ["cheapest LA Angels card", 40], ["Shohei Ohtani LA Angels card", 40]]) assert.deepEqual((await find({ rows }, { nameContains: text, limit: 1 })).deals.map((d) => d.priceSol), [price], text);
   for (const text of ["Mike Trout Yankees", "Aaron Judge Red Sox", "Aaron Judge Boston Yankees"]) assert.equal((await find({ rows }, { nameContains: text })).deals.length, 0, text);
 });
 await check("every cheaper listing that has the text in its title only is counted, shown or not", async () => {

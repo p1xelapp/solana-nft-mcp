@@ -762,6 +762,8 @@ function newestNamed(q: string): { family: Family; entries: RegistryEntry[]; wor
   const about = titleKey(q.replace(/\b(?:candys?|digital|comics?|comic books?|nfts?|on|from|by|solana)\b/g, " "));
   const words = q.replace(NEWEST, " ").replace(AROUND_A_FAMILY, " ").replace(AROUND_THE_NEWEST, " ").replace(/\s+/g, " ").trim().split(" ").filter(Boolean);
   if (words.length === 0 || words.length > 4 || words.every((w) => /^\d+$/.test(w))) return null;
+  // "Series" goes with the words around a family, and "world" alone is in "DC Worlds Collide".
+  if (/\bworld series\b/.test(q) && words.includes("world")) words[words.indexOf("world")] = "world series";
   // "New dog NFTs" was answered with the comics of Krypto: a word that anybody's collection can have needs Candy, comics or baseball beside it.
   if (!/\b(?:candys?|dc|mlb|baseball|comics?|comic books?|batman|superman|supergirl|superboy|wonder woman|catwoman|batgirl|nightwing|aquaman|green lantern|harley quinn|justice league|teen titans|gotham|cowls?|joker|robin|detective|flash|absolute|crafted editions?|ashcans?|titans|krypto the|action comics|icons?|tricons?|world series|all.stars?|play of the day|players? of the month|milestone marks?)\b/.test(q)) return null;
   const family = /\bmlb\b|\bbaseball\b/.test(q) ? "mlb" : /\bdc\b|\bcomics?\b|\bissues?\b/.test(q) ? "dc" : "candy";

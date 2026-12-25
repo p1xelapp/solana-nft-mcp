@@ -71,7 +71,8 @@ const CITIES = /^(?:anaheim|arizona|atlanta|baltimore|boston|brooklyn|buffalo|ca
  */
 export function besideTheTeam(team: string, text: string): string | null {
   // "cheapest Yankees card" asks for the Yankees.
-  const [a, b] = [teamWords(team), teamWords(text).replace(/^(?:(?:any|all|cheap|cheapest|mlb) )+/, "").replace(/(?: (?:cards?|icons?|nfts?|players?|team|baseball))+$/, "")];
+  const asked = text.trim().replace(/^(?:(?:the|any|all|cheap|cheapest|lowest|mlb|baseball|cards?)\s+)+/i, "").replace(/(?:\s+(?:cards?|icons?|nfts?|players?|team|baseball))+$/i, "");
+  const [a, b] = [teamWords(team), teamWords(asked)];
   if (a.length < 3 || b.length < 3) return null;
   if (` ${a}`.endsWith(` ${b}`)) return "";
   const parts = a.split(" ");

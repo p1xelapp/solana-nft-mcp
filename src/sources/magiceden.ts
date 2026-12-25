@@ -1191,10 +1191,11 @@ const LISTING_PAGE_MIN = 100;
  * A page can also hold MORE than was asked for. A pool that sells its items at
  * one price is one block to the venue, which sends all of it or none: asked for
  * 20 of Alpha Pharaohs it sent the 63 of one pool, asked for 100 it sent 101
- * (2026-12-25). Refusing that page hid the collection's whole market. The rows
- * past this many are cut; they are the dearest of the page.
+ * (2026-12-25). Refusing that page hid the collection's whole market. The
+ * longest seen held 1,016. The rows past this many are cut, and `cut` says so:
+ * a cap of 500 without that word called a list whole that had 860 rows.
  */
-const LISTING_ROWS_MAX = 500;
+const LISTING_ROWS_MAX = 2_000;
 
 export type ListingSort = "listPrice" | "updatedAt";
 export type SortDirection = "asc" | "desc";
@@ -1245,6 +1246,8 @@ export interface CollectionListingsRead {
    * as well, so there a page with nothing new is not the venue repeating itself.
    */
   overfull: boolean;
+  /** Rows were left out of an absurdly long page, so nothing read after it makes the list whole. */
+  cut: boolean;
   /** True unless the venue answered with an empty page: there may be more listings at the next offset. */
   more: boolean;
   /**
@@ -1329,6 +1332,7 @@ export async function collectionListings(
   const { data, stale, cachedAt } = await readFrom(offset);
   const full = page<MeListing>("collection listings", data);
   const overfull = full.length > venueLimit;
+  const cut = full.length > LISTING_ROWS_MAX;
   const served = solAsks(full.slice(0, LISTING_ROWS_MAX));
   const listings = served.slice(0, appliedLimit);
   // A short page is NOT the end of the book. Asked for 100, the venue has
@@ -1354,7 +1358,7 @@ export async function collectionListings(
     if (nextRows.length > 0) venueReportedEnd = false;
   }
   const more = !venueReportedEnd;
-  return { listings, rows: served, overfull, more, venueReportedEnd, ...(nextRows.length > 0 ? { firstRowsMissing: true, nextRows } : {}), requestedLimit, appliedLimit, offset, stale, cachedAt };
+  return { listings, rows: served, overfull, cut, more, venueReportedEnd, ...(nextRows.length > 0 ? { firstRowsMissing: true, nextRows } : {}), requestedLimit, appliedLimit, offset, stale, cachedAt };
 }
 
 export interface MeAvailableAttribute {

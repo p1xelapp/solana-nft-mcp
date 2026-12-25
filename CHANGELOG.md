@@ -151,8 +151,9 @@ Items and addresses
 - `get_trending` reads 32 well-known collections one by one when neither
   marketplace gives a ranking, and says that it is not one.
 - A collection whose cheapest items sit in one big pool shows its listings again. Magic
-  Eden sends a pool whole, 101 rows for the 100 asked for on Alpha Pharaohs, and that
-  page used to be refused as broken.
+  Eden sends a pool whole, 101 rows for the 100 asked for on Alpha Pharaohs and 820 on
+  Moose Crew, and that page used to be refused as broken. A name search looks past such
+  a pool, and a page too long to keep never makes a list count as read to its end.
 - 99 well-known or older collections that Magic Eden's own directory leaves out, because
   it stops at 30,000, are found by name and by the short names people use:
   Transdimensional Fox Federation ("tFF"), Stoned Ape Crew, Boryoku Dragonz,

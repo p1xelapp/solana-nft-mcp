@@ -227,7 +227,9 @@ const idsIn = (text: string): string[] => [
 ];
 /** The text without what could be a key in it, where a word beside that says so; null where nothing does. */
 export function heldBack(text: string): string | null {
-  const ids = idsIn(text).filter((id) => id !== text.trim());
+  // "password|9xQe..." too: whatever joins the two, it is not repeated and not sent.
+  const joined = (text.match(/(?<![0-9A-Za-z])[1-9A-HJ-NP-Za-km-z]{32,90}(?![0-9A-Za-z])/g) ?? []).filter((w) => [32, 64].includes(base58ByteLength(w) ?? 0));
+  const ids = [...new Set([...idsIn(text), ...joined])].filter((id) => id !== text.trim());
   const isOne = ids.some((id) => {
     const at = text.indexOf(id);
     return looselyAKey(text.slice(0, at), text.slice(at + id.length));
@@ -1045,7 +1047,9 @@ export async function identify(query: string): Promise<Identification> {
     // "Is Mad Lads legit" was told what it is called and where it is listed, which a copy can have as well.
     const doubted =
       inside === null && !link?.ok && q !== folded && IS_IT_GENUINE.test(folded) && !IS_IT_GENUINE.test(q) && !["unknown", "ambiguous"].includes(read.kind) && !read.authenticityWarning
-        ? " A name, a picture or a listing does not prove that it is genuine: compare its address with the one the project itself publishes."
+        ? /\bIf a collection was meant: /.test(read.summary)
+          ? " About the marketplace itself: a page made to look like it is how wallets are emptied, so type its address yourself and never follow a link to it."
+          : " A name, a picture or a listing does not prove that it is genuine: compare its address with the one the project itself publishes."
         : "";
     const found = q === folded && !came && !drawn ? read : { ...read, query: clean(folded), summary: came + drawn + read.summary + doubted };
     if (inside !== null) return withTheAdvice(folded.replace(inside, " "), found);

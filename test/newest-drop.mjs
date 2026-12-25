@@ -45,6 +45,7 @@ globalThis.fetch = async (url, init = {}) => {
 };
 const { newerThanTheList, identify } = await load("identify");
 const { REGISTRY, newestAsked, familyAsked, candyGroup, searchRegistry } = await load("registry");
+const { MECHANICS } = await load("mechanics");
 const { collectionsByAuthority } = await load("sources/solana");
 const { earliestRelease } = await load("sources/das");
 
@@ -200,9 +201,10 @@ await check("the one address in a sentence is what is looked up", async () => {
 await check("what is loosely called a key or a password is not taken out of its sentence to be looked up", async () => {
   const { idInside } = await load("identify");
   const at = address("a made-up key");
-  const said = ["pk: X", "the key is X", "my phantom password is X", "my key X does not work", "here is my key X", "phantom exported this: X", "is this key valid X", "my wallet password X", "secret X please check", "seed X", "import failed for X", "mi clave es X", "这是我的密码 X", "my candy password is X", "candy wallet password X", "the seed of my candy wallet X", "the key to my candy wallet X", "update my password to X", "i minted with this key X", "pvt: X", "priv X", "pk:X", "backup: X", "my login is X", "password for my address X", "the key of my wallet address is X", "i cannot mint with my key X", "my wallet code is X", "unlock my wallet with X", "mykey X", "k: X"];
+  const said = ["pk: X", "the key is X", "my phantom password is X", "my key X does not work", "here is my key X", "phantom exported this: X", "is this key valid X", "my wallet password X", "secret X please check", "seed X", "import failed for X", "mi clave es X", "这是我的密码 X", "my candy password is X", "candy wallet password X", "the seed of my candy wallet X", "the key to my candy wallet X", "update my password to X", "i minted with this key X", "pvt: X", "priv X", "pk:X", "backup: X", "my login is X", "password for my address X", "the key of my wallet address is X", "i cannot mint with my key X", "my wallet code is X", "unlock my wallet with X", "mykey X", "k: X", "my phantom pass is X", "pass: X", "wallet pass X", "here is my wallet: X that is the password", "this is my wallet: X is the seed", "this is my account: X (pass)", "here is the wallet: X is the key to it", "X is my login", "X (backup)", "pin: X", "seedphrase X", "walletKey: X", "my key is public now X", "i leaked my key in a public discord, X", "X unlocks my phantom", "i wrote this down when i made my wallet X", "mein kennwort ist X", "mi frase semilla X", "mon mdp X", "mijn wachtwoord is X", "moje hasło X", "мой ключ X", "şifrem X", "비번 X", "鍵は X", "รหัสผ่าน X", "كلمة السر X", "הסיסמה שלי X", "password|X", "key/X"];
   assert.deepEqual(said.filter((q) => idInside(q.replace("X", at)) !== null), []);
-  for (const q of ["pk: X", "my candy password is X", "is X a secret"]) {
+  assert.match(MECHANICS.find((m) => m.id === "q-is-this-a-scam").plain, /a fee, tax or deposit to pay/);
+  for (const q of ["pk: X", "my candy password is X", "is X a secret", "password|X"]) {
     const read = await identify(q.replace("X", at));
     assert.match(read.summary, /was not sent to any source and nothing was looked up.*ask again with it alone/s, q);
     assert.ok(!JSON.stringify(read).includes(at), `${q}: not repeated`);
@@ -210,7 +212,7 @@ await check("what is loosely called a key or a password is not taken out of its 
   // Robbed as well: what to do comes first, and that it was not looked up after it.
   assert.match((await identify(`i gave my seed phrase to someone and now ${at} is empty`)).summary, /^"I was scammed, or my wallet was emptied\. What now\?".*was not sent to any source/s);
   // A public key is one that everybody may know.
-  for (const q of ["what is the public key X", "is X the mint address", "is this candy's key X", "update authority key X", "who holds X", "who owns the Season Pass X", "is X a secret rare", "i lost my private key, this is the wallet: X", "i lost my key, my wallet address is X"]) assert.equal(idInside(q.replace("X", at)), at, q);
+  for (const q of ["what is the public key X", "is X the mint address", "is this candy's key X", "update authority key X", "who holds X", "who owns the Season Pass X", "is X a secret rare", "i lost my private key, this is the wallet: X", "i lost my key, my wallet address is X", "is this season pass real X", "my vip pass X does not show", "what is this pass X", "redeem code X", "is the private mint X real", "how do i unlock my nft X", "is X exported from candy", "candy's public key X"]) assert.equal(idInside(q.replace("X", at)), at, q);
 });
 await check("what to do comes before what the address is, where somebody was robbed", async () => {
   const at = REGISTRY.find((e) => e.name === "Candy Digital - Batman (2025-) #1 : Crafted Edition").coreCollection;
@@ -219,7 +221,7 @@ await check("what to do comes before what the address is, where somebody was rob
   const calm = [];
   for (const q of [`who owns ${at}`, `is ${at} a scam`, `is ${at} stolen`, `is ${at} a hacker`, `can i trust ${at}`]) calm.push(await identify(q));
   const lured = [];
-  for (const q of [`should i pay the fee to ${at} to release my funds`, `recovery expert wants 1 sol to ${at}`]) lured.push(await identify(q));
+  for (const q of [`should i pay the fee to ${at} to release my funds`, `recovery expert wants 1 sol to ${at}`, `my wallet ${at} was drained, what do you see`, `is my wallet ${at} hacked`, `can i trust ${at} he says pay first`, `is someone stealing from ${at}`]) lured.push(await identify(q));
   noAccounts = false;
   assert.match(robbed.summary, /^"I was scammed, or my wallet was emptied\. What now\?".* The address in it: .*Crafted Edition/s, robbed.summary);
   assert.equal(robbed.suggestedNextTools[0], "explain_mechanics");
@@ -231,6 +233,7 @@ await check("a name that ends like a question keeps its end, and an everyday wor
   for (const [q, name] of [["what is the floor price of APE ON SOLANA?", "APE ON SOLANA"], ["what is Only Possible On Solana", "Only Possible On Solana"], ["who owns the most Artist Collectible", "Artist Collectible"], ["who owns the most AI Artist", "AI Artist"], ["who owns the most mad lads on solana", "mad lads"], ["how much is okay bears on magic eden", "okay bears"], ["who made mad lads", "mad lads"], ["what is my collection worth", "collection"]]) assert.equal(questionSubject(q), name, q);
   for (const q of ["new dog nfts", "new red nft", "new music nfts", "newest art nfts", "latest space nfts"]) assert.equal(newestAsked(q), null, q);
   assert.equal(newestAsked("new krypto comics")?.family, "dc");
+  assert.match(newestAsked("newest world series").wording, /on their items: 20\d\d World Series/);
   for (const q of ["latest icons", "newest icon drop", "latest absolute", "latest joker", "newest world series", "latest all star icons"]) assert.ok(newestAsked(q)?.entries.length > 1, q);
   // An exact name is not told to be a question, also when its marketplace does not answer.
   assert.doesNotMatch((await identify("Hall of Junk - Season 14")).summary, /This reads as a question/);

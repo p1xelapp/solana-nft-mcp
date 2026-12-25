@@ -2014,7 +2014,7 @@ export const MECHANICS: MechanicsEntry[] = [
     category: "question",
     title: "Is this message, link or free NFT a scam?",
     plain:
-      "Nobody real needs your recovery phrase or private key: no support, marketplace, wallet or project. A message that your wallet must be validated, synced or upgraded is a scam. So is a fee or tax to pay before your money is released or stolen items come back. An NFT or token you did not expect, with a prize to claim, is bait: receiving it does no harm, following it does. Open sites by typing their address yourself.",
+      "Nobody real needs your recovery phrase or private key: no support, marketplace, wallet or project. A message that your wallet must be validated, synced or upgraded is a scam. So is a fee, tax or deposit to pay before your money is released or stolen items come back. An NFT or token you did not expect, with a prize to claim, is bait: receiving it does no harm, following it does. Open sites by typing their address yourself.",
     pitfall:
       "This server cannot tell you that a site, a person or an offer is safe. It can say what an item or an address really is: give it the address, not the link. In a direct swap, whoever sends first has only the other side's word; check the item's address, not its picture. Offers to recover what was stolen are mostly a second scam: nobody can bring back a signed transfer.",
     documented:

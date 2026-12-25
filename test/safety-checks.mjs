@@ -309,6 +309,16 @@ await check("a key in hexadecimal, an API key and a mail address are refused, no
   assert.match(answers[20].text, /email address/);
 });
 
+await check("what stands beside a word for a key or a password is not sent by a search, not repeated, and the answer says how to ask again", async () => {
+  const id = base58(randomBytes(32));
+  const { answers, sent } = await ask([`my phantom password is ${id}`, `pk: ${id}`, `password|${id}`].flatMap((text) => [["search_collections", { query: text }], ["identify", { query: text }]]));
+  assert.ok(!sent.includes(id), "it was sent");
+  for (const [i, a] of answers.entries()) {
+    assert.ok(!a.all.includes(id), `call ${i} repeats it`);
+    assert.match(a.text, /was not sent to any source and nothing was looked up.*ask again with it alone/s, `call ${i}`);
+  }
+});
+
 await check("a stranger's collection under a registered name is never described without a warning", async () => {
   const { answers } = await ask([
     ["identify", { query: COPY }],

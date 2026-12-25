@@ -6288,6 +6288,7 @@ registerTool(
       let venueReportedEnd = false;
       let repeatedPage = false;
       let firstRowsMissing = false;
+      let cut = false;
       let pageRefused = false;
       let stale = false;
       let cachedAt = "";
@@ -6308,8 +6309,9 @@ registerTool(
         // would overstate it.
         if (!cachedAt || read.cachedAt < cachedAt) cachedAt = read.cachedAt;
         const added = addNewListings(seen, seenMints, read.rows);
+        cut ||= read.cut;
         if (read.venueReportedEnd) {
-          venueReportedEnd = true;
+          venueReportedEnd = !cut;
           break;
         }
         if (read.firstRowsMissing) {
@@ -6503,6 +6505,9 @@ registerTool(
     const kept: me.MeListing[] = [];
     /** Read, and left out for having the name in the title only, when there were enough of those. */
     const passedOver: me.MeListing[] = [];
+    // A pool can put a thousand matches on one page, and each one kept is looked at on the chain.
+    const KEPT_AT_ONCE = Math.max(limit, 200);
+    let bookCut = false;
     let listingsSeen = 0;
     const readSoFar: me.MeListing[] = [];
     const seenMints = new Set<string>();
@@ -6511,7 +6516,10 @@ registerTool(
     const onlyInTitles = (rows: me.MeListing[]) => needle !== null && serialAsked === null && couldBeAName(needle) && rows.length > 0 && rows.every((l) => otherName(l, needle) !== null);
 
     if (needle) {
-      for (let p = 0; p < NAME_PAGE_BUDGET; p++) {
+      // A page that only repeats a big pool brings nobody closer to what is behind it, so a few of them are not counted.
+      let repeats = 0;
+      for (let p = 0; p < NAME_PAGE_BUDGET + Math.min(repeats, 5); p++) {
+        if (p >= NAME_PAGE_BUDGET && Date.now() - bookOpened >= READ_ON_MS) break;
         let read: Awaited<ReturnType<typeof me.collectionListings>>;
         try {
           read = await me.collectionListings(symbol, { attributes: traits, limit: NAME_PAGE, offset: p * NAME_PAGE, sort: "listPrice", direction: "asc" });
@@ -6533,12 +6541,13 @@ registerTool(
         const added = addNewListings(readSoFar, seenMints, read.rows);
         const fresh = readSoFar.slice(before);
         listingsSeen += added;
+        bookCut ||= read.cut;
         const [full, others] = [kept.length >= limit, onlyInTitles(kept)];
-        for (const l of fresh.filter((l) => nameOrSerial(l, needle))) (full && others && otherName(l, needle) !== null ? passedOver : kept).push(l);
+        for (const l of fresh.filter((l) => nameOrSerial(l, needle))) (kept.length >= KEPT_AT_ONCE || (full && others && otherName(l, needle) !== null) ? passedOver : kept).push(l);
         // Only an empty page ends the book; a short one does not (see
         // collectionListings), so this stops on that or on the budget.
         if (!read.more) {
-          stopReason = "end";
+          stopReason = bookCut ? "budget" : "end";
           break;
         }
         if (read.firstRowsMissing) continue;
@@ -6546,6 +6555,7 @@ registerTool(
           stopReason = "repeat";
           break;
         }
+        if (added === 0) repeats++;
         if (kept.length >= limit && !onlyInTitles(kept)) {
           stopReason = "found";
           break;
@@ -6588,11 +6598,14 @@ registerTool(
     };
     let alive = await judgeRows();
     // The ones that were kept can all be dead, with live ones among those passed over.
-    while (alive < limit && passedOver.length > 0 && Date.now() - bookOpened < READ_ON_MS) {
-      kept.push(...passedOver.splice(0, NAME_PAGE));
-      traitCheck = checkTraitFilters(kept, traits);
-      alive = await judgeRows();
-    }
+    const takePassedOver = async (): Promise<void> => {
+      while (alive < limit && passedOver.length > 0 && Date.now() - bookOpened < READ_ON_MS) {
+        kept.push(...passedOver.splice(0, NAME_PAGE));
+        traitCheck = checkTraitFilters(kept, traits);
+        alive = await judgeRows();
+      }
+    };
+    await takePassedOver();
     // The cheapest can all be dead: of "the 3 cheapest Charizards" none could be
     // bought, and the answer was an empty list with live ones a page further on.
     // So the book is read on for as many as were asked for, a few pages at most.
@@ -6609,17 +6622,21 @@ registerTool(
         if (needle) stopReason = "failed";
         break;
       }
-      listings = { ...listings, venueReportedEnd: read.venueReportedEnd, more: read.more, stale: listings.stale || read.stale, cachedAt: listings.cachedAt < read.cachedAt ? listings.cachedAt : read.cachedAt };
+      bookCut ||= read.cut;
+      listings = { ...listings, venueReportedEnd: read.venueReportedEnd && !bookCut, more: read.more || bookCut, stale: listings.stale || read.stale, cachedAt: listings.cachedAt < read.cachedAt ? listings.cachedAt : read.cachedAt };
       const before = readSoFar.length;
       const added = addNewListings(readSoFar, seenMints, read.rows);
       if (offset > 0) pagesRead++;
       listingsSeen += added;
-      if (!read.more) stopReason = "end";
+      if (!read.more) stopReason = bookCut ? "budget" : "end";
       else if (needle && added === 0 && !read.overfull) stopReason = "repeat";
       else if (needle && pagesRead >= NAME_PAGE_BUDGET) stopReason = "budget";
-      kept.push(...readSoFar.slice(before).filter((l) => !needle || nameOrSerial(l, needle)));
+      const more = readSoFar.slice(before).filter((l) => !needle || nameOrSerial(l, needle));
+      kept.push(...more.slice(0, KEPT_AT_ONCE));
+      passedOver.push(...more.slice(KEPT_AT_ONCE));
       traitCheck = checkTraitFilters(kept, traits);
       alive = await judgeRows();
+      await takePassedOver();
     }
     const searchTruncated = stopReason !== "end";
     const checkedRows = traitCheck.rows.map((l) => ({ l, c: judged.get(l)! }));
@@ -6891,7 +6908,7 @@ registerTool(
         ? {
             pagesRead,
             listingsRead: listingsSeen,
-            matched: kept.length,
+            matched: kept.length + passedOver.length,
             /** Rows whose own name trait (Card Name, Player) does NOT contain the text: they matched the set, deck or box title around it. */
             matchedTitleOnly: titleOnlyMatches,
             truncated: searchTruncated,
@@ -6904,7 +6921,7 @@ registerTool(
                 : stopReason === "budget"
                 ? `Read ${listingsSeen} listings over ${pagesRead} page(s) of ${NAME_PAGE}, cheapest first, and stopped at the page budget - there are dearer listings this name search never saw. Narrow it with a trait filter, or search again knowing the cheapest ${listingsSeen} were covered.`
                 : stopReason === "found"
-                  ? `Read ${listingsSeen} listings over ${pagesRead} page(s), cheapest first, and stopped once ${kept.length} matched the name - the marketplace still has dearer listings this search never read, and top-level "more" describes the first page only.`
+                  ? `Read ${listingsSeen} listings over ${pagesRead} page(s), cheapest first, and stopped once ${kept.length + passedOver.length} matched the name - the marketplace still has dearer listings this search never read, and top-level "more" describes the first page only.`
                   : `Read ${listingsSeen} listings over ${pagesRead} page(s), and the marketplace returned no further page for this filter. That is Magic Eden reporting the end of the book, not an authoritative total it published.`) +
               (listings.firstRowsMissing ? ` ${FIRST_ROWS_NOTE}` : ""),
             ...(titleOnlyMatches
@@ -7047,6 +7064,7 @@ registerTool(
       const seenMints = new Set<string>();
       let sawWholeBook = false;
       let firstRowsMissing = false;
+      let cut = false;
       let stale = false;
       let failed: string | undefined;
       try {
@@ -7057,8 +7075,9 @@ registerTool(
           const read = await me.collectionListings(c.meSymbol, { limit: 100, offset: p * 100, sort: "listPrice", direction: "asc" });
           stale = stale || read.stale;
           const added = addNewListings(listings, seenMints, read.rows);
+          cut ||= read.cut;
           if (read.venueReportedEnd) {
-            sawWholeBook = true;
+            sawWholeBook = !cut;
             break;
           }
           if (read.firstRowsMissing) {
