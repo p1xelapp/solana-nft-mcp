@@ -16,7 +16,7 @@
 
 import type { MeCollectionActivity, MeListing, TraitFloor, MeCollectionIndexEntry } from "./sources/magiceden.js";
 import { clean } from "./lib/untrusted.js";
-import { nameHas } from "./lib/item-name.js";
+import { foldName, nameHas } from "./lib/item-name.js";
 import { mePayment, tensorRelayQuote, TENSOR_RELAY_NOTE } from "./lib/reconcile.js";
 import { plainId, venueAddress } from "./sources/solana.js";
 
@@ -1351,6 +1351,20 @@ export function nameMatchDetail(listing: MeListing, needle: string): NameMatchDe
   }
   return { inItemName, nameTrait };
 }
+
+const asWords = (s: string): string => ` ${foldName(s).replace(/[^\p{L}\p{N}]+/gu, " ").trim()} `;
+/**
+ * The row's own name when that is somebody else's: "Ho-Oh" on a card from a
+ * "Charizard & Ho-Oh" deck. Null when the words asked for are in it, or it is
+ * part of them, as the Character "Batman" is of "Absolute Batman".
+ */
+export function otherName(listing: MeListing, needle: string): { traitType: string; value: string } | null {
+  const { nameTrait } = nameMatchDetail(listing, needle);
+  return nameTrait && !nameTrait.matched && !asWords(needle).includes(asWords(nameTrait.value)) ? { traitType: nameTrait.traitType, value: nameTrait.value } : null;
+}
+/** A year, a number or a grade is nobody's name, even where a card's name trait repeats the whole title. */
+const COULD_BE_A_NAME = (needle: string): boolean => /\p{L}{2}/u.test(foldName(needle).replace(/\b(?:psa|cgc|bgs|sgc|gem|mint|mt)\b/g, " "));
+export const ownName = (listing: MeListing, needle: string): boolean => COULD_BE_A_NAME(needle) && nameMatchDetail(listing, needle).nameTrait?.matched === true;
 
 /** True when the listing matches the filter at all, in its name or in a name trait. */
 export const matchesName = (listing: MeListing, needle: string): boolean => {

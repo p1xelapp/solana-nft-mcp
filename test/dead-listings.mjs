@@ -41,6 +41,7 @@ async function ask(book, name, args) {
   }
 }
 const symbol = "okay_bears";
+const real = JSON.parse(fs.readFileSync(path.join(here, "helpers", "real-listings.json"), "utf8"));
 const find = (book, args = {}) => ask(book, "find_listings", { symbol, limit: 3, ...args });
 const group = (book, args) => ask(book, "find_in_group", { collections: [symbol], ...args });
 
@@ -95,9 +96,63 @@ await check("a card whose own name is another's comes after the ones that are as
   const d = await group({ rows: [deck, own] }, { nameContains: "Aaron Judge" });
   assert.deepEqual(d.matches.map((m) => m.priceSol), [2, 1], d.summary);
   assert.match(d.summary, /the cheapest "Aaron Judge" on Magic Eden is 2023 Series #13 in Okay Bears, 2 SOL/);
-  assert.match(d.matches[1].nameMatch, /title/);
+  assert.match(d.matches[1].nameMatch, /its own Card Name is "Shohei Ohtani"/);
   const only = await group({ rows: [deck] }, { nameContains: "Aaron Judge" });
-  assert.match(only.summary, /has the name only in the title around it, not as its own/, only.summary);
+  assert.match(only.summary, /"Aaron Judge" stands in its title, and its own Card Name is "Shohei Ohtani"\./, only.summary);
+  assert.match(d.summary, /A cheaper one, 2023 Aaron Judge & Shohei Ohtani Deck #12 in Okay Bears, 1 SOL, has "Aaron Judge" in its title only: its own Card Name is "Shohei Ohtani"\./, d.summary);
+});
+// Listings as they were on 25 December 2026. "PSA 9" is in no card's own name, so
+// every card that has one was put behind those that have none, whatever it cost.
+await check("words that are nobody's name are answered by the price alone, on real listings", async () => {
+  for (const [asked, name, price] of [["PSA 9", "2021 #018 Zacian V PSA 9", 0.5], ["2025", "2025 #", 0.5]]) {
+    const d = await group({ rows: real.collectorCrypt }, { nameContains: asked });
+    assert.equal(d.matches[0].priceSol, price, d.summary);
+    assert.match(d.summary, new RegExp(`the cheapest "${asked}" on Magic Eden is ${name}`), d.summary);
+    assert.doesNotMatch(d.summary, /in its title only/);
+  }
+  const one = await find({ rows: real.collectorCrypt }, { nameContains: "PSA 9" });
+  assert.equal(one.deals[0].priceSol, 0.5);
+  assert.match(one.summary, /cheapest at 0\.5 SOL \(its own Card Name is "Zacian V", and "PSA 9" stands in the title around it\)/, one.summary);
+  assert.doesNotMatch(one.summary, /matches only in the title/);
+});
+await check("a comic whose Character is Batman is an Absolute Batman, on real listings", async () => {
+  for (const asked of ["Absolute Batman", "Absolute Batman (2024-) #6", "batman"]) {
+    const d = await group({ rows: real.absoluteBatman6 }, { nameContains: asked });
+    assert.match(d.summary, /is Absolute Batman \(2024-\) #6 \(216\/300\) in Okay Bears, 0\.806788149 SOL; 4 listing/, d.summary);
+    assert.doesNotMatch(d.summary, /title/, d.summary);
+    assert.ok(d.matches.every((m) => !("nameMatch" in m)));
+  }
+  const numbered = await group({ rows: [trout(5, 1), { ...judge(34, 2), traits: { "Player Name": "Aaron Judge" } }] }, { nameContains: "Aaron Judge (34/250)" });
+  assert.doesNotMatch(numbered.summary, /title/, numbered.summary);
+});
+await check("the one with the name itself is found behind a hundred cheaper that have it in the title", async () => {
+  const duo = Array.from({ length: 101 }, (_, i) => ({ name: `Duo Aaron Judge #${i + 1}`, price: 0.1 + i / 1000, traits: { "Player Name": "Mike Trout" } }));
+  const own = { ...judge(5, 9), traits: { "Player Name": "Aaron Judge" } };
+  const d = await group({ rows: [...duo, own] }, { nameContains: "Aaron Judge" });
+  assert.match(d.summary, /the cheapest "Aaron Judge" on Magic Eden is Aaron Judge \(5\/250\) in Okay Bears, 9 SOL/, d.summary);
+  assert.match(d.summary, /A cheaper one, Duo Aaron Judge #1 in Okay Bears, 0\.1 SOL/);
+});
+await check("the lowest serial is the one with the name itself, across two collections", async () => {
+  const duo = { name: "Duo Aaron Judge (1/250)", price: 0.7, traits: { "Player Name": "Mike Trout" } };
+  const own = { ...judge(40, 9), traits: { "Player Name": "Aaron Judge" }, in: "mad_lads" };
+  const d = await ask({ rows: [duo, own] }, "find_in_group", { collections: [symbol, "mad_lads"], nameContains: "Aaron Judge", lowestOnly: true });
+  assert.match(d.summary, /the lowest serial with "Aaron Judge" in its name listed on Magic Eden is #40/, d.summary);
+  assert.match(d.summary, /A lower one, Duo Aaron Judge \(1\/250\) in Okay Bears, 0\.7 SOL, has "Aaron Judge" in its title only/);
+});
+await check("a listing that cannot be bought is counted once, and a dead one in USDC is no cheaper one", async () => {
+  const d = await group({ rows: [judge(7, 2), judge(2, 0, { usdc: 5, dead: true })] }, { nameContains: "Aaron Judge" });
+  assert.match(d.summary, /; 1 listing\(s\) have that name.*1 more listing\(s\) of "Aaron Judge" on its book cannot be bought/, d.summary);
+  assert.doesNotMatch(d.summary, /a cheaper one can be among them/);
+});
+await check("one in SOL with the name in its title is said beside one in USDC that has it itself", async () => {
+  const d = await group({ rows: [{ name: "Duo Aaron Judge #1", price: 0.7, traits: { "Player Name": "Mike Trout" } }, { ...judge(2, 0, { usdc: 5 }), traits: { "Player Name": "Aaron Judge" } }] }, { nameContains: "Aaron Judge" });
+  assert.match(d.summary, /none that can be bought and has it as its own name has a price in SOL.*One priced in SOL, Duo Aaron Judge #1 in Okay Bears, 0\.7 SOL/, d.summary);
+});
+await check("with neither a group nor a list there is nothing to scan", async () => {
+  for (const args of [{}, { group: "" }, { collections: [] }]) {
+    const d = await ask({ n: 1 }, "find_in_group", { nameContains: "Aaron Judge", ...args });
+    assert.match(JSON.stringify(d), /pass a group \(.*MLB.*\) or a list of collections/, JSON.stringify(d).slice(0, 300));
+  }
 });
 await check("a price in another token is said beside the cheapest in SOL, and never called the cheapest", async () => {
   const d = await group({ rows: [judge(7, 2), judge(2, 0, { usdc: 5 })] }, { nameContains: "Aaron Judge" });
@@ -115,7 +170,7 @@ await check("a listing nobody could check for its seller is not told as one that
 });
 await check("a name is found the way people write it", async () => {
   const rows = [{ name: "J.D. Martinez (4/250)", price: 1 }, { name: "Spider-Man #1", price: 2 }, judge(4, 3), { name: "Ronald Acu\u00f1a Jr. (1/250)", price: 4 }];
-  for (const [asked, price] of [["JD Martinez", 1], ["Spiderman", 2], ["Judge, Aaron", 3], ["Acuna", 4]]) {
+  for (const [asked, price] of [["JD Martinez", 1], ["Spiderman", 2], ["Judge, Aaron", 3], ["Acuna", 4], ["Ronald Acuna, Jr.", 4], ["Acuna Jr., Ronald", 4]]) {
     const d = await group({ rows }, { nameContains: asked });
     assert.deepEqual(d.matches.map((m) => m.priceSol), [price], `${asked}: ${d.summary}`);
   }

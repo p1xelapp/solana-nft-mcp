@@ -79,11 +79,11 @@ await check("a new drop keeps the symbol its own items are listed under", async 
   assert.strictEqual(r.identifiers.coreCollection, at_(LISTED));
   assert.strictEqual(r.identifiers.meSymbol, "quiet_harbor_lanterns");
 });
-await check("the latest drop is answered by the day each collection appeared, and by the chain", async () => {
-  const dated = REGISTRY.filter((e) => e.onSolanaSince).sort((a, b) => b.onSolanaSince.localeCompare(a.onSolanaSince));
+await check("the latest drop is answered by the day each collection was released, and by the chain", async () => {
+  const dated = REGISTRY.filter((e) => e.releasedOn).sort((a, b) => b.releasedOn.localeCompare(a.releasedOn));
   assert.ok(dated.length > 0);
   for (const q of ["what is the latest candy drop", "newest candy collection", "any new candy drops", "latest candy drop", "What did Candy release this week?", "new candy collections"]) {
-    assert.equal(newestAsked(q)?.entries[0]?.onSolanaSince, dated[0].onSolanaSince, q);
+    assert.equal(newestAsked(q)?.entries[0]?.releasedOn, dated[0].releasedOn, q);
     assert.equal(newestAsked(q).family, "candy", q);
   }
   assert.ok(newestAsked("new dc comics on candy").entries.every((e) => e.group === "DC"));
@@ -92,8 +92,7 @@ await check("the latest drop is answered by the day each collection appeared, an
   for (const q of ["latest candy sales", "candy new york yankees", "new batman comic", "the latest mad lads", "candy", "newest", "new teen titans", "last sold candy card"]) assert.equal(newestAsked(q), null, q);
   assert.equal(familyAsked("mlb candy cards").family, "mlb");
   const r = await identify("what is the latest candy drop");
-  assert.match(r.summary, /^The newest of Candy Digital's collections on Solana, by the day the first item of each appeared there: /);
-  assert.match(r.summary, /a day in those months can be when an old release arrived there, not when it first came out/);
+  assert.match(r.summary, /^The newest of Candy Digital's collections on Solana, by the release date on their items: /);
   // Six in this world only name the key: they are counted, and none is called a drop of Candy's.
   assert.match(r.summary, /Nothing newer than the list bundled here of \d{4}-\d\d-\d\d was found under Candy's key on chain\. 6 other collection\(s\) name that key/);
   for (const n of [...NAMES, ...PLANTED]) assert.ok(!r.summary.includes(`${n} (`), n);

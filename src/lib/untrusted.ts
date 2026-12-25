@@ -136,6 +136,8 @@ const LOOKALIKE: Record<string, string> = {
   "\u0445": "x", "\u0425": "X", "\u03C7": "x", "\u03A7": "X",
   "\u0443": "y", "\u0423": "Y", "\u04AF": "y", "\u03A5": "Y",
 };
+/** The text with letters of other alphabets that look like Latin ones read as those: "C\u0430ndy" as "Candy". */
+export const inLatinLetters = (s: string): string => [...s].map((c) => LOOKALIKE[c] ?? c).join("");
 const INVISIBLE_ONE = new RegExp(INVISIBLE.source);
 const INVISIBLE_SUPPLEMENTARY_ONE = new RegExp(INVISIBLE_SUPPLEMENTARY.source, "u");
 

@@ -37,7 +37,7 @@ import { borrowedName, signsAgainst, strangeSite } from "./lib/site.js";
 import { gradedCards, knownElsewhere, marketplaceNamed, notOnSolana, originalElsewhere } from "./lib/elsewhere-names.js";
 import { LISTING_VENUES, listingAddress } from "./lib/chain-listings.js";
 import { BadInputError, NotFoundError, WrongKindError, type Wording } from "./lib/errors.js";
-import { clean, inspectUntrusted } from "./lib/untrusted.js";
+import { clean, inLatinLetters, inspectUntrusted } from "./lib/untrusted.js";
 import { checkSymbolMatchesCollection, type SymbolCheck } from "./symbol-check.js";
 import { hasHomoglyphs } from "./spam.js";
 
@@ -176,7 +176,7 @@ export async function newerThanTheList(family: "candy" | "dc" | "mlb", signal?: 
       : unread || unchecked
         ? `Whether anything came after the list bundled here${since} could not be read from the chain just now.`
         : `Nothing newer than the list bundled here${since} was found under Candy's key on chain.`) +
-    (unchecked ? ` ${unchecked} other collection(s) name Candy's key and could not be checked for its signature, so one of them can be a newer drop: ${found.filter((m, i) => i >= read || m.issuer.signatureUnread).slice(0, 3).map((m) => `${clean(m.name)} (${m.address})`).join(", ")}${unchecked > 3 ? " among them" : ""}. identify with an address checks one.` : "") +
+    (unchecked ? ` ${unchecked} other collection(s) name Candy's key and could not be checked for its signature, so one of them can be a newer drop: ${found.filter((m, i) => i >= read || m.issuer.signatureUnread).slice(0, 3).map((m) => `${m.address}`).join(", ")}${unchecked > 3 ? " among them" : ""}. identify with an address checks one.` : "") +
     (unsigned ? ` ${unsigned} other collection(s) name that key, and no signature of it was found on them, so they are not counted as Candy's.` : "");
   return { found: issued, sentence };
 }
@@ -197,8 +197,9 @@ const AROUND_A_NAME = new Set(
     "floor price prices worth value cost costs cheapest lowest highest latest recent last newest top best biggest volume volumes stats supply sales sale sold selling sell sells buy buying bought " +
     "go going goes went now today currently right still just nft nfts you know see have has had right going trading trade legit real rug safe good up down").split(" "),
 );
-/** A question about the day a collection came out. */
-const WHEN_IT_CAME = /\bwhen\b.*\b(?:come|came|out|releas\w*|launch\w*|mint\w*|creat\w*|made|start\w*|drop\w*|appear\w*)\b|\b(?:how old|what (?:day|date|year|month)|(?:release|mint|launch) (?:date|day|year))\b/i;
+/** A question about the day a collection came out, and not about when its floor dropped. */
+const WHEN_IT_CAME = { test: (t: string): boolean => WHEN_WORDS.test(t) && !/\b(?:floor|prices?|volume|value|market|sales?|bids?|offers?|listings?)\b/i.test(t) };
+const WHEN_WORDS = /\bwhen\b.*\b(?:come|came|out|releas\w*|launch\w*|mint\w*|creat\w*|made|start\w*|drop\w*|appear\w*)\b|\b(?:how old|what (?:day|date|year|month)|(?:release|mint|launch) (?:date|day|year))\b/i;
 /**
  * What a question is about: "who owns the most mad lads" asks about "mad
  * lads", and matched nothing as typed. Only words at the two ends go, so a
@@ -207,7 +208,7 @@ const WHEN_IT_CAME = /\bwhen\b.*\b(?:come|came|out|releas\w*|launch\w*|mint\w*|c
 export function questionSubject(text: string): string | null {
   const t = text.trim();
   // "Saga floor" and "price of okay bears" are questions as well.
-  if (!(ASKS.test(t) || t.endsWith("?") || /\b(?:floors?|prices?|floor price)$|^(?:floors?|prices?|floor price) (?:of|for)\b/i.test(t)) || /[/\\]|\S{32,}/.test(t)) return null;
+  if (!(ASKS.test(t) || t.endsWith("?") || WHEN_IT_CAME.test(t) || /\b(?:floors?|prices?|floor price)$|^(?:floors?|prices?|floor price) (?:of|for)\b/i.test(t)) || /[/\\]|\S{32,}/.test(t)) return null;
   const words = t.replace(/[?!]+$/, "").split(/\s+/).map((w) => w.replace(/['\u2019]s$/i, (m, i: number, all: string) => (AROUND_A_NAME.has(all.toLowerCase()) ? m : "")));
   if (words.length < 3 && !/^(?:floors?|prices?)$/i.test(words[1] ?? "")) return null;
   const dated = WHEN_IT_CAME.test(t);
@@ -909,37 +910,43 @@ export async function identify(query: string): Promise<Identification> {
       suggestedNextTools: isWallet ? ["get_wallet_holdings", "get_wallet_profile"] : ["get_wallet_holdings", "search_collections", "get_asset"],
     };
   }
-  const family = link?.ok ? null : familyAsked(folded);
+  // Candy's name with a Cyrillic letter in it is how a copy writes it, so that is said first.
+  const latin = hadDisguised ? inLatinLetters(folded) : folded;
+  const disguised = hadDisguised ? { spellingWarning: SPELLING_WARNING, confidence: "low" as const } : null;
+  const warned = disguised ? `${SPELLING_WARNING} ` : "";
+  const family = link?.ok ? null : familyAsked(latin);
   if (family) {
     return {
       query: clean(folded),
       kind: "ambiguous",
-      summary: `${family.wording} Among them: ${family.entries.slice(0, 5).map((e) => `${e.name} (${e.id})`).join(", ")}. search_collections finds one by its title or year, and find_in_group looks for a player, a character or a serial number across a whole family.`,
+      summary: `${warned}${family.wording}${disguised ? "" : ` Among them: ${family.entries.slice(0, 5).map((e) => `${e.name} (${e.id})`).join(", ")}.`} search_collections finds one by its title or year, and find_in_group looks for a player, a character or a serial number across a whole family.`,
       followUpQuestion: "Which one do you mean? A title, a year or a player narrows it.",
       identifiers: {},
       tradesOn: [],
       checked: [{ source: "registry", looked_for: "a family of collections by its name", result: "ambiguous", detail: `${family.entries.length} curated entries` }],
       notChecked: ["Every live source: the name covers a whole family, so one collection of it is needed first. Other projects can have the word in their name too: search_collections lists those."],
       confidence: "high",
+      ...disguised,
       suggestedNextTools: ["search_collections", "find_in_group"],
     };
   }
-  const newest = link?.ok ? null : newestAsked(folded);
+  const newest = link?.ok ? null : newestAsked(latin);
   if (newest) {
     const read = await newerThanTheList(newest.family, AbortSignal.timeout(IDENTIFY_DEADLINE_MS)).catch(() => null);
     return {
       query: clean(folded),
       kind: "ambiguous",
-      summary: `${read?.found.length ? `${read.sentence} ${newest.wording}` : `${newest.wording} ${read?.sentence ?? "Whether anything newer is on the chain could not be read just now."}`} What Candy has announced and not minted yet is not on the chain, so it is not here.`,
+      summary: `${warned}${read?.found.length ? `${read.sentence} ${newest.wording}` : `${newest.wording} ${read?.sentence ?? "Whether anything newer is on the chain could not be read just now."}`} What Candy has announced and not minted yet is not on the chain, so it is not here.`,
       followUpQuestion: "Which one do you want to look at? Its name or address is enough.",
       identifiers: {},
       tradesOn: [],
       checked: [
-        { source: "registry", looked_for: "the newest collections of a family", result: "found", detail: `${newest.entries.length} curated entries with the day of their first item` },
+        { source: "registry", looked_for: "the newest collections of a family", result: "found", detail: `${newest.entries.length} curated entries with the date of their release` },
         { source: "the chain's list of collections under the issuer's key", looked_for: "collections newer than the bundled list", result: read ? (read.found.length ? "found" : "not_found") : "error", detail: read?.sentence ?? "not read" },
       ],
       notChecked: ["Drops that are announced and not minted yet: the project's own site and channels have those."],
       confidence: "high",
+      ...disguised,
       suggestedNextTools: ["search_collections", "get_collection_stats"],
     };
   }
@@ -956,8 +963,12 @@ export async function identify(query: string): Promise<Identification> {
     const of = read.identifiers.coreCollection ?? read.identifiers.collection;
     const known = of && WHEN_IT_CAME.test(folded) ? registryByAddress(of) : undefined;
     // The day is what was asked, so it comes first.
-    const came = known?.onSolanaSince
-      ? `The first item of "${known.name.replace(/^Candy Digital - /, "")}" appeared on Solana on ${known.onSolanaSince}.${/^2026-0[678]/.test(known.onSolanaSince) ? " Candy moved its older releases to Solana from June to August 2026, so that can be the day it arrived there and not the day it was first released." : ""} `
+    const moved = /^2026-0[678]/.test(known?.onSolanaSince ?? "");
+    const title = known ? known.name.replace(/^Candy Digital - /, "") : "";
+    const came = known?.releasedOn
+      ? `"${title}" was released ${known.releasedOn.length === 4 ? `in ${known.releasedOn}` : `on ${known.releasedOn}`}, by the date on its items${known.onSolanaSince && moved && !known.releasedOn.startsWith("2026") ? `. They have been on Solana since ${known.onSolanaSince}: Candy moved its older releases there from June to August 2026` : ""}. `
+      : known?.onSolanaSince
+      ? `The first item of "${title}" appeared on Solana on ${known.onSolanaSince}.${moved ? " Candy moved its older releases to Solana from June to August 2026, so that can be the day it arrived there and not the day it was first released." : ""} `
       : of && WHEN_IT_CAME.test(folded)
         ? "The day it came out is not in the list bundled here; get_asset_provenance on one of its earliest items shows when that one was made. "
         : "";

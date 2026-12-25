@@ -2,7 +2,8 @@
 // a JSON object in the environment: n listings at 1 SOL and up, `dead` of them in
 // somebody else's wallet (a count of the cheapest, or a list of positions), and
 // `fail`, the offsets of the listing page that are refused. Or `rows`, each with
-// its own name, price, traits, a price in USDC, and whether it is dead; with
+// its own name, price, traits, a price in USDC, whether it is dead, and `in`
+// for one that belongs to mad_lads; with
 // `noChain` nobody can say who holds an item.
 import "./endpoint-probes.mjs";
 import dns from "node:dns/promises";
@@ -66,11 +67,13 @@ globalThis.fetch = async (input, init) => {
     if (method === "getProgramAccountsV2") return answer({ accounts: [], paginationKey: null });
     return json({ jsonrpc: "2.0", id, error: { code: -32601, message: "Method not found" } });
   }
+  const symbol = /\/collections\/(okay_bears|mad_lads)(?:\/|$)/.exec(url.pathname)?.[1];
+  const book = rows.filter((_, i) => (conf.rows?.[i].in ?? "okay_bears") === symbol);
   const offset = Number(url.searchParams.get("offset") ?? 0);
   const limit = Number(url.searchParams.get("limit") ?? 100);
-  if (url.pathname.endsWith("/collections/okay_bears/listings")) return conf.fail?.includes(offset) ? json({ message: "busy" }, 500) : json(rows.slice(offset, offset + limit));
-  if (url.pathname.endsWith("/collections/okay_bears/stats")) return json({ symbol: "okay_bears", floorPrice: 1e9, listedCount: N, volumeAll: 0 });
+  if (symbol && url.pathname.endsWith("/listings")) return conf.fail?.includes(offset) ? json({ message: "busy" }, 500) : json(book.slice(offset, offset + limit));
+  if (symbol && url.pathname.endsWith("/stats")) return json({ symbol, floorPrice: 1e9, listedCount: book.length, volumeAll: 0 });
   if (url.pathname.endsWith("/attributes")) return json({ results: { availableAttributes: [] } });
-  if (url.pathname.endsWith("/collections/okay_bears")) return json({ symbol: "okay_bears", name: "Okay Bears" });
+  if (symbol) return json({ symbol, name: symbol === "okay_bears" ? "Okay Bears" : "Mad Lads" });
   return json({ message: "not found" }, 404);
 };

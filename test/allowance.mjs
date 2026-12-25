@@ -52,7 +52,7 @@ function endpoint({ others = {}, plain = false } = {}) {
   const log = [];
   globalThis.fetch = async (url, init) => {
     const { method, params, id } = JSON.parse(init.body);
-    const main = String(url).startsWith(MAIN);
+    const main = new URL(url).origin === MAIN;
     const reply = (result, headers = {}) => new Response(JSON.stringify({ jsonrpc: "2.0", id, result }), { status: 200, headers });
     if (!main) return reply(method === "getTransaction" ? null : method === "getAccountInfo" ? { context: { slot: 1 }, value: null } : []);
     const now = Date.now();

@@ -1182,6 +1182,29 @@ export async function firstItemDay(collection: string, signal?: AbortSignal): Pr
   return typeof at === "number" && at > 0 ? new Date(at * 1000).toISOString().slice(0, 10) : null;
 }
 
+/**
+ * The release date Candy writes on its items, from their "Created" values in
+ * seconds: the earliest day that one in fifty of them carries, because a few
+ * were made weeks ahead ("Justice League Unlimited" #1). Only a year where the
+ * items say the first of January at midnight, which is how a year is written.
+ */
+export function earliestRelease(values: readonly unknown[]): string | null {
+  const at = values.map(Number).filter((n) => n > Date.UTC(2021, 0, 2) / 1000 && n < Date.now() / 1000 + 86_400).map((n) => new Date(n * 1000).toISOString());
+  const years = at.filter((d) => d.endsWith("-01-01T00:00:00.000Z")).sort();
+  const days = at.filter((d) => !d.endsWith("-01-01T00:00:00.000Z")).map((d) => d.slice(0, 10)).sort();
+  const day = days.find((d) => (days.lastIndexOf(d) - days.indexOf(d) + 1) * 50 >= days.length);
+  const year = years[0]?.slice(0, 4);
+  return (year !== undefined && !day?.startsWith(year) ? year : day) ?? null;
+}
+
+/** That date for a collection, from up to a thousand of its items. */
+export async function releaseDay(collection: string, signal?: AbortSignal): Promise<string | null> {
+  refuseIfWithdrawn(await capability({ signal }));
+  const { result } = await call<{ items?: unknown }>("getAssetsByGroup", { groupKey: "collection", groupValue: collection, limit: 1000, page: 1 }, signal);
+  const rows = objectRows<RawAsset>(SOURCE, "getAssetsByGroup items", result?.items);
+  return earliestRelease(rows.flatMap((r) => (Array.isArray(r.content?.metadata?.attributes) ? r.content.metadata.attributes : []).filter((t) => t?.trait_type === "Created").map((t) => t.value)));
+}
+
 /** Whether the index files any item under this address: what tells a collection's own token from a single item. */
 export async function groupHasItems(address: string, signal?: AbortSignal): Promise<boolean> {
   refuseIfWithdrawn(await capability({ signal }));
@@ -1189,7 +1212,8 @@ export async function groupHasItems(address: string, signal?: AbortSignal): Prom
     `das:has-items:${address}`,
     HOLDERS_TTL_MS,
     async (producer) => {
-      const { result } = await call<{ items?: unknown }>("getAssetsByGroup", { groupKey: "collection", groupValue: address, page: 1, limit: 1, displayOptions: { showFungible: false } }, combineSignals(READ_DEADLINE_MS, producer));
+      // A few rows of a small collection take the free index 5 to 15 s, or time out there, unless they are asked for in this order: then 0.2 s (2026-12-25).
+      const { result } = await call<{ items?: unknown }>("getAssetsByGroup", { groupKey: "collection", groupValue: address, sortBy: { sortBy: "created", sortDirection: "asc" }, page: 1, limit: 1, displayOptions: { showFungible: false } }, combineSignals(READ_DEADLINE_MS, producer));
       return objectRows<RawAsset>(SOURCE, "getAssetsByGroup items", result?.items).some((r) => typeof r.id === "string" && r.id !== address && (Array.isArray(r.grouping) ? r.grouping : []).some((g) => g?.group_key === "collection" && g.group_value === address && g.verified !== false));
     },
     { signal },

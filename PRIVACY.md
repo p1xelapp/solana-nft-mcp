@@ -27,9 +27,9 @@ collection symbol ("mad lads" as `mad_lads`); a mail address never is.
 A wallet's private key, a recovery phrase or an API key pasted into any tool by mistake is
 refused before any request is made, and the reply does not repeat it. It says what to do next,
 because your AI app has already sent the text to its own provider by then. A key of 43 or 44
-characters looks exactly like an address, so it is refused only where it is called a key. A key
-cut into pieces, or written in a way nobody uses, can still pass: this is a safety net, not a
-promise.
+characters looks exactly like an address, so it is refused only where the text calls it a private
+key or a secret. A key cut into pieces, called only "my key", or named in an unusual way can still
+pass: this is a safety net, not a promise.
 
 When you paste a link to a page of a marketplace or an explorer, only the address or the
 collection name in it is used. The page itself is never opened.

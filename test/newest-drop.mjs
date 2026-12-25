@@ -44,6 +44,7 @@ globalThis.fetch = async (url, init = {}) => {
 const { newerThanTheList, identify } = await load("identify");
 const { REGISTRY, newestAsked, familyAsked, candyGroup, searchRegistry } = await load("registry");
 const { collectionsByAuthority } = await load("sources/solana");
+const { earliestRelease } = await load("sources/das");
 
 /** Each new collection as [name, items, signed by Candy's key]. */
 async function world(list, opts = {}) {
@@ -100,7 +101,7 @@ await check("a signature that could not be read is not told as a missing one", a
   await world([["2027 MLB Unread ICONs", 500, true]], { refused: true });
   const read = await newerThanTheList("candy");
   assert.deepEqual(read.found, []);
-  assert.match(read.sentence, /^Whether anything came after the list bundled here of \S+ could not be read from the chain just now\. 1 other collection\(s\) name Candy's key and could not be checked for its signature, so one of them can be a newer drop: 2027 MLB Unread ICONs \(/);
+  assert.match(read.sentence, /^Whether anything came after the list bundled here of \S+ could not be read from the chain just now\. 1 other collection\(s\) name Candy's key and could not be checked for its signature, so one of them can be a newer drop: [1-9A-HJ-NP-Za-km-z]{32,44}\. identify with an address checks one\.$/);
   assert.doesNotMatch(read.sentence, /Nothing newer|not counted as Candy's/);
 });
 await check("a crowd of planted collections does not hide a real drop, and those not looked at are said", async () => {
@@ -128,18 +129,56 @@ await check("a try-out is not the newest drop, and a list without days says so",
   const mlb = newestAsked("newest mlb cards");
   assert.ok(mlb.entries.every((e) => !/\b(?:test|prototype)\b/i.test(e.name)));
   assert.match(mlb.wording, /\d+ that Candy named as a test or a prototype are left out\./);
-  assert.match(mlb.wording, /from June to August 2026, so a day in those months can be when an old release arrived there, not when it first came out\./);
-  const kept = REGISTRY.filter((e) => e.group === "DC").map((e) => [e, e.onSolanaSince]);
-  for (const [e] of kept) delete e.onSolanaSince;
+  const kept = REGISTRY.filter((e) => e.group === "DC").map((e) => [e, e.releasedOn]);
+  for (const [e] of kept) delete e.releasedOn;
   try {
     const none = newestAsked("new dc comics");
     assert.deepEqual(none.entries, []);
-    assert.match(none.wording, /^On which day each of Candy Digital's DC comics first appeared on Solana is not known in this copy of the list/);
+    assert.match(none.wording, /^On which day each of Candy Digital's DC comics came out is not known in this copy of the list/);
     assert.match((await identify("new dc comics")).summary, /On which day each of Candy Digital's DC comics/);
     assert.ok(searchRegistry("new dc comics").length > 0);
   } finally {
-    for (const [e, day] of kept) if (day) e.onSolanaSince = day;
+    for (const [e, day] of kept) if (day) e.releasedOn = day;
   }
+});
+// All of Candy's comics arrived on Solana between June and August 2026, when it
+// moved them there, and the newest by that day were collections of 2021 and 2022.
+await check("the newest comics are the ones released last, not the ones moved last", async () => {
+  const dc = newestAsked("new dc comics on candy");
+  assert.doesNotMatch(dc.wording.split(". The date of")[0], /\(202[1-4]-\d\d-\d\d\)|FanDome/, dc.wording);
+  assert.match(dc.wording, /^The newest of Candy Digital's DC comics on Solana, by the release date on their items: .*\(202[5-9]-\d\d-\d\d\)/);
+  for (let i = 1; i < dc.entries.length; i++) assert.ok((dc.entries[i - 1].releasedOn ?? "") >= (dc.entries[i].releasedOn ?? ""), dc.entries[i].name);
+  // The day of arrival is no release: a comic with that day alone is not in the order.
+  assert.ok(dc.entries.every((e) => e.releasedOn));
+  const old = await identify("when did 2022 Stranger Things S4 Character Posters come out");
+  assert.match(old.summary, /^"2022 Stranger Things S4 Character Posters" was released on 2022-\d\d-\d\d, by the date on its items\. They have been on Solana since 2026-0[678]-\d\d: Candy moved its older releases there/, old.summary);
+});
+await check("a release date is a day a fair part of the items carry, or the year they give", () => {
+  const at = (d) => String(Date.parse(d) / 1000);
+  const many = (d, n) => Array(n).fill(at(d));
+  assert.equal(earliestRelease([...many("2025-01-01T00:00:00Z", 3), at("2025-03-19T16:00:00Z")]), "2025-03-19", "the first of January at midnight is only a year");
+  assert.equal(earliestRelease(many("2024-01-01T00:00:00Z", 5)), "2024");
+  assert.equal(earliestRelease([at("2024-10-25T16:00:00Z"), ...many("2024-11-27T16:00:00Z", 60)]), "2024-11-27", "one made ahead is not the release");
+  assert.equal(earliestRelease([...many("2022-09-27T13:00:00Z", 20), ...many("2023-01-31T14:00:00Z", 40)]), "2022-09-27");
+  assert.equal(earliestRelease([...many("2024-01-01T00:00:00Z", 5), at("2025-02-01T10:00:00Z")]), "2024", "another year is not the day of this one");
+  for (const none of [[], ["0"], ["x"], [at("1999-01-02T10:00:00Z")], [at("2099-01-02T10:00:00Z")], [String(Math.floor(Date.now() / 1000) + 40 * 86_400)], [null, undefined, {}]]) assert.equal(earliestRelease(none), null);
+});
+// Drivers, wrestlers, basketball and football players were filed under baseball, "official MLB license" and all.
+await check("a set of another sport is not among the MLB cards", () => {
+  const mlb = familyAsked("mlb cards").entries;
+  for (const name of ["2022 NASCAR Driver ICONs", "2022 Basketball ICONs", "2022 Football ICONs", "2022 Championship Title", "2022 Shawn Michaels Collection", "2023 Darlington Commemorative Collection", "2021 Kyle Larson Championship Collection", "2022 Digi-Casts"]) {
+    const e = REGISTRY.find((x) => x.name === `Candy Digital - ${name}`);
+    assert.ok(e && !mlb.includes(e), name);
+    assert.doesNotMatch(e.platform, /MLB/, name);
+  }
+  for (const name of ["2027 NASCAR Driver ICONs", "2027 Basketball ICONs", "2027 WWE ICONs"]) assert.equal(candyGroup(name), "Other", name);
+  assert.equal(candyGroup("Overdrive Rewards 2"), "DC");
+  assert.ok(REGISTRY.some((e) => /Court of Owls Mask/.test(e.name) && e.group === "DC"));
+});
+await check("a question about the company is not one about its newest drop", async () => {
+  for (const q of ["when was candy launched", "is candy new", "has mlb dropped candy", "MLB: The Show", "new MLB: The Show cards"]) assert.equal(newestAsked(q), null, q);
+  assert.equal(familyAsked("MLB: The Show NFTs"), null);
+  for (const q of ["what's new on candy", "whats new from candy", "what has candy released", "when did candy last drop"]) assert.equal(newestAsked(q)?.family, "candy", q);
 });
 await check("the kind is read from a name the way Candy writes it", () => {
   for (const [name, kind] of [["Aquaman (2025-) #4", "DC"], ["Green Lantern (2027) #1", "DC"], ["All-Star Superman (2005-2008) #1", "DC"], ["All-Star Comics (1940-1978) #3", "DC"], ["2027 Tickets", "MLB"], ["2027 MLB All-Star Game ICONs", "MLB"], ["2022 Stranger Things S4 Character Posters", "Other"]]) assert.equal(candyGroup(name), kind, name);

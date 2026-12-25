@@ -147,13 +147,17 @@ await check("32 numbers of a seed are refused whatever is said around them, and 
   ]) assert.equal(walletSecretIn(text), "key-shape", text);
   for (const text of [lines(" - "), lines("\t"), seed.map((n, i) => `${i + 1} ${n}`).join(" "), seed.join("-"), seed.join(" | "), seed.map((n) => `"${n}"`).join(", "), JSON.stringify({ ...seed })]) assert.equal(walletSecretIn(`what is this ${text}`), "key-shape", text);
   for (const text of [
-    `my serials are ${list}`, `serials ${list}`, `which okay bears have serial numbers ${list}`, `Secret Wars issues ${list}`, `my Key West serials: ${list}`, `the key serials I own: ${list}`, `jersey numbers ${list}`, `cards numbered ${list}`, `serials I own\n${lines(": ")}`, `find ${list} serials`,
+    `my serials are ${list}`, `serials ${list}`, `which okay bears have serial numbers ${list}`, `Secret Wars issues ${list}`, `my Key West serials: ${list}`, `the key serials I own: ${list}`, `jersey numbers ${list}`, `cards numbered ${list}`, `serials I own\n${lines(": ")}`, `find ${list} serials`, `Batman #1 copies ${list}`, `mints ${list}`, `${list} (serials)`, `edition #s ${list}`,
     `seed: ${list}, 12, 13`, JSON.stringify(Array.from({ length: 32 }, (_, n) => n + 1)),
   ]) assert.equal(walletSecretIn(text), null, text);
   // The refusal says how to ask, and asking so works.
   const said = (args) => { try { refuseWalletSecrets(args); return null; } catch (e) { return e; } };
   assert.match(said({ query: `my numbers ${list}` }).wording.next, /write "serials" right in front of them/);
-  assert.equal(said({ serials: seed }), null);
+  for (const args of [{ serials: seed }, { serials: list }, { filter: { serials: { in: seed } } }]) assert.equal(said(args), null, JSON.stringify(args).slice(0, 60));
+  // A whole key in any of the ways its 64 numbers are set apart, and a seed behind words that name a wallet.
+  const key = [...madeUpKey()];
+  for (const sep of [", ", " ", "/", "+", "_", " | ", "; "]) assert.equal(walletSecretIn(key.join(sep)), "private-key", sep);
+  for (const word of ["wallet", "ledger", "backup"]) assert.equal(walletSecretIn(`serials of my ${word} ${list}`), "key-shape", word);
   for (const args of [{ query: seed }, { query: seed.map(String) }, { query: { ...seed } }]) assert.equal(said(args)?.found, "key-shape", JSON.stringify(args).slice(0, 60));
 });
 
@@ -161,11 +165,23 @@ await check("a key is one where it is called one, as the name of a field, and in
   const secret = Buffer.from(Array.from({ length: 32 }, (_, n) => (n * 97 + 41) % 256));
   const short = base58(secret);
   assert.ok(short.length >= 43);
-  for (const text of [`private key: ${short}`, `my private key is ${short}`, `secretkey=${short}`, `seed ${short}`, `"private_key": "${short}"`, `${short} is my private key`]) assert.equal(walletSecretIn(text), "key-shape", text.replace(short, "<key>"));
+  for (const text of [`private key: ${short}`, `my private key is ${short}`, `secretkey=${short}`, `my seed ${short}`, `"private_key": "${short}"`, `${short} is my private key`,
+    // Sixty ways to say it went to a marketplace, because the words had to stand in a fixed order.
+    `private key is: ${short}`, `${short} (private key)`, `here is my private key, ${short}`, `the secret key to my wallet is ${short}`, `private key for my wallet: ${short}`, `**Private key:** ${short}`, `private key: \u201c${short}\u201d`, `Private key \u2014 ${short}`, `my private key does not work: ${short}`,
+    `i exported ${short} from phantom as the private key`, `can you check ${short} its my private key`, `clave privada: ${short}`, `cl\u00e9 priv\u00e9e: ${short}`, `\u043f\u0440\u0438\u0432\u0430\u0442\u043d\u044b\u0439 \u043a\u043b\u044e\u0447: ${short}`, `\u79c1\u94a5: ${short}`, `{"secret": "${short}"}`, `WALLET_SECRET=${short}`, `sk: ${short}`,
+  ]) assert.equal(walletSecretIn(text), "called-a-key", text.replace(short, "<key>"));
+  // A whole key with a letter wrong no longer proves itself, and has the form of a transaction.
+  const whole = base58(madeUpKey());
+  const wrong = whole.slice(0, 40) + (whole[40] === "a" ? "b" : "a") + whole.slice(41);
+  for (const text of [`why does this private key not import: ${wrong}`, `my private key is ${wrong.slice(0, -1)}`]) assert.equal(walletSecretIn(text), "called-a-key");
+  for (const text of [wrong, `private key stolen, transaction ${wrong}`]) assert.equal(walletSecretIn(text), null);
+  // What has the word in its name, or tells of a lost key and then gives the wallet, is an address.
+  for (const text of [`Secret: ${short}`, `who owns Bonsai seed: ${short}`, `Private Key Club ${short}`, `i lost my private key: ${short}`, `someone got my private key and drained ${short}`, `the private key was stolen, wallet ${short}`, `${short} is my wallet, the private key was stolen`, `never share your private key. ${short}`, `my public key is ${short} not my private key`, `private key lost for ${short}`]) assert.equal(walletSecretIn(text), null, text.replace(short, "<address>"));
+  try { refuseWalletSecrets({ query: `is ${short} a private key` }); assert.fail("passed"); } catch (e) { assert.match(e.wording?.next ?? e.message, /If it is a public address or a transaction, ask again with it alone/); }
   for (const text of [`wallet address: ${short}`, short, `the update key ${short}`, `collection key: ${short}`, `https://solscan.io/account/${short}`, `is ${short} my wallet`, `who holds the secret rare ${short}`]) assert.equal(walletSecretIn(text), null, text.replace(short, "<address>"));
   const hex = secret.toString("hex");
   for (const size of [4, 8, 16]) assert.equal(walletSecretIn(hex.match(new RegExp(`.{${size}}`, "g")).join(" ")), "hex-key", String(size));
-  assert.throws(() => refuseWalletSecrets({ private_key: short }), /shaped like a private key/);
+  assert.throws(() => refuseWalletSecrets({ private_key: short }), /called a private key/);
   assert.throws(() => refuseWalletSecrets({ traits: [{ [base58(madeUpKey())]: "x" }] }), /private key/);
   // A recovery phrase as the names of arguments was repeated in "Not used".
   const said = PHRASE.split(" ");

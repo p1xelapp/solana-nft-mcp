@@ -184,7 +184,7 @@ check("a name sent beside the collection does not empty the answer", async () =>
 });
 
 check("Candy as a whole, its comics and its cards are answered as families", async () => {
-  for (const [query, count] of [["what candy collections are there", 403], ["candy digital", 403], ["DC Comics NFTs", 272], ["all mlb cards", 105]]) {
+  for (const [query, count] of [["what candy collections are there", 403], ["candy digital", 403], ["DC Comics NFTs", 278], ["all mlb cards", 91]]) {
     for (const tool of ["identify", "search_collections"]) {
       const d = await ask(tool, { query });
       const said = /(\d+) collections on Solana in the list bundled here/.exec(d.summary);
@@ -201,21 +201,21 @@ check("Candy as a whole, its comics and its cards are answered as families", asy
 
 check("the latest drop is answered in the search too", async () => {
   const d = await ask("search_collections", { query: "latest candy drop" });
-  assert.match(d.summary, /^The newest of Candy Digital's collections on Solana, by the day the first item of each appeared there: /);
+  assert.match(d.summary, /^The newest of Candy Digital's collections on Solana, by the release date on their items: /);
   assert.ok(d.results.length > 0 && d.results.length <= 15);
-  for (let i = 1; i < d.results.length; i++) assert.ok(d.results[i - 1].onSolanaSince >= d.results[i].onSolanaSince);
+  for (let i = 1; i < d.results.length; i++) assert.ok(d.results[i - 1].releasedOn >= d.results[i].releasedOn);
 });
 
 check("when a collection came out is said first, and never made up", async () => {
   const d = await ask("identify", { query: "when did 2026 MLB Postseason ICONs come out" });
-  assert.match(d.summary, /^The first item of "2026 MLB Postseason ICONs" appeared on Solana on 2026-12-23\. (?!Candy moved)/, d.summary);
+  assert.match(d.summary, /^"2026 MLB Postseason ICONs" was released on 2026-12-23, by the date on its items\. (?!They have been)/, d.summary);
   assert.equal(d.query, "when did 2026 MLB Postseason ICONs come out");
-  // An older release was moved there, so its day is not the day it came out.
-  assert.match((await ask("identify", { query: "when did 2022 All-Star ICONs come out" })).summary, /^(?:The first item of [^.]* appeared on Solana on 2026-0[678]-\d\d\. Candy moved its older releases to Solana from June to August 2026, so that can be the day it arrived there|The day it came out is not in the list bundled here)/);
+  // An older release was moved there years later: both days are told, and which is which.
+  assert.match((await ask("identify", { query: "when did 2022 Uncut Diamond ICONs come out" })).summary, /^"2022 Uncut Diamond ICONs" was released on 2022-\d\d-\d\d, by the date on its items\. They have been on Solana since 2026-0[678]-\d\d: Candy moved its older releases there from June to August 2026\. /);
   // DeGods is from 2021, and the oldest item under its address of today from May 2024: no other project's day is told.
   for (const other of ["mad lads", "degods"]) assert.match((await ask("identify", { query: `when did ${other} come out` })).summary, /^The day it came out is not in the list bundled here; get_asset_provenance on one of its earliest items/, other);
-  assert.doesNotMatch((await ask("identify", { query: "mad lads" })).summary, /appeared on Solana on|came out/);
-  assert.doesNotMatch((await ask("identify", { query: "when did zorblax nine come out" })).summary, /appeared on Solana on/);
+  assert.doesNotMatch((await ask("identify", { query: "mad lads" })).summary, /appeared on Solana on|came out|was released/);
+  assert.doesNotMatch((await ask("identify", { query: "when did zorblax nine come out" })).summary, /appeared on Solana on|was released/);
 });
 
 check("one word of a phone token's name is not that token", async () => {

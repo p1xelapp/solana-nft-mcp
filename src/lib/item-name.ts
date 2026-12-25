@@ -11,6 +11,9 @@ export const foldName = (s: string): string =>
     .replace(/[\u2018\u2019]/g, "'")
     .toLowerCase();
 
+/** "Ken Griffey, Jr." is no turned name. */
+const joinSuffix = (s: string): string => s.replace(/,\s{1,2}(?=(?:jr|sr|ii|iii|iv)\b)/g, " ");
+
 const digit = (c: string | undefined): boolean => c !== undefined && c >= "0" && c <= "9";
 
 /**
@@ -18,8 +21,8 @@ const digit = (c: string | undefined): boolean => c !== undefined && c >= "0" &&
  * "1/1" is not in "(1/10)" and "1/25" is not in "(21/25)".
  */
 export function nameHas(name: string, text: string): boolean {
-  const inside = foldName(name);
-  const want = foldName(text).trim();
+  const inside = joinSuffix(foldName(name));
+  const want = joinSuffix(foldName(text).trim());
   if (!want) return true;
   return holds(inside, want) || written(inside, want);
 }

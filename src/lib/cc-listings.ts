@@ -224,7 +224,7 @@ function cardOf(item: { name?: string | null; traits?: { trait: string; value: s
   return card && !(item.name ?? "").toLowerCase().includes(card.toLowerCase()) ? card : null;
 }
 
-export async function ccSearch(opts: { fits?: (l: MeListing) => boolean; /** Whether the item itself matches, not only the title around it. */ itself?: (l: MeListing) => boolean; traits?: readonly TraitFilter[]; limit: number; signal: AbortSignal }): Promise<{ summary: string; block: Record<string, unknown> }> {
+export async function ccSearch(opts: { fits?: (l: MeListing) => boolean; /** Whether the card's own name is what was asked for, and that name when it is somebody else's. */ whose?: (l: MeListing) => { own: boolean; other: string | null }; traits?: readonly TraitFilter[]; limit: number; signal: AbortSignal }): Promise<{ summary: string; block: Record<string, unknown> }> {
   if (!opts.fits && !opts.traits?.length) {
     const all = await ccMarket(CC_CARD_COLLECTIONS, opts.signal);
     return { ...all, summary: `${all.summary}.` };
@@ -233,10 +233,10 @@ export async function ccSearch(opts: { fits?: (l: MeListing) => boolean; /** Whe
   const good = reads.flatMap((r) => (r.status === "fulfilled" ? [r.value] : []));
   if (!good.length) throw (reads[0] as PromiseRejectedResult).reason;
   const all = good.flatMap((g) => g.listings).sort((a, b) => a.price - b.price);
-  const matched: { l: CcListing; name: string; card: string | null; itself: boolean }[] = [];
+  const matched: { l: CcListing; name: string; card: string | null; own: boolean; other: string | null }[] = [];
   let looked = 0;
   let unnamed = 0;
-  while (looked < Math.min(all.length, NAMED_AT_MOST) && matched.filter((m) => m.itself).length < opts.limit) {
+  while (looked < Math.min(all.length, NAMED_AT_MOST) && matched.filter((m) => m.other === null).length < opts.limit) {
     const chunk = all.slice(looked, looked + NAMED_AT_ONCE);
     const names = await getAssetNames(chunk.map((l) => l.mint), { signal: opts.signal, traits: true }).then((r) => r.names, () => null);
     if (!names) break;
@@ -248,12 +248,15 @@ export async function ccSearch(opts: { fits?: (l: MeListing) => boolean; /** Whe
         continue;
       }
       const row: MeListing = { tokenMint: l.mint, seller: l.seller, token: { name: item.name, attributes: (item.traits ?? []).map((t) => ({ trait_type: t.trait, value: t.value })) } };
-      if (traitFilterVerdict(row, opts.traits) === "match" && (!opts.fits || opts.fits(row))) matched.push({ l, name: item.name, card: cardOf(item), itself: opts.itself?.(row) ?? true });
+      if (traitFilterVerdict(row, opts.traits) === "match" && (!opts.fits || opts.fits(row))) matched.push({ l, name: item.name, card: cardOf(item), ...(opts.whose?.(row) ?? { own: false, other: null }) });
     }
   }
   if (looked === 0 && all.length) throw new Error("no names could be read");
   // A card that matches by itself comes before one from a deck named after it.
-  matched.sort((a, b) => Number(b.itself) - Number(a.itself));
+  // "PSA 9" is nobody's name, and there the price alone decides.
+  const somebody = matched.some((m) => m.own);
+  const titleOnly = (m: { other: string | null }): boolean => somebody && m.other !== null;
+  matched.sort((a, b) => Number(titleOnly(a)) - Number(titleOnly(b)));
   const front = matched.slice(0, CHECKED);
   const { of } = await standing(front.map((m) => m.l), opts.signal);
   const live = front.filter((m) => of(m.l) !== "gone");
@@ -263,7 +266,7 @@ export async function ccSearch(opts: { fits?: (l: MeListing) => boolean; /** Whe
   const best = live[0];
   return {
     summary:
-      (best ? `Collector Crypt's own marketplace has a match from ${best.l.price} USDC${best.itself ? "" : ", though it matches only in the title around the card"}${of(best.l) === "unchecked" ? ", though whether its seller still has it was not checked" : ""}, looking through ${reach}` : `No match on Collector Crypt's own marketplace, looking through ${reach}`) +
+      (best ? `Collector Crypt's own marketplace has a match from ${best.l.price} USDC${best.other === null ? "" : `, whose own name is "${best.other}"`}${of(best.l) === "unchecked" ? ", though whether its seller still has it was not checked" : ""}, looking through ${reach}` : `No match on Collector Crypt's own marketplace, looking through ${reach}`) +
       (missing ? "; one of its two card collections could not be read just now" : "") +
       ".",
     block: {
@@ -274,7 +277,7 @@ export async function ccSearch(opts: { fits?: (l: MeListing) => boolean; /** Whe
       ...(front.length > live.length ? { leftOut: front.length - live.length } : {}),
       currency: "USDC",
       priceIs: "no-marketplace-fee-on-top",
-      listings: live.slice(0, opts.limit).map(({ l, name, card, itself }) => ({ price: l.price, mint: l.mint, name, ...(card ? { card } : {}), ...(itself ? {} : { matchedTitleOnly: true }), seller: l.seller, listedAt: l.listedAt, ...(of(l) === "unchecked" ? { sellerChecked: false } : {}) })),
+      listings: live.slice(0, opts.limit).map(({ l, name, card, other }) => ({ price: l.price, mint: l.mint, name, ...(card ? { card } : {}), ...(titleOnly({ other }) ? { matchedTitleOnly: true } : {}), seller: l.seller, listedAt: l.listedAt, ...(of(l) === "unchecked" ? { sellerChecked: false } : {}) })),
       note:
         "Listings on Collector Crypt's marketplace program, read from the chain with no key and named by the asset index, cheapest first. One marked matchedTitleOnly matched in the set or deck title around the card, and comes last. " +
         (whole ? "" : "Dearer listings were not looked through, so a match can be missing. ") +

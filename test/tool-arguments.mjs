@@ -82,6 +82,15 @@ await check("another word for an argument is taken for it, the one the tool need
     is({ group: "MLB", nameContains: none }, group, { group: "MLB" });
     is({ claim: "supply", collection: "C", signature: none }, { properties: { claim: { type: "string" }, subject: { type: "string" } }, required: ["claim", "subject"] }, { claim: "supply", subject: "C" });
   }
+  // An empty one the tool needs is given by another name, and asked for where none does.
+  is({ symbol: "", collection: "okay_bears" }, LISTINGS, { symbol: "okay_bears" });
+  is({ symbol: "" }, LISTINGS, { symbol: "" });
+  // An empty list beside a group is no list.
+  is({ league: "MLB", collections: [], player: "Aaron Judge" }, group, { group: "MLB", nameContains: "Aaron Judge" });
+  // "N/A" is what some traits are.
+  const holders = { properties: { collection: { type: "string" }, traitType: { type: "string" }, value: { type: "string" } }, required: ["collection"] };
+  is({ collection: "C", trait: "Hat", value: "N/A" }, holders, { collection: "C", traitType: "Hat", value: "N/A" });
+  is({ collection: "C", trait: "N/A", value: "" }, holders, { collection: "C" });
   // A sale is claimed of a transaction and an item: neither takes the other's place.
   const claim = { properties: { claim: { type: "string" }, subject: { type: "string" }, item: { type: "string" } }, required: ["claim", "subject"] };
   is({ claim: "sale", mint: "M", signature: "S" }, claim, { claim: "sale", subject: "S", item: "M" });
@@ -94,6 +103,9 @@ await check("a trait filter is read in the ways it is written", () => {
   for (const way of [{ Fur: "Red" }, [{ Fur: "Red" }], "Fur: Red", "Fur=Red", ["Fur: Red"], [["Fur", "Red"]], { trait_type: "Fur", trait_value: "Red" }, { trait: "Fur", option: "Red" }, { traitName: "Fur", traitValue: "Red" }, { trait_type: "Fur", value: "Red" }, [{ name: "Fur", value: "Red" }], [{ type: "Fur", option: "Red" }], [{ name: "Fur", val: "Red" }], { category: "Fur", trait_value: "Red" }, '{"Fur":"Red"}']) filter(way, red);
   // The same words can be traits themselves.
   filter({ Type: "Fire", Category: "Pokemon" }, [{ traitType: "Type", value: "Fire" }, { traitType: "Category", value: "Pokemon" }]);
+  filter({ Option: "A", Category: "Pokemon" }, [{ traitType: "Option", value: "A" }, { traitType: "Category", value: "Pokemon" }]);
+  // Which of these two is the trait is not said: the tool asks, where a filter on a trait nobody has came back empty.
+  filter({ type: "Fur", name: "Red" }, [{ traitType: "Fur" }], ["name"]);
   for (const way of [{ Fur: "Red", Eyes: "Blue" }, "Fur: Red, Eyes: Blue", ["Fur: Red", "Eyes: Blue"]]) filter(way, [...red, { traitType: "Eyes", value: "Blue" }]);
   // Two values, or a trait and its value: the tool refuses it with the right form.
   filter(["Red", "Blue"], ["Red", "Blue"]);

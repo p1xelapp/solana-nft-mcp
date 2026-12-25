@@ -61,15 +61,17 @@ Items and addresses
   other people can see a wallet, what to do about a copy of your own art, how a
   collection gets onto a marketplace, and that this server sends no alerts.
 - `explain_mechanics` also answers "I sold my NFT and never got the money", and whether
-  items can be kept on a Ledger or another hardware wallet. Any question with a sign of
-  trouble in it opens with the warning, whatever else it is about.
-- "What is the latest Candy drop" and "new DC comics on Candy" are answered by the day the
-  first item of each collection appeared on Solana, and by the chain for drops newer than
-  the list in the package. `identify` says when one of them came to Solana. A drop
+  items can be kept on a Ledger or another hardware wallet. A question with a known sign
+  of trouble in it (a stranger asking for the seed words, a fee to unlock a sale, a
+  "support" account that writes first) opens with the warning, whatever else it is about.
+- "What is the latest Candy drop" and "new DC comics on Candy" are answered by the release
+  date Candy writes on its items, and by the chain for drops newer than the list in the
+  package. `identify` says when one of them was released and, for an older release that
+  Candy moved to Solana in the summer of 2026, since when it has been there. A drop
   that is announced and not minted yet cannot be seen, and the answer says so. A
   collection that only names Candy's key is not called Candy's, and one whose signature
   could not be read is named as not checked.
-- `find_in_group` looks for a name: "the cheapest Aaron Judge card" across Candy's 105
+- `find_in_group` looks for a name: "the cheapest Aaron Judge card" across Candy's 91
   MLB sets, twenty sets a call. The group can also be Candy, for all its collections.
 - "What Candy collections are there" is answered with how many there are and of what
   kind. It named two of 403.
@@ -333,7 +335,10 @@ Pasted secrets
   That holds for a key split over lines, in hexadecimal or with an invisible
   character in it, and for a phrase run together, shortened to four letters a word,
   or one word short. A list of exactly 32 numbers that could be a key's seed is refused
-  unless it is called serials, and so is a key of 43 or 44 characters that is called one.
+  unless it is called serials, editions or the like. A key that looks like an address or
+  a transaction is refused where the text calls it a private key or a secret, in the
+  common ways of saying so; "my key is ..." alone is not enough, because a public
+  address is a key too.
 - A site such as "walletsupport.me" or "nftrefund.help" is warned about by name,
   wherever it stands in a sentence.
 

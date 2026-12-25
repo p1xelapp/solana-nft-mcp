@@ -51,8 +51,10 @@ const NAMES_A_TRAIT = /^(?:trait|traittype|traitname|attribute|key)$/;
 /** Those, and words that are as often a trait of their own: { Type: "Fire", Category: "Pokemon" } is two traits, { type: "Fur", option: "Red" } one. */
 const MAY_NAME_A_TRAIT = /^(?:trait|traittype|traitname|attribute|key|type|name|category)$/;
 const HOLDS_A_VALUE = /^(?:value|traitvalue|option|val)$/;
-/** How an assistant writes that it has nothing to give. */
-const NOTHING = /^\s{0,3}(?:n\/a|null|undefined)?\s{0,3}$/i;
+const LOOSE = /^(?:type|name|category|option)$/;
+/** How an assistant writes that it has nothing to give. "N/A" is also what some traits are. */
+const nothing = (key: string, value: unknown): boolean =>
+  Array.isArray(value) ? value.length === 0 : typeof value === "string" && (HOLDS_A_VALUE.test(plain(key)) ? /^\s{0,3}$/ : /^\s{0,3}(?:n\/a|null|undefined)?\s{0,3}$/i).test(value);
 
 /** A stretch of time, which one tool takes as days and another as "7d". */
 const TIME = ["timerange", "timeframe", "timewindow", "period", "window", "range", "interval", "days", "hours", "weeks"];
@@ -93,8 +95,11 @@ function traitsIn(list: unknown): unknown {
       return pairs.map((p) => p.split(/[:=]/)).map(([traitType, value]) => ({ traitType: traitType!.trim(), value: value!.trim() }));
     }
     if (Array.isArray(v) && v.length === 2 && v.every((x) => typeof x === "string")) return { traitType: v[0], value: v[1] };
-    const words = isRecord(v) ? Object.keys(v).map(plain) : [];
+    // "Type" and "Option" with a capital are a collection's own traits, "type" and "option" the words around one.
+    const words = isRecord(v) ? Object.keys(v).map((k) => (/^[A-Z]/.test(k) && LOOSE.test(plain(k)) ? "" : plain(k))) : [];
     if (words.length === 2 && words.some((w) => MAY_NAME_A_TRAIT.test(w)) && words.some((w) => HOLDS_A_VALUE.test(w))) return v;
+    // { type: "Fur", name: "Red" }: which of the two is the trait is not said, so the tool asks for its own form.
+    if (words.length === 2 && words.every((w) => LOOSE.test(w))) return v;
     if (!isRecord(v) || Object.keys(v).some((k) => plain(k) === "value" || (NAMES_A_TRAIT.test(plain(k)) && Object.keys(v).length > 1))) return v;
     const pairs = Object.entries(v).filter(([, x]) => typeof x === "string" || typeof x === "number");
     return pairs.length > 0 && pairs.length === Object.keys(v).length ? pairs.map(([traitType, value]) => ({ traitType, value })) : v;
@@ -153,11 +158,17 @@ export function settle(given: unknown, takes: Takes): { args: Record<string, unk
   const names = Object.keys(properties);
   const args: Record<string, unknown> = {};
   const left = new Map<string, unknown>();
+  const empty = new Map<string, unknown>();
+  // What the tool cannot do without comes first, so a lone `name` is the collection and not a filter.
+  const required = takes.required ?? [];
   for (const [key, value] of Object.entries(whole)) {
     // Null is how some assistants say "not given".
     if (value === null || value === undefined) continue;
-    // So is an empty text, unless the tool cannot do without that argument: then it says so.
-    if (typeof value === "string" && NOTHING.test(value) && !(takes.required ?? []).includes(key)) continue;
+    // So is an empty text or list. Where the tool cannot do without that argument, and no other name gives it, it says so.
+    if (nothing(key, value)) {
+      if (required.includes(key)) empty.set(key, value);
+      continue;
+    }
     if (Object.hasOwn(properties, key)) args[key] = value;
     else left.set(key, value);
   }
@@ -170,8 +181,6 @@ export function settle(given: unknown, takes: Takes): { args: Record<string, unk
     const same = names.filter((n) => plain(n) === plain(key) && !Object.hasOwn(args, n));
     if (same.length === 1) take(key, same[0]!);
   }
-  // What the tool cannot do without comes first, so a lone `name` is the collection and not a filter.
-  const required = takes.required ?? [];
   // A price in another currency is not a price in SOL.
   const otherMoney = [...left].some(([k, v]) => /currency|denomination|^(?:price)?unit$/.test(plain(k)) && !/^(?:sol|solana)$/i.test(String(v).trim()));
   for (const name of [...required, ...names.filter((n) => !required.includes(n))]) {
@@ -181,6 +190,7 @@ export function settle(given: unknown, takes: Takes): { args: Record<string, unk
     const other = (ALSO_CALLED[name] ?? []).map((word) => [...left.keys()].find((k) => plain(k) === word)).find((k) => k !== undefined);
     if (other !== undefined) take(other, name);
   }
+  for (const [name, value] of empty) if (!Object.hasOwn(args, name)) args[name] = value;
   // "24h" where the tool counts in days, or takes one of a few lengths. A length it does not have is not rounded.
   for (const name of ["days", "timeRange"]) {
     const field = Object.hasOwn(properties, name) ? properties[name]! : null;

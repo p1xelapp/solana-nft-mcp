@@ -29,6 +29,8 @@ export interface RegistryEntry {
   collectionMint?: string;
   /** The day its first item appeared on Solana. For an older release that was moved here, that is the day it arrived. */
   onSolanaSince?: string;
+  /** The day it was released, by the date its items carry, or only the year where they give no more. */
+  releasedOn?: string;
   /** Its items cannot be sold, so whatever a marketplace has under its name is something else. `notes` says why. */
   noMarket?: true;
   /** Other addresses of the same project, for one that keeps its items in more than one collection. */
@@ -45,7 +47,7 @@ export interface RegistryEntry {
   keywords: string[];
   /**
    * The family a collection belongs to, when it is one of many that ship
-   * together: "DC" is 272 separate Metaplex Core collections, one per comic
+   * together: "DC" is 278 separate Metaplex Core collections, one per comic
    * issue, and nobody asks about them one at a time. find_in_group scans them
    * in batches.
    */
@@ -456,9 +458,11 @@ interface CandyRow {
  * of its run and the number of the issue: "Aquaman (2025-) #4".
  */
 export const candyGroup = (name: string): "MLB" | "DC" | "Other" =>
-  /\bdc\b|\bcomics?\b|\(\d{4}(?:\s?-\s?(?:\d{4})?)?\)\s*#\s?\d|\ball-star superman\b/i.test(name)
+  /\bdc\b|\bcomics?\b|\boverdrive\b|\bgcdk\b|\(\d{4}(?:\s?-\s?(?:\d{4})?)?\)\s*#\s?\d|\ball-star superman\b/i.test(name)
     ? "DC"
-    : /\b(?:mlb|baseball|icons?|stadium|world series|all-star|postseason|home run|opening day|hall of fame|play(?:er)?s? of the (?:day|week|month))\b|^20\d\d (?:tickets|jerseys|gems|(?:inaugural|milestone) mark)\b/i.test(name)
+    : /\b(?:nascar|racing|darlington|basketball|football|hockey|soccer|wwe|wrestl\w*|wrestlemania)\b/i.test(name)
+      ? "Other"
+      : /\b(?:mlb|baseball|icons?|stadium|world series|all-star|postseason|home run|opening day|hall of fame|play(?:er)?s? of the (?:day|week|month))\b|^20\d\d (?:tickets|jerseys|gems|(?:inaugural|milestone) mark)\b/i.test(name)
       ? "MLB"
       : /\b(?:batman|superman|wonder woman|absolute|joker|justice league)\b/i.test(name)
         ? "DC"
@@ -569,21 +573,25 @@ function loadKnownCollections(): RegistryEntry[] {
 REGISTRY.push(...loadKnownCollections());
 
 /**
- * The day the first item of each Candy collection appeared on Solana, by the
- * collection's address: read once from that item's oldest transaction, because
- * it never changes. scripts/first-days.mjs reads the ones that are missing, and
- * says why no other project's collections are in it.
+ * Two dates of each Candy collection, by its address: when it was released, by
+ * the date Candy writes on its items, and the day its first item appeared on
+ * Solana, from that item's oldest transaction. Neither changes, so each is read
+ * once. scripts/first-days.mjs reads the ones that are missing, and says why no
+ * other project's collections are in it.
  */
 function addFirstDays(): void {
-  let days: Record<string, unknown> = {};
+  let file: { days?: Record<string, unknown>; released?: Record<string, unknown> };
   try {
-    days = (createRequire(import.meta.url)("../data/first-days.json") as { days?: Record<string, unknown> }).days ?? {};
+    file = createRequire(import.meta.url)("../data/first-days.json") as typeof file;
   } catch {
     return;
   }
   for (const e of REGISTRY) {
-    const day = days[e.coreCollection ?? ""];
-    if (e.group && typeof day === "string" && /^20\d\d-\d\d-\d\d$/.test(day)) e.onSolanaSince = day;
+    if (!e.group) continue;
+    const day = file.days?.[e.coreCollection ?? ""];
+    if (typeof day === "string" && /^20\d\d-\d\d-\d\d$/.test(day)) e.onSolanaSince = day;
+    const released = file.released?.[e.coreCollection ?? ""];
+    if (typeof released === "string" && /^20\d\d(?:-\d\d-\d\d)?$/.test(released)) e.releasedOn = released;
   }
 }
 
@@ -646,7 +654,7 @@ const parted = (s: string) => (/[a-z][A-Z]/.test(s) ? `${s} ${s.replace(/([a-z])
 export const namedRunTogether = (e: Pick<RegistryEntry, "name" | "meSymbol" | "aliases">, key: string): boolean => key !== "" && [e.name, e.meSymbol, ...(e.aliases ?? [])].some((n) => n !== undefined && runTogetherKey(n) === key);
 
 /** Words around a family's name that say nothing about which collection is meant. */
-const AROUND_A_FAMILY = /\b(?:comics?|cards?|comic ?books?|baseball|collectibles?|nfts?|collections?|digital|items?|sets?|drops?|all|every|each|which|what|how many|are|is|there|exist|does|do|you|have|has|the|list|of|show|me|by|from|on|solana|and|s)\b/g;
+const AROUND_A_FAMILY = /\b(?:comics?|cards?|comic ?books?|baseball|collectibles?|nfts?|collections?|digital|items?|sets?|drops?|all|every|each|which|whats?|how many|are|is|there|exist|does|do|you|have|has|the|list|of|show|me|by|from|on|solana|and|s)\b/g;
 
 /**
  * A whole family asked for by name: "Candy", "all DC comics", "what Candy
@@ -657,7 +665,7 @@ export function familyAsked(query: string): { family: "candy" | "dc" | "mlb"; en
   const bare = query.normalize("NFKC").toLowerCase().replace(/[^a-z0-9]+/g, " ").replace(/\bcandys\b/g, "candy").replace(AROUND_A_FAMILY, " ").replace(/\s+/g, " ").trim();
   const said = /^(?:candy )?(dc|mlb)(?: candy)?$|^candy$/.exec(bare);
   // "MLB The Show" is a video game.
-  if (!said || /\bmlb the show\b/i.test(query)) return null;
+  if (!said || /\bmlb\W{1,3}the show\b/i.test(query)) return null;
   // Candy's comics are DC's and its baseball cards MLB's, also when only the kind is said.
   const family = (said[1] ?? (/\bcomics?\b|\bcomic ?books?\b/i.test(query) ? "dc" : /\bbaseball\b/i.test(query) ? "mlb" : "candy")) as "candy" | "dc" | "mlb";
   const of = (g: string) => REGISTRY.filter((e) => e.group === g);
@@ -680,23 +688,26 @@ const A_TRIAL = /\b(?:test|prototype)\b/i;
 export function newestAsked(query: string): ReturnType<typeof familyAsked> {
   const q = query.normalize("NFKC").toLowerCase().replace(/[^a-z0-9]+/g, " ");
   if (!/\b(?:latest|newest|new|recent|recently|last|dropped|released|launched|this (?:week|month))\b/.test(q) || /\b(?:sales?|sold|buyers?|sellers?|prices?|listings?)\b/.test(q)) return null;
-  const family = familyAsked(q.replace(NEWEST, " "));
+  // "When was Candy launched", "is Candy new" and "has MLB dropped Candy" are about the company.
+  if (!/\b(?:latest|newest|most recent|last|today|yesterday|this (?:week|month)|whats? (?:is )?new|new (?:on|from|in|at)|drops?|releases|collections?|sets?|comics?|cards?|books?|nfts?|items?|collectibles?|anything|something|stuff)\b|\bwhat\b.*\b(?:released?|dropped|launched)\b/.test(q)) return null;
+  const family = /\bmlb the show\b/.test(q) ? null : familyAsked(q.replace(NEWEST, " "));
   if (!family) return null;
-  const known = family.entries.filter((e) => e.onSolanaSince);
+  // The day of its arrival counts only outside the months in which Candy moved its older releases there: all 269 comics have one of those.
+  const dated = new Map(family.entries.map((e) => [e, e.releasedOn ?? (/^2026-0[678]/.test(e.onSolanaSince ?? "") ? undefined : e.onSolanaSince)]));
+  const known = family.entries.filter((e) => dated.get(e));
   const trials = known.filter((e) => A_TRIAL.test(e.name)).length;
-  const entries = known.filter((e) => !A_TRIAL.test(e.name)).sort((a, b) => b.onSolanaSince!.localeCompare(a.onSolanaSince!) || a.name.localeCompare(b.name));
+  const entries = known.filter((e) => !A_TRIAL.test(e.name)).sort((a, b) => dated.get(b)!.localeCompare(dated.get(a)!) || a.name.localeCompare(b.name));
   const whose = family.family === "candy" ? "Candy Digital's collections" : family.family === "dc" ? "Candy Digital's DC comics" : "Candy Digital's MLB cards";
   if (entries.length === 0) {
-    return { family: family.family, entries, wording: `On which day each of ${whose} first appeared on Solana is not known in this copy of the list, so which of the ${family.entries.length} is the newest cannot be said from it.` };
+    return { family: family.family, entries, wording: `On which day each of ${whose} came out is not known in this copy of the list, so which of the ${family.entries.length} is the newest cannot be said from it.` };
   }
   const undated = family.entries.length - known.length;
   return {
     family: family.family,
     entries,
     wording:
-      `The newest of ${whose} on Solana, by the day the first item of each appeared there: ${entries.slice(0, 5).map((e) => `${e.name.replace(/^Candy Digital - /, "")} (${e.onSolanaSince})`).join(", ")}. ` +
-      `Candy moved nearly all of its older releases to Solana from June to August 2026, so a day in those months can be when an old release arrived there, not when it first came out.` +
-      (undated ? ` The day of ${undated} of the ${family.entries.length} is not known, and they are not in this order.` : "") +
+      `The newest of ${whose} on Solana, by the release date on their items: ${entries.slice(0, 5).map((e) => `${e.name.replace(/^Candy Digital - /, "")} (${dated.get(e)})`).join(", ")}.` +
+      (undated ? ` The date of ${undated} of the ${family.entries.length} is not known, and they are not in this order.` : "") +
       (trials ? ` ${trials} that Candy named as a test or a prototype are left out.` : ""),
   };
 }
