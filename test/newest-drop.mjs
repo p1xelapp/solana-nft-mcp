@@ -6,6 +6,7 @@
  * Offline: the chain is a stub; the signed mint is the recorded one.
  */
 import assert from "node:assert/strict";
+import { generateKeyPairSync } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -217,15 +218,21 @@ await check("what is loosely called a key or a password is not taken out of its 
 });
 await check("a word for a key holds an address back only where it names it", async () => {
   const { heldBack } = await load("identify");
+  const { walletSecretIn } = await load("lib/private-key");
+  const { base58Encode } = await load("sources/solana");
   const at = address("a made-up key");
-  const held = (q) => heldBack(q.replaceAll("X", at)) !== null;
+  const held = (q) => walletSecretIn(q.replaceAll("X", at)) !== null || heldBack(q.replaceAll("X", at)) !== null;
   // Written by the reviewers of three rounds, and by us: too narrow sent keys out, too wide refused every Yankees card in Japanese.
-  assert.ok(NAMES_A_KEY.length > 300 && NAMES_NONE.length > 350);
+  assert.ok(NAMES_A_KEY.length > 1_400 && NAMES_NONE.length > 1_300);
   assert.deepEqual(NAMES_A_KEY.filter((q) => !held(q)), []);
   assert.deepEqual(NAMES_NONE.filter(held), []);
+  // A key as wallets export it needs no word beside it: 64 bytes, refused in every one of these sentences.
+  const { privateKey, publicKey } = generateKeyPairSync("ed25519");
+  const whole = base58Encode(Buffer.concat([privateKey.export({ type: "pkcs8", format: "der" }).subarray(-32), publicKey.export({ type: "spki", format: "der" }).subarray(-32)]));
+  assert.deepEqual([...NAMES_A_KEY, ...NAMES_NONE].filter((q) => walletSecretIn(q.replaceAll("X", whole)) !== "private-key"), []);
   // Long rows of one sign or word: a pattern that hangs stops the server for everybody.
   const from = performance.now();
-  for (const piece of ["-", "= ", "my key ", "it is my ", "key to my ", "keykey", ", ", "ключ", "is ", "("]) for (const n of [200, 20_000]) held(`${piece.repeat(Math.ceil(n / piece.length))} X ${piece.repeat(Math.ceil(n / piece.length))}`);
+  for (const piece of ["-", "= ", "my key ", "it is my ", "key to my ", "keykey", ", ", "ключ", "is ", "("]) for (const n of [200, 20_000]) for (const join of [" ", ": ", " is ", ", its "]) held(`${piece.repeat(Math.ceil(n / piece.length))}${join}X${join}${piece.repeat(Math.ceil(n / piece.length))}`);
   assert.ok(performance.now() - from < 5_000, `${Math.round(performance.now() - from)} ms`);
 });
 await check("is a marketplace safe: its address is typed by hand, and no NFT is compared", async () => {

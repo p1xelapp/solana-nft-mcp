@@ -14,6 +14,7 @@
  */
 import { createPrivateKey, createPublicKey } from "node:crypto";
 import { TypedError } from "./errors.js";
+import { isForAnother, lastClause } from "./named-as-key.js";
 import { RECOVERY_WORDS } from "./recovery-words.js";
 import { withoutInvisible } from "./untrusted.js";
 
@@ -227,7 +228,9 @@ function saidToBeAKey(t: string): boolean {
     const ahead = KEY_BEFORE.exec(before);
     const after = t.slice(m.index + m[0].length, m.index + m[0].length + 90);
     if (ahead && STRAIGHT_AFTER.test(ahead[1]!) && !LOST.test(before.slice(0, ahead.index))) return true;
-    if (ahead && !NOT_HERE.test(before.slice(0, ahead.index)) && (KEY_OF_A_WALLET.test(ahead[1]!) || !(AN_ADDRESS.test(ahead[1]!) || THEN_AN_ADDRESS.test(before.slice(ahead.index)) || IS_THE_WALLET.test(after)))) return true;
+    // "I have my seed phrase but 7abc... is not in the list", "my key to unlock 7abc...": the sentence went on.
+    const clause = lastClause(before);
+    if (ahead && KEY_BEFORE.test(clause) && !isForAnother(clause) && !NOT_HERE.test(before.slice(0, ahead.index)) && (KEY_OF_A_WALLET.test(ahead[1]!) || !(AN_ADDRESS.test(ahead[1]!) || THEN_AN_ADDRESS.test(before.slice(ahead.index)) || IS_THE_WALLET.test(after)))) return true;
     const behind = KEY_BEHIND.exec(after);
     if (behind && ONLY_JOINING.test(behind[1]!) && !GONE.test(behind[2]!) && !IS_A_WALLET.test(behind[1]!)) return true;
   }

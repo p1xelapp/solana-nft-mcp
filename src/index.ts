@@ -6769,7 +6769,8 @@ registerTool(
     // deck title, so a numeric search carries serialMatch per row instead of
     // the title label.
     const others = new Map(needle !== null && serialAsked === null ? kept.map((l) => [l.tokenMint ?? "", otherName(l, needle)] as const) : []);
-    const titleOnlyMatches = somebody ? [...others.values()].filter((o) => o !== null).length : 0;
+    // Those read and not yet checked count as well: it said 200 where 300 had matched.
+    const titleOnlyMatches = somebody ? [...others.values()].filter((o) => o !== null).length + passedOver.filter((l) => otherName(l, needle) !== null).length : 0;
     const serialMiss =
       serialAsked !== null && kept.length === 0
         ? `No listing name contains "${clean(nameContains ?? "")}" and no listing's printed serial is ${serialAsked} in the ${listingsSeen} listing(s) read, cheapest first` +
@@ -6877,7 +6878,7 @@ registerTool(
               count: staleRows.length,
               byReason,
               sentence:
-                `${staleRows.length} of the ${checkedRows.length} listing(s) read are on Magic Eden's book but cannot be bought: the chain shows the seller no longer holds the item. They are left out of the deals and the trait floors.` +
+                `${staleRows.length} of the ${checkedRows.length} listing(s) ${passedOver.length > 0 ? "checked" : "read"} are on Magic Eden's book but cannot be bought: the chain shows the seller no longer holds the item. They are left out of the deals and the trait floors.` +
                 (liveRows.length === 0 ? ` Every listing ${passedOver.length > 0 ? "checked" : "read"} was stale. ${passedOver.length > 0 ? `${passedOver.length} more were read and not checked in time: ask again.` : wholeList ? "That is the whole list." : readOnRefused ? "The rest of the list was refused just now: ask again in a minute." : "The list goes on past them, and one call reads no further: get_collection_sales shows what items were really sold for."}` : ""),
               examples: staleRows.slice(0, 5).map(({ l, c }) => ({ tokenMint: sol.venueAddress(l.tokenMint), name: l.token?.name ? clean(l.token.name) : null, priceSol: usableAsk(l.price), seller: sol.venueAddress(l.seller), why: c.why })),
             },

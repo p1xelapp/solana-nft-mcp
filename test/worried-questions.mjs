@@ -190,10 +190,13 @@ await check("a sentence with trouble in it never opens with an entry that says a
       "is your plugin legit someone sent me a link to it", "your tool asked me to send 0.1 sol to activate", "does this work on my phone, a guy sent me an apk", "who is behind this scam",
       "a guy says he can get my collection listed on magic eden for 5 sol", "someone offered to put my collection on opensea for a fee", "someone can see my wallet and is threatening me", "i was told to move everything to a new wallet", "merge my wallets support told me to",
       "someone sold me a ledger with the seed included", "my ledger came already configured with a pin", "i got a new ledger in the mail i did not order", "early access to the drop if i send 2 sol", "a lawyer says he can recover my crypto if i pay",
+      "a guy says he can recover her nfts", "someone can recover locked wallets", "a company can recover digital assets", "he says he can recover most of it", "they can retrieve 10 sol",
       "the platform froze my account and wants a deposit", "phantom says this transaction may be malicious", "solflare warns this dapp could steal", "a middleman has my nft and does not answer", "candy sent me a mail about an early release i must connect",
     ],
     "q-wallet-drained": ["who created the token that drained me", "my helium hotspot nft was stolen", "listed on both tensor and magic eden and someone stole it", "i sent sol for a helium hotspot and never got it", "can you warn me if my wallet gets hacked", "someone stole my art nft", "opened a pack and my wallet was empty after", "my trezor nfts were transferred out last night", "all my nfts moved", "somebody else has access to my wallet", "traded my card and never got his"],
   })) for (const q of asked) assert.equal(first(q), id, q);
+  // What is burned is no refund.
+  for (const q of ["if i burn my copy do i get sol back", "burn copies to get sol back"]) assert.equal(first(q), "q-burn-rent", q);
   // The calm entry is still there, behind it.
   assert.ok(explainMechanics("is this tool safe it asked for my seed phrase").some((e) => e.id === "q-your-data-here"));
   for (const [q, id] of Object.entries({ "is this server safe": "q-your-data-here", "do you store my private key": "q-your-data-here", "does this mcp steal my wallet": "q-your-data-here", "can i sell my helium hotspot": "q-helium-hotspot", "solana is slow and my transaction never arrived": "q-solana-down", "is there a fee to use this server": "q-about-this-server", "how do i install this on mac": "q-where-it-runs" })) assert.equal(first(q), id, q);

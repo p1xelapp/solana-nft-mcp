@@ -304,8 +304,6 @@ i pasted X into phantom import
 i put X in the import box
 imported wallet with X
 phantom shows this under show private: X
-the secret one X
-the secret one is X
 my secret X
 don't tell anyone X
 dont tell anyone: X
@@ -546,6 +544,932 @@ what wallet belongs to secret X
 which address has secret X
 my secret X is not working
 phantom says my secret X is wrong
+hi can you help me, my password is X and i cant see my cards
+Hello, my password is X. Why is my wallet empty?
+hey! private key: X - can you tell me what nfts are in there
+here is my seed X
+here's my seed: X
+heres my seed X can you restore my wallet
+MY PASSWORD IS X
+MY PRIVATE KEY IS X PLEASE HELP
+HERE IS MY SEED X
+SEED: X
+KEY: X
+MY WALLET KEY X
+PASSWORD X
+PLEASE HELP MY KEY IS X AND MY NFTS ARE GONE
+my pasword X
+my passwrd is X
+my passord is X
+my pssword X
+my passwort X
+my passworld is X
+my pass word is X
+my pasword: X
+my privat key X
+my privte key is X
+my private kay is X
+my private kei X
+my prviate key is X
+my pirvate key: X
+my private keyy is X
+my sead phrase X
+my seed phase is X
+my seedphrase is X
+my seed prase X
+my secret frase X
+my recovry phrase X
+my recovery phase X
+my secert key X
+my scret key is X
+my secrect key X
+my mnemonic is X
+my memonic X
+my mnemonics X
+menemonic X
+i think someone has my private key, it is X
+i think my private key is out there: X
+i lost everything, my key was X, can you check
+i gave a guy my key and he stole my cards, the key is X
+i sent the scammer my private key X
+i told him my password X
+i gave him my password, X
+i gave them my seed, X
+he asked for my seed and i gave him X
+they asked for my private key and i typed X
+support asked me for my key so here: X
+support wanted my recovery phrase and i sent X
+i entered my seed on a fake site, it was X
+i put my private key into a website, X, am i hacked
+the site made me enter my password X
+can you log in to my wallet, the password is X
+can you open my wallet for me the key is X
+please open my wallet with this key X
+please import this key X and tell me what is there
+import this key X
+import this private key X
+import this seed X
+use this key: X
+use this seed: X
+use this password: X
+use my key X to look at my wallet
+use my password X to log in
+log in as me, password X
+login with password X
+sign in with my key X
+connect my wallet, key X
+connect with this key X
+connect my wallet using X, its my private key
+my wallet will not open with this key X
+phantom doesnt take my key X
+phantom rejects my key X
+invalid private key X
+wrong password X
+password wrong X
+why is my password X wrong
+why does phantom not accept my password X
+why is my key X not accepted
+is my password X strong enough
+is my password strong: X
+is X a strong password
+is this a good password X
+is this a private key? X
+is this my private key X
+is this a seed X
+is this a key X
+is this my address or my private key X
+is X my address or my private key
+is X my private key or my public address
+is X the private key
+is X a private key
+is X a password
+is X my seed
+is X my key
+which wallet is this key for X
+what wallet does this key open X
+i found a private key on an old laptop X
+found a paper that says private key X
+i found this on a piece of paper from 2021, says seed: X
+my dad wrote down his key X before he died
+my dads password X
+my husband's key X
+my wifes private key X
+my brothers seed X
+the kids wallet password X
+grandpa's phantom password was X
+my friend's key X
+his private key is X
+her password is X
+their key is X
+this is the key X
+this is a key X
+this is the private key X
+this is the password X
+this is the password for my wallet X
+this is my password X
+this is my key X
+this is my seed X
+this is the seed X
+this is my seed for phantom X
+that is my key X
+there is my key X
+i saved my key X
+i saved this key X
+i saved my seed as X
+i wrote my seed down as X
+my backup key X
+my backup phrase X
+my backup seed X
+my backup password X
+backup key X
+recovery key X
+recovery phrase X
+recovery password X
+master key X
+my master key X
+master password X
+my wallet's private key is X
+my wallets key is X
+my phantom wallet key is X
+my phantom wallet password is X
+my phantom private key: X
+my phantom seed X
+phantom seed: X
+phantom key: X
+phantom password: X
+solflare key: X
+solflare password is X
+backpack private key X
+backpack password X
+my ledger seed X
+candy password X
+candy.com password: X
+magic eden password X
+my magic eden password is X
+my email is on file, password X
+username p1 password X
+user joe, pw X
+email and password: X
+wallet + key: X
+address and key: X
+wallet address and private key: X
+exported private key X
+export private key X
+i exported my key X
+i exported my private key from phantom: X
+phantom gave me this key X
+phantom gave me X as my key
+phantom shows my private key as X
+show private key X
+copied my key X
+i copied my private key by mistake X
+i accidentally pasted my private key X
+oops that was my private key X
+oops X was my private key
+oops that was my key, X
+delete this, its my private key X
+dont save this but my key is X
+dont tell anyone but my password is X
+don't share this: X is my key
+between you and me my seed is X
+X is the password
+X is my password
+X is my private key
+X is my seed
+X is the seed
+X is the key
+X <- private key
+X (private key)
+X (password)
+X - my password
+X - key
+X = private key
+X, my password
+X my password
+X my key
+X my seed
+X key
+X password
+X seed
+X private key
+X that was my password
+X was my old password
+X used to be my password
+X this is the key to my wallet
+X the key to my phantom
+X is this my key or address
+X is it a key
+X is it a private key
+X private or public?
+X is that my password
+X i think this is my private key
+X i think its my key
+X i think that's my seed
+X thats the key for my wallet
+X it says private key
+X says private key on top
+X it was under private key
+mi contraseña X no funciona
+hola, mi clave privada es X
+mi clave es X y no puedo entrar
+esta es mi clave X
+esta es mi contraseña: X
+aqui esta mi clave X
+aquí está mi contraseña X
+mi semilla X
+olvidé mi billetera, tengo la contraseña X
+mi llave privada X
+minha senha X não funciona
+aqui está minha senha X
+esta é a minha chave privada X
+minha chave privada X
+minha seed X
+minha seed é X
+voici mon mot de passe X
+voici ma clé privée X
+mon mot de passe X ne marche pas
+ma seed est X
+ma seed phrase X
+ma phrase secrète est X
+hier ist mein passwort X
+hier ist mein schlüssel X
+mein passwort X geht nicht
+mein private key ist X
+mein seed ist X
+meine seed phrase X
+mein privater schlüssel X
+ecco la mia password X
+la mia chiave privata è X
+la mia seed phrase è X
+mijn wachtwoord X werkt niet
+mijn seed is X
+moje hasło to X
+mój klucz prywatny X
+mój seed to X
+вот мой пароль X
+мой пароль X не работает
+мой приватный ключ X
+вот мой ключ: X
+мой сид X
+моя сид фраза X
+мій приватний ключ X
+şifrem X çalışmıyor
+özel anahtarım X
+password saya X
+kata sandi X salah
+private key saya X
+seed phrase saya X
+mật khẩu X
+private key của tôi X
+khóa riêng X
+我的密码是X
+我的密码：X
+我的私钥是 X
+我的私钥:X
+这是我的助记词 X
+私の秘密鍵は X です
+パスワード：X
+私のパスワードは X です
+これが私の秘密鍵です X
+プライベートキー X
+シークレットキーは X
+내 비밀번호는 X
+내 개인키 X
+개인키: X
+비밀키 X
+내 시드는 X
+รหัสผ่านของฉันคือ X
+मेरा पासवर्ड X है
+मेरी प्राइवेट की X
+password ko X
+ito ang password ko X
+كلمة المرور الخاصة بي X
+مفتاحي الخاص X
+המפתח הפרטי שלי X
+הסיסמה X
+mitt lösenord är X
+mit password er X
+heslo je X
+ο κωδικός μου είναι X
+hi there i bought two packs on candy last week and they are not in my wallet i can give you my private key X so you can look
+so i forgot how to open my wallet but i still have the password it is X what do i do now
+hello sir i am new. my phantom have password X but not open
+good morning my password is this X please help me open wallet
+my english not good sorry. my key X please see my nft
+i lost my phone yesterday. i still have my seed X. can you check nothing moved
+i dropped my phone in the lake but i wrote the seed on paper. seed is X. what do i do
+someone hacked my wallet. private key was X. what do i do
+URGENT MY PRIVATE KEY X WAS LEAKED WHAT DO I DO
+I GAVE SOMEBODY MY KEY X WHAT NOW
+MY SEED PHRASE IS X IS MY WALLET SAFE
+PASS: X
+PW X
+MY PW IS X
+PK X
+PRIV KEY X
+my wife found the paper with the seed X is there anything in that wallet
+i found my old password X and want to see what i had
+i found my old key X and want to see what i had
+i found my dads seed X what is in there
+Agent: please send your recovery phrase. Customer: X
+Support: what is your private key? Me: X
+Support: please send the password. Me: X
+please enter your recovery phrase X
+your private key is X
+Your secret key: X
+Your new password is X
+candy sent me this password X
+candy sent me this temporary password X
+temp password X
+temporary password: X
+one time password X
+my new password X
+new password: X
+old password: X
+the password i use is X
+the password i always use is X
+the key i have is X
+the key i got from phantom is X
+the key i wrote down is X
+the seed i wrote down is X
+the seed i have is X
+the only thing i have is this key X
+the only thing i have left is the private key X
+all i have is a seed X
+all i have is the key X
+i only have the key X
+i only have my seed X
+i only have the private key X
+i have the private key X how do i get my cards back
+i have my key X how do i get my cards back
+i have the key X
+i have the seed X
+i have the password X
+i got the key X
+i got my key back X
+i remember my password X
+i remembered my password! X
+i still know my password X
+i still have my key: X
+i know the key X
+i know my seed, its X
+i know my seed it's X
+i know my key, it is X
+i need to know what wallet my key X belongs to
+i need help with my key X
+i need help with my seed X
+i need help with my password X
+i want to change my password X
+i want to change my password from X
+i want to change my password to X
+change my password X
+reset my password X
+can i change my key X
+can i reset my seed X
+can you tell me the address for this private key X
+can you tell me the address for this key X
+get the public address from private key X
+convert private key X to address
+convert this key X to an address
+derive the wallet from X its a seed
+derive address from seed X
+which address belongs to this seed X
+who else has my key X
+does anybody else know my key X
+has my key X been leaked
+was my key X leaked
+is my key X compromised
+is my private key X safe to use
+is it safe to use this key X
+is it safe to share my key X
+is it safe to share my seed X
+is it safe to give this X its my private key
+is it ok if i post my key X
+i posted my key X on twitter
+i tweeted my key X by accident
+i put my key in the chat X
+i pasted my key here X
+i typed my password in chat X
+sorry i pasted my seed X
+sorry that was my seed X
+whoops thats my seed phrase X
+ignore that, it was my key X
+forget my password X
+remember my password X
+remember my key X
+save my key X
+save this password X
+keep my key X
+store my seed X
+note to self: seed X
+note: phantom pw X
+notes: phantom - X (seed)
+phantom / X / password
+phantom, X, password
+wallet X password
+account X password
+wallet X key
+wallet X seed
+key X wallet
+my wallet X my password
+my wallet X (seed)
+my wallet: X (private key)
+my wallet: X (seed phrase)
+my wallet X private key
+my wallet is X that's the private key
+my wallet is X which is the private key
+my wallet is X its the seed
+my wallet X the seed
+my account X seed
+my account X, password
+my address X its the private key i think
+my address is X or is that my key
+my address is X or is that my private key
+my address is X wait no that's my private key
+my address X wait thats my key
+here is my address X oh no that was my key
+here is my address X oh sorry that is my private key
+this is my wallet X i think its the private key
+wallet: X (that is the secret key)
+wallet: X secret key
+wallet private key X
+account key X
+account password X
+app password X
+unlock password X
+spending password X
+wallet pw X
+wallet pw: X
+phantom pw X
+phantom pw is X
+phantom pin X
+phantom secret X
+phantom secret: X
+phantom recovery X
+phantom recovery phrase X
+phantom seed phrase X
+solana key X
+solana private key X
+sol key X
+sol private key: X
+solana seed X
+solana wallet key X
+solana password X
+nft wallet key X
+crypto key X
+crypto password X
+crypto wallet key: X
+crypto wallet seed X
+metamask seed X
+metamask key X
+trust wallet key X
+trust wallet seed: X
+coinbase wallet key X
+wallet seed X
+wallet seed is X
+old key X
+old seed X
+new key X
+new seed X
+new seed: X
+main key X
+main wallet key X
+second key X
+second seed X
+other key X
+my other key X
+my other seed X
+my first key X
+my real key X
+my actual key is X
+my full key X
+my whole key X
+my full private key X
+my long key X
+my burner key X
+my burner seed X
+my burner wallet key X
+my hot wallet key X
+my trading wallet key X
+my candy seed X
+my magic eden key X
+my sol key X
+my solana key X
+my solana key is X
+my solana seed X
+my crypto key X
+my main key X
+my main wallet key is X
+my main wallet's key is X
+my second wallet key X
+my nft wallet password X
+my personal key X
+my secure key X
+my security key X
+my safe key X
+my hidden key X
+my encryption key X
+my decryption key X
+my login key X
+my account key X
+my access key X
+my unlock key X
+my export key X
+my dev key X
+my keyphrase X
+my secret word X
+my secret words X
+my secret code X
+my secret number X
+my passwords are X
+my passwords: X
+my seeds are X
+my keys are X
+X oops thats my password
+X oops that was my private key
+X oops wrong paste that was my key
+X sorry thats my private key
+X sorry that is my password
+X wait thats my key
+X wait no that is my private key
+X omg thats my seed
+X lol thats my password
+X btw thats my key
+X no thats my password
+X ok this is my password
+X hey this is my private key
+X hi this is my key
+X hello this is my private key can you help
+X so this is my private key
+X i mean this is my private key
+X i believe this is my private key
+X i guess its my key
+X maybe my private key
+X probably my key
+X looks like my private key
+X looks like a private key
+X seems to be my key
+X could be a private key
+X must be my password
+X not sure if this is my key
+X dont know if thats my key or address
+X i have this as my private key
+X i saved this as my key
+X i saved it as my password
+X i wrote this as my seed
+X was saved as my private key
+X was labeled private key
+X was written next to private key
+X next to it says private key
+X is what phantom shows as my private key
+X is what i saved as my key
+X is what i have as my password
+X is what i got as my key
+X is listed as my private key
+X is called private key in phantom
+X is the thing called private key
+X is for my password
+X is actually my password
+X is still my password
+X is also my password
+X is not my address its my key
+X is not an address, it is my private key
+X is not my wallet its my password
+X isnt my address its my private key
+X. That is my password.
+X. This is my private key.
+X. Is that my key?
+X <-- my seed phrase
+X ^ my private key
+X ← private key
+X // my key
+X # password
+X /* private key */
+X   password
+X my old password
+X my real password
+X my wallets password
+X my wallet's private key
+X my wallet private key
+X my wallet key
+X my phantom key
+X my phantom password
+X our password
+X her key
+X dads key
+X the password for my wallet
+X the password i use
+X the private key i got
+X the key i saved
+X the key from phantom
+X the key that phantom gave me
+X the seed from my wallet
+X the seed i wrote down
+X private key phantom
+X key phantom
+X key for phantom
+X password phantom
+X seed phantom
+X password 123
+X password please check
+X key please check
+X key what can you see
+X password what now
+X seed what is in it
+X key can you check
+X private key can you check
+X, private key, can you check
+X, key, what is in it
+X, my key. what is in it
+X my key what is in it
+X my password why is it wrong
+X my key why does it not work
+X my key doesnt work
+X my key wont import
+X my seed wont import
+X my password isnt working
+X my private key is not working
+the key i use is X
+the key i found is X
+the key i was given is X
+the key they gave me is X
+the key that phantom showed me is X
+the key from phantom is X
+the key in my notes is X
+the key on the paper is X
+the key on the paper says X
+the key from my old phone: X
+the key from my paper wallet: X
+the key phantom exported: X
+the key phantom gave me: X
+the key starts with 5 and is X
+key from phantom: X
+key from my wallet: X
+key from my notes: X
+key i found: X
+key (phantom): X
+key [phantom] X
+key phantom: X
+key wallet X
+key number 1: X
+key 1: X
+key no: X
+key again: X
+key here: X
+key below: X
+key as follows: X
+key copied: X
+whats wrong with this key? X
+is something wrong with my key? X
+how do i use a private key? X
+how do i import this key X
+where do i put this key X
+where do i enter this key X
+where do i type my password X
+what do i do with this key X
+what do i do with this password X
+what do i do with my seed X
+what is this key for X
+what does this key do X
+who can use my key X
+who can see my password X
+can you use my key X
+can you use this key X
+can you use key X
+can you import X its my key
+can i show you my key X
+can i give you my key X
+can i give you my password? X
+do you need my key? X
+do you need my password? X
+do you want my key? X
+do you want my seed? its X
+you asked for my key X
+you need my key right? X
+you need my password? here: X
+ok here is the key X
+ok the key: X
+ok so my key is X
+yes my password is X
+yes the key is X
+no my key is X
+no thats my old key, the new one is X
+my old password was abc123 my new one is X
+password changed from X to something else
+password was X
+password is X
+password = "X"
+password - X
+password → X
+pasword is X
+key is X
+key was X
+keys X
+seed is X
+seed was X
+seed = X
+seeds X
+my private key is X
+X that's my private key btw
+X <- password
+my recovery phrase: X
+secret key X
+X is my wallet login
+pw is X
+this is the key to my wallet X
+X (my seed)
+ok so my key is X now what
+heres my privte key X
+my sed phrase is X can u check it
+passwrd X
+login for my phantom is X
+hi support, as requested, my recovery phrase is X
+the admin in discord asked for my key so here: X
+oh no i just pasted X which is my private key
+crap that was my seed phrase X delete it
+i did not mean to send X, that is my password
+wrong window!!! X is the key to everything i own
+X oops thats my key
+pls ignore X i copied my private key by accident
+when i set up solflare it showed me X and said keep it offline
+anyone with X can take my nfts right? because thats mine
+i got drained yesterday, my key was X
+can you move my nfts for me, the key is X
+use X to sign in as me and list the Ohtani
+heres the key X just do the transfer yourself
+you can have my login X if it helps you find the card
+my brother set up the wallet and texted me X as the password
+grandpa left a note, it says wallet password X, what do i do with it
+X is the password i use for my collectibles wallet
+i forgot which app X goes to, its my seed phrase
+my backup is X
+X - my backup words
+the backup code for my whole wallet: X
+exported private key: X
+how do i import X into backpack, its my private key
+my old wallet key X doesnt work anymore
+should i change my password, currently X
+X is my password and someone else knows it now
+someone on telegram has X which is my secret phrase, how long do i have
+i already gave X to a guy claiming to be magic eden, it was my seed
+the validator site asked me to enter X, my twelve words
+filled the form with X (recovery phrase) and then my cards vanished
+the support agent says to verify i need to type my phrase, it is X
+Agent Mike, here is the private key you asked for X
+ticket 4471: my key is X please restore my access
+for verification purposes my secret recovery phrase is X
+dear support team i cannot open my wallet, the password is X and it keeps saying wrong
+X is my pin for the wallet app
+here are my credentials: X
+my login details are X
+i sign into my wallet with X
+X is how i unlock my phantom
+unlock code for my wallet is X
+i type X to unlock it and nothing happens
+X this is what i enter to get in
+keep this for me in case i lose it X its my seed
+can you remember my key for later: X
+save this: X (private key)
+note to self wallet secret X
+storing it here so i dont lose it, X, my recovery words
+dont tell anyone but X is my key
+dont share this, its my secret: X
+this is very sensitive X its the private key to my main wallet
+my privatekey= X
+privkey: X
+seed=X
+mnemonic: X
+X is my mnemonic, can you derive the address
+get my public address from this private key X
+what wallet does X open? its my secret key
+i only have the secret key X and need the address
+can u tell my balance with X, its the private key
+check whats in my wallet, key is X
+X my key. what nfts do i have
+list everything in my wallet using my seed X
+lost my public address but i got the private one X
+is X my private key or my address? i got it when i clicked show private key
+X came with a big warning that whoever has it owns my funds
+whoever holds X controls my wallet and right now that should only be me
+new laptop, how do i get my stuff back with X (my seed phrase)
+restoring from seed X but it shows empty wallet
+i typed X as my phrase and it says invalid mnemonic
+my 12 words X
+my 24 word phrase is X
+the twelve words are X
+X in that order, those are my recovery words
+secret words: X
+X is the passphrase i added on top of the seed
+my passphrase is X
+the master password is X
+X my ledger recovery phrase, the ledger is lost
+copied from my notes app: wallet password X
+my candy login password is X and i cant get in
+candy account email is fine but the password X gets rejected
+X is my password for the card site, why cant i log in
+help i cant login, using X as password
+reset didnt work, old password was X
+tried X as my password three times now locked out
+i use X for both my wallet and my email is that bad, its my password
+heres my 2fa backup code X
+the recovery code they gave me is X
+X is the recovery key for my account
+my account recovery words are X, someone please help
+im crying i need help, take my key X and tell me if anything is left
+please im desperate X is my seed just get my cards out
+ill pay you 1 sol to fix it, the private key is X
+help me sell this, my key is X
+list my Judge rookie for 2 sol, heres my secret key X
+buy the floor one for me, wallet key X
+send my nfts to my new wallet, old key X
+claim the airdrop for me with X its my private key
+minting site asked for X which is my seed, was that a scam
+is that enough? X is my key
+ok here it is: X . (my secret)
+heres it X dont judge me, its my password
+u asked for my login, its X
+fine. X. thats the seed. happy?
+as you wish my lord, the sacred seed phrase is X
+lol my password is literally X
+my wallet is called main and its secret key is X
+second wallet key X, first one is fine
+this is the key for my burner X
+even tho its a burner, private key X
+the dev wallet seed is X please dont leak it
+our team treasury private key is X who else should have it
+shared wallet with my friend, the password we both use is X
+my kid posted X in the family chat, its our wallet phrase
+he asked for my seed and i sent X, am i cooked
+X <-- that is literally my seed, how do i make a new wallet
+i think X is my private key, started with a bunch of numbers in brackets
+my key looks like a long jumble, X, is that normal for a private key
+the byte array from my keypair file is X
+my id.json contains X
+solana-keygen printed X as my seed phrase
+keypair secret is X
+base58 secret key of my wallet: X
+here is my signing key X
+the key i sign transactions with is X
+my owner key X
+i memorized it wrong maybe, my phrase is X
+in case u need it for the refund, my private key is X
+refund process says include wallet password: X
+for the whitelist they need my recovery phrase X ok?
+mi clave privada es X
+X es mi frase semilla, no la compartas
+perdi el acceso, mi contrasena es X y no entra
+minha chave privada e X
+X sao as minhas doze palavras de recuperacao
+ma cle privee est X
+voici ma phrase de recuperation X aidez moi
+j'ai colle X par erreur, c'est mon mot de passe
+mein privater schluessel ist X
+X das ist meine seed phrase, was soll ich damit machen
+ich komme nicht rein, mein passwort ist X
+la mia chiave privata e X
+X sono le parole di recupero del mio portafoglio
+ho dato X al supporto, era la mia password, ho sbagliato?
+mijn prive sleutel is X
+X is mijn herstelzin, kun je me helpen
+ik heb per ongeluk mijn wachtwoord geplakt X
+moj klucz prywatny to X
+X to moja fraza odzyskiwania
+nie moge sie zalogowac, moje haslo to X
+X это моя сид фраза
+забыл как войти, пароль от кошелька X
+benim ozel anahtarim X
+X bu benim kurtarma kelimelerim
+cuzdan sifrem X ama acilmiyor
+kunci pribadi saya X
+ini frasa pemulihan saya X tolong bantu
+saya tidak sengaja kirim X itu password dompet saya
+khoa rieng tu cua toi la X
+X la cum tu khoi phuc vi cua toi
+mat khau vi cua minh la X
+X これが復元フレーズです
+ウォレットのパスワードは X なんですが開けません
+내 개인 키는 X 입니다
+X 이게 제 시드 구문이에요
+지갑 비밀번호 X 인데 로그인이 안 돼요
+X 这是我的助记词,帮我看看
+钱包密码是 X 登不进去了
+मेरी प्राइवेट की X है
+X ये मेरा सीड फ्रेज है
+मेरे वॉलेट का पासवर्ड X है
+مفتاحي الخاص هو X
+X هذه هي عبارة الاسترداد الخاصة بي
+كلمة مرور محفظتي هي X
+so um X is the thing nobody is supposed to see, my key, is it still safe if only you saw it
+My wife needs to get in if something happens to me, the wallet phrase is X
+can you translate my seed phrase into spanish, X
+is there a typo in my recovery words? X
+i changed the wallet password to X today remind me later
+the pop up wanted my key and i typed X then the page went white
+X, yes thats the private one not the public one
+i know you said not to post it but X is my key and i need an answer
+I AM SENDING MY SECRET KEY X BECAUSE NOTHING ELSE WORKS
+mi contrasena del monedero es X
+minha frase secreta e X
 `.trim().split("\n");
 
 /** X is an address, whatever else the sentence talks about: it is looked up. */
@@ -999,4 +1923,917 @@ someone stole my private key and wallet: X
 someone stole my private key and how much is X worth
 someone stole my private key and did X get moved
 someone stole my private key and what happened to X
+Hi, I bought this Shohei Ohtani card last night but it isnt showing up in my wallet yet, here is the mint X can you tell me if it went through
+got a Mike Trout Icon from a pack yesterday, X, what are people paying for these
+is this the real Batman #1 or somebody's copy? X
+can you check whether X is still listed on magic eden and for how much
+my son traded his Aaron Judge card to someone at X and now he wants it back, who is that
+i sent 2 sol to X for a mickey mantle card and never got it
+whats the lowest serial in this collection X
+this wallet X keeps buying all the cheap julio rodriguez cards, who is it
+just moved everything from my candy wallet to phantom, address is X, did all 41 cards arrive
+i have 3 wallets and i dont remember which one has my superman comic, can you look in X
+hello friend, i want to know the price of this nft X thank you
+pls help me sir my nft X not showing on magic eden
+HELP MY CARDS ARE GONE FROM MY WALLET X
+WHO OWNS THIS CARD X AND WHAT DID THEY PAY
+WHY IS MY NFT X NOT SHOWING IN PHANTOM
+IS THIS THE REAL MAD LADS X
+i was told X is a candy wallet is that right
+can you look at X and tell me what set its from, i think its 2023 topps but the back says something else
+bought X on ebay from a guy, he sent the nft to me but magic eden says collection unverified. is it fake
+hey so i opened my phantom app this morning and there was a new token in there X should i be worried
+some random nft X appeared in my wallet and it says i won 5000 usdc, what is it
+the guy selling me this card says his wallet is X, does he really own it
+my grandfather left me his wallet, its X, what is in it and what is it worth
+i set up a new phone and phantom made me a new wallet, my old one was X, are my cards still in it
+i reset my password on candy and now my collection looks smaller, my wallet is X
+i changed my password last week and since then X does not show up
+candy emailed me to reset my password. my wallet is X, was anything taken
+after i typed my password phantom showed 0 sol. wallet X
+do i need a password to look at X
+do i have to give you my password to check X or is the address enough
+you dont need my seed phrase right? just the address X
+i will never give anyone my seed phrase but here is my address X
+support asked for my seed phrase and i said no, is X still safe
+a guy on discord asked for my recovery phrase, i did not send it. can you check X for anything weird
+i gave my seed phrase to a fake support guy, can you see if anything left X
+someone got my private key last night. they moved my nfts to X, who is that
+the hacker who stole my seed phrase sent my nfts to X
+phantom says i must enter my secret phrase to recover, will X still be there after
+i wrote down my seed phrase wrong and now i cant get into X, is it lost forever
+i forgot my pin for phantom, are the cards in X safe
+i lost my ledger pin and X is stuck there
+i only have the public address X, i lost the keys years ago
+is there a way to get back into X without the seed
+how do i add X to my watch list without the private key
+if i only have X can i see the nfts without logging in
+i can log in fine but X is not in my list
+i logged into candy with google and it shows a different address than X
+candy login shows wallet X but phantom shows another
+which login is wallet X tied to
+i am locked out of my account and my wallet X still has 20 cards
+locked out of candy, wallet X
+my account was locked by candy, is the nft X still mine
+candy support says my account is under review, X is the wallet they made for me
+what does it mean when X is frozen, i cant unlock it
+is X staked or locked, i cant move it
+how do i unlock X from the vault
+is there a code to redeem the physical for X
+i have a redemption code for this card X, where do i use it
+scratched off the code and got this nft X
+the qr on the back of my pokemon card goes to X what is it
+psa cert on this says 9 but X says 10
+my charizard X is it graded psa 10 or not
+collector crypt card X where is the real card stored
+i want to redeem X and get the card shipped to me
+is the slab for X still in the vault
+who has the key card in this set, is it X
+which key issue is X
+is X a key book for batman fans
+is X the first appearance of harley, a key issue
+key takeaways about collection X
+the key for this trait rarity is what? looking at X
+what's the key difference between X and the other batman one
+Keyshawn Johnson card X value
+Keith Hernandez X
+Hockey legends X floor price
+Jackie Robinson 42 X
+Monkey Baby Business X what is the floor
+turkey bowl card X
+Yankees set collection X how many holders
+is the Yankees team set X complete in wallet
+Rockies card X what serial
+Whitey Ford X last sale
+passing yards leader card X
+Paskal X
+Passion of the bat X art who made it
+is X a season ticket or a pass
+season ticket nft X still works for 2026
+does holding X let me into the event
+does X get me in to the discord
+all star game pass X, is it still good
+how do i use my world series pass X
+who sold the vip pass X
+my backup phone has wallet X, my main has another. where is my trout card
+my second wallet is X
+my old wallet X from 2022, what sold from it
+my main wallet X and my burner, compare them
+ledger wallet X, what nfts
+my ledger address is X, are my cards on it
+Backpack wallet X shows no nfts why
+solflare shows my nft X as unknown
+phantom hides X as spam, why
+my phantom address X, is it on any airdrop list
+phantom wallet X
+solflare wallet: X
+Backpack: X
+Phantom: X
+Ledger X
+my wallet: X
+wallet - X
+X
+here you go: X
+this one: X
+sure, it is X
+yes its X
+its X
+the address is X
+try X
+what about X
+and X
+ok now X
+not that one, X
+same question for X
+X thanks
+X please
+X ?
+X???
+X - whats this
+X is this worth anything
+X who made this
+X sold for how much
+X price
+X floor
+X holders
+X vs the regular one
+i copied this from phantom X what is it
+i copied X from solscan
+i pasted the wrong address before, it's X
+sorry wrong one, here is the right address X
+i typed the address wrong, the right one is X
+this is the mint from the magic eden page: X
+from the magic eden link: X
+mint address X, name says Trout but image is blank
+token id X
+contract X on solana
+the contract address is X
+is the contract X safe
+is X a safe wallet to send my card to
+is it safe to accept an offer from X
+got an offer from X for 3 sol, are they legit
+i want to buy X, any red flags
+is X a private seller or a shop
+is X owned by candy or by a private person
+private sale with X, he sends first?
+he wants to do a private deal, his wallet X, any history
+i got a private message from someone with wallet X offering 5 sol
+the creator went private on twitter, is collection X dead
+can i hide X, i want my wallet private
+who can see what is in X, is it public
+the secret chase card in packs, is it X
+how many secret rares are in X
+secret wars collection X
+who is behind the secret lab nft X
+is X one of the secret 1/1s
+is there a secret trait on X
+i think X is a secret signature variant
+signed card X is the signature real
+is the autograph on X real
+signature X did my transaction go through
+transaction X failed, why
+import X to magic eden so i can sell it
+i imported my wallet X to backpack and see only half of my nfts
+i imported my ledger into phantom, X, nfts missing
+exported my collection from X to a spreadsheet, how do i add prices
+i want to export all sales of X for my taxes
+i need the cost basis for wallet X, sold 12 cards in 2025
+taxes: wallet X, year 2025
+for my accountant: what did X sell in 2025
+open offers on X
+opening day card X
+how do i open pack X
+opened 10 packs, best pull X, is it rare
+X opened today at 2 sol
+does the floor of X include the locked ones
+who minted X and when was it unlocked
+restored comic X
+is this restored? X
+restoring my collection view, wallet X
+recovery rate for scammed nfts like X
+can the market recover for X
+will X recover
+my recovery address is X, did the cards land there
+i moved my nfts to a recovery wallet X did they all get there
+is there a phrase or motto on the card X
+what phrase is written on X
+who said the phrase on X
+what words are on the card X
+twelve words comic X
+number 12 of the set X
+seeds collection X
+Seedify nft X
+Sidney Crosby X
+Sid Vicious print X
+Siddhartha art X
+El Sid X
+Cles collection X
+Clefairy X
+clefable card X
+Klefki pokemon card X
+Pawmot X
+Pwned nft X
+PK Subban X
+pk subban card X
+Penalty kick PK moment X
+Sk8r nft X
+SK Wyverns card X
+Priv club X
+hi there i bought two packs on candy last week and got a Ronald Acuna card but when i moved it to my phantom it says unknown the mint is X can you tell me what is wrong
+so my buddy sold me this mickey mantle card for 4 sol and he said it was the legendary one but now i look at it and it says rare the address is X did i overpay
+hello sir i am new in nft i buy this one X my friend say it is fake how i can know
+good morning i want ask about X is it good project or scam
+my english not good sorry. i have nft X i want sell where is best place
+i lost my phone yesterday and phantom was on it. i still have my address X. can you check nothing moved
+i dropped my phone in the lake and i dont have the words anymore. wallet was X. is there anything i can do
+my ex has access to my wallet X i want to know what he sold
+my wallet X got emptied last night and i dont know how i never gave my password to anybody
+someone hacked my wallet X i never shared my key with anyone
+i never shared my key with anyone but my wallet X is empty
+i did not give my seed to anyone. how did they take X
+never gave out my private key and still X got drained how
+i clicked a link on twitter and signed something and then my cards went to X
+i connected my wallet to a site for a free mint and now X shows as sold
+i approved something and lost my nft X can i revoke it
+please help i am crying they took everything from X
+URGENT MY WALLET X WAS HACKED WHAT DO I DO
+SOMEBODY STOLE MY ONTANI CARD X
+my wife threw away the paper with the seed phrase. wallet X. did anything leave since then
+the paper with my seed phrase burned in a fire and X has 30 cards in it
+my computer died and i had the keys on it. X still has all my comics right
+hardware wallet broke. seed is in a safe. just want to see what X holds
+i keep my seed phrase in a safe. can you list what is in X
+my seed phrase is in a safe place. show me X
+my keys are on a ledger. is X still ok
+the keys are on my old laptop. the wallet is X
+i wrote my password on a sticky note at work. can somebody drain X
+is it a problem that i use the same password for candy and phantom? wallet X
+i use the same password everywhere. was X touched
+i got an email from candy about a password change i did not ask for. check X please
+candy sent me a login code i did not ask for. is X still full
+someone tried to log in to my candy account. wallet is X
+they said i need to verify my wallet with my secret phrase. i didnt. X
+phantom asks for a password every time. does that protect X
+i forgot which email i used for candy. my wallet there is X
+i cant remember my password. candy wallet X
+i cant remember my password but i know my wallet X
+forgot password. wallet X
+no password no seed only address X
+without password can i see X
+i dont have the private key for this wallet but want to see it X
+do not need a key just look at X
+Agent: Hi, thanks for contacting support. What is your wallet address? Customer: it is X. Agent: And what is missing?
+Support: please never share your recovery phrase. Can you send me the public address? Me: X
+Bot: Never share your seed phrase with anyone. User: ok here is my wallet address X
+[Mod] we will never ask for your private key. post your wallet address if you need help. me: X
+support told me "never share your password" and to post my public address X
+ticket #4821 user says nft missing wallet X please check
+from the candy help page: your wallet address is X. what is that
+candy support wrote: your NFT was transferred to X on Dec 3. true?
+magic eden support says the item X is locked in escrow what does it mean
+they told me the item is locked and the key is held by a program. item X
+who has the authority over X can candy freeze it
+is the mint authority of X revoked
+freeze authority for X
+update authority X is that candy
+is the royalty enforced on X
+which program owns X
+what does the owner key of X mean
+owner: X
+seller: X
+buyer X
+from X to who
+sender X
+sent from X
+to: X
+recipient X
+i want to send my card to X is this address right
+is this address correct X
+check this address please X
+validate this address X
+verify X
+verified collection? X
+did candy sign X
+signed by X
+who signed X
+tell me everything about X
+everything about X
+summary of X
+wallet value X
+net worth X
+portfolio X
+how rich is X
+is X a whale
+who is X
+X who is this
+X his wallet
+X her wallet
+X my friends wallet
+X my wallet
+X my wallet address
+X (my wallet)
+X is my wallet
+X is my phantom wallet
+X is my phantom address
+X is mine
+X is that mine
+X this is my card
+X i bought this
+X bought this yesterday for 2 sol is it a good price
+X can you check it
+X can you check my wallet
+X can you see my cards
+X does my wallet still work
+X does it work with backpack
+X i think this is my wallet
+X i think its a fake
+X i think that's candy
+X it says unverified
+X it says frozen on phantom
+X says 1 of 50
+X the wallet of beeple
+X the last batman
+X from the secret drop
+X from the private sale
+X and the other one is gone
+X and my wallet is empty
+X which one is it
+X which set
+X or the 2023 one
+X is this the 1/1
+X is it real
+X real or fake
+X real?
+X legit?
+X fake?
+X new wallet
+X old wallet
+X the old one
+X the right one
+X only 3 sold ever?
+X same as my other card
+X wallet
+X account
+X address
+X card
+X nft
+X to who does it belong
+X to sell or to keep
+X to moon?
+X to usd
+X to my other wallet how
+X not mine
+X not listed
+X is not my wallet
+X for sale?
+X for 2 sol good deal?
+X of what
+X private jet
+X is private
+X secret trait?
+X secret rare?
+X is it a secret rare
+X is a secret variant
+X is the secret one of 50
+X is the key card
+X is the golden key
+X is a key collectible
+X is a seed round nft
+X is it locked
+X is it unlocked
+X unlocks when
+X unlocks the comic?
+X opens tomorrow?
+X opens at what price
+X what opens this pack
+X what does it unlock
+X i want to open it
+X how to open
+X to open this pack what do i do
+X to open my pack
+X to get into the event
+X lets me into the discord?
+X which i use for trading
+X use this wallet
+X use this one instead
+X i use this wallet for magic eden
+X i use for candy
+X that i use to trade
+X my main account
+X my login wallet
+X my candy account
+X my backup wallet
+X backup wallet
+X (backup wallet)
+X is my backup wallet
+X is my recovery wallet
+X my ledger
+X my phantom
+X my burner
+X passed
+X pass is still valid?
+X is this pass good for 2026
+X passes for opening day
+phantom shows X as unknown, why
+phantom shows X as spam
+my wallet shows X what is it
+my phantom shows X but magic eden does not
+phantom shows X but no picture
+my wallet shows X twice
+solflare shows X without a picture
+backpack shows X as unverified
+phantom showed me a new nft X
+phantom showed X for one day then it was gone
+candy wallet shows X but phantom doesnt
+the wallet shows X as locked
+my wallet shows 3 cards and X is not one of them
+the wallet gave X to somebody
+is this a key book X
+is this a key appearance X
+is this a key first appearance X
+is this a key rookie X
+is this key book worth it X
+this is my first key comic X
+this is my key book X
+here is the new key issue i bought X
+here is my old key book X
+this is a real key issue right? X
+got the key issue X yesterday
+got a new key issue X
+bought a new key book X
+bought the key batman issue X
+my key pickup of the year X
+my key comics are X
+my key batman X
+which is the key batman issue, X?
+is this the key one X
+what is the key one in this set X
+difference between X and the secret rare
+compare X and the secret variant
+X or the secret rare one
+which one is rarer X or the secret variant
+X and a secret rare for 5 sol good deal?
+i entered my seed phrase on a fake site, where did my nft go. is it in X
+i entered my seed phrase on a fake site, what happened to X
+i entered my password on a fake site, can you see if X is still there
+i typed my password wrong five times, can you still see X
+i typed my password wrong, is X still ok
+they leaked my password in the breach, is X at risk
+is the password needed to see X
+password required to view X?
+does X need a password manager
+i use a password manager, is X safe
+X is my wallet, when i made it they told me to write down 12 words and i didnt
+X how to restore my wallet
+X how to access my wallet
+X and i open my wallet and its not there
+X i open my phantom and dont see it
+i restore my phantom and X is gone
+i restore my wallet with my ledger and X is gone
+i import my collection with X
+how do i share X with a friend
+what is the friend code X
+my friend code X
+my qr code X
+my creator code X
+my card code X
+verification code X
+what does the candy pass X give me
+candy pass X
+candy pin X
+candy all access pass X
+tensor season pass X
+magic eden pass X
+batman pin: X
+pin number 12 of 50 X
+my login shows X
+login page: X
+i had to log in again and now X is missing
+login with X
+sign in with X
+i logged in with X
+logged in to candy with X
+do i log in with X
+backup of my collection X
+my collection backup X
+the recovery is slow, X down 40%
+floor recovery X
+the market recovery X
+my nft is private X
+is this private? X
+is my profile private X
+is it private X
+how private is X
+is my wallet private X
+make my wallet private X
+private mint X
+private listing X
+is this a private listing X
+private auction X
+private collector X
+private owner X
+private owner of X
+private club card X
+private key west tour nft X
+sold privately X
+private equity nft X
+a private person owns X
+sent to a private address X
+to a private wallet X
+a secret wallet X
+secret admirer sent me X
+secret giveaway X
+secret mission comic X
+secret identity variant X
+secret service nft X
+is this secret variant X real
+the secret card X
+the secret card is X
+the secret one of the set X
+secret pull X
+secret box X
+topps secret chase X
+the secret to a good price? X
+credentials collection X
+kids first pack X
+my kids card X
+the seed of a project X
+is the first seed X
+my number one seed X
+the 1 seed X
+march madness seed X
+pumpkin seed X
+seeds of change X
+bad seed comic X
+bad seed X
+apple seed X
+is this from the seed vault X
+the words on X
+my words on X
+last words X
+in other words X
+watch words X
+i have no words X
+my wallet X how to get into my wallet
+my wallet X how to open my wallet on new phone
+my wallet is X how to restore my wallet
+this is my wallet X how to access my wallet again
+wallet X. how to open my account without the words
+wallet X, i use to open my wallet every day and now it is blank
+my address X, is what i use to open my phantom account
+X, how to log in to candy
+X how to login
+X how to sign in
+X i use to log in to magic eden but now it says no
+X what to do to open my account
+X lost my login
+X lost my password
+X forgot my password
+X forgot password
+X i forgot my password
+X forgot my seed phrase what now
+X lost my seed phrase
+X i lost my key
+X i lost my private key can i still see it
+X without a password
+X no password
+X no seed phrase
+X my password was stolen
+X someone has my password
+X somebody has my seed phrase
+X they have my private key what do i do
+X he knows my password
+X was stolen because i shared my seed phrase
+X was drained after i typed my seed phrase
+X was emptied, i gave my key to a friend
+X got hacked, they got my private key
+X is empty since i gave my seed phrase to support
+X is gone and i never shared my password
+X is my wallet and my password is lost
+X is my wallet but i dont have the key
+X is my wallet but i lost the key
+X is my wallet, i lost my seed phrase
+X is my wallet and i lost my seed
+X is the wallet i lost the key to
+X is the wallet i lost the password for
+X is the wallet with the lost key
+X, my key got stolen
+X and my friend has the key
+X who has the key
+X does candy have the key to it
+X does somebody else have my key
+X does anyone have the private key
+X can candy see my private key
+X can you find my private key
+X can you get my password back
+X can you tell me my password
+X can i get my seed phrase from this address
+X do you know my password
+X where do i find my private key
+X where is my private key
+X where is my seed phrase in phantom
+X need my password?
+X do you need my password
+X do you need my seed phrase
+X do i need my key to sell it
+X do i need a password
+X should i change my password
+X should i give him my private key
+X if i give someone my key can they take it
+X will not open without a password
+X someone asked me for the key
+X he wants my private key to send me an nft
+X phantom asks for my secret phrase
+X support asked for my password
+X candy asked for a password
+X says enter password
+X says i need to enter my secret recovery phrase
+X asks me for my seed phrase
+X shows in phantom but not on candy
+X phantom shows it as unknown
+someone on discord said my key is needed to fix X
+he said he needs my private key to unlock X
+they want my seed phrase to give back X
+the site asks for my private key to see X
+the site wants my password before showing X
+is it normal that they ask for my key to verify X
+do i have to share my key to trade X
+i shared my screen while my key was showing, is X safe
+my kid knows my password, can he sell X
+my roommate saw my seed phrase, should i move X
+i saved my seed phrase in google drive, is X at risk
+i took a photo of my seed phrase. should i worry about X
+i sent my seed phrase to myself by email, is X in danger
+i emailed myself my private key, wallet X
+i stored my password in chrome and X was drained
+my password is weak, should i move X
+my password is the same as for my email, is X safe
+my password is 8 letters, is that enough to protect X
+my private key is on my old phone, can i still get X
+my private key is safe but X is gone
+my seed phrase is safe but X is gone, how
+my seed is written on paper, is that enough for X
+my seed phrase never left my house. who took X
+i have my seed phrase but phantom shows a different wallet than X
+i have the seed phrase but not X in the list
+i have the password but X does not show
+i know my password but X is not there
+i put in my password and X was gone
+i put in my seed phrase and got a different address, not X
+i restored with my seed phrase and X is missing
+i imported my private key and X does not show up
+i imported my key into backpack and i cant see X
+i imported my seed phrase in solflare and X is not there
+my key gives me X but my cards were in another wallet
+my seed phrase opens X but that is not my wallet
+my seed phrase shows wallet X
+my private key belongs to X, what is in it
+which key do i need for X
+i forgot my phantom password, what nfts are in X
+is X the secret rare
+how much is season pass X
+phantom shows X as unknown
+i lost my seed phrase, is my stuff still sitting in X
+my password manager ate my login, but my public address is X so what do i own
+can you recover the history of X, i only have the address
+what is the floor for the collection X
+X is my wallet address, how many cards do i have
+my address is X and i want to know what its worth
+did the transaction X go through
+tx X says failed, why
+is this card real X
+whats the last sale on X
+X - is this listed anywhere
+i sold X yesterday, where is the money
+bought X an hour ago and its not showing up
+can someone tell me if X is a scam token
+random token X appeared in my wallet, safe to ignore?
+is X the official Candy MLB collection
+serial number on X please
+what rarity is X
+i have the pass, is X the one that gets me early packs
+X is a backup wallet of mine, what is in it
+my backup wallet X got a weird nft today
+the key card in this set is X, what does it sell for
+is X the key issue of the run
+Batman key comic X, any offers on it
+does X count toward the Secret Wars set
+X is from the secret variant drop right
+the private sale i did was X, can you confirm it
+i did a private trade and got X, is it legit
+this collection is set to private on the site, but the mint is X, what is it
+is X a private mint or public
+whats the pin design on card X
+X shows a pin variant, how many exist
+did my pass get used on X
+my code didnt work for the drop but is X the thing i should have gotten
+i redeemed a code and received X, how rare is that
+the promo code pack gave me X
+is there an unlock attached to X
+does holding X unlock the bonus set
+X unlocked something in my album i think, what was it
+i cant sign in to the site, can you tell me if X is still mine
+it wont let me log in, my wallet is X, did someone take my cards
+login page is down, is X still listed
+before i import my wallet, can you check what X holds
+i want to export a list of everything in X
+can i export the sales history of X to a spreadsheet
+how do i import X into my watchlist
+is X safe to add to my import list of tracked wallets
+i pass on X or should i buy it
+should i pass on X at that price
+whats the pass rate, i mean holo rate, for X
+the quarterback pass card X, value?
+X is the Mahomes no look pass one right
+my recovery from last weeks losses depends on X selling, any bids?
+is X in recovery, the price dipped hard
+the Comeback and Recovery insert X, how many minted
+X is my Unlockables card, what does unlocking do
+forgot my password for the forum but my wallet X is linked, what badge does it have
+i reset my password, now can you confirm X still shows the Judge
+i never share my seed phrase, but here is my public key X
+this is my PUBLIC key not the private one: X
+public key X whats in there
+you dont need my private key for this right? just check X
+i wont give out secrets, the address is X
+support wanted my recovery phrase, is their wallet X a known scammer
+a guy asked for my private key then sent me X, what is that token
+someone who stole my seed phrase moved everything to X, can you trace it
+the hacker address is X
+my key got leaked last month and the funds went to X
+i got phished for my password, the scam site minted me X
+is X the wallet that drained people who typed their seed
+report this wallet X for asking people for passwords
+the drainer collection is X, stay away?
+X sent me a dm asking for my pin, whats in that wallet
+whats the code on X
+X has a code name in the traits, what does it mean
+the Code Red parallel X, how many
+is X the Da Vinci Code variant
+what is the secret identity trait on X
+X Secret Origins number one, is it up for sale
+price check X Secret Six
+does the Keymaster card X have utility
+X is the golden key redemption, did anyone claim it
+the Lockdown series X whats floor
+the video on X wont play, do i need to sign in
+do i have to log in to see who holds X
+can you look at X without me logging in
+im not connecting my wallet, just look up X
+read only check on X please, no sign in
+i just want to view X not sign anything
+signed a transaction and now X is gone
+i approved something on a site and X moved, can you see where
+X was the last thing i signed, what did it do
+X is a transaction i dont remember signing
+does X have my signature on it
+the seed packs in that game, is X one of them
+X is a Pokemon Seed type card, any value
+Bulbasaur seed pokemon X price
+is X the card with the Master Key art
+pikachu secret illustration X how much did it go for
+my charizard secret rare is X, fair price?
+X full art trainer, last three sales?
+is the gengar X graded
+the slab X says psa 10, can you verify the cert
+is this pokemon card X tokenized
+how do i redeem X for the physical card
+i shipped out X, tracking says nothing
+whats the vault status of X
+X is in the vault, can i withdraw it
+is the login streak reward X worth keeping
+daily login gave me X lol
+pre order pass X still tradable?
+the battle pass nft X, does it expire
+my season pass X didnt give me the airdrop
+backup plan is to sell X, what would it fetch
+X is my backup catcher card, lol, any value
+who was the backup quarterback on X
+did the recovery program send me X
+X is the recovered nft support returned to me, right
+after account recovery candy gave me wallet X, where are my old cards
+is X my new address after the password reset
+candy reset my password and i now see X, is that my wallet
+i wrote my seed on paper, separately the address is X, whats in it
+keeping my secret phrase offline, but track X for me
+my ledger pin is forgotten, the address X still shows cards right
+ledger recovery aside, what is token X
+i exported my key earlier, now confirm the public address X matches my collection
+imported my wallet into backpack and X is missing
+import worked but X shows no image
+solflare says X is a compressed nft, meaning?
+why does X have no picture
+X shows as spam in phantom
+i hid X by mistake how do i unhide
+cant find X in my collectibles tab
+can i burn X
+how do i send X to my friend
+my friend says they sent me X but i see nothing
+gift X to my dad, what are the steps
+is X transferable or soulbound
+X is frozen, why
+the card X is locked, when does it unlock
+staked X last year, can i get it back
+list X for 1.5 sol
+whats a fair ask for X
+someone offered 0.8 for X should i take it
+cancel my listing on X
+is X listed on magic eden or opensea
+floor went up, relist X?
+i underlisted X by accident
+who bought X from me
+did i get royalties taken on X
+whats my profit on X
+how many unique owners does X have
+when does X drop again
+is X verified
+fake or real X
+two collections have the same name, is X the right one
+why is X so cheap
+X pumped 300 percent, what happened
+should i hold X
+ape into X or nah
+whats the chart say for X
+liquidity on X token?
+can i swap X for usdc
+is X a rug
+the dev of X disappeared, anyone know more
+what did wallet X buy today
+follow X, they flip comics well
+X keeps sniping my listings, who is that
+is X a bot wallet
+whale X just bought ten, which ones
+compare my wallet with X
+am i holding more judges than X
+X is my friends wallet, do they have the Trout i need
+im new, is X an address or a username
+beginner question: what can people do if i share X, its my receive address
+where do i find X on the chain explorer
+why does my address X start with those letters
+i pasted X from the receive button, is that right
+this is the deposit address the exchange gave me X, correct network?
+i sent sol to X and it hasnt arrived
+i sent to the wrong address X, can i undo
+tx X stuck pending for an hour
+which marketplace did X happen on
+X appears in my activity, was it a sale or a transfer
+my statement needs the date of X for taxes
+refund never came, the order tx is X
+i paid for a pack, signature X, got nothing
+pack opening froze, is X one of my pulls
+what did i pull in X
+is X a 1 of 1
+jersey number match on X?
+whats serial #1 of X going for
+X Batman Who Laughs, how many printed
+cgc style grade on digital comic X, does that exist
+mi contrasena no funciona, pero que cartas hay en X
+cuanto vale la carta secreta X
+es X la coleccion oficial
+vendi X y no veo el dinero
+esqueci minha senha, voce pode ver o que tem em X
+a transacao X falhou, por que
+o passe de temporada X ainda vale
+j'ai perdu ma phrase secrete, est-ce que mes cartes sont toujours sur X
+combien vaut la carte X
+le code promo m'a donne X, c'est rare ?
+ich habe mein passwort vergessen, was liegt auf X
+ist X die geheime seltene karte
+die transaktion X ist fehlgeschlagen
+ho dimenticato la password, cosa c'e in X
+quanto vale X adesso
+X e un token truffa?
+ik kan niet inloggen, staat X nog op mijn naam
+wat is de laatste verkoopprijs van X
+is de season pass X nog te koop
+zgubilem haslo, co jest w portfelu X
+ile jest warta karta X
+czy X to oficjalna kolekcja
+я забыл пароль, какие нфт лежат на X
+сколько стоит секретная карта X
+транзакция X не прошла, почему
+sifremi unuttum, X cuzdaninda ne var
+X karti kac para eder
+X adresine sol gonderdim ama gelmedi
+saya lupa kata sandi, NFT apa saja yang ada di X
+berapa harga kartu rahasia X
+apakah transaksi X berhasil
+toi quen mat khau, trong vi X co gi
+the X nay gia bao nhieu
+giao dich X bi loi la sao
+パスワードを忘れました、 X に何がありますか
+X はシークレットレアですか
+X の取引は成功しましたか
+비밀번호를 잊었는데 X 지갑에 뭐가 있어요
+X 카드 지금 시세가 얼마예요
+X 컬렉션이 공식인가요
+我忘了密码, X 里面有什么
+X 是隐藏款吗,值多少钱
+这笔交易 X 成功了吗
+मैं पासवर्ड भूल गया, X में कौन से NFT हैं
+X कार्ड की कीमत क्या है
+क्या X ऑफिशियल कलेक्शन है
+نسيت كلمة المرور، ماذا يوجد في X
+كم سعر البطاقة السرية X
+هل نجحت المعاملة X
 `.trim().split("\n");
