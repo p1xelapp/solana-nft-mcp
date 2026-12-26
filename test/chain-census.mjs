@@ -272,7 +272,8 @@ const realTimeout = globalThis.setTimeout;
 const countingWaits = async (fn) => {
   let waits = 0;
   globalThis.setTimeout = (cb, ms, ...rest) => {
-    if (ms < 9_000 || ms > 10_100) return realTimeout(cb, ms, ...rest);
+    // The wait is what is left of the ten seconds: a computer that stalled for one of them made it shorter, and the count wrong.
+    if (ms < 5_000 || ms > 10_100) return realTimeout(cb, ms, ...rest);
     waits++;
     laterBy(ms);
     return realTimeout(cb, 0, ...rest);

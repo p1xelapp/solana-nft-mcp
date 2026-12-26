@@ -16,6 +16,8 @@ interface Route {
   show: readonly string[];
   when: RegExp;
   unless?: RegExp;
+  /** An answer for somebody with an ordinary task. It steps aside for any sign of a loss, a stranger or a hurry: see UNEASY. */
+  calm?: true;
 }
 
 const SECRET = "(?:(?:seed|recovery|secret|backup|pass) ?(?:phrase|phrases|words?|frase|code)|private keys?|priv key|(?:12|24|twelve|twenty four) (?:secret |magic |recovery |seed )?words?|secret (?:words?|key|recovery)|(?:my|the|her|his|your) (?:special |secret )?words)";
@@ -296,24 +298,29 @@ const ROUTES: readonly Route[] = [
   {
     // Alerts, watching and bots: what it cannot do, and where to start for one that can.
     show: ["q-about-this-server"],
+    calm: true,
     when: /\b(?:notif\w*|alerts?|ping|pinged|warned)\b(?: \w+){0,4} (?:when|if|about|for|on)\b|\b(?:make|build|create|write|code|run)\b(?: \w+){0,4} bot\b|\bbot\b(?: \w+){0,3} discord\b|\bis sniping\b/,
     unless: /\b(?:scam\w*|hack\w*|mint|site|link|email|dm|phantom|warn\w* (?:me )?(?:about|that))\b/,
   },
   {
     show: ["q-where-it-runs", "q-about-this-server"],
+    calm: true,
     when: /\b(?:do|does|can|will) (?:this|it|you|(?:the|this) (?:server|tool|mcp))(?: \w+){0,2} (?:in|inside|on|with|from) (?:my |a |an |the )?(?:cursor|windsurf|zed|warp|cline|terminal|cli|ide|desktop app|vs ?code|visual studio code|jetbrains|lm studio|raycast|goose|amp)\b/,
   },
   {
     show: ["q-which-marketplaces", "q-about-this-server"],
+    calm: true,
     when: /\bopensea\b(?: \w+){0,2} (?:api )?key\b|\b(?:says?|why is|why does it say) (?:that )?opensea (?:is )?(?:off|not (?:read|on|available|connected))\b/,
   },
   {
     show: ["q-change-or-cancel-listing"],
+    calm: true,
     when: /\b(?:sol|money|deposit|rent)\b(?: \w+){0,3} (?:back|out|returned)\b(?: \w+){0,3} listings?\b/,
     unless: /\bburn\w*\b/,
   },
   {
     show: ["q-how-to-sell"],
+    calm: true,
     when: /\bhow long\b(?: \w+){0,4} (?:sale|sell|to sell)\b/,
     unless: /\b(?:history|answer|load|payout|bank|money|paid)\b/,
   },
@@ -323,6 +330,7 @@ const ROUTES: readonly Route[] = [
   },
   {
     show: ["q-who-gets-paid"],
+    calm: true,
     when: /\bcreators?\b(?: \w+){0,2} (?:get |are |be )?paid\b/,
   },
   {
@@ -331,72 +339,86 @@ const ROUTES: readonly Route[] = [
   },
   {
     show: ["q-floor-differs", "q-worth-buying"],
+    calm: true,
     when: /\b(?:why|is|are|has|have|did|does)\b(?: \w+){0,5} (?:floors?|prices?)\b(?: \w+){0,2} (?:down|up|drop\w*|chang\w*|fall\w*|fell|crash\w*|dump\w*|ris(?:e|en|ing)|rose|moved?|different)\b/,
     unless: /\b(?:alert|notify|tell me|when|bitcoin|sol price|price of sol)\b/,
   },
   {
     show: ["q-change-or-cancel-listing"],
-    when: /\b(?:cancel\w*|delist\w*|unlist\w*|remove|removing|take (?:down|off)|taking down|take(?: \w+){1,4} (?:down|off)|pull)\b(?: \w+){0,4} (?:listings?|listed|sale|market|magic eden|opensea|tensor)\b|\b(?:delist|unlist)\b|\b(?:edit|change|changing|lower|raise|update|adjust|drop|increase|reduce)\b(?: (?:the|my|a|its|asking|listing|sale)){1,3} (?:asking |listing |sale )?price\b|\b(?:edit|change|update|modify)\b(?: \w+){0,2} listings?\b/,
-    unless: /\b(?:tensor|auction|bids?|offers?|alert|why did|who|someone|somebody|hack\w*|tax\w*|history|collection)\b/,
+    calm: true,
+    when: /\b(?:cancel\w*|delist\w*|unlist\w*|remove|removing|take (?:down|off)|taking down|take(?: \w+){1,4} (?:down|off)|pull)\b(?: \w+){0,4} (?:listings?|listed|sale|market|magic eden|opensea|tensor)\b|\b(?:delist|unlist)\b|\b(?:edit|change|changing|lower|raise|update|adjust|drop|increase|reduce)\b(?: (?:the|my|a|its|asking|listing|sale)){1,3} (?:asking |listing |sale )?price\b|\b(?:edit|lower|raise|update|adjust|drop|reduce) (?:the )?price (?:on|of|for) (?:my|a|an|one)\b|\b(?:edit|change|update|modify)\b(?: \w+){0,2} listings?\b/,
+    unless: /\b(?:tensor|auction|bids?|offers?|buyers?|sellers?|alert|why did|who|someone|somebody|hack\w*|tax\w*|history|collection)\b/,
   },
   {
     show: ["q-transaction-failed"],
+    calm: true,
     when: /\b(?:transactions?|purchases?|payments?|tx|txn|buy|buying|order|checkout|mint|minting|transfer)\b(?: \w+){0,5} (?:fail\w*|expired|stuck|pending|error|errors|didnt go through|did not go through|not going through|wont go through|rejected|declined|timed out|keeps? failing)\b|\b(?:failed|stuck|pending|expired|rejected) (?:transactions?|purchases?|payments?|tx|txn|orders?)\b|\b(?:insufficient|not enough) (?:sol|funds|balance|gas)\b/,
-    unless: /\b(?:selfie|kyc|support (?:said|says|told)|release|validate|unlock|bank|withdraw\w*|tax\w*|offer|loan)\b/,
+    unless: /\b(?:kyc|refunds?|bank|withdraw\w*|tax\w*|offer|loan|how many|percent\w*|rate|users?|my (?:mint|program|app|code|script|bot)|rpc|sdk)\b/,
   },
   {
     show: ["q-is-it-genuine", "q-stale-listing-after-move"],
+    calm: true,
     when: /\b(?:how|can|is|are|know|tell|check|see)\b(?: \w+){0,4} (?:listings?|seller|offer) (?:is |are )?(?:real|genuine|legit|fake|valid|authentic)\b/,
   },
   {
     show: ["q-lost-phone", "q-how-to-buy"],
-    when: /\b(?:set ?up|setup|create|make|get|open|start|download|install)\b(?: \w+){0,3} (?:phantom|solflare|backpack|solana|crypto|nft)? ?wallet\b/,
-    unless: /\b(?:candy|child|kid|son|daughter|seed|secret|phrase|key|(?:open|get) (?:my|the|this) wallet|(?:from|out of|into|in|to|of|for|by|with) (?:my|a|the|this|that|his|her) (?:\w+ )?wallet|money|back|drain\w*|hack\w*|stolen|connect\w*|link|holdings?|sales?|bot|tracker|alert|age|old)\b/,
+    calm: true,
+    when: /\b(?:set ?up|setup|create|make|get|open|start|download|install)\b(?: \w+){0,3} (?:phantom|solflare|backpack|solana|crypto|nft)? ?wallet\b|\b(?:set ?up|install) (?:phantom|solflare|backpack)\b/,
+    unless: /\b(?:candy|child|kid|son|daughter|seed|secret|phrase|key|(?:open|get) (?:my|the|this) wallet|(?:from|out of|into|in|to|of|for|by|with) (?:my|a|the|this|that|his|her) (?:\w+ )?wallet|typescript|javascript|python|rust|code|program\w*|sdk|api|script|money|back|drain\w*|hack\w*|stolen|connect\w*|link|holdings?|sales?|bot|tracker|alert|age|old)\b/,
   },
   {
     show: ["q-stale-listing-after-move", "q-change-or-cancel-listing"],
+    calm: true,
     when: /\bwhy\b(?: \w+){0,6} still (?:\w+ )?(?:on|at|listed|showing|for sale|up)(?: \w+){0,3} ?(?:magic eden|opensea|tensor|sale|listed|marketplace)?\b(?=$|.*\b(?:sold|sale|listed|listing|magic eden|opensea|tensor)\b)/,
     unless: /\b(?:wallet|price|floor|sol|money|staked|locked|frozen)\b/,
   },
   {
     show: ["venue-candy-sealed-item", "venue-candy-pack-open-returns-to-treasury"],
+    calm: true,
     when: /\bwhat (?:is|are|does)\b(?: \w+){0,3} (?:sealed|unopened)\b/,
     unless: /\b(?:price|cheapest|floor|sales?|sold|listed|worth|value)\b/,
   },
   {
     show: ["venue-candy-pack-open-returns-to-treasury", "q-worth-buying"],
+    calm: true,
     when: /\b(?:open|opening|rip|ripping|odds|chances?|pull rates?|whats in|what is in|sealed|unopened)\b(?: \w+){0,5} (?:packs?|box|boxes)\b/,
-    unless: /\b(?:price|cheapest|floor|sales?|sold|listed|worth|worthwhile|good buy|value|ledger|trezor|hardware)\b/,
+    unless: /\b(?:price|cheapest|floor|sales?|sold|listed|worth|worthwhile|good buy|value|ledger|trezor|hardware|collector crypt|gacha|pokemon)\b/,
   },
   {
     show: ["q-paper-or-digital", "q-copyright"],
+    calm: true,
     when: /\b(?:get|own|receive|have|come with|include\w*|mail|ship|send me)\b(?: \w+){0,3} (?:real|actual|physical|printed|paper) (?:comics?|cards?|books?|copy|copies|one|version)\b/,
     unless: /\b(?:collector crypt|pokemon|graded|vault\w*|slab|shipped|redeem\w*|written|wrote|drew)\b/,
   },
   {
     show: ["q-burn-rent", "q-hide-spam"],
+    calm: true,
     when: /\bhow\b(?: \w+){0,4} burn(?:ing)?\b(?: \w+){0,3} (?:nfts?|cards?|items?|comics?|tokens?|it|them)\b/,
-    unless: /\b(?:many|much|often|scam\w*|spam|pack|packs|vault|collector crypt|redeem)\b/,
+    unless: /\b(?:many|much|often|scam\w*|spam|pack|packs|vault|collector crypt|redeem|credits?|rewards?|points)\b/,
   },
   {
     show: ["venue-candy-buyback", "q-which-marketplaces"],
-    when: /\bcandy credits?\b/,
+    calm: true,
+    when: /\bcandy credits?\b|\bcredits?\b.*\bcandy\b|\bburn\w*\b(?: \w+){0,4} (?:for|get|into) (?:\w+ )?credits?\b/,
   },
   {
     show: ["q-next-drop"],
+    calm: true,
     when: /\bwhat (?:time|day|days|hour)\b(?: \w+){0,3} drops?\b|\bhow often\b(?: \w+){0,4} drops?\b/,
   },
   {
     // Candy's own account: nothing here can see it or change it.
     show: ["q-about-this-server"],
+    calm: true,
     when: /\bcandy\b(?: digital)?(?: account)? (?:app|email|password|username|login|support|customer service|phone number)\b|\b(?:change|reset|forgot|update|delete|close)\b(?: \w+){0,3} candy(?: digital)? (?:email|password|account|username|login)\b/,
     unless: /\b(?:recovery|seed|phrase|private key|shows?|says|asked|dm|dmed|messaged|wants|fake|scam\w*|hack\w*)\b/,
   },
   {
     // "Candy" beside an own wallet, or beside a word for taking out: not the move from the older chain.
     show: ["q-candy-to-own-wallet", "q-send-to-someone"],
+    calm: true,
     when: /\b(?:move|moving|transfer\w*|send\w*|withdraw\w*|export\w*|take|taking|get|getting|pull|put)\b(?=.*\bcandy\b).*\b(?:phantom|solflare|backpack|ledger|trezor|own wallet|personal wallet|private wallet|external wallet|out of (?:my )?candy|off (?:of )?candy|(?:from|off) (?:my )?candy (?:wallet|account|digital|site)|cards? from candy|comics? from candy|(?:nfts?|items?|icons?|collectibles?|stuff|everything) from candy)\b|\b(?:withdraw\w*|export\w*)\b.*\bcandy\b|\bclaim\w*\b(?: \w+){0,3} candy wallet\b|\b(?:connect|link|import|add)\w*\b.*\b(?:candy wallet|(?:phantom|solflare|backpack|wallet) (?:to|with) candy)\b|\bcandy wallet\b.*\b(?:phantom|solflare|export\w*|seed|recovery|transfer button)\b|\btransfer (?:nft )?button\b.*\bcandy\b/,
-    unless: /\b(?:stolen|stole|hack\w*|drain\w*|missing|gone|disappear\w*|vanish\w*|palm|migrat\w*|on solana|to solana|floor|shows?|arrive\w*|buy|buying|buy ?back|royalt\w*|without (?:me|my)|where (?:can|could|do|to)(?: (?:i|you|we))? get)\b/,
+    unless: /\b(?:stolen|stole|hack\w*|drain\w*|missing|gone|disappear\w*|vanish\w*|palm|migrat\w*|on solana|to solana|money|cash|sol|dollars|usd\w*|floor|shows?|arrive\w*|buy|buying|buy ?back|royalt\w*|without (?:me|my)|where (?:can|could|do|to)(?: (?:i|you|we))? get)\b/,
   },
   {
     show: ["venue-candy-wallet-migration-october-2026", "q-candy-moved-to-solana"],
@@ -443,7 +465,8 @@ const ROUTES: readonly Route[] = [
   },
   {
     show: ["q-is-it-still-running", "q-closed-marketplaces"],
-    when: /\b(?:candy|magic ?eden|opensea|tensor|phantom|solflare|backpack|collector ?crypt)\b(?: (?:digital|nft|nfts|site|website|app|wallet|marketplace|page|servers?|api|com|io|trade))? (?:(?:is|are|was|seems?|looks?|currently|right now|just|even|really|completely|totally) )*(?:down|offline|dead|dying|broken|unavailable|having (?:issues|problems|trouble)|(?:not|isnt|wont|doesnt|does not|is not|will not) (?:work\w*|load\w*|open\w*|respond\w*)|still (?:open|up|on|online|live|alive|active|around|here|work|works|working|running|operating|existing|exists?|going|trading|in business|a thing|a marketplace|used))(?: (?:today|tonight|now|right now|at the moment|currently|again|atm|or (?:closed|dead|down|is it|not|what)|for (?:nfts?|solana)|in 202\d))*$/,
+    calm: true,
+    when: /\b(?:candy|magic ?eden|opensea|tensor|phantom|solflare|backpack|collector ?crypt)\b(?: (?:digital|nft|nfts|site|website|app|wallet|marketplace|page|servers?|api|com|io|trade))? (?:(?:is|are|was|seems?|looks?|currently|right now|just|even|really|completely|totally) )*(?:down|offline|dead|dying|broken|unavailable|having (?:issues|problems|trouble)|(?:not|isnt|wont|doesnt|does not|is not|will not) (?:work\w*|load\w*|open\w*|respond\w*)|still (?:open|up|on|online|live|alive|active|around|here|work|works|working|running|operating|existing|exists?|going|trading|in business|a thing|a marketplace|used))(?: (?:today|tonight|now|right now|at the moment|currently|again|atm|or (?:closed|dead|down|is it|not|what)|for (?:nfts?|solana)|in 202\d|or (?:is it |am i |just |only )(?:\w+ ?){1,4}))*$/,
   },
   {
     show: ["q-closed-marketplaces"],
@@ -715,6 +738,24 @@ const SIGNS: Readonly<Record<"other" | "done" | "lost" | "asked" | "secret" | "n
 };
 const OWN = /\b(?:wallet|phantom|solflare|backpack|account|sol|money|funds|balance|nfts?|cards?|things|stuff|coins?|tokens?|collection)\b/;
 
+/**
+ * Signs that an ordinary task is not one: "they say transfer my cards from candy
+ * to phantom before friday or lose them" opened with how to move cards. Wide on
+ * purpose. Without its rule a question gets what it got before the rule was
+ * written, which costs little; a calm answer to somebody being robbed costs all.
+ */
+const UNEASY = new RegExp(
+  // Somebody else is in it, and asks, says or does something.
+  "\\b(?:he|she|him|they|(?:to|gave|give|sent|send|tell|told|paid|pay|trust|let|with) them|guy|gentleman|volunteer|recruiter|helper|manager|trader|man|woman|lady|someone|somebody|stranger|agents?|admins?|mods?|moderators?|staff|experts?|support|helpdesk|customer (?:service|care)|influencer|friend said|buyers?|sellers?|caller|scam\\w*|fraud\\w*|fake|phish\\w*|hack\\w*|thief|thieves)\\b|" +
+  "\\b(?:told|tells?|asks?|asked|asking|says i|said|saying|claims? (?:that|i|to be)|insists?|demands?|wants? (?:me|my|a|the|to|sol|money)|wanted|needs me|sent me|gave me|texted|called me|contacted|messaged|dms?|dmed|emailed|(?:an|the|this|got|from|by|via) (?:\\w+ )?(?:email|mail|text|sms|message|dm|link|call|popup|pop up)|(?<!\\b(?:bots?|alerts?|webhook) (?:for|in|on|to) (?:my |a |the )?)discord|telegram|whatsapp|instagram|facebook|twitter|tiktok|reddit|paypal|qr|offer(?:s|ed) (?:to|me)|being told|like the man|legit)\\b(?! (?:bot|channel|alerts?|server)\\b)|" +
+  "\\b(?:site|website|page|app|bot|wallet|popup|pop up|window|extension|email|message) (?:says|said|asks?|asked|wants?|needs?|told|keeps? asking|shows? i|made me|opened)\\b|" +
+  // A hurry, or money and secrets first.
+  "\\b(?:hurry|urgent\\w*|immediately|asap|last chance|final (?:notice|warning)|expires?|expiring|(?:before|by|until) (?:tonight|tomorrow|today|midnight|noon|monday|tuesday|wednesday|thursday|friday|saturday|sunday)|within \\w+ (?:hours?|minutes?|days?)|(?:hours?|minutes?|mins?) (?:left|to)|or (?:i |else|it |they )?(?:will )?(?:lose|losing|be (?:deleted|burned|gone|locked)))\\b|" +
+  "\\b(?:deposit|upfront|up front|fee first|pay first|first pay|release|unlock\\w*|validat\\w*|verif\\w*|synchroni\\w*|sync|rectify|whitelist\\w*|airdrop\\w*|giveaway|free|reward\\w*|refund (?:form|link|page|team)|recover\\w*|restore|one time code|code (?:i got|they|from)|(?:my|the|a|his|her) code|otp|seed|phrase|private key|secret|12 words|24 words|approv\\w*|sign(?:ed|ing)?|permissions?|remote|screen ?shar\\w*|teamviewer|anydesk)\\b|" +
+  // Something is gone, or happened by itself.
+  "\\b(?:gone|lost|lose|losing|missing|empty|emptied|disappear\\w*|vanish\\w*|stolen|stole|steal\\w*|rob\\w*|took|taken|takes|taking my|drain\\w*|compromised|leaked?|leaves|left my|(?:has|have|had|all|cards?|nfts?|sol|money|it) left|by (?:it|them)sel(?:f|ves)|by themself|on its own|out of nowhere|opened itself|accept themsel\\w*|keeps? going out|going out|not me|(?:not|wasnt) (?:by |done by )?me|not mine|(?:not|isnt) (?:mine|my wallet)|never (?:made|listed|sold|did|signed|sent|asked|got|came|arrived)|(?:i|we) (?:did not|didnt|dont|havent|have not|never) (?:\\w+ )?(?:do|make|made|sign|send|list|sell|approve|order|ask|request|remember|recogni[sz]e|know (?:who|why|this|that|the))|without (?:me|my|asking|permission)|unknown|unauthori[sz]ed|strange|weird|suspicious|sketchy|worried|scared|panic\\w*|help me|locked out|cant get in|suspended|banned|blocked|changed (?:by|to|it|my)|got changed|was changed|were (?:moved|sent|sold|transferred)|was (?:moved|sent|sold|transferred|charged)|who (?:sent|moved|sold|changed|listed)|yesterday|this morning|last night|suddenly|again and again|every time|each time|keeps? (?:taking|charging|moving))\\b",
+);
+
 /** Which safety entry a troubled question needs, and whether before all others; null when nothing in it says trouble. */
 function trouble(q: string): { id: string; first: boolean } | null {
   const has = Object.fromEntries(Object.entries(SIGNS).map(([k, re]) => [k, re.test(q)])) as Record<keyof typeof SIGNS, boolean>;
@@ -825,21 +866,27 @@ const MOST = 3;
 const ROBBED = /украл|украд|взлом|мошен|вкрал|шахра|被盗|被盜|被偷|被骗|被騙|盗号|诈骗|詐騙|盗まれ|詐欺|乗っ取|해킹|도난|사기|سرق|احتيال|اختراق|चोरी|धोख/;
 
 /** Ids of the entries a question is about, best first; empty when no rule knows it. A term on its own ("escrow") is left to the word count. */
+/** Whether a question shows any sign of a loss, a stranger or a hurry. */
+export const uneasy = (topic: string): boolean => UNEASY.test(plain(topic));
+/** Whether an entry is itself a warning, or about a loss. */
+export const isWarning = (id: string): boolean => WARNS.has(id);
+
 export function routesFor(topic: string): string[] {
   if (ROBBED.test(topic.normalize("NFKC").toLowerCase())) return ["q-wallet-drained", "q-is-this-a-scam"];
   const q = plain(topic);
   if (!q.includes(" ")) return [];
   if (PUBLIC.test(q) && !NOT_JUST_PUBLIC.test(q)) return ["q-wallet-is-public", "q-is-this-a-scam"];
   const ids: string[] = [];
+  const troubled = UNEASY.test(q);
   for (const r of ROUTES) {
-    if (!r.when.test(q) || r.unless?.test(q)) continue;
+    if ((troubled && r.calm) || !r.when.test(q) || r.unless?.test(q)) continue;
     // The best of each rule first, then what stands behind it.
     if (!ids.includes(r.show[0]!)) ids.push(r.show[0]!);
     if (ids.length >= MOST) break;
   }
   for (const r of ROUTES) {
     if (ids.length >= MOST) break;
-    if (r.show[0] === ids[0] && r.show[1] && !ids.includes(r.show[1]) && r.when.test(q) && !r.unless?.test(q)) ids.push(r.show[1]);
+    if (!(troubled && r.calm) && r.show[0] === ids[0] && r.show[1] && !ids.includes(r.show[1]) && r.when.test(q) && !r.unless?.test(q)) ids.push(r.show[1]);
   }
   const sign = trouble(q);
   // Something already done outranks "is this a scam", unless only the second is asked.

@@ -1,4 +1,5 @@
-// Every Candy set has three listings on Magic Eden, all held by its escrow.
+// Every Candy set has three listings on Magic Eden, or five when its symbol has
+// an even number of letters, all held by its escrow.
 // No request leaves this computer.
 import "./endpoint-probes.mjs";
 import dns from "node:dns/promises";
@@ -7,9 +8,9 @@ import { address, assetBytes, CORE } from "./core-bytes.mjs";
 const ESCROW = "1BWutmTvYPwDtmw9abTkS4Ssr8no61spGAvW1X6NDix";
 const items = new Map();
 const bookOf = (symbol) =>
-  [1, 2, 3].map((n) => {
+  (symbol.length % 2 ? [1, 2, 3] : [1, 1.01, 1.02, 2, 3]).map((n, i) => {
     const mint = address(`${symbol} ${n}`);
-    const name = `Superman of ${symbol} #${n}`;
+    const name = `Superman of ${symbol} #${i + 1}`;
     items.set(mint, name);
     return { pdaAddress: address(`order ${symbol} ${n}`), tokenMint: mint, tokenAddress: mint, seller: address("a seller of comics"), price: n + (symbol.length % 7) / 10, tokenSize: 1, listingSource: "M2", token: { mintAddress: mint, name, collection: symbol } };
   });

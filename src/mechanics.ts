@@ -51,6 +51,8 @@ export interface MechanicsEntry {
   power?: string;
   /** Who normally holds that authority: owner, update authority, or a program. */
   heldBy?: string;
+  /** Found by a rule in question-routes.ts or by its id, never by counting words: "my nft is not in phantom" shares three with how to leave Candy's wallet. */
+  onlyByRule?: true;
   /** What it means for the person holding the item. Plain words, under 80 words. */
   plain: string;
   /** The wrong conclusion this entry exists to prevent. */
@@ -1238,6 +1240,7 @@ export const MECHANICS: MechanicsEntry[] = [
   },
   {
     id: "q-is-it-still-running",
+    onlyByRule: true,
     category: "question",
     title: "Is Magic Eden, Tensor, OpenSea or Candy down, or closed?",
     plain:
@@ -1301,10 +1304,11 @@ export const MECHANICS: MechanicsEntry[] = [
   },
   {
     id: "q-change-or-cancel-listing",
+    onlyByRule: true,
     category: "question",
     title: "How do I change the price of my listing, or cancel it?",
     plain:
-      "On the marketplace where you made the listing, with the wallet that made it; no other site can cancel it. On OpenSea a Solana listing's price cannot be edited: cancel it, which you sign and pay a small network fee for, and list again at the new price. On Tensor open the ORDERS tab, pick your order and choose Cancel Order & Withdraw. On Magic Eden the item's own page shows what its owner can do.",
+      "On the marketplace where you made the listing, with the wallet that made it; no other site can cancel it. On OpenSea a Solana listing's price cannot be edited: cancel it, which you sign and pay a small network fee for, and list again at the new price. On Tensor open ORDERS on the collection's page, pick your order and choose Cancel Order & Withdraw. On Magic Eden the item's own page shows what its owner can do.",
     pitfall:
       "Keep a little SOL in the wallet, since cancelling needs a network fee too. Afterwards ask get_asset who holds the item: a listed one can sit in the marketplace's account until the listing is cancelled. Check the number of zeros in a new price before you sign, because a price far below the floor is bought within seconds.",
     documented:
@@ -1316,6 +1320,7 @@ export const MECHANICS: MechanicsEntry[] = [
   },
   {
     id: "q-transaction-failed",
+    onlyByRule: true,
     category: "question",
     title: "Why did my purchase or transaction fail, and did it cost me anything?",
     plain:
@@ -1604,15 +1609,16 @@ export const MECHANICS: MechanicsEntry[] = [
   },
   {
     id: "q-candy-to-own-wallet",
+    onlyByRule: true,
     category: "question",
     title: "How do I get my cards or comics out of my Candy wallet, into Phantom or another wallet of mine?",
     venue: "candy",
     plain:
-      "First claim the new Candy wallet at wallet.candy.io, with the email of your Candy account and the one-time code that is sent to it; Candy has set no deadline for that. Candy has said items can then be sent to any Solana wallet. On 30 October 2026 the Transfer NFT button still said Coming Soon, and none of its posts read here says it has been turned on, so look for the button in the wallet itself. Connecting the wallet to Magic Eden, OpenSea or Tensor to sell has worked since 6 November.",
+      "First claim the new Candy wallet at wallet.candy.io, with your Candy account's email and the one-time code sent to it; claiming has no deadline. Candy has said items can then go to any Solana wallet. On 30 October 2026 its Transfer NFT button still said Coming Soon, and no post read here says it is on, so look in the wallet itself. Connecting the wallet to Magic Eden, OpenSea or Tensor to sell works since 6 November.",
     pitfall:
-      "Candy says it never asks for the one-time code or for a recovery phrase, and that its sign-in has no seed phrase, so a page or a person asking for either is after your cards. Its posts do not say whether the wallet's key can be exported. When sending does work, send one cheap item first and compare the whole address. A card that was never moved to Solana cannot be sent at all: see when Candy moved to Solana.",
+      "There is no private key to export: Candy says nobody holds it, \"not even you\", so an offer to export or recover it is a theft. Type the one-time code only at wallet.candy.io, and give it, or a recovery phrase, to nobody. Send one cheap item first and compare the whole address. A card never moved to Solana cannot be sent; Candy has said that move can be asked for up until 31 December 2026.",
     documented:
-      "Candy's post of 23 October 2026 lists transfers to other wallets as the last step, with no date. Its post of 6 November explains the connection to marketplaces, and the one of 17 November about its new site does not mention sending.",
+      "Candy's post of 22 October 2026 has \"No private keys, by design\". Its post of 23 October lists transfers to other wallets as the last step, with no date. Its post of 6 November explains the connection to marketplaces, and the one of 17 November about its new site does not mention sending.",
     verified: true,
     source: "https://blog.candy.io/candy-community-update-your-new-candy-wallet-is-ready-to-claim/",
     sourceRead: "2026-12-25",
@@ -2597,7 +2603,7 @@ export function explainMechanics(topic: string): MechanicsEntry[] {
 
   const scored: { entry: MechanicsEntry; score: number }[] = [];
   for (const entry of MECHANICS) {
-    if (exactIds.has(entry.id)) continue;
+    if (exactIds.has(entry.id) || entry.onlyByRule) continue;
     // Keywords are joined with a separator no word contains, so a phrase can
     // match inside one keyword but never across two of them.
     const keys = entry.keywords.map((k) => wordsOf(k)).join("|");

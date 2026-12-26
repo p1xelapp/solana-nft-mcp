@@ -226,9 +226,20 @@ const SHOWING: ReadonlySet<string> = new Set("here heres here's this it is its i
  * matter. Word by word, as one pattern for all of it is the kind that can hang.
  */
 const justShown = (before: string): boolean =>
-  (before.split(/[.!?\n:;,|\]]/).pop() ?? "").toLowerCase().replaceAll("\u2019", "'").split(/[^\p{L}\p{N}']+/u).every((w) => w === "" || SHOWING.has(w));
-/** And only a remark between the words and the characters: "Private key, phantom: ...", "my private key, please check ...". In "can i restore 7abc..." they are what is asked about. */
-const SAID_OF_IT = /^(?![^]*(?<!\p{L})(?:restore|recover|move|sell|owns?|into|if|does|about|with|take|get|save|same)\s{1,3}$)[^\p{L}\p{N}]*(?:$|[,.;:!?\n]|(?:can|could|what|whats|check|look|how|please|pls|who|and|so|it)(?!\p{L}))(?![^]*\b(?:but|address|wallet (?:is|was)|lost|stolen|leaked|hacked|to (?:sell|list|buy|see|unlock|open|get|claim|move|send))\b)/iu;
+  (before.split(/[.!?\n:;,|\]]/).pop() ?? "").toLowerCase().replaceAll("\u2019", "'").split(/[^\p{L}\p{N}']+/u).every((w) => { const bare = w.replace(/^'+|'+$/g, ""); return bare === "" || SHOWING.has(bare); });
+/** And only a remark between the words and the characters: "Private key, phantom: ...", "my private key, please check ...". */
+const SAID_OF_IT = /^[^\p{L}\p{N}]*(?:$|[,.;:!?\n]|(?:can|could|what|whats|check|look|how|please|pls|who|and|so|it)(?!\p{L}))(?![^]*\b(?:but|address|wallet (?:is|was)|lost|stolen|leaked|hacked|to (?:sell|list|buy|see|unlock|open|get|claim|move|send))\b)/iu;
+
+const ANY_KEY = new RegExp(A_KEY, "iu");
+/**
+ * "I have my recovery phrase, can i restore 7abc...", "my private key question: who owns ...": the phrase is there, and
+ * the characters are asked about. Only about the word itself, and only while no other word for a key stands before it:
+ * "key question: here is my private key, please check ..." hands one over.
+ */
+const askedAbout = (first: string, rest: string): boolean =>
+  !ANY_KEY.test(first) &&
+  (/^\s{1,3}question[^\p{L}\p{N}]{1,3}(?:who owns|what is|whats)\s{1,3}$/iu.test(rest) ||
+    (/\bhave (?:my|the|a) $/i.test(first) && /^[^\p{L}\p{N}]{1,3}(?:can i (?:restore|recover)|how do i get)\s{1,3}$/iu.test(rest)));
 
 function saidToBeAKey(t: string): boolean {
   for (const m of t.matchAll(/(?<![1-9A-HJ-NP-Za-km-z])(?:[1-9A-HJ-NP-Za-km-z]{42,44}|[1-9A-HJ-NP-Za-km-z]{78,92})(?![1-9A-HJ-NP-Za-km-z])/g)) {
@@ -241,7 +252,7 @@ function saidToBeAKey(t: string): boolean {
     if (ahead && STRAIGHT_AFTER.test(ahead[1]!) && !LOST.test(before.slice(0, ahead.index))) return true;
     // "I have my seed phrase but 7abc... is not in the list", "my key to unlock 7abc...": the sentence went on.
     const clause = lastClause(before);
-    const stillTheKey = ahead && ((KEY_BEFORE.test(clause) && !isForAnother(clause)) || (justShown(before.slice(0, ahead.index)) && SAID_OF_IT.test(ahead[1]!)));
+    const stillTheKey = ahead && ((KEY_BEFORE.test(clause) && !isForAnother(clause)) || (justShown(before.slice(0, ahead.index)) && SAID_OF_IT.test(ahead[1]!) && !askedAbout(before.slice(0, ahead.index), ahead[1]!)));
     if (stillTheKey && !NOT_HERE.test(before.slice(0, ahead.index)) && (KEY_OF_A_WALLET.test(ahead[1]!) || !(AN_ADDRESS.test(ahead[1]!) || THEN_AN_ADDRESS.test(before.slice(ahead.index)) || IS_THE_WALLET.test(after)))) return true;
     const behind = KEY_BEHIND.exec(after);
     if (behind && ONLY_JOINING.test(behind[1]!) && !GONE.test(behind[2]!) && !IS_A_WALLET.test(behind[1]!)) return true;

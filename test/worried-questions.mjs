@@ -251,7 +251,7 @@ await check("the running server gives the pointer, and its description names the
     assert.ok(!/Nothing here mentions/.test(JSON.stringify(plain)));
     // A question about facts gets the way to the facts, and not "what follows matched" with nothing behind it.
     const whales = (await client.callTool({ name: "explain_mechanics", arguments: { topic: "who are the biggest whales in mad lads" } })).structuredContent;
-    assert.match(whales.summary, /^No entry here answers this\. .*get_collection_holders for who holds the most/);
+    assert.match(whales.summary, /^Who holds the most is a fact to look up: get_collection_holders/);
   } finally {
     await client.close();
   }

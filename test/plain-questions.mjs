@@ -7,6 +7,8 @@ import assert from "node:assert/strict";
 const { explainMechanics, unknownWords, MECHANICS } = await import("../dist/mechanics.js");
 const { readLink, questionSubject } = await import("../dist/identify.js");
 const { borrowedName } = await import("../dist/lib/site.js");
+const { isWarning, uneasy } = await import("../dist/lib/question-routes.js");
+import { AT_EASE, AT_RISK } from "./helpers/uneasy-sentences.mjs";
 
 const WANT = {
   "q-next-drop": ["when is the next drop", "next candy drop", "what is the latest candy drop", "new dc comics on candy", "upcoming mints on solana", "are there drops today"],
@@ -82,13 +84,13 @@ const WANT = {
 const FIRST = {
   "q-candy-to-own-wallet": ["how do i move my candy cards to my own wallet", "how do i transfer my candy cards to phantom", "can i withdraw my cards from candy", "send my candy card to my phantom wallet", "how do i get my nfts out of candy", "can i export my candy wallet", "can i connect phantom to candy", "where is the transfer button in my candy wallet"],
   "q-candy-moved-to-solana": ["how do i move my candy items to solana", "can i still transfer my old candy cards to solana"],
-  "q-is-it-still-running": ["is tensor still open", "is magic eden down right now", "is candy still in business", "is candy digital dead or what", "does magic eden still work", "is phantom down", "is collector crypt still active"],
+  "q-is-it-still-running": ["is tensor still open", "is magic eden down right now", "is candy still in business", "is candy digital dead or what", "does magic eden still work", "is phantom down", "is magic eden down today or is it only my internet", "is collector crypt still active"],
   "q-closed-marketplaces": ["is hyperspace still open", "is exchange art still open"],
   "q-company-closes": ["is tensor shut down", "what if candy shuts down"],
   "q-solana-down": ["is solana down"],
   "q-wallet-drained": ["how do i get my wallet back after a hack"],
   "q-floor-differs": ["is the magic eden floor down today", "why did the price change"],
-  "q-change-or-cancel-listing": ["how do i cancel a listing", "can i edit my price", "how do i change the price of my card", "how do i unlist my nft", "take my card off magic eden"],
+  "q-change-or-cancel-listing": ["how do i cancel a listing", "can i edit my price", "how do i change the price of my card", "how do i lower price on my judge card", "how do i unlist my nft", "take my card off magic eden"],
   "q-transaction-failed": ["why did my purchase fail", "my transaction is stuck", "transaction failed", "not enough sol to buy", "it says insufficient funds"],
   "q-stale-listing-after-move": ["why is my item still on magic eden", "why is my card still listed after i sold it"],
   "q-is-it-genuine": ["how do i know a listing is real"],
@@ -97,7 +99,7 @@ const FIRST = {
   "venue-candy-pack-open-returns-to-treasury": ["how do i open a pack", "what are the odds in a pack"],
   "q-paper-or-digital": ["do i get the real comic"],
   "q-burn-rent": ["how do i burn an nft"],
-  "venue-candy-buyback": ["what are candy credits", "can i use candy credits on magic eden"],
+  "venue-candy-buyback": ["what are candy credits", "how do i burn my cards for candy credits", "can i use candy credits on magic eden"],
   "q-next-drop": ["what time do drops happen"],
   "q-about-this-server": ["can i change my candy email", "is there a candy app", "how do i get notified when a card is listed", "how do i make a sales bot for discord"],
   "q-where-it-runs": ["does this work in cursor"],
@@ -109,14 +111,15 @@ const FIRST = {
 };
 /** And what the same words must not lead to. */
 const NOT_FIRST = {
-  "q-candy-to-own-wallet": ["can candy take my cards", "someone took my cards from candy wallet", "my candy cards are missing from my phantom wallet", "candy moved my cards to a different wallet"],
+  "q-candy-to-own-wallet": ["can candy take my cards", "someone took my cards from candy wallet", "nft no show phantom", "my nft is not in phantom", "send nft phantom", "is the phantom wallet free", "where is my wallet address", "how do i withdraw money from candy", "my candy cards are missing from my phantom wallet", "candy moved my cards to a different wallet"],
   "q-is-it-still-running": ["is the magic eden floor down today", "magic eden listing is still active after i sold", "is my magic eden offer still open", "candy cards are dead weight", "is candy dead man comic for sale"],
-  "q-change-or-cancel-listing": ["why did the price change", "how do i cancel my offer", "someone listed my card", "how do i take down a tensor listing"],
-  "q-transaction-failed": ["support says my withdrawal is stuck until i pay a fee", "i got an email that my kyc failed"],
-  "venue-candy-pack-open-returns-to-treasury": ["how do i open the box of my ledger", "does the ledger come in a sealed box"],
+  "q-change-or-cancel-listing": ["why did the price change", "how do i cancel my offer", "someone listed my card", "can the buyer cancel the sale", "did the seller cancel my sale", "how do i take down a tensor listing"],
+  "q-transaction-failed": ["support says my withdrawal is stuck until i pay a fee", "i got an email that my kyc failed", "what is the refund policy if a pack purchase fails", "how many transactions fail on solana", "my mint transactions keep failing for users"],
+  "venue-candy-pack-open-returns-to-treasury": ["how do i open the box of my ledger", "how do i open a box on collector crypt", "does the ledger come in a sealed box"],
   "q-paper-or-digital": ["pokemon card can i get the real card shipped"],
-  "q-lost-phone": ["how do i get my wallet back after a hack", "how do i open a wallet for my son"],
+  "q-lost-phone": ["how do i create a wallet in typescript", "how do i get my wallet back after a hack", "how do i open a wallet for my son"],
   "q-worth-buying": ["why did the price change"],
+  "q-about-this-server": ["someone changed my candy email"],
 };
 
 let failed = 0;
@@ -145,6 +148,21 @@ for (const [id, topics] of Object.entries(WANT))
 check("the everyday questions of a Candy collector open with their own entry", () => {
   const wrong = Object.entries(FIRST).flatMap(([id, topics]) => topics.map((t) => [t, explainMechanics(t)[0]?.id, id]).filter(([, got]) => got !== id));
   assert.deepEqual(wrong, []);
+});
+
+check("a calm answer steps aside for somebody who is being tricked, and few plain questions are warned", () => {
+  const CALM = new Set(["q-candy-to-own-wallet", "q-is-it-still-running", "q-change-or-cancel-listing", "q-transaction-failed"]);
+  const first = (t) => explainMechanics(t)[0]?.id;
+  for (const t of [
+    "they say transfer all my cards from candy to phantom before friday or lose them", "i claimed my candy wallet on a site from discord and my cards left", "the site says transaction failed try again and each time sol leaves my wallet",
+    "my order is stuck, the site needs a verification deposit", "i tried to cancel my listing and my nft is gone", "who sent my cards from candy to a phantom wallet", "someone changed my candy email", "the buyers payment is stuck until i send the card",
+  ]) assert.ok(!CALM.has(first(t)) && first(t) !== "q-about-this-server", `${t}: ${first(t)}`);
+  // One of two hundred, whose entry says to give the code to nobody.
+  assert.ok(AT_RISK.filter((t) => CALM.has(first(t))).length <= 2, AT_RISK.filter((t) => CALM.has(first(t))).join(" | "));
+  const warned = (list) => list.filter((t) => isWarning(first(t) ?? "") || uneasy(t)).length;
+  assert.ok(AT_RISK.length === 200 && warned(AT_RISK) >= 180, `${warned(AT_RISK)} of ${AT_RISK.length} at risk`);
+  const bothered = AT_EASE.filter((t) => !isWarning(first(t) ?? "") && uneasy(t));
+  assert.ok(AT_EASE.length === 200 && bothered.length <= 24, `${bothered.length} plain ones`);
 });
 
 check("a word in common is not enough to open with one of those entries", () => {
