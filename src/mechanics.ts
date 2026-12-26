@@ -1237,6 +1237,22 @@ export const MECHANICS: MechanicsEntry[] = [
     keywords: ["marketplaces", "which marketplaces", "what marketplaces", "marketplace", "where to sell", "sell my nft", "where can i sell", "besides magic eden", "other than magic eden", "alternatives to magic eden", "coverage", "supported marketplaces"],
   },
   {
+    id: "q-is-it-still-running",
+    category: "question",
+    title: "Is Magic Eden, Tensor, OpenSea or Candy down, or closed?",
+    plain:
+      "get_source_status tries the sources this server reads, Magic Eden among them, and says which of them answer right now. get_recent_sales gives the date and the marketplace of a collection's last sales, and a sale from today is the best sign that a marketplace is alive. For Candy, ask search_collections for \"newest Candy collections\": it dates the latest ones.",
+    pitfall:
+      "This server reads a marketplace's public data and not its website or app, so one can fail while the other works. While a site is down your items stay where they are. A message that a marketplace is closing and that you must move your items through its link is a common way to empty wallets: open the site by an address you already know.",
+    documented: "Collector Crypt, Candy and the wallet apps are not among the sources tried: their own pages or social accounts say whether they are working.",
+    observed:
+      "On 25 December 2026 Magic Eden, Tensor and OpenSea each had Mad Lads for sale, and Candy's newest sets were dated 23 December.",
+    verified: true,
+    source: "https://github.com/p1xelapp/solana-nft-mcp#readme",
+    sourceRead: "2026-12-25",
+    keywords: ["still open", "still in business", "still around", "still working", "site down", "offline", "outage"],
+  },
+  {
     id: "q-closed-marketplaces",
     category: "question",
     title: "Marketplaces that have closed: Exchange Art, Hyperspace, Formfunction",
@@ -1282,6 +1298,36 @@ export const MECHANICS: MechanicsEntry[] = [
     source: "https://docs.tensor.trade/trade/fees-and-royalties.md",
     sourceRead: "2026-12-23",
     keywords: ["how to buy", "buy an nft", "buy a nft"],
+  },
+  {
+    id: "q-change-or-cancel-listing",
+    category: "question",
+    title: "How do I change the price of my listing, or cancel it?",
+    plain:
+      "On the marketplace where you made the listing, with the wallet that made it; no other site can cancel it. On OpenSea a Solana listing's price cannot be edited: cancel it, which you sign and pay a small network fee for, and list again at the new price. On Tensor open the ORDERS tab, pick your order and choose Cancel Order & Withdraw. On Magic Eden the item's own page shows what its owner can do.",
+    pitfall:
+      "Keep a little SOL in the wallet, since cancelling needs a network fee too. Afterwards ask get_asset who holds the item: a listed one can sit in the marketplace's account until the listing is cancelled. Check the number of zeros in a new price before you sign, because a price far below the floor is bought within seconds.",
+    documented:
+      "OpenSea's help page of 2 September 2026: the item returns in the same transaction, the deposit goes back to whoever paid it, and listings are cancelled one at a time. Tensor's page \"Closing an Order\" gives the steps above and names no cost.",
+    verified: true,
+    source: "https://support.opensea.io/en/articles/16779895-how-do-i-cancel-a-solana-listing-or-change-the-price",
+    sourceRead: "2026-12-25",
+    keywords: ["edit price", "lower my price", "cancel listing", "cancel a listing", "delist", "unlist", "take down my listing", "remove my listing"],
+  },
+  {
+    id: "q-transaction-failed",
+    category: "question",
+    title: "Why did my purchase or transaction fail, and did it cost me anything?",
+    plain:
+      "The usual reasons: the wallet held too little SOL for the price, the fees and the network; somebody else bought the item, or its seller took it down, while you were paying; the transaction ran out of time, since one is only valid for about a minute; or the network was busy. When a transaction fails, neither the item nor the price moves. If the network had processed it, the small network fee is spent.",
+    pitfall:
+      "Look before you try again, so that you do not pay twice: get_wallet_activity shows what your address did, and get_asset says who holds the item now. A listing can also be dead: find_listings checks on chain whether the seller still has the item. Nobody has to \"release\" or \"validate\" a failed purchase for a fee; that is a fraud.",
+    documented:
+      "OpenSea's help page of 2 September 2026 gives these reasons, and says that a spinner still turning after a minute usually means it failed. Phantom's page on network fees says the fee of a processed transaction that fails is not paid back.",
+    verified: true,
+    source: "https://support.opensea.io/en/articles/16779845-what-if-my-solana-transaction-fails",
+    sourceRead: "2026-12-25",
+    keywords: ["transaction failed", "purchase failed", "failed", "fail", "transaction expired", "stuck", "pending", "not enough sol", "insufficient", "error buying", "did not go through"],
   },
   {
     id: "q-paper-or-digital",
@@ -1555,6 +1601,22 @@ export const MECHANICS: MechanicsEntry[] = [
     source: "https://decrypt.co/114856/coachella-tomorrowland-solana-nfts-stuck-ftx",
     sourceRead: "2026-12-24",
     keywords: ["shuts down", "shut down", "shutdown", "goes bankrupt", "bankrupt", "bankruptcy", "out of business", "goes away", "disappears", "company closes", "ftx", "servers go down", "still exist"],
+  },
+  {
+    id: "q-candy-to-own-wallet",
+    category: "question",
+    title: "How do I get my cards or comics out of my Candy wallet, into Phantom or another wallet of mine?",
+    venue: "candy",
+    plain:
+      "First claim the new Candy wallet at wallet.candy.io, with the email of your Candy account and the one-time code that is sent to it; Candy has set no deadline for that. Candy has said items can then be sent to any Solana wallet. On 30 October 2026 the Transfer NFT button still said Coming Soon, and none of its posts read here says it has been turned on, so look for the button in the wallet itself. Connecting the wallet to Magic Eden, OpenSea or Tensor to sell has worked since 6 November.",
+    pitfall:
+      "Candy says it never asks for the one-time code or for a recovery phrase, and that its sign-in has no seed phrase, so a page or a person asking for either is after your cards. Its posts do not say whether the wallet's key can be exported. When sending does work, send one cheap item first and compare the whole address. A card that was never moved to Solana cannot be sent at all: see when Candy moved to Solana.",
+    documented:
+      "Candy's post of 23 October 2026 lists transfers to other wallets as the last step, with no date. Its post of 6 November explains the connection to marketplaces, and the one of 17 November about its new site does not mention sending.",
+    verified: true,
+    source: "https://blog.candy.io/candy-community-update-your-new-candy-wallet-is-ready-to-claim/",
+    sourceRead: "2026-12-25",
+    keywords: ["out of candy", "candy to phantom", "candy wallet", "wallet.candy.io", "claim my candy wallet", "withdraw from candy", "export candy wallet", "transfer nft button", "own wallet"],
   },
   {
     id: "q-candy-moved-to-solana",

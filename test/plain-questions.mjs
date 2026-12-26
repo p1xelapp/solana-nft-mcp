@@ -78,6 +78,47 @@ const WANT = {
   "standard-inscription": ["what are inscriptions", "inscription number", "solana ordinals"],
 };
 
+/** The entry that has to stand first. */
+const FIRST = {
+  "q-candy-to-own-wallet": ["how do i move my candy cards to my own wallet", "how do i transfer my candy cards to phantom", "can i withdraw my cards from candy", "send my candy card to my phantom wallet", "how do i get my nfts out of candy", "can i export my candy wallet", "can i connect phantom to candy", "where is the transfer button in my candy wallet"],
+  "q-candy-moved-to-solana": ["how do i move my candy items to solana", "can i still transfer my old candy cards to solana"],
+  "q-is-it-still-running": ["is tensor still open", "is magic eden down right now", "is candy still in business", "is candy digital dead or what", "does magic eden still work", "is phantom down", "is collector crypt still active"],
+  "q-closed-marketplaces": ["is hyperspace still open", "is exchange art still open"],
+  "q-company-closes": ["is tensor shut down", "what if candy shuts down"],
+  "q-solana-down": ["is solana down"],
+  "q-wallet-drained": ["how do i get my wallet back after a hack"],
+  "q-floor-differs": ["is the magic eden floor down today", "why did the price change"],
+  "q-change-or-cancel-listing": ["how do i cancel a listing", "can i edit my price", "how do i change the price of my card", "how do i unlist my nft", "take my card off magic eden"],
+  "q-transaction-failed": ["why did my purchase fail", "my transaction is stuck", "transaction failed", "not enough sol to buy", "it says insufficient funds"],
+  "q-stale-listing-after-move": ["why is my item still on magic eden", "why is my card still listed after i sold it"],
+  "q-is-it-genuine": ["how do i know a listing is real"],
+  "q-lost-phone": ["how do i set up a phantom wallet", "how do i create a solana wallet"],
+  "venue-candy-sealed-item": ["what is a sealed pack"],
+  "venue-candy-pack-open-returns-to-treasury": ["how do i open a pack", "what are the odds in a pack"],
+  "q-paper-or-digital": ["do i get the real comic"],
+  "q-burn-rent": ["how do i burn an nft"],
+  "venue-candy-buyback": ["what are candy credits", "can i use candy credits on magic eden"],
+  "q-next-drop": ["what time do drops happen"],
+  "q-about-this-server": ["can i change my candy email", "is there a candy app", "how do i get notified when a card is listed", "how do i make a sales bot for discord"],
+  "q-where-it-runs": ["does this work in cursor"],
+  "q-which-marketplaces": ["how do i get an opensea key", "why does it say opensea is off"],
+  "q-who-gets-paid": ["how do creators get paid"],
+  "q-refund-or-undo": ["i sent sol to an nft address"],
+  "q-how-to-sell": ["how long does a sale take"],
+  "q-how-to-buy": ["where can i get a card from candy digital"],
+};
+/** And what the same words must not lead to. */
+const NOT_FIRST = {
+  "q-candy-to-own-wallet": ["can candy take my cards", "someone took my cards from candy wallet", "my candy cards are missing from my phantom wallet", "candy moved my cards to a different wallet"],
+  "q-is-it-still-running": ["is the magic eden floor down today", "magic eden listing is still active after i sold", "is my magic eden offer still open", "candy cards are dead weight", "is candy dead man comic for sale"],
+  "q-change-or-cancel-listing": ["why did the price change", "how do i cancel my offer", "someone listed my card", "how do i take down a tensor listing"],
+  "q-transaction-failed": ["support says my withdrawal is stuck until i pay a fee", "i got an email that my kyc failed"],
+  "venue-candy-pack-open-returns-to-treasury": ["how do i open the box of my ledger", "does the ledger come in a sealed box"],
+  "q-paper-or-digital": ["pokemon card can i get the real card shipped"],
+  "q-lost-phone": ["how do i get my wallet back after a hack", "how do i open a wallet for my son"],
+  "q-worth-buying": ["why did the price change"],
+};
+
 let failed = 0;
 {
   const source = (await import("node:fs")).readFileSync(new URL("../src/index.ts", import.meta.url), "utf8").replaceAll("\r\n", "\n");
@@ -100,6 +141,16 @@ for (const [id, topics] of Object.entries(WANT))
     const wrong = topics.map((t) => [t, explainMechanics(t).slice(0, 2).map((e) => e.id)]).filter(([, got]) => !got.includes(id));
     assert.deepEqual(wrong, []);
   });
+
+check("the everyday questions of a Candy collector open with their own entry", () => {
+  const wrong = Object.entries(FIRST).flatMap(([id, topics]) => topics.map((t) => [t, explainMechanics(t)[0]?.id, id]).filter(([, got]) => got !== id));
+  assert.deepEqual(wrong, []);
+});
+
+check("a word in common is not enough to open with one of those entries", () => {
+  const wrong = Object.entries(NOT_FIRST).flatMap(([id, topics]) => topics.filter((t) => explainMechanics(t)[0]?.id === id));
+  assert.deepEqual(wrong, []);
+});
 
 check("whether a card is genuine is answered by how to check it, not by wash trading", () => {
   for (const t of ["how do I know if my card is fake", "is my card real", "is this NFT genuine", "fake", "are my cards authentic"]) assert.equal(explainMechanics(t)[0]?.id, "q-is-it-genuine", t);

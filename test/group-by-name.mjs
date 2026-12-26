@@ -1,0 +1,109 @@
+// "What is the cheapest Superman comic", "was ist der floor von okay bears":
+// a character is on items in many sets, and a name can stand in any sentence.
+// The answers opened with "Nothing matched", and the sets called Superman came
+// last of 278.
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const build = path.resolve(process.argv[2] || path.join(here, ".."));
+const preload = pathToFileURL(path.join(here, "helpers", "group-names-preload.mjs")).href;
+const { nameOnItems, collectionNamedIn } = await import(pathToFileURL(path.join(build, "dist", "identify.js")).href);
+let passed = 0;
+let failed = 0;
+async function check(name, fn) {
+  try {
+    await fn();
+    passed++;
+    console.log(`PASS  ${name}`);
+  } catch (e) {
+    failed++;
+    console.error(`FAIL  ${name}: ${e instanceof Error ? e.message.slice(0, 700) : String(e)}`);
+  }
+}
+
+await check("the name on a card or a comic is told from the words around it", () => {
+  for (const [q, name, comic] of [
+    ["cheapest aaron judge card", "aaron judge", false], ["any ohtani cards for sale", "ohtani", false], ["cheapest mike trout icon", "mike trout", false], ["whats the cheapest shohei ohtani card right now", "shohei ohtani", false],
+    ["cheapest superman comic", "superman", true], ["anyone selling a wonder woman comic under 1 sol", "wonder woman", true], ["lowest price harley quinn comic", "harley quinn", true],
+  ]) assert.deepEqual(nameOnItems(q), { name, comic }, q);
+  for (const q of ["how do i sell my cards", "is my card worth anything", "what is a card worth", "trading cards", "rare comics", "candy digital cards", "mlb cards", "dc comics", "does candy make cards", "where did my batman comic go", "most expensive card ever sold on candy", "mad lads"]) assert.equal(nameOnItems(q), null, q);
+});
+await check("a well-known project is found in a sentence of any language, and none in an everyday one", () => {
+  for (const q of ["ist der floor von okay bears", "cual es el floor de okay bears", "okay bears taban fiyat", "cuanto vale un okay bear", "okay bears\u306e\u6700\u4f4e\u4fa1\u683c", "\u043a\u0430\u043a\u0430\u044f \u0446\u0435\u043d\u0430 \u0443 okay bears"]) assert.equal(collectionNamedIn(q)?.symbol, "okay_bears", q);
+  for (const [q, symbol] of [["quel est le floor de mad lads", "mad_lads"], ["famous fox federation kaufen", "famous_fox_federation"], ["je veux acheter un claynosaurz pas cher", "claynosaurz"]]) assert.equal(collectionNamedIn(q)?.symbol, symbol, q);
+  for (const q of ["how do i put my nft on the market", "i cant see my nft in my wallet after i bought it", "what happens if the site goes down", "why is the sky blue today", "my friend sent me a link", "tell me something about the best art on solana",
+    // Names in Magic Eden's directory, every one of them, and words of another alphabet that vanished and left "X".
+    "one piece of cake", "send it to me", "is it worth to sell my old collection", "what is a blue chip nft worth", "cost to send it", "\u043c\u043e\u0439 \u043a\u043e\u0448\u0435\u043b\u0451\u043a X", "see https://example.com/a"]) assert.equal(collectionNamedIn(q), null, q);
+  // One that is only in the directory needs a word for a price beside it.
+  assert.equal(collectionNamedIn("was ist der floor von cook.fun drip collectibles")?.symbol, "cookfun_drip_collectibles");
+  assert.equal(collectionNamedIn("i dreamt of cook.fun drip collectibles"), null);
+  assert.equal(collectionNamedIn("was ist der floor von cook.fun drip collectibles", true), null);
+  // The longer name is another project.
+  assert.notEqual(collectionNamedIn("was ist der floor von anti okay bears")?.symbol, "okay_bears");
+});
+
+const home = fs.mkdtempSync(path.join(os.tmpdir(), "solana-nft-mcp-group-"));
+const env = { HOME: home, USERPROFILE: home, SOLANA_NFT_MCP_NO_AUTO_KEYS: "1", SOLANA_NFT_MCP_NO_UPDATE_CHECK: "1" };
+for (const k of ["PATH", "Path", "SystemRoot", "SYSTEMROOT", "TEMP", "TMP"]) if (process.env[k]) env[k] = process.env[k];
+const client = new Client({ name: "group-by-name-test", version: "1" }, { capabilities: {} });
+await client.connect(new StdioClientTransport({ command: process.execPath, args: ["--import", preload, path.join(build, "dist", "index.js")], env, stderr: "ignore" }));
+const ask = async (name, args) => (await client.callTool({ name, arguments: args }, undefined, { timeout: 90_000 })).structuredContent;
+
+await check("the sets known by the name come first, and the next call goes on where this one stopped", async () => {
+  const one = await ask("find_in_group", { group: "DC", nameContains: "Superman", batch: 9 });
+  const two = await ask("find_in_group", { group: "DC", nameContains: "Superman", batch: 2, startAt: one.nextStartAt });
+  const names = [...one.scanned, ...two.scanned].map((s) => s.collection);
+  assert.equal(names.length, 11);
+  assert.equal(new Set(names).size, 11, "no set twice");
+  for (const n of names) assert.match(n, /superman/i);
+  assert.match(one.summary, /known by "Superman" are read first\. The other \d+ are not read yet: call again with the same nameContains and startAt 9\./, one.summary);
+  // 27 rows were found, and 24 are plenty; what was left out is counted.
+  assert.equal(one.matches.length, 24);
+  assert.equal(one.matchesLeftOut.count, 3);
+  assert.match(one.summary, /27 listing\(s\) have that name, and 24 are shown, cheapest first/, one.summary);
+  const prices = one.matches.map((m) => m.priceSol);
+  assert.deepEqual(prices, [...prices].sort((a, b) => a - b));
+  assert.equal(two.matchesLeftOut, undefined);
+});
+await check("without a name the order is the list's own, and every row is there", async () => {
+  const d = await ask("find_in_group", { group: "DC", serials: [1], batch: 3 });
+  assert.equal(d.matches.length, 3);
+  assert.doesNotMatch(d.summary, /read first|same nameContains/, d.summary);
+});
+await check("a player and a character get the call that finds them, and a name in a sentence is pointed at", async () => {
+  const card = await ask("identify", { query: "whats the cheapest aaron judge card right now" });
+  assert.match(card.summary, /^No collection called .* was found\. If "aaron judge" is a player, .*find_in_group with group "MLB" and nameContains "aaron judge".*symbol "collector_crypt"/, card.summary);
+  assert.equal(card.suggestedNextTools[0], "find_in_group");
+  const comic = await ask("identify", { query: "cheapest superman comic" });
+  assert.match(comic.summary, /group "DC" and nameContains "superman"/, comic.summary);
+  assert.doesNotMatch(comic.summary, /collector_crypt/);
+  const german = await ask("identify", { query: "was ist der floor von okay bears" });
+  assert.match(german.summary, /there is a collection called "Okay Bears" in it \(okay_bears on Magic Eden\): get_collection_stats/, german.summary);
+  assert.equal(german.suggestedNextTools[0], "get_collection_stats");
+});
+await check("a question about facts is sent to the tool that knows, and one about how things work is not", async () => {
+  for (const [q, tool] of [
+    ["who is the biggest candy collector", "get_collection_holders"], ["who are the biggest whales in mad lads", "get_collection_holders"], ["how do i see all sales of a wallet", "get_wallet_activity"], ["how do i track a wallet", "get_wallet_activity"],
+    ["how do i find out when i bought my mad lad", "get_wallet_activity"], ["which mad lads are listed below 10 sol", "find_listings"], ["what happened to degods", "get_collection_stats"], ["is claynosaurz still active", "get_collection_stats"],
+  ]) {
+    const d = await ask("explain_mechanics", { topic: q });
+    assert.equal(d.suggestedNextTools?.[0], tool, q);
+    assert.match(d.summary, /is a fact to look up/, q);
+    assert.ok(d.entries.length <= 1, q);
+  }
+  for (const q of ["what is a whale", "how do i sell my candy cards", "collector crypt instant buyback", "is magic eden down", "what is a pnft", "do i pay taxes on my sales", "someone stole all my mad lads"]) {
+    const d = await ask("explain_mechanics", { topic: q });
+    assert.doesNotMatch(d.summary, /is a fact to look up/, q);
+    assert.equal(d.suggestedNextTools, undefined, q);
+  }
+});
+await client.close();
+fs.rmSync(home, { recursive: true, force: true });
+console.log(`group-by-name: ${passed} passed, ${failed} failed`);
+process.exit(failed === 0 ? 0 : 1);

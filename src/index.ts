@@ -31,9 +31,10 @@ import { foldName, nameHas } from "./lib/item-name.js";
 import { BOOK_TOO_LARGE, floorOf, LISTING_VENUES, listingFeeNote, listingSentence, listingsBy, listingVenueOf, openToAll, readBook, readListing, unreadSentence, VENUE_KEYS, withBookQuotes, type BookRead, type ChainListing, type ListingVenue } from "./lib/chain-listings.js";
 import { GLOSSARY, PRESENTATION_RULES } from "./glossary.js";
 import { namesOf, wordAsked } from "./words.js";
-import { entryText, heldBack, identify, newerThanTheList, questionSubject, idInside, readLink, strangeSiteIn, INSIDE_A_SET, wordsMissingFrom, wrongShape, wrongShapeUnlessCollection, base58ByteLength, fungibleToken, tokenWording, isLoader, findOnChainByName } from "./identify.js";
+import { collectionNamedIn, entryText, heldBack, identify, newerThanTheList, questionSubject, idInside, readLink, strangeSiteIn, INSIDE_A_SET, wordsMissingFrom, wrongShape, wrongShapeUnlessCollection, base58ByteLength, fungibleToken, tokenWording, isLoader, findOnChainByName } from "./identify.js";
 import { knownElsewhere, notOnSolana, originalElsewhere } from "./lib/elsewhere-names.js";
-import { safetyPointer } from "./lib/question-routes.js";
+import { factPointer } from "./lib/fact-questions.js";
+import { routesFor, safetyPointer } from "./lib/question-routes.js";
 import { roleOf, knownIssuer, namedWallet, describeIssuerKey, collectionIssuerLive } from "./issuers.js";
 import { RECIPES, RECIPE_GOALS, SOURCE_TERMS } from "./recipes.js";
 import { verifyClaim } from "./verify.js";
@@ -6989,7 +6990,7 @@ registerTool(
       nameContains: z.string().trim().min(2).max(80).optional().describe("Keep only listings whose name contains this, or whose team it is: a player, a character or a team, e.g. 'Aaron Judge' or 'Yankees'"),
       lowestOnly: z.boolean().optional().describe("Return the lowest serial listed in each collection instead of specific numbers. Default false."),
       maxPriceSol: z.number().finite().min(0).max(1_000_000).optional().describe("Keep only asks at or below this price"),
-      startAt: z.number().int().finite().min(0).max(1000).optional().describe("Where in the group to start; use nextStartAt from the previous call. Default 0."),
+      startAt: z.number().int().finite().min(0).max(1000).optional().describe("Where in the group to start; use nextStartAt from the previous call, with the same nameContains. Default 0."),
       batch: z.number().int().finite().min(1).max(20).optional().describe("How many collections to read in this call. Each one costs a request or two, so a large batch is a long wait."),
       pagesPerCollection: z.number().int().finite().min(1).max(10).optional().describe("Pages of 100 listings to read per collection, cheapest first. Default 10, which is every listing of nearly all of them."),
     },
@@ -7023,9 +7024,12 @@ registerTool(
         return { requested: clean(c), unresolved: neutraliseStructure(e instanceof Error ? e.message : String(e)) };
       }
     };
+    const family = collections?.length || !group?.trim() ? [] : (familyAsked(group)?.entries ?? REGISTRY.filter((e) => (e.group ?? "").toLowerCase() === clean(group).toLowerCase()));
+    // "Superman" is in the name of the sets it is most likely in, and they came last of 278, behind every "Absolute". The order is the same for the same name, so startAt goes on where it stopped.
+    const titledSo = needle === null ? [] : family.filter((e) => wordsMissingFrom(needle, entryText(e)).length === 0);
     const chosen: (ReturnType<typeof resolve> & { requested: string; unresolved?: string })[] = collections?.length
       ? collections.map((c) => safely(c))
-      : !group?.trim() ? [] : (familyAsked(group ?? "")?.entries ?? REGISTRY.filter((e) => (e.group ?? "").toLowerCase() === clean(group ?? "").toLowerCase())).map((e) => {
+      : [...titledSo, ...family.filter((e) => !titledSo.includes(e))].map((e) => {
           const r = resolve(e.id);
           return { requested: e.name, ...r };
         });
@@ -7228,6 +7232,10 @@ registerTool(
     }
     const byTitleOnly = (a: Record<string, unknown>, b: Record<string, unknown>) => (somebody ? Number("nameMatch" in a) - Number("nameMatch" in b) : 0);
     matches.sort((a, b) => byTitleOnly(a, b) || ((a.priceSol as number | null) ?? Infinity) - ((b.priceSol as number | null) ?? Infinity));
+    // Three from each of twenty sets were 22,000 letters to read past for one cheapest.
+    const MATCHES_SHOWN = 24;
+    const shownMatches = anySerial ? matches.slice(0, MATCHES_SHOWN) : matches;
+    const leftOut = matches.length - shownMatches.length;
     const nextStartAt = startAt + processed;
     const remaining = Math.max(0, chosen.length - nextStartAt);
     return ok({
@@ -7252,7 +7260,8 @@ registerTool(
         const [unnamed, unpriced] = [total("listingsWithoutName"), total("listingsWithoutSolPrice")];
         const dead = total("serialsNotForSale");
         const all = reached > 0 && partly === 0 && unnamed === 0 && (unpriced === 0 || maxPriceSol === undefined);
-        const goOn = remaining > 0 ? `The other ${remaining} are not read yet: call again with startAt ${nextStartAt}.` : null;
+        const known = titledSo.length > 0 && titledSo.length < chosen.length;
+        const goOn = remaining > 0 ? `${known && startAt === 0 ? `The ${titledSo.length === 1 ? "one" : titledSo.length} known by "${needle}" ${titledSo.length === 1 ? "was" : "are"} read first. ` : ""}The other ${remaining} are not read yet: call again with ${known ? "the same nameContains and " : ""}startAt ${nextStartAt}.` : null;
         const missed = [
           dead ? `${dead} ${best ? "more " : ""}listing(s) of ${label} on its book cannot be bought: the seller no longer holds the item.` : null,
           unnamed ? `${unnamed} listing(s) came without a name, so ${needle === null ? "their serials are" : "they are"} not in this.` : null,
@@ -7266,7 +7275,7 @@ registerTool(
             lowestOnly
               ? best ? `the lowest serial${byName} ${all ? "listed" : "seen"} on Magic Eden${under} is #${String(best.serial)} (${one(best)})` : `no numbered listing${byName}${scanned.some((s) => typeof s.staleListingsExcluded === "number" && s.staleListingsExcluded > 0) ? " that can be bought" : ""} was ${all ? "found" : "seen in what was read"} on Magic Eden${under}`
               : best && anySerial && best.priceSol === null ? `${withThatName} listing(s) have ${label} ${byTeam ? "in the name or as the team" : "in the name"} on Magic Eden, and none that can be bought${beside ? " and has it as its own name" : ""} has a price in SOL that could be read; one is ${String(best.name)} in ${String(best.collection)}`
-              : best && anySerial ? `the cheapest ${label} on Magic Eden${under} ${remaining > 0 || startAt > 0 ? "in these " : ""}is ${one(best)}; ${withThatName} listing(s) have that ${byTeam ? "name or team" : "name"}, and the cheapest three of each collection are shown`
+              : best && anySerial ? `the cheapest ${label} on Magic Eden${under} ${remaining > 0 || startAt > 0 ? "in these " : ""}is ${one(best)}; ${withThatName} listing(s) have that ${byTeam ? "name or team" : "name"}, and ${leftOut > 0 ? `${shownMatches.length} are shown, cheapest first${shownMatches.some((m) => "nameMatch" in m) || !matches.some((m) => "nameMatch" in m) ? "" : ", without those that have it in the title only"}` : "the cheapest three of each collection are shown"}`
               : best ? `${matches.length} listing(s) of ${label} on Magic Eden${under}, the cheapest ${one(best)}` : all ? `none has ${label} ${dead ? "for sale" : "listed"} on Magic Eden${under}` : `no ${label} was seen on Magic Eden${under} in what was read`
           }.`,
           best && "nameMatch" in best ? `"${needle}" stands in its title, and ${String(best.nameMatch)}.` : null,
@@ -7284,7 +7293,8 @@ registerTool(
       startAt,
       nextStartAt: remaining > 0 ? nextStartAt : null,
       remaining,
-      matches,
+      matches: shownMatches,
+      ...(leftOut > 0 ? { matchesLeftOut: { count: leftOut, note: "Dearer ones, or ones with the name in their title only. scanned says how many each collection has; find_listings with nameContains shows them, one collection at a time." } } : {}),
       // A set without the name asked for is worth a line, not a report: twenty of them were most of the answer.
       scanned: needle === null ? scanned : scanned.map((s) => (s.listingsWithThatName || s.serialsNotForSale || s.error ? s : { collection: s.collection, listingsRead: s.listingsRead, listingsWithThatName: 0, sawWholeBook: s.sawWholeBook, ...(s.listingsWithoutName ? { listingsWithoutName: s.listingsWithoutName } : {}), ...(s.stale ? { stale: true } : {}) })),
       ...(stoppedForBudget
@@ -7523,7 +7533,11 @@ registerTool(
     const pointer = safetyPointer(topic, entries.slice(0, 3).map((e) => e.id));
     const unknown = unknownWords(topic);
     const elsewhere = notOnSolana(topic);
-    const SHOWN = 3;
+    // "Who is the biggest Candy collector" is no matter of how something works: the tool that knows comes first, and one entry is enough.
+    const project = collectionNamedIn(topic, true);
+    const itsOwnEntry = project !== null && entries[0] !== undefined && mentions(`${entries[0].title} ${entries[0].keywords.join(" ")}`, project.name.toLowerCase());
+    const fact = word || translate || elsewhere || routesFor(topic).length > 0 ? null : factPointer(topic, itsOwnEntry ? null : project);
+    const SHOWN = fact ? 1 : 3;
     // "Is magiceden-claim.xyz legit" was answered with what a scam is, and not a word about the site.
     const site = strangeSiteIn(topic);
     const aboutTheSite = site && (site.suspect || entries.slice(0, SHOWN).some((e) => e.id === "q-is-this-a-scam")) ? site.wording : null;
@@ -7556,6 +7570,8 @@ registerTool(
           ? `Returned all ${vocabulary.length} glossary terms and the presentation rules in vocabulary below.`
           : translate
           ? "The entries here are in English, and this question is not, so nothing was looked up. Ask again with the question in English, and give the person the answer in their own language."
+          : fact
+          ? `${fact.say}${entries[0] ? ` On how things work, "${entries[0].title}" shares words with the question.` : ""}`
           : entries.length === 0 && vocabulary.length > 0
             ? `Matched ${vocabulary.length} glossary ${vocabulary.length === 1 ? "term" : "terms"} in vocabulary below (no mechanics entry matched).`
             : entries.length === 0
@@ -7573,8 +7589,9 @@ registerTool(
         // the part worth reading.
         vocabulary: vocabulary.slice(0, wantsAll ? GLOSSARY.length : 6),
         ...(wantsAll ? { presentationRules: PRESENTATION_RULES } : {}),
+        ...(fact ? { suggestedNextTools: fact.tools } : {}),
         hint:
-          entries.length === 0 && vocabulary.length === 0 && !translate
+          entries.length === 0 && vocabulary.length === 0 && !translate && !fact
             ? "Nothing in the knowledge base matched. The entries are in English. Try a standard name (Core, Token Metadata, compressed), a plugin name, a marketplace, a plain question such as 'why did my NFT move', or 'glossary' for the whole vocabulary and the rules for presenting this data."
             : undefined,
         readThis: "Entries marked verified: false could not be confirmed from a primary source and say why; treat them as leads, not facts.",

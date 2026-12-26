@@ -282,6 +282,55 @@ export function questionSubject(text: string): string | null {
   return subject.length >= 2 && subject !== t ? subject : null;
 }
 
+/** What stands before a player or a character when somebody shops for one, beside the question words. */
+const SHOPPING = /^(?:cheap(?:er)?|priced?|anyone|anybody|someone|somebody|looking|search(?:ing)?|new|rare|rarest|listed|listings?|got|wants?|afford|candy|digital|mlb|dc|baseball|trading|makes?)$/i;
+/**
+ * "Cheapest aaron judge card", "anyone selling a wonder woman comic": a name on
+ * items. No collection is called that, and "nothing matched" was all that was
+ * said first. Only where the text is that short or speaks of a price or a sale.
+ */
+export function nameOnItems(text: string): { name: string; comic: boolean } | null {
+  const said = /^(.{2,80}?)\s(cards?|icons?|comics?|comic books?)(?![\p{L}\p{N}])/iu.exec(text.trim());
+  if (!said || !(text.trim().split(/\s+/).length <= 5 || /\b(?:cheap\w*|lowest|prices?|floor|worth|costs?|how much|for sale|sell\w*|buy\w*|under|below|sol)\b/i.test(text))) return null;
+  const words = said[1]!.split(/\s+/);
+  const around = (w: string) => SHOPPING.test(w) || AROUND_A_NAME.has(w.toLowerCase().replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, ""));
+  while (words.length > 0 && around(words[0]!)) words.shift();
+  while (words.length > 0 && around(words[words.length - 1]!)) words.pop();
+  const name = words.join(" ").replace(/["']/g, "").trim();
+  return words.length > 0 && words.length <= 4 && /\p{L}{2}/u.test(name) ? { name, comic: /^comic/i.test(said[2]!) } : null;
+}
+/** The projects read by hand, by every name they go under. Candy's sets are found by their own words. */
+let projects: ReadonlyMap<string, RegistryEntry> | null = null;
+const wellKnownNames = (): ReadonlyMap<string, RegistryEntry> => (projects ??= new Map(REGISTRY.filter((e) => e.meSymbol && !e.group).flatMap((e) => [e.name, ...(e.aliases ?? [])].filter((n) => n.length >= 6).map((n) => [lettersOf(n), e] as const))));
+/** What somebody asks a price with, in the languages most collectors write. */
+const OF_A_PRICE = /(?<!\p{L})(?:floor|price|prices|cost|worth|cheap\w*|buy|sell|listed|listings?|sales?|volume|holders?|supply|preis|kostet|kosten|kaufen|precio|cuesta|cuanto|cu\u00e1nto|comprar|vender|pre\u00e7o|quanto|custa|prix|co\u00fbte|combien|acheter|vendre|prezzo|costa|comprare|fiyat\w*|harga|gi\u00e1|cena|prijs|kopen)(?!\p{L})/iu;
+/**
+ * A known collection named somewhere in a text nothing matched: "was ist der
+ * floor von okay bears". A project read by hand counts anywhere. The names in
+ * Magic Eden's directory are also "one piece" and "send it", so those count only
+ * beside a word for a price, and only long ones; not at all with `wellKnown`.
+ */
+export function collectionNamedIn(text: string, wellKnown = false): { name: string; symbol: string } | null {
+  const words = text.replace(/(?<=[a-z0-9])(?=[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Thai}])/giu, " ").split(/[\s?!,;:"()]+/).filter(Boolean).slice(0, 40);
+  for (let size = Math.min(6, words.length - 1); size >= 1; size--) {
+    for (let at = 0; at + size <= words.length; at++) {
+      const key = lettersOf(words.slice(at, at + size).join(" "));
+      // "Ein okay bear" is one of them.
+      const known = key.length < 5 || AROUND_A_NAME.has(key) ? undefined : wellKnownNames().get(key) ?? wellKnownNames().get(`${key}s`);
+      if (known) return { name: known.name, symbol: known.meSymbol! };
+    }
+    // The longest name first, whichever list it is in: "Anti Okay Bears" is another collection than Okay Bears.
+    for (let at = 0; !wellKnown && size >= 2 && OF_A_PRICE.test(text) && at + size <= words.length; at++) {
+      const part = words.slice(at, at + size);
+      // "How to", "in my": everyday words are the names of collections too.
+      if (lettersOf(part.join("")).length < 10 || !part.every((w) => /^[a-z0-9][a-z0-9'.&#-]*$/i.test(w)) || /(?:^| )collections?(?: |$)/i.test(part.join(" ")) || OF_A_PRICE.test(part.join(" ")) || part.every((w) => AROUND_A_NAME.has(w.toLowerCase())) || AROUND_A_NAME.has(part[0]!.toLowerCase())) continue;
+      const found = symbolForCollectionName(part.join(" "));
+      if (found) return { name: part.join(" "), symbol: found.symbol };
+    }
+  }
+  return null;
+}
+
 /**
  * The words of a query that one name does not carry. "2026 MLB Postseason
  * ICONs" was answered "matches 2 collections" on the day that drop went on
@@ -1581,7 +1630,8 @@ async function runIdentify(q: string, signal: AbortSignal, timedOut: () => boole
       lookalikes = [];
       checked.push({ source: "magiceden-direct", looked_for: `a live Magic Eden collection named "${shown}", as nothing is left under ${onlyMatch!.symbol}`, result: "found", detail: alive.note });
     }
-    if (!exactlyNamed && !sameName) {
+    // "Cheapest aaron judge card" is nobody's symbol, and asking for it took six seconds.
+    if (!exactlyNamed && !sameName && !(nameOnItems(q) && /\b(?:cheapest|lowest|under|below)\b/i.test(q))) {
       const direct = await findSymbolByName(q, { signal });
       if (!direct.found) renamed = direct.conflict ?? null;
       if (direct.found) {
@@ -2168,7 +2218,12 @@ async function runIdentify(q: string, signal: AbortSignal, timedOut: () => boole
     summary = `${said.headline} ${said.next}`;
     next.push("search_collections");
   } else {
-    summary = renamed ? "" : `Nothing matched "${shown}" in the sources this server can see. That is not proof it does not exist - see notChecked for the gaps, and search_collections for close names.${looksLikeAddress(q) ? "" : ` ${INSIDE_A_SET}`}`;
+    const onItems = looksLikeAddress(q) ? null : nameOnItems(shown);
+    const within = looksLikeAddress(q) || onItems ? null : collectionNamedIn(shown);
+    if (within) next.push("get_collection_stats");
+    if (onItems) next.push("find_in_group");
+    if (onItems?.comic === false) next.push("find_listings");
+    summary = renamed ? "" : onItems ? `No collection called "${shown}" was found. If "${onItems.name}" is a player, a team or a character, it is on items inside collections: find_in_group with group "${onItems.comic ? "DC" : "MLB"}" and nameContains "${onItems.name}" looks through all of Candy's ${onItems.comic ? "comics" : "digital cards"} and gives the cheapest${onItems.comic ? "" : `, and find_listings with symbol "collector_crypt" and nameContains "${onItems.name}" looks through graded paper cards kept in a vault (Pok\u00e9mon, One Piece, sports)`}. For one collection, find_listings with its name and the same nameContains.` : within ? `Nothing matched all of "${shown}", and there is a collection called "${within.name}" in it (${within.symbol} on Magic Eden): get_collection_stats with that name has its floor and market. Ask again with the name alone if another one was meant.` : `Nothing matched "${shown}" in the sources this server can see. That is not proof it does not exist - see notChecked for the gaps, and search_collections for close names.${looksLikeAddress(q) ? "" : ` ${INSIDE_A_SET}`}`;
     next.push("search_collections");
   }
 

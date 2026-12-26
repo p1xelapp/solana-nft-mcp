@@ -84,6 +84,17 @@ Items and addresses
   list while the chain cannot be read.
 - `find_in_group` looks for a name: "the cheapest Aaron Judge card" across Candy's 91
   MLB sets, twenty sets a call. The group can also be Candy, for all its collections.
+  Sets with the name in their own title are read first: the cheapest Superman comic comes
+  in the first call, where the Superman sets were the last of 278. The 24 cheapest are
+  shown and the rest counted.
+- `explain_mechanics` answers how to get cards out of a Candy wallet and into one of your
+  own, how to change or cancel a listing, why a purchase failed and what that costs, and
+  whether Magic Eden, Tensor, OpenSea or Candy is down or closed. "Is Magic Eden down"
+  was answered with its fees. A question about facts, such as "who is the biggest
+  collector" or "what sold from this wallet", is sent to the tool that knows.
+- "Cheapest Aaron Judge card" and "a Wonder Woman comic under 1 SOL" are answered with
+  the call that finds them. A project named in a sentence nothing else understood, in any
+  language, is pointed at: "was ist der Floor von Okay Bears".
 - "What Candy collections are there" is answered with how many there are and of what
   kind. It named two of 403.
 - Candy's sets are also found by what they are about: "WWE NFT", "NASCAR", "Netflix",

@@ -198,6 +198,9 @@ await check("a sentence with trouble in it never opens with an entry that says a
   // Nobody offers anything here, and "burned by a copy" burned nothing.
   for (const q of ["he can recover quickly if sol goes up", "they could recover some value if sol pumps", "he can recover some sol by burning spam nfts"]) assert.notEqual(first(q), "q-is-this-a-scam", q);
   assert.equal(first("got burned by a copy can i get sol back"), "q-refund-or-undo");
+  assert.equal(first("extra copies burned by myself do i get sol back"), "q-burn-rent");
+  // "Once I pay" is the offer itself.
+  for (const q of ["he will recover once i send sol", "they can recover if i send crypto", "a guy says he can recover if i send sol", "he will recover after i pay money"]) assert.equal(first(q), "q-is-this-a-scam", q);
   // What is burned is no refund.
   for (const q of ["if i burn my copy do i get sol back", "burn copies to get sol back"]) assert.equal(first(q), "q-burn-rent", q);
   // The calm entry is still there, behind it.

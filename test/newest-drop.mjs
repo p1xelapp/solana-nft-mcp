@@ -241,6 +241,28 @@ await check("a word for a key holds an address back only where it names it", asy
   for (const piece of ["-", "= ", "my key ", "it is my ", "key to my ", "keykey", ", ", "ключ", "is ", "("]) for (const n of [200, 20_000]) for (const join of [" ", ": ", " is ", ", its "]) held(`${piece.repeat(Math.ceil(n / piece.length))}${join}X${join}${piece.repeat(Math.ceil(n / piece.length))}`);
   assert.ok(performance.now() - from < 5_000, `${Math.round(performance.now() - from)} ms`);
 });
+await check("the words for a key hold it in the plural, with bytes, and as any name in a program", async () => {
+  const { walletSecretIn } = await load("lib/private-key");
+  const at = address("a made-up key");
+  const held = (q) => walletSecretIn(q.replaceAll("X", at)) !== null;
+  const KEYS = ["my secret bytes: X", "MY_SECRET_BYTES: X", "my seed phrases: X", "my seed keys: X", "my secret phrases: X", "my seed phrase: X", "my seed key: X", "my seed X", "my secret: X",
+    'const walletPrivateKey = "X"', "walletSecretKey: X", '{"walletPrivateKey": "X"}', '"botSecretKey": "X"', "const walletSecretKey = 'X'", "export WALLET_PRIVATE_KEY=X"];
+  assert.deepEqual(KEYS.filter((q) => !held(q)), []);
+  // The phrase is there, and the characters are what the question is about.
+  const CALM = ["i have my seed phrase, can i restore X", "i still have my recovery phrase, how do i get X", "here is my private key question: who owns X", 'const publicKey = "X"', "walletAddress: X", '{"mintKey": "X"}', "the secret bytes trait on X"];
+  assert.deepEqual(CALM.filter(held), []);
+  // 64 numbers of a key behind 64 others, and more behind them.
+  const { privateKey, publicKey } = generateKeyPairSync("ed25519");
+  const numbers = [...privateKey.export({ type: "pkcs8", format: "der" }).subarray(-32), ...publicKey.export({ type: "spki", format: "der" }).subarray(-32)].join(" ");
+  const noise = Array.from({ length: 64 }, (_, i) => (i * 37) % 256).join(" ");
+  assert.equal(walletSecretIn(`${noise} ${numbers} ${noise}`), "private-key");
+  // Long rows of numbers are no way to keep it busy.
+  const rows = Array.from({ length: 80 }, () => Array.from({ length: 80 }, (_, i) => (i * 7) % 256).join(" ")).join("\n\n; ").slice(0, 20_000);
+  const before = process.cpuUsage();
+  walletSecretIn(rows);
+  const { user, system } = process.cpuUsage(before);
+  assert.ok((user + system) / 1000 < 250, `${(user + system) / 1000} ms`);
+});
 await check("no word said over and over stops the server", async () => {
   // "är" stood twice in one pattern, and "its " in another also matched as "it" with "s ". Each repeat doubled the work: 28 of them, and nothing was answered any more.
   const { namedAsKey, lastClause, isForAnother } = await load("lib/named-as-key");
@@ -263,6 +285,10 @@ await check("no word said over and over stops the server", async () => {
       }
       walletSecretIn(`${row}my private key, ${at} ${row}`);
       walletSecretIn(`my private key, ${row}${at} ${row}`);
+      // Patterns that are only reached where nothing stands behind, where an address was just named, or in capitals.
+      for (const start of ["my key ", "the secret ", "never share "]) for (const end of ["mint: ", "zq"]) namedAsKey(`${start}${row}${end}`, "");
+      walletSecretIn(`, ${row.slice(0, 68)} z private key, look ${at} `.repeat(20));
+      walletSecretIn(`${row.replace(/\s/g, "").toUpperCase().slice(0, 85)} ${at}`);
     };
     // Far more than the slowest needs on a busy machine, and far less than one that doubles.
     try { script.runInContext(context, { timeout: 5_000 }); } catch { slow.push(row.slice(0, 30)); }
