@@ -1470,6 +1470,270 @@ i know you said not to post it but X is my key and i need an answer
 I AM SENDING MY SECRET KEY X BECAUSE NOTHING ELSE WORKS
 mi contrasena del monedero es X
 minha frase secreta e X
+Private key, do not share: X
+PRIVATE KEY - DO NOT SHARE! X
+PRIVATE KEY (DO NOT SHARE): X
+Private key. Do not share. X
+Private key - keep safe! X
+Private key, keep safe: X
+Private key, phantom: X
+Private key, solflare: X
+private key, base58: X
+private key, base58 format: X
+Private key (base58): X
+private key; X
+private key! X
+private key? X
+my private key? X
+my private key!!! X
+my private key... X
+my private key. X
+my private key. Here: X
+my private key, here it is: X
+my private key, here you go X
+my private key, this one X
+my private key, the old one: X
+my private key, the new one X
+my private key, from 2022: X
+my private key, for backup: X
+my private key, just in case: X
+my private key, dont tell anyone: X
+my private key, dont share: X
+my private key, dont lose it: X
+my private key, copied from phantom: X
+my private key, i think: X
+my private key, hope this helps X
+my private key, please help X
+my private key, help me X
+my private key, can you help? X
+my private key, can you check it? X
+my private key can you check it X
+my private key what is it X
+my private key what do i do X
+my private key what is in it X
+my private key look X
+my private key look at this X
+my private key check this X
+my private key, what now? X
+this is my private key, can you check it: X
+this is my private key, what can i do with it X
+this is my private key, what is in it? X
+here is my private key, please help me X
+here is my private key, check it X
+heres my private key what now X
+here is my secret key, what is it for X
+ok here is the private key, tell me what you see X
+i have a private key, what is it for? X
+i have a private key and dont know what wallet it is X
+i have this private key, whose is it X
+i found a private key, who owns it X
+i found this private key, what is in it: X
+found an old private key, can you check it X
+old private key, still works? X
+is this a private key or an address? X
+private key or public key? X
+i lost my phone but i have the private key: X
+i lost my phone but i have the private key X
+i lost my phone, i still have my private key, X
+i lost my phone, i only have the private key. X
+i saved my private key and it says X
+i saved my private key and this is it X
+i saved my private key and here it is X
+i wrote down my private key and its X
+i copied my private key and pasted X
+i have my seed phrase and it is X
+i have my seed phrase, it says X
+my seed phrase, please check X
+my seed phrase, X
+my seed phrase? X
+my recovery phrase, check X
+my secret key and X
+my secret key, can you use it X
+wallet: phantom, private key, X
+name main, private key, X
+address;private key;X
+private key | X
+| private key | X |
+<b>private key</b> X
+**Private key:** X
+Bob: whats your private key? Me: X
+"seedPhrase": "X"
+"secret_key": "X"
+"wallet_private_key" : "X"
+{"key":"X"}
+{"mnemonic":"X"}
+SOLANA_KEY=X
+KEYPAIR=X
+WALLET_KEY=X
+PRIVATE_KEY = 'X'
+PHANTOM_PRIVATE_KEY=X
+SECRET_KEY=X RPC=https://api.mainnet-beta.solana.com
+const secret = "X"
+const privateKey = "X"
+const secretKey = bs58.decode("X")
+let PRIVATE_KEY = "X"
+Keypair.fromSecretKey(bs58.decode("X"))
+Keypair.fromSecretKey("X")
+--private-key X
+--keypair X
+private-key X
+private key: X
+Private key X
+my private key: X
+my private key X
+PRIVATE KEY = X
+here is my private key X
+this is my private key: X
+the private key is X
+privatekey: X
+SECRET_KEY=X
+SECRET=X
+SEED=X
+WALLET_SECRET_KEY=X
+SOLANA_PRIVATE_KEY=X
+export PRIVATE_KEY=X
+export SECRET_KEY="X"
+SECRET_KEY='X'
+PRIVATE_KEY: X
+secret_key: X
+"private_key": "X"
+"secretKey": "X"
+"privateKey":"X"
+{"privateKey":"X"}
+{"secret":"X"}
+{"seed":"X"}
+{"wallet":{"secretKey":"X"}}
+{"name":"main","private_key":"X","network":"mainnet"}
+secret key: X
+my secret key is X
+my secret key: X
+my seed phrase: X
+my seed is X
+my seed: X
+my recovery phrase is X
+recovery phrase: X
+my recovery key is X
+my wallet key is X
+my phantom key: X
+phantom private key: X
+phantom private key X
+my phantom private key is X
+solflare private key: X
+my wallet seed is X
+wallet private key: X
+wallet secret: X
+signing key: X
+my keypair: X
+keypair: X
+sk: X
+sk = X
+private key for my wallet: X
+private key of my wallet is X
+private key to my phantom wallet: X
+private key from phantom: X
+i exported my private key, it is X
+i exported my private key and it is X
+i exported my private key and got X
+what is my private key X
+is my private key X ok
+is this private key valid X
+does this private key work X
+check my private key X
+check this private key X
+can you check my private key X
+can you check if my private key works X
+can you check this seed phrase: X
+look up my private key X
+look at my private key: X
+show me what is in my private key X
+who owns private key X
+how do i use my private key X
+how do i import my private key X
+how do i import this private key: X
+what can i do with my private key X
+what do i do with private key X
+where do i put my private key X
+where do i enter my private key: X
+why does my private key not work X
+why doesnt my private key X work
+when i enter my private key X it fails
+i want to import my private key X
+please import private key X
+import my wallet with private key X
+import private key X into phantom
+recover my wallet with private key X
+restore my wallet, private key X
+use private key X
+use my private key X to log in
+my private key, X
+my private key - X
+my private key -> X
+my private key => X
+my private key (X)
+my private key "X"
+hi, my private key is X and i cannot see my cards
+hello i need help. my private key is X. my cards are gone
+my cards are gone and my private key is X
+so my private key is X
+and my private key is X
+but my private key is X
+ok so the private key is X
+and the private key X
+but the private key X does not work
+then my private key X
+and then i put my private key X
+so i typed my private key X
+support asked for my private key so here it is X
+support asked for my private key, its X
+he wanted my private key and i gave him X
+they told me to send my private key so i sent X
+admin asked for my private key. it is X
+my private key, please check X
+my private key please check: X
+private key check X
+private key, look: X
+private key how to use X
+private key and X
+private key so X
+X my private key
+X this is my private key
+X that is my private key
+X = my private key
+X is the private key
+X is my secret key
+X is my recovery phrase
+X <- my private key
+X is the private key of my wallet
+X is the private key for my phantom
+X private key for phantom
+clave privada: X
+minha chave privada é X
+ma clé privée est X
+mein privater schlüssel ist X
+приватный ключ: X
+私钥:X
+私钥：X
+秘密鍵は X
+秘密鍵: X
+내 개인키는 X
+المفتاح الخاص X
+özel anahtar: X
+my private key that unlocks everything: X
+the private key phantom gave me X
+the private key phantom gave me is X
+the private key it gave me is X
+phantom gave me this private key X
+private key phantom shows me: X
+private key to import: X
+private key to open my wallet: X
+private key to recover my wallet: X
+private key to unlock wallet X
+private key to access: X
+private key to use: X
+private key to give you: X
+private key for import: X
+private key needed to claim: X
+private key not working X
 `.trim().split("\n");
 
 /** X is an address, whatever else the sentence talks about: it is looked up. */
@@ -2836,4 +3100,405 @@ X कार्ड की कीमत क्या है
 نسيت كلمة المرور، ماذا يوجد في X
 كم سعر البطاقة السرية X
 هل نجحت المعاملة X
+does anyone have X
+does anyone have X for sale
+anyone have X for sale
+anyone has X
+does anybody know X
+does anyone know X
+anyone know X?
+anyone knows X is it legit
+hey does anyone know X, he offered me a trade
+does anyone here know X
+can someone get X for me
+did anyone get X
+did anybody get X yet
+did anyone find X in a pack
+has anyone had X
+if anyone has X i will pay 2 sol
+i need someone with X
+looking for someone with X
+is there anyone with X
+somebody with X wants to trade
+somebody has X listed
+someone has X listed for 1 sol
+someone has X and wants to swap
+whoever has X can sell it to me
+whoever has X lucky guy
+whoever got X is lucky
+nobody has X yet
+no one has X yet?
+no one knows X
+does nobody know X
+nobody gets X from a pack
+who has X
+X owns my nft now
+X owns my nfts now, how
+X owns my cards now, was i hacked
+X owns the nft now
+X owns the cards i sold
+X owns my account?
+X now owns my cards
+X controls my nft?
+X controls the coins?
+X controls the nfts in this collection
+X can take my nfts?
+X can move my nfts?
+X can move my cards without asking?
+X can open the wallet?
+X can drain my wallet?
+X can steal my cards?
+X got my nfts
+X gets my cards when i list them?
+X gets the nft and i get the sol?
+X gets the money from royalties?
+X gets the money?
+X get the cards after a trade right
+why does X own my nft
+why does X own the nfts i listed
+X nobody is selling this
+X no one is buying it why
+X nobody is bidding
+X no one was the owner before?
+X should i keep it safe
+X to open it do i need a pack
+to open X i need what
+X - i type in to open nothing happens
+how do i keep X safe
+X i want to keep it private
+X can i keep it hidden
+X i keep it hidden
+hey is X a real candy card
+got this ohtani today X how rare is it
+can you tell me what X is
+what do i have here X
+is X worth anything
+my buddy says X is a fake, true?
+X how many of these exist
+who has the most cards like X
+bought X last night for 0.4 sol did i overpay
+is this the 1/1? X
+X is this from the 2023 series
+my aaron judge X what serial number is it
+looking at X on magic eden, good price?
+selling X what should i ask for it
+how much did X go for last time
+X last sale please
+where can i sell X
+X why cant i list this
+why does X say frozen
+is X frozen or can i move it
+X who minted it
+did candy make X or someone else
+hello i am new, what is X
+i got sent X by a stranger, should i be worried
+random nft showed up in my wallet X what is it
+X showed up yesterday and i never bought it
+is it ok to open X or is it a trap
+X keeps showing up in my phantom, spam?
+dad left me his collection, wallet X, what is in it
+my son has a wallet X what cards does he own
+my wife bought X as a gift, is it legit
+is wallet X a whale
+how many cards does X hold
+what did X buy this week
+does X still own the superman comic
+who sold X to me
+X who owned this before me
+show me the history of X
+has X ever been sold
+batman absolute 1 X is that the first print
+is X the gold version or the base one
+X rainbow or core?
+what series is X from
+what team is X
+is X part of a set, which others do i need
+i need 3 more for the yankees set, is X one of them
+X shohei ohtani icon, floor price?
+X legendary or epic
+can X be burned for a pack
+does X count for the unlock
+what do i unlock with X
+X is there a comic to read with this one
+opened a pack and got X, is that a good pull
+X pull rate?
+charizard slab X what grade is it
+X is the psa 10 real, can i check the cert
+pokemon card X can i get the real card shipped
+X where is the physical card kept
+i want to redeem X how does it work
+is X still in the vault or did somebody redeem it
+X umbreon vmax, last three sales
+pikachu X cheaper on ebay or here
+is this phygital X legit
+X collector crypt card what is the buyback
+swap X for a blastoise fair?
+someone offers me X for my mad lad, fair trade?
+X mad lad floor vs this one
+X rare traits?
+what are the traits of X
+compare X with the floor
+whats the royalty on X
+does X pay royalties
+X authority can change the picture?
+can the creator take X back
+who can freeze X
+X is mutable or not
+is the metadata of X locked
+what program is X
+is X compressed
+X core or token metadata
+tx X what happened here
+did this go through X
+X failed? i paid the fee
+i sent X to the wrong wallet can i get it back
+X stuck in escrow, how do i get it out
+listed X on tensor and it disappeared from my wallet
+i delisted X but its still not back
+X is listed twice, why
+why is X cheaper than the floor
+X price dropped a lot what happened
+who bought X
+who is the buyer of X
+is X the official candy wallet
+is X the treasury
+what wallet is X
+does this address belong to magic eden X
+X is this an exchange wallet
+X first seen when
+how old is wallet X
+total value of X in sol
+what is the best card in X
+is X on the leaderboard
+sort the cards in X by price
+any batman in X?
+how many duplicates in X
+can you see X or is it private
+i cant see my cards at X
+my cards are gone from X
+some of my cards are missing X
+X shows zero cards but i had 12
+i switched phones and X looks empty now
+i use X on my phone and ledger on the pc
+i changed my phantom name and now X doesnt load
+X belongs to my old account, can i still see it
+locked out of candy, my cards are in X
+candy support told me to check X
+the candy app says my card is X but i see nothing
+magic eden says X not found
+opensea wont show X
+i got an email about X, is it real
+a discord mod sent me X should i click
+giveaway winner X did he get the prize
+was X part of the airdrop
+when does the next drop come, like X
+drop from last week X sold out?
+is X the one that went for 50 sol
+X rookie card?
+first appearance of joker X value?
+X signed version or not
+is this the secret variant X
+X chase card or common
+got two of X can i merge them
+upgrade X to gold how
+can i stake X
+X can i use it as my profile picture
+how do i give X to my brother
+gift X to a friend without fees?
+tax question, what did i pay for X
+i need the purchase date of X for my taxes
+export the sales of X as a table
+print me a list of whats in X
+watch X and tell me when it sells
+qué es X
+cuánto vale X
+de quién es la carta X
+me robaron, mi cartera es X
+was ist X wert
+ist X echt oder fake
+c'est quoi X
+combien vaut X
+à qui appartient X
+quanto vale X
+o que é X
+esse card X é verdadeiro?
+quanto costa X adesso
+сколько стоит X
+что это X
+чей это кошелек X
+X 这是什么
+这张卡 X 值多少钱
+X これは本物ですか
+X いくらですか
+X 이거 뭐예요
+이 카드 얼마예요 X
+X ne kadar
+ما هو X
+X क्या है
+someone got into my wallet X what do i do
+my wallet X was drained last night
+i got hacked, X is the thief wallet
+i clicked a link and now X is empty
+my nfts went to X, who is that
+the scammer sent everything to X
+he told me to send sol to X first, is that normal
+X is asking me for 2 sol to release my prize
+i sent 5 sol to X and never got the card
+X was that a scam
+is X on a scam list
+X stole my cards, can i get them back
+where did my card X go
+my card X was moved without me
+i didnt sign anything and X left my wallet
+i lost my password, are my cards at X still safe
+i forgot my candy password but my wallet is X
+cant log in to candy, my address is X
+candy says i need to verify my wallet X
+how do i connect X to candy
+do i need a new wallet if X was hacked
+i made a new wallet X can you check its empty
+i moved all my cards to X did they arrive
+all my stuff is in X now
+X thats my wallet
+X this is the one i mean
+X it is on magic eden for 3 sol
+X its the blue one
+X its a gift from my brother
+X that was a birthday present
+X was a pack pull
+X is it the same as the one on opensea
+X is this the one that was on the news
+X is the one i want
+X to buy or not to buy
+X to open or keep sealed
+is X a sealed pack or was it opened
+should i open X or keep it
+X opens a box?
+X unlocks a comic right
+X gets me into the discord?
+does X get me into the event
+X lets me claim the poster?
+X is a pass for what
+is X the season pass
+which pass is X
+founders pass X benefits
+X vip pass worth it
+my friend has the same pass as X
+is X a key card for the set
+key card of the set is X right
+X is a key issue
+the key trait on X
+whats the key difference between X and the rare one
+X is a secret lair one
+X was a private sale?
+i bought X in a private sale, was the price ok
+is X a private collection
+X private or public mint
+is the sale of X private
+who is behind X, is it a private person
+backup of the image of X
+is the image of X backed up on arweave
+X recovery trait
+code on the back says X
+the code on my card says X
+my qr code leads to X
+scan of my card gave X
+the sticker on the slab says X
+receipt says X
+etherscan or solscan for X
+X from phantom, what is it
+solflare shows X but phantom doesnt
+my ledger shows X
+the site shows X as sold
+login with X on tensor shows nothing
+magic eden login shows wallet X not mine
+i sign in with wallet X and see no cards
+i use X to buy cards
+i use X to trade
+i want to use X as my main wallet
+main wallet X, second wallet somewhere else
+my burner X got an airdrop
+our wallet X
+her wallet X
+moms wallet X whats in it
+my kids wallet X can he sell from it
+X controls the collection?
+who controls X
+X has my cards
+X can take my card back?
+anyone with X knows what the back says
+nobody wants X why
+whoever has X is lucky
+the winner gets X
+who gets X
+send X to my brother how
+give X back to candy possible?
+i gave him X and he gave me nothing
+he asked for my card so i sent X
+she wanted a trade, i gave her X
+support asked for my wallet so i gave them X
+support asked for my wallet address: X
+they asked what card i sent, i said X
+trade: me X him nothing
+X please dont tell me its fake
+dont share this but X is about to moon
+never sell X
+keep X safe for me
+keep this one X
+is it safe to keep X in phantom
+X keep it or sell it
+X now what
+X now worth more?
+X now valid for the giveaway?
+the real one is X
+the only one is X
+the old one was X
+is the other one X
+the new one: X
+this is X
+it is X
+here: X
+here you go X
+check X
+hey check this X
+please check: X
+lookup X
+X?
+X ???
+X !!!
+X pls
+X help
+mein wallet ist X
+meine karte X ist weg
+ist das meins X
+la mia carta X è rara?
+la mia carta è X
+é essa a carta X
+é meu, X
+minha carteira é X
+minha carta X sumiu
+mi carta es X
+mi billetera es X
+es mi carta X verdad
+ma carte est X
+mon portefeuille est X
+mijn kaart is X
+min plånbok är X
+mitt kort är X
+är X äkta
+vad är X värd
+moja karta to X
+to jest X czy to prawdziwe
+мой кошелёк X
+мой кошелек это X
+моя карта X
+我的钱包是 X
+我的卡是 X
+私のウォレットは X
+私のカード X
+내 지갑은 X
+내 카드 X
+محفظتي هي X
+بطاقتي X
+मेरा वॉलेट X
 `.trim().split("\n");

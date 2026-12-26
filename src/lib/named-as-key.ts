@@ -44,10 +44,16 @@ const IS = `(?:\\s|,(?= it'?s )|(?:is|are|was|it|its|it's|this|here)(?![${L}])|[
 /** "Key card", "key issue", "key art": no key. */
 const NOT_A_THING = `(?! (?:cards?|issues?|comics?|books?|chains?|art|holders?|things?|points?|traits?|facts?|differences?|moments?|rookies?|appearances?|pickups?|first|one|west|batman|superman|spider\\p{L}*|dates?|players?|stats?|collectibles?)(?![${L}]))`;
 const FILL = "(?:(?:that|this|it|which|and|or|as|is|was|are|be|could|may|might|its|it's|that's|thats|the|a|an|my|your|our|with|in|one|really|just|actually|here)[^\\p{L}\\p{N}]+)";
+/*
+ * In a group that repeats without an end no word may match in two ways, not by
+ * standing there twice ("är") and not beside a shorter form of it ("its " and
+ * "it" with "s "): each repeat then doubles the work, and 28 of them stopped the
+ * server for everybody. test/newest-drop.mjs repeats every word of this file.
+ */
 const u = (s: string): RegExp => new RegExp(s, "iu");
 const R = {
   secret: u(SECRET),
-  keyAtEnd: u(`(?:${KEY})(?:\\s|['"\\]).,:=–>→|/…#("\`*_-]|(?:is|are|was|est|es|é|to|este|är|ist|الخاص|هو|هي|بي|הפרטי|riêng|è|é|er|är|it'?s|here|this|now|valid|public|me|mea|saya|của tôi|min|mein)(?![${L}])|は|는|가|是|שלי)*$`),
+  keyAtEnd: u(`(?:${KEY})(?:\\s|['"\\]).,:=–>→|/…#("\`*_-]|(?:is|are|was|est|es|é|to|este|är|ist|الخاص|هو|هي|بي|הפרטי|riêng|è|er|it'?s|here|this|now|valid|public|me|mea|saya|của tôi|min|mein)(?![${L}])|は|는|가|是|שלי)*$`),
   /** "The key from phantom is ...", "key i found: ...". */
   keyThen: u(`(?:^\\W*|[^${L}\\s]\\s*|(?<![${L}])(?:my|the|this|a|our|his|her|their|only) (?:\\w+ )?)keys?${NOT_A_THING}(?: (?!to (?!my)|of )[^\\s,.;!?]+){1,6}?(?: (?:is|was|says?)\\s*[:=]?|\\s*[:=)\\]]+)\\s*$`),
   /** "I leaked my key in a public discord, ...". "My key card" is a card. */
@@ -59,13 +65,15 @@ const R = {
   code: u(`(?<![${L}])(?:(?:wallet|access|unlock|security|login|2fa) codes?|my (?:(?:${APP}|old|new|secret|private|pin|safe) )?code|the code(?= is|\\s*[:=]))${IS}$`),
   opensWith: u(`(?<![${L}])(?:un ?lock|open|restor|access|get into|import|log ?in ?to|sign ?in ?to)\\w* (?:my )?(?:\\w+ )?(?:wallet|phantom|solflare|backpack|ledger|account) with\\s*[:=]?\\s*$|^\\W*i (?:log|sign) ?in with\\s*$|(?<![${L}])(?:use|type|enter|paste) (?:this|it) to (?:log|sign|get) ?in\\w*[^${L}]*$|(?<![${L}])this (?:gets|lets) (?:me|you|anyone) in(?:to)? my \\w+\\s*$`),
   exported: u(`(?<![${L}])(?:phantom|solflare|backpack|wallet) (?:exported|gave me|(?:showed|shows) (?:my|the|a|this) (?:\\w+ )?(?:${SECRET}|keys?))\\b.{0,20}$|(?<![${L}])export(?:ed)? (?:this|key)\\b|(?<![${L}])import(?:ed|ing)? (?:failed|fails|error)\\b`),
-  /** "Whoever holds ... controls my wallet", "... is what nobody is supposed to see". */
-  holder: u(`(?<![${L}])(?:who ?ever|any(?:one|body)|some(?:one|body)|nobody|no one) (?:\\w+ )?(?:with|has|have|had|holds?|knows?|gets?|sees?|finds?)\\s*$`),
-  power: u(`^\\W*(?:\\w+ ){0,2}(?:controls?|owns?|can (?:take|move|steal|empty|drain|open|get into)|gets?) (?:all )?(?:my|the|your) (?:\\w+ )?(?:wallet|nfts?|funds|money|cards|crypto|coins|account)\\b|^[^.;!?]{0,60}\\b(?:keep (?:it|this|that) (?:\\w+ )?(?:offline|secret|safe|private|hidden)|(?:nobody|no one) (?:is|was|should|must|may|else) |whoever has (?:it|this)\\b)|^[^.,;!?]{0,25}\\b(?:i|to) (?:enter|type|use|put in) to (?:get in|unlock|log ?in|sign ?in|open)(?:to|side)?\\b(?!(?: to| on)? (?:magic|candy|opensea|tensor|discord))|^\\W*to (?:unlock|open) (?:it|(?:my|the) (?:app|wallet|phantom|phone|account))\\b`),
+  /** "Whoever holds ... controls my wallet": both halves, for "does anyone have ..." asks for a card and "... owns my nfts now" is a thief. */
+  holder: u(`(?<![${L}])(?:who(?: ?ever)?|any(?:one|body)|some(?:one|body)|nobody|no one) (?:\\w+ )?(?:with|has|have|had|holds?|knows?|gets?|sees?|finds?)\\s*$`),
+  controls: u(`^\\W*(?:\\w+ ){0,2}(?:controls?|owns?|can (?:take|move|steal|empty|drain|open|get into)|gets?) (?:all )?(?:my|the|your) (?:\\w+ )?(?:wallet|nfts?|funds|money|cards|crypto|coins|account)\\b`),
+  /** "... is what nobody is supposed to see". */
+  power: u(`^[^.;!?]{0,60}\\b(?:keep (?:it|this|that) (?:offline|secret)|(?:said|says|told me|and) (?:to )?keep (?:it|this|that) (?:\\w+ )?(?:safe|private|hidden)|(?:nobody|no one) (?:else )?(?:(?:is|was) (?:supposed|meant|allowed) to|(?:should|must|may) (?:ever )?(?:see|know|have|get|find|read))\\b|whoever has (?:it|this)\\b)|^[^.,;!?]{0,25}\\b(?:i|to) (?:enter|type|use|put in) to (?:get in|unlock|log ?in|sign ?in|open)(?:to|side)?\\b(?!(?: to| on)? (?:magic|candy|opensea|tensor|discord))|^\\W*to (?:unlock it|(?:unlock|open) (?:my|the) (?:app|wallet|phantom|phone|account))\\b(?! i need)`),
   written: u(`(?<![${L}])wr(?:ote|itten) (?:this|it|them) down (?:when|from|before)\\b|(?<![${L}])(?:keep (?:this|it)(?: one)? (?:safe|secret|private)|confidential|sensitive|k(?=\\s*[:=]))\\s*[:=]?\\s*$`),
   dontShare: u(`(?<![${L}])(?:dont|don'?t|do not|never) (?:tell|share)(?: (?:this|it|anyone|anybody|with))*\\s*[:,]?\\s*$`),
   secretAtEnd: u(`${OWN}(?:secrets?|секретн\\p{L}*)(?:\\s|(?:is|was)(?![${L}])|[=:("'\`*,-])*$`),
-  named: u(`^\\W*${FILL}{0,4}(?:(?:real|right|only|same|new|old|good|valid|correct|working|safe|strong|${APP})\\W+){0,2}(?:${SECRET}|(?:${KEY})(?=\\W*$|\\W+(?:to|for|of|does|is|not|and|or)\\b)|(?:keys?|seeds?)(?=\\W*$|\\W+(?:to|for|of) my\\b))|^\\W*private or public\\b|^[^,.;]{0,30}\\b(?:or|and) (?:my |a |the )?(?:private|secret)(?=\\W*$|\\W+(?:keys?|one)\\b)`),
+  named: u(`^\\W*${FILL}{0,4}(?:(?:real|right|only|same|new|old|good|valid|correct|working|safe|strong|${APP})\\W+){0,2}(?:${SECRET}|(?:${KEY})(?=\\W*$|\\W+(?:to|for|of|does|is|not|and|or)\\b)|(?:keys?|seeds?)(?=\\W*$|\\W+(?:to|for|of) my\\b))|^\\W*private or public\\b(?! (?:mint|sale|drop|collection|listing|nft)s?\\b)|^[^,.;]{0,30}\\b(?:or|and) (?:my |a |the )?(?:private|secret)(?=\\W*$|\\W+(?:keys?|one)\\b)`),
   /** "... oops that was my private key": what was pasted is named afterwards. "... I lost my key" is about another. */
   saidLater: u(
     `^(?!\\W*(?:is|are|was|has|and)\\b[^,.;!?\\n]*\\b(?:lost|forgot\\w*|stole\\w*|without|need\\w*|never|gave)\\b)[^,;?]{0,45}?(?<![${L}])(?:that|thats|that's|this|it|its|it's|is|was|as|says?|said|like|called|labell?ed|maybe|probably|be|to|oops|sorry|page)\\W+(?:(?:is|was|the|my|a|our|his|her|private|old|real|actually)\\W+){0,3}(?:(?:${SECRET})|(?<=(?:my|the|a|our|his|her|old|real)\\W+)keys?${NOT_A_THING}(?![${L}])(?! (?:to|of) (?!my)))`,
@@ -80,7 +88,7 @@ const R = {
   /** "He asked for my seed and i gave him ...", "Support: what is your key? Me: ...". */
   handed: u(`(?<![${L}])(?:ask(?:s|ed|ing)?|want(?:s|ed)?|need(?:s|ed)?|send|give|tell|paste|enter|share|what'?s?|whats)(?![${L}])[^.!]{0,40}(?:${SECRET}|keys?|seeds?|login)(?![${L}])[^]{0,30}(?:(?<![${L}])i (?:just |then )?(?:gave|typed|sent|told|entered|pasted|put|wrote|said)(?: (?:him|her|them|it|in|you|back)){0,2}|(?<![${L}])(?:me|customer|user|victim)\\s*:)[\\s:]*$`),
   secretNamed: u(`^\\W*${FILL}{0,3}secrets?(?:\\W*$|\\W+(?:please|pls)\\b)`),
-  weakNamed: u(`^\\W*(?:(?:that|this|it)(?:'?s| is) |its |is |as |[<=-] ?)*(?:(?:my|the|also my) )?(?:${APP} )?(?:${WEAK}|${PIN})(?:\\W*$| (?:to|for|of) (?:my|the) (?:${APP}|new|old)\\b)`),
+  weakNamed: u(`^\\W*(?:(?:that|this|it)(?:'?s| is) |is |as |[<=-] ?)*(?:(?:my|the|also my) )?(?:${APP} )?(?:${WEAK}|${PIN})(?:\\W*$| (?:to|for|of) (?:my|the) (?:${APP}|new|old)\\b)`),
   opens: u(`^\\W*(?!(?:how|and|i)\\b)(?:(?:that|which|it|and|is|what|how|i|use|used|to)\\W+){0,5}(?:un ?locks|opens|restores|(?:gets|lets) (?:me|you|anyone) in(?:to)?|(?:to|i) (?:un ?lock|open|restore|access|get in(?:to)?)) (?:my |the )?(?:\\w+ )?(?:wallet|phantom|solflare|backpack|ledger|account|everything)\\b|^\\W*(?:(?:is|what|i|use|used)\\W+){0,4}to (?:log|sign) ?in\\b(?!(?: to| on)? (?:magic|candy|opensea|tensor|discord))|^\\W*is the code (?:for|to|of) my\\b|^\\W*(?:(?:and|so|please|safe|secret)\\W+){0,3}(?:dont|don'?t|do not|never) share (?:this|it)\\b|^[^,.;]{0,30}\\bto write down\\b|^\\W*keep it safe\\b`),
   public: u(`${alone("public (?:\\p{L}+ )?(?:keys?|address|wallet)|pubkey|authority|(?:issuer|candy)(?:'?s)?(?: \\w+)? key|(?:update|royalty|creator|mint|collection|freeze) key|p[úu]blic[ao]|publique|öffentlich\\p{L}*|pubblic[ao]|openbare|publiczn\\p{L}*|(?:публичн|открыт)\\p{L}*|genel|công khai|العام|\\p{L}?ציבורי")}|公開|公钥|公鑰|공개`),
   /** The text is called a wallet, an address or an item. */
@@ -123,13 +131,14 @@ export function namedAsKey(textBefore: string, textBehind: string): boolean {
   if ((!calledAddress && R.opens.test(behind)) || R.weakNamed.test(behind) || R.secretNamed.test(behind)) return true;
   const elsewhere = /^\W*(?:where|how|what|why|who|when|can|do|does|did|but|and|has|have|had|in|on|from)\b|\b(?:lost|forgot\w*|stolen?|without|needs?|needed|never|gave|asked|asks|wants?|changed|reset)\b/i.test(behind.split(/[.;!?\n]/)[0] ?? "");
   if (!R.public.test(behind) && !/^\W*where\b/i.test(behind) && !R.gone.test(behind) && (R.saidLater.test(behind) || R.myKeyBehind.test(behind) || (!elsewhere && R.copula.test(behind)))) return true;
-  if ((!calledAddress && R.power.test(behind)) || R.holder.test(before)) return true;
+  if ((!calledAddress && R.power.test(behind)) || (R.holder.test(before) && R.controls.test(behind))) return true;
   const after = R.named.exec(behind)?.[0];
   if (after !== undefined && !R.gone.test(behind)) {
     // "Is this a public or a private key", asked behind it.
     if (/ (?:or|and) (?:my |a |the )?(?:private|secret)/i.test(after)) return true;
     // "Is my wallet address ... private" asks about an address.
-    if (!R.public.test(after) && !(calledAddress && /private\W*$/i.test(after))) return true;
+    const asksOfSale = /\b(?:sale|mint|drop|listing|auction|transfer|collection)s? (?:of|for)\s*$/i.test(before);
+    if (!R.public.test(after) && !((calledAddress || asksOfSale) && /private\W*$/i.test(after))) return true;
   }
   if (R.written.test(before)) return true;
   if (!behind.trim() && (R.dontShare.test(before) || /^\W*my (?:pass|pin|2fa)\s*$/i.test(before))) return true;

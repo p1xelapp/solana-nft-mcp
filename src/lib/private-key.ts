@@ -196,11 +196,11 @@ function holdsSeedNumbers(t: string): boolean {
  * key: 7abc..." went to a marketplace as the name of a collection, and so did
  * 60 of 93 other ways to say it, while the words had to stand in a fixed order.
  */
-const A_KEY = String.raw`(?<![\p{L}\p{N}])(?:(?:my[\s_-]?)?(?:private|privat|privet|prvate|privte|pirvate|priavte|secret|priv|pvt|signing|recovery|backup)[\s_-]{0,3}(?:keys?|kye|ket)|mnemonic|privkey|pvtkey|key[\s_-]?pair|sk(?=\s{0,2}[:=])|(?:wallet|phantom|solflare|backpack|ledger)(?:'?s)?[\s_-]{1,3}key|(?:seed|recovery|secret|backup)[\s_-]{1,3}phrase|seed[\s_-]{0,3}(?:key|bytes)|(?:my|wallet(?:'?s)?|phantom|solflare|backpack|ledger)[\s_-]{1,3}(?:(?:wallet|phantom|solflare|backpack|ledger)[\s_-]{1,3})?(?:seed|secret)|clave (?:privada|secreta)|llave privada|chave (?:privada|secreta)|cl[eé] (?:priv[eé]e|secr[eè]te)|privater? schl[uü]ssel|chiave privata|(?:приватный|закрытый|секретный) ключ|[oö]zel anahtar|kunci (?:pribadi|privat)|private?y? klyuch|codice privato|khoá riêng tư|khóa riêng tư|khóa bí mật|khoá bí mật|klucz prywatny|privésleutel|privat nyckel|المفتاح الخاص|निजी कुंजी)(?![\p{L}\p{N}])|私钥|私鑰|密钥|秘密鍵|プライベートキー|シークレットキー|개인 ?키|비밀 ?키`;
+const A_KEY = String.raw`(?<![\p{L}\p{N}])(?:(?:my[\s_-]?)?(?:private|privat|privet|prvate|privte|pirvate|priavte|secret|priv|pvt|signing|recovery|backup)[\s_-]{0,3}(?:keys?|kye|ket)|mnemonic|privkey|pvtkey|key[\s_-]?pair|sk(?=\s{0,2}[:=])|(?:wallet|phantom|solflare|backpack|ledger)(?:'?s)?[\s_-]{1,3}key|(?:seed|recovery|secret|backup)[\s_-]{1,3}phrase|seed[\s_-]{0,3}(?:key|bytes)|(?:my|wallet(?:'?s)?|phantom|solflare|backpack|ledger)[\s_-]{1,3}(?:(?:wallet|phantom|solflare|backpack|ledger)[\s_-]{1,3})?(?:seed|secret)(?![\s_-]{1,3}(?:phrase|bytes|key))|clave (?:privada|secreta)|llave privada|chave (?:privada|secreta)|cl[eé] (?:priv[eé]e|secr[eè]te)|privater? schl[uü]ssel|chiave privata|(?:приватный|закрытый|секретный) ключ|[oö]zel anahtar|kunci (?:pribadi|privat)|private?y? klyuch|codice privato|khoá riêng tư|khóa riêng tư|khóa bí mật|khoá bí mật|klucz prywatny|privésleutel|privat nyckel|المفتاح الخاص|निजी कुंजी)(?![\p{L}\p{N}])|私钥|私鑰|密钥|秘密鍵|プライベートキー|シークレットキー|개인 ?키|비밀 ?키`;
 const KEY_BEFORE = new RegExp(`(?:${A_KEY})(?!.*(?:${A_KEY}))([^]{0,60})$`, "iu");
 const KEY_BEHIND = new RegExp(`^([^]{0,45}?)(?:${A_KEY})([^]{0,30})`, "iu");
-/** The field of a settings file or of JSON: SECRET=..., "seed": "...". */
-const KEY_SETTING = /(?:(?:^|[\s;])(?:[A-Z]+_)*(?:SECRET|SEED|PRIVATE)(?:_[A-Z]+)*\s?=\s?["']?|["'](?:secret|seed|private)["']\s{0,2}:\s{0,2}["'])$/;
+/** The field of a settings file, of JSON or of a program: SECRET=..., "seed": "...", const secretKey = "...". */
+const KEY_SETTING = /(?:(?:^|[\s;])(?:[A-Z]+_)*(?:SECRET|SEED|PRIVATE)(?:_[A-Z]+)*\s?=\s?["']?|["'](?:secret|seed|private)["']\s{0,2}:\s{0,2}["']|(?:^|[^\p{L}\p{N}])(?:[Ss]ecret|[Ss]eed|[Pp]riv(?:ate)?)(?:_?[Kk]ey)?\s?=\s?["'\x60])$/u;
 /** What an address is called, straight before it. "Private key for my wallet: ..." is a key all the same, and "private key for ..." is not. */
 const AN_ADDRESS = /(?<!\p{L})(?:public[\s_-]?keys?|pubkeys?|address(?:es)?|adresse|direcci[oó]n|endere[cç]o|адрес|地址|アドレス|주소|wallets?|accounts?|mints?|collections?|tokens?|items?|nfts?|cards?|club|society|thief|hacker|scammer|drainer|(?:transaction|tx|sig|signature|hash)(?: id)?)(?:\s{1,2}(?:is|was|at))?\s{0,3}[:=#(,-]?\s{0,3}["'`<(]{0,2}$|(?<!\p{L})(?:for|of|to|from|drained|by|in)\s{1,3}$/iu;
 const KEY_OF_A_WALLET = /^\s{0,3}(?:for|of|to|from|in)\s[^]{0,30}(?:wallet|account|phantom|solflare|backpack|ledger)\s{0,3}(?:is|was|:|=|-)\s{0,3}["'`<(]{0,2}$/i;
@@ -219,6 +219,11 @@ const LOST = /\b(?:lost|lose|losing|forgot|forgotten|without)(?:\s{1,3}\w{1,10})
 const THEN_AN_ADDRESS = /\b(?:stolen|leaked|compromised|hacked|exposed|exported|imported|gave|asked)\b[^]{0,40}\b(?:check|now|went|at|got)\s{0,3}[:,]?\s{0,3}$/i;
 const IS_THE_WALLET = /^\s{0,3}is\s{1,3}(?:the|my|a|that)\s{1,3}(?:wallet|address|account)(?!\p{L})/iu;
 
+/** Nothing in front of the words for the key but "here is my": it was just shown. "He asked for my private key" is another matter. */
+const JUST_SHOWN = /(?:^|[.!?\n:;,|\]])\W*(?:(?:here|heres|here's|this|it|is|its|it's|that|that's|thats|ok|okay|hi|hey|hello|so|and|i|have|found|got|saved|copied|exported|my|the|a|an|old|new|phantom|solflare|backpack|wallet)[^\p{L}\p{N}]+)*$/iu;
+/** And only a remark between the words and the characters: "Private key, phantom: ...", "my private key, please check ...". */
+const SAID_OF_IT = /^[^\p{L}\p{N}]*(?:$|[,.;:!?\n]|(?:can|could|what|whats|check|look|how|please|pls|who|and|so|it)(?!\p{L}))(?![^]*\b(?:but|address|wallet (?:is|was)|lost|stolen|leaked|hacked|to (?:sell|list|buy|see|unlock|open|get|claim|move|send))\b)/iu;
+
 function saidToBeAKey(t: string): boolean {
   for (const m of t.matchAll(/(?<![1-9A-HJ-NP-Za-km-z])(?:[1-9A-HJ-NP-Za-km-z]{42,44}|[1-9A-HJ-NP-Za-km-z]{78,92})(?![1-9A-HJ-NP-Za-km-z])/g)) {
     const before = t.slice(Math.max(0, m.index - 90), m.index);
@@ -230,7 +235,8 @@ function saidToBeAKey(t: string): boolean {
     if (ahead && STRAIGHT_AFTER.test(ahead[1]!) && !LOST.test(before.slice(0, ahead.index))) return true;
     // "I have my seed phrase but 7abc... is not in the list", "my key to unlock 7abc...": the sentence went on.
     const clause = lastClause(before);
-    if (ahead && KEY_BEFORE.test(clause) && !isForAnother(clause) && !NOT_HERE.test(before.slice(0, ahead.index)) && (KEY_OF_A_WALLET.test(ahead[1]!) || !(AN_ADDRESS.test(ahead[1]!) || THEN_AN_ADDRESS.test(before.slice(ahead.index)) || IS_THE_WALLET.test(after)))) return true;
+    const stillTheKey = ahead && ((KEY_BEFORE.test(clause) && !isForAnother(clause)) || (JUST_SHOWN.test(before.slice(0, ahead.index)) && SAID_OF_IT.test(ahead[1]!)));
+    if (stillTheKey && !NOT_HERE.test(before.slice(0, ahead.index)) && (KEY_OF_A_WALLET.test(ahead[1]!) || !(AN_ADDRESS.test(ahead[1]!) || THEN_AN_ADDRESS.test(before.slice(ahead.index)) || IS_THE_WALLET.test(after)))) return true;
     const behind = KEY_BEHIND.exec(after);
     if (behind && ONLY_JOINING.test(behind[1]!) && !GONE.test(behind[2]!) && !IS_A_WALLET.test(behind[1]!)) return true;
   }
@@ -265,9 +271,15 @@ export function walletSecretIn(text: string, isSymbol: (s: string) => boolean = 
     if (isSecretKey(Buffer.from(token, "base64"))) return "private-key";
   }
   // The form Solana's own command line writes: 64 numbers from 0 to 255.
-  for (const [token] of t.matchAll(/(?<!\d)\d{1,3}(?:[\s,;|/+_"'-]{1,6}\d{1,3}){63}(?!\d)/g)) {
-    const numbers = token.split(/\D+/).map(Number);
-    if (numbers.every((n) => n <= 255) && isSecretKey(Buffer.from(numbers))) return "private-key";
+  for (const [token] of t.matchAll(/(?<!\d)\d{1,3}(?:[\s,;|/+_"'-]{1,6}\d{1,3}){63,}(?!\d)/g)) {
+    const all = token.split(/\D+/).map(Number);
+    // Another number can stand straight before or behind it: "wallet 2", then the 64.
+    const last = all.length - 64;
+    for (let at = 0; at <= last; at++) {
+      if (at > 7 && at < last - 7) continue;
+      const numbers = all.slice(at, at + 64);
+      if (numbers.every((n) => n <= 255) && isSecretKey(Buffer.from(numbers))) return "private-key";
+    }
   }
   if (keyInPieces(t)) return "private-key";
   if (/(?<![0-9a-f])(?:0x)?[0-9a-f]{64}(?![0-9a-f])/i.test(t)) return "hex-key";

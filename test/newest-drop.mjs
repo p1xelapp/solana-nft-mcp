@@ -10,6 +10,7 @@ import { generateKeyPairSync } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import vm from "node:vm";
 import { address, collectionBytes, CORE } from "./helpers/core-bytes.mjs";
 import { NAMES_A_KEY, NAMES_NONE } from "./helpers/key-sentences.mjs";
 import { collectionRows } from "./helpers/saved-collections.mjs";
@@ -230,10 +231,47 @@ await check("a word for a key holds an address back only where it names it", asy
   const { privateKey, publicKey } = generateKeyPairSync("ed25519");
   const whole = base58Encode(Buffer.concat([privateKey.export({ type: "pkcs8", format: "der" }).subarray(-32), publicKey.export({ type: "spki", format: "der" }).subarray(-32)]));
   assert.deepEqual([...NAMES_A_KEY, ...NAMES_NONE].filter((q) => walletSecretIn(q.replaceAll("X", whole)) !== "private-key"), []);
+  // The same key as 64 plain numbers, with another number straight before or behind it.
+  const numbers = [...privateKey.export({ type: "pkcs8", format: "der" }).subarray(-32), ...publicKey.export({ type: "spki", format: "der" }).subarray(-32)];
+  for (const q of [`wallet 2\n${numbers.join(",")}`, `private key 1 ${numbers.join(" ")}`, `${numbers.join(", ")}, 7`, `[${numbers.join(",")}]`]) assert.equal(walletSecretIn(q), "private-key", q.slice(0, 20));
+  // A chat or a list with the key on a line of its own.
+  for (const q of ["[10:14] bob: my private key\n[10:14] bob: X", "Q: private key?\nA: X", "address,private key\nabc,X", "my private key.\nX"]) assert.ok(held(q), q);
   // Long rows of one sign or word: a pattern that hangs stops the server for everybody.
   const from = performance.now();
   for (const piece of ["-", "= ", "my key ", "it is my ", "key to my ", "keykey", ", ", "ключ", "is ", "("]) for (const n of [200, 20_000]) for (const join of [" ", ": ", " is ", ", its "]) held(`${piece.repeat(Math.ceil(n / piece.length))}${join}X${join}${piece.repeat(Math.ceil(n / piece.length))}`);
   assert.ok(performance.now() - from < 5_000, `${Math.round(performance.now() - from)} ms`);
+});
+await check("no word said over and over stops the server", async () => {
+  // "är" stood twice in one pattern, and "its " in another also matched as "it" with "s ". Each repeat doubled the work: 28 of them, and nothing was answered any more.
+  const { namedAsKey, lastClause, isForAnother } = await load("lib/named-as-key");
+  const { walletSecretIn } = await load("lib/private-key");
+  // Every word the patterns are made of, read from the built files, so that one added later is tried as well.
+  const source = ["named-as-key", "private-key"].map((f) => fs.readFileSync(path.join(build, "dist", "lib", `${f}.js`), "utf8")).join("\n").replace(/\\+(?:[pP]\{[^}]*\}|[a-zA-Z])/g, " ");
+  const words = new Set([source.replaceAll("'?", ""), source.replaceAll("'?", "'")].flatMap((s) => s.match(/\p{L}[\p{L}\p{M}]*(?:'\p{L}+)?/gu) ?? []).filter((w) => w.length <= 14).map((w) => w.toLowerCase()));
+  for (const w of ["that", "this", "it", "here", "what"]) for (const end of ["s", "'s", " is"]) words.add(w + end);
+  for (const s of ["=", ":", "->", "-", ",", "(", "\"", "*", "'"]) words.add(s);
+  assert.ok(words.size > 700 && words.has("är") && words.has("its"), String(words.size));
+  const at = address("a made-up key");
+  const context = vm.createContext({ run: null });
+  const script = new vm.Script("run()");
+  const slow = [];
+  const tried = (row) => {
+    context.run = () => {
+      for (const start of ["", "my key ", "my login ", "my secret ", "backup phantom ", "never share ", "whoever ", "login for my wallet ", "my key for my ", "to give "]) {
+        namedAsKey(`${start}${row}zq`, ` ${row}zq`);
+        isForAnother(lastClause(`${start}${row}zq`));
+      }
+      walletSecretIn(`${row}my private key, ${at} ${row}`);
+      walletSecretIn(`my private key, ${row}${at} ${row}`);
+    };
+    // Far more than the slowest needs on a busy machine, and far less than one that doubles.
+    try { script.runInContext(context, { timeout: 5_000 }); } catch { slow.push(row.slice(0, 30)); }
+  };
+  for (const w of words) { tried(`${w} `.repeat(30)); if (/[^\p{Script=Latin}]/u.test(w)) tried(w.repeat(30)); if (slow.length > 4) break; }
+  // Two that take turns.
+  const small = ["is", "it", "its", "it's", "this", "here", "to", "my", "the", "that", "thats", "that's", "and", "as", "me", "now", "=", ":", "-", ","];
+  for (const a of small) for (const b of small) if (a !== b && slow.length < 5) tried(`${a} ${b} `.repeat(16));
+  assert.deepEqual(slow, []);
 });
 await check("is a marketplace safe: its address is typed by hand, and no NFT is compared", async () => {
   const about = await identify("is magic eden legit");
