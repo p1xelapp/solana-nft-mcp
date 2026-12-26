@@ -85,13 +85,17 @@ Items and addresses
 - `find_in_group` looks for a name: "the cheapest Aaron Judge card" across Candy's 91
   MLB sets, twenty sets a call. The group can also be Candy, for all its collections.
   Sets with the name in their own title are read first: the cheapest Superman comic comes
-  in the first call, where the Superman sets were the last of 278. The 24 cheapest are
-  shown and the rest counted.
+  in the first call, where the Superman sets were the last of 278. At most three of each
+  collection and 24 in all are shown, cheapest first, and the rest are counted.
 - `explain_mechanics` answers how to get cards out of a Candy wallet and into one of your
   own, how to change or cancel a listing, why a purchase failed and what that costs, and
   whether Magic Eden, Tensor, OpenSea or Candy is down or closed. "Is Magic Eden down"
   was answered with its fees. A question about facts, such as "who is the biggest
   collector" or "what sold from this wallet", is sent to the tool that knows.
+- An answer about an ordinary task steps aside when the question names a loss, a stranger
+  or a hurry: "they say transfer all my cards from Candy to Phantom before Friday or lose
+  them" opens with the scam warning. Where another answer leads all the same, or none
+  fits, the first line says to sign and send nothing if somebody asked for it.
 - "Cheapest Aaron Judge card" and "a Wonder Woman comic under 1 SOL" are answered with
   the call that finds them. A project named in a sentence nothing else understood, in any
   language, is pointed at: "was ist der Floor von Okay Bears".
