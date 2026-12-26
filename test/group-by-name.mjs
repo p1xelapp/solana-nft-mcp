@@ -69,13 +69,54 @@ await check("the sets known by the name come first, and the next call goes on wh
   assert.ok(one.scanned.some((s) => s.listingsWithThatName === 5) && one.scanned.some((s) => s.listingsWithThatName === 3), JSON.stringify(one.scanned.map((s) => s.listingsWithThatName)));
   assert.equal(one.matches.length, 24);
   assert.equal(one.matchesLeftOut.count, have - 24);
-  assert.match(one.matchesLeftOut.note, /^At most three of each collection are shown/);
-  assert.ok(one.summary.includes(`${have} listing(s) have that name, and 24 are shown, cheapest first and at most three of each collection`), one.summary);
+  assert.match(one.matchesLeftOut.note, /^Only a few of each collection are shown, and 24 in all, so what is left out can be cheaper than the last one here or dearer/);
+  assert.ok(one.summary.includes(`${have} listing(s) have that name, and 24 are shown, cheapest first and only a few of each collection`), one.summary);
   assert.ok(one.readThis.some((l) => /Call again with the same nameContains and startAt 9/.test(l)), JSON.stringify(one.readThis));
   const prices = one.matches.map((m) => m.priceSol);
   assert.deepEqual(prices, [...prices].sort((a, b) => a - b));
   const haveTwo = two.scanned.reduce((n, s) => n + s.listingsWithThatName, 0);
   assert.equal(two.matchesLeftOut?.count ?? 0, haveTwo - two.matches.length);
+});
+await check("under a price limit, what is dearer is not told as left out", async () => {
+  const limit = 1.4;
+  const d = await ask("find_in_group", { group: "DC", nameContains: "Superman", batch: 9, maxPriceSol: limit });
+  const [have, within] = ["listingsWithThatName", "listingsWithinLimit"].map((k) => d.scanned.reduce((n, s) => n + s[k], 0));
+  assert.ok(within > 0 && within < have, `${within} of ${have}`);
+  assert.ok(d.matches.every((m) => m.priceSol <= limit));
+  assert.equal(d.matchesLeftOut?.count ?? 0, within - d.matches.length);
+  assert.ok(d.summary.includes(`${have} listing(s) have that name, ${within} of them at or below ${limit} SOL, and `), d.summary);
+  const none = await ask("find_in_group", { group: "DC", nameContains: "Superman", batch: 9, maxPriceSol: 0.1 });
+  assert.equal(none.matches.length, 0);
+  assert.equal(none.matchesLeftOut, undefined, JSON.stringify(none.matchesLeftOut));
+});
+await check("a subject that only the set names finds what is in the set, and says so", async () => {
+  const d = await ask("find_in_group", { group: "Other", nameContains: "nascar", batch: 8 });
+  assert.ok(d.matches.length > 0, d.summary);
+  assert.match(d.summary, /the cheapest "nascar" on Magic Eden in these is Superman of [^;]*; \d+ listing\(s\) are in sets known by that name, and \d+ are shown/, d.summary);
+  assert.match(d.summary, /"nascar" is in the name or the subject of its set, and not in its own name\./, d.summary);
+  assert.doesNotMatch(d.summary, /none has|stands in its title/, d.summary);
+  for (const m of d.matches) assert.equal(m.nameMatch, 'its set is known by "nascar", and its own name does not have it');
+  // Sets of another subject are not in it.
+  assert.ok(d.scanned.some((s) => s.listingsWithThatName === 0 && s.listingsInSetOfThatName === undefined), JSON.stringify(d.scanned));
+  assert.equal(d.matches.length + (d.matchesLeftOut?.count ?? 0), d.scanned.reduce((n, s) => n + (s.listingsInSetOfThatName ?? 0), 0));
+  // One card of the set has the word in its name, and the others are in the set all the same.
+  const mixed = await ask("find_in_group", { group: "Other", nameContains: "football", batch: 1 });
+  const [set] = mixed.scanned;
+  assert.equal(set.listingsWithThatName, 1, JSON.stringify(set));
+  assert.equal(set.listingsInSetOfThatName, set.listingsRead - 1);
+  assert.match(mixed.summary, /; 1 listing\(s\) have that name and \d+ more are in sets known by it, and /, mixed.summary);
+  assert.deepEqual(mixed.matches.map((m) => m.nameMatch === undefined), [true, false, false]);
+  // Where every item has the name, none is marked.
+  const own = await ask("find_in_group", { group: "DC", nameContains: "Superman", batch: 2 });
+  assert.ok(own.matches.every((m) => m.nameMatch === undefined), JSON.stringify(own.matches[0]));
+});
+await check("two sets with one name lead to one page, and it is read and counted once", async () => {
+  const d = await ask("find_in_group", { group: "MLB", nameContains: "2022 ICON Chasers", batch: 2 });
+  assert.equal(d.scanned.length, 1, JSON.stringify(d.scanned));
+  assert.equal(d.sameMagicEdenPage.length, 1);
+  assert.match(d.sameMagicEdenPage[0].why, /^Its name leads to the Magic Eden page that is read for Candy Digital - 2022 ICON Chasers \(\w{43,44}\), and one page is read once\.$/);
+  assert.equal(new Set(d.matches.map((m) => m.tokenMint)).size, d.matches.length, "no listing twice");
+  assert.match(d.summary, /1 shares its name and page with another set, which was read once\./, d.summary);
 });
 await check("without a name the order is the list's own, and every row is there", async () => {
   const d = await ask("find_in_group", { group: "DC", serials: [1], batch: 3 });
@@ -94,6 +135,9 @@ await check("a player and a character get the call that finds them, and a name i
     const d = await ask("identify", { query: q });
     assert.ok(d.summary.includes(`find_in_group with group "${group}"`), `${q}: ${d.summary}`);
   }
+  // In no set's title: the answer names the other two families as well.
+  const lex = await ask("identify", { query: "cheapest lex luthor card" });
+  assert.match(lex.summary, /for a comic character the group is "DC", and for wrestling, racing, football or another subject "Other"/, lex.summary);
   const german = await ask("identify", { query: "was ist der floor von okay bears" });
   assert.match(german.summary, /there is a collection called "Okay Bears" in it \(okay_bears on Magic Eden\): get_collection_stats/, german.summary);
   assert.equal(german.suggestedNextTools[0], "get_collection_stats");
@@ -103,6 +147,7 @@ await check("a question about facts is sent to the tool that knows, and one abou
     ["who is the biggest candy collector", "get_collection_holders"], ["who are the biggest whales in mad lads", "get_collection_holders"], ["how do i see all sales of a wallet", "get_wallet_activity"], ["how do i track a wallet", "get_wallet_activity"],
     ["how do i find out when i bought my mad lad", "get_wallet_activity"], ["which mad lads are listed below 10 sol", "find_listings"], ["what happened to degods", "get_collection_stats"], ["is claynosaurz still active", "get_collection_stats"],
     ["how many holders does claynosaurz have", "get_collection_holders"], ["when did i buy my mad lad", "get_wallet_activity"],
+    ["how many mad lads exist", "get_collection_stats"], ["what is the market cap of mad lads", "get_collection_stats"], ["okay bears price history", "get_collection_stats"], ["how do i check a wallet", "get_wallet_activity"], ["how many unique holders for mad lads", "get_collection_holders"],
   ]) {
     const d = await ask("explain_mechanics", { topic: q });
     assert.equal(d.suggestedNextTools?.[0], tool, q);
@@ -110,7 +155,7 @@ await check("a question about facts is sent to the tool that knows, and one abou
     assert.ok(d.entries.length <= 1, q);
   }
   for (const q of ["what is a whale", "how do i sell my candy cards", "collector crypt instant buyback", "is magic eden down", "what is a pnft", "do i pay taxes on my sales", "someone stole all my mad lads",
-    "check if my wallet is safe", "check my wallet, something is wrong", "check my wallet approvals", "what happens when i sell below floor", "when i sell do i pay royalties", "do mad lads pay royalties", "are mad lads soulbound", "what plugin does mad lads use"]) {
+    "check if my wallet is safe", "check my wallet, something is wrong", "check my wallet approvals", "what happens when i sell below floor", "when i sell do i pay royalties", "do mad lads pay royalties", "are mad lads soulbound", "what plugin does mad lads use", "how many wallets can i have", "how many people can own one nft", "how many wallets does phantom hold", "can mad lads be frozen", "do okay bears have staking", "what are the biggest risks for collectors"]) {
     const d = await ask("explain_mechanics", { topic: q });
     assert.doesNotMatch(d.summary, /is a fact to look up/, q);
     assert.equal(d.suggestedNextTools, undefined, q);
@@ -119,11 +164,11 @@ await check("a question about facts is sent to the tool that knows, and one abou
 await check("somebody a stranger is after is warned in the first words, whatever else is explained", async () => {
   const trade = await ask("explain_mechanics", { topic: "someone wants to trade me a mad lad for my okay bear" });
   assert.ok(trade.ifMoneyIsAtRisk || trade.entries.some((e) => e.id === "q-is-this-a-scam"), JSON.stringify(trade.entries.map((e) => e.id)));
-  for (const q of ["how to send all cards to one address, my new investment manager", "how do i send sol to the validation address", "how do i list my card for 0.001 like the man said", "i sent the code what now"]) {
+  for (const q of ["how to send all cards to one address, my new investment manager", "how do i send sol to the validation address", "how do i list my card for 0.001 like the man said", "i sent the code what now", "irs agent on the phone wants taxes on my nfts paid in sol today", "i lost my phone and a man says he can restore my wallet for 1 sol"]) {
     const d = await ask("explain_mechanics", { topic: q });
     assert.ok(/^First: if somebody told you to do this/.test(d.summary) || /^q-(?:is-this-a-scam|wallet-drained)$/.test(d.entries[0]?.id ?? ""), `${q}: ${d.summary.slice(0, 120)}`);
   }
-  for (const q of ["how do i list my card on tensor", "what is a pnft", "how do royalties work", "how do i send a card to my other wallet"]) assert.doesNotMatch((await ask("explain_mechanics", { topic: q })).summary, /^First: if somebody/, q);
+  for (const q of ["how do i list my card on tensor", "what is a pnft", "how do royalties work", "how do i send a card to my other wallet", "what is a whitelist", "do offers expire on magic eden", "how does an airdrop work", "how do i lower the price on my wonder woman comic"]) assert.doesNotMatch((await ask("explain_mechanics", { topic: q })).summary, /^First: if somebody/, q);
 });
 await client.close();
 fs.rmSync(home, { recursive: true, force: true });

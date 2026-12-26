@@ -232,14 +232,14 @@ const SAID_OF_IT = /^[^\p{L}\p{N}]*(?:$|[,.;:!?\n]|(?:can|could|what|whats|check
 
 const ANY_KEY = new RegExp(A_KEY, "iu");
 /**
- * "I have my recovery phrase, can i restore 7abc...", "my private key question: who owns ...": the phrase is there, and
- * the characters are asked about. Only about the word itself, and only while no other word for a key stands before it:
+ * "I have my recovery phrase, can i restore 7abc...": the phrase is there, and
+ * the characters are asked about. "I have the private key, can i restore 7abc..." may well show the key: a phrase is words,
+ * and never looks like that. Only about the word itself, and only while no other word for a key stands before it:
  * "key question: here is my private key, please check ..." hands one over.
  */
-const askedAbout = (first: string, rest: string): boolean =>
+const askedAbout = (first: string, word: string, rest: string): boolean =>
   !ANY_KEY.test(first) &&
-  (/^\s{1,3}question[^\p{L}\p{N}]{1,3}(?:who owns|what is|whats)\s{1,3}$/iu.test(rest) ||
-    (/\bhave (?:my|the|a) $/i.test(first) && /^[^\p{L}\p{N}]{1,3}(?:can i (?:restore|recover)|how do i get)\s{1,3}$/iu.test(rest)));
+  (/phrase$/i.test(word) && /\bhave (?:my|the|a) $/i.test(first) && /^[^\p{L}\p{N}]{1,3}(?:can i (?:restore|recover)|how do i get)\s{1,3}$/iu.test(rest));
 
 function saidToBeAKey(t: string): boolean {
   for (const m of t.matchAll(/(?<![1-9A-HJ-NP-Za-km-z])(?:[1-9A-HJ-NP-Za-km-z]{42,44}|[1-9A-HJ-NP-Za-km-z]{78,92})(?![1-9A-HJ-NP-Za-km-z])/g)) {
@@ -252,7 +252,7 @@ function saidToBeAKey(t: string): boolean {
     if (ahead && STRAIGHT_AFTER.test(ahead[1]!) && !LOST.test(before.slice(0, ahead.index))) return true;
     // "I have my seed phrase but 7abc... is not in the list", "my key to unlock 7abc...": the sentence went on.
     const clause = lastClause(before);
-    const stillTheKey = ahead && ((KEY_BEFORE.test(clause) && !isForAnother(clause)) || (justShown(before.slice(0, ahead.index)) && SAID_OF_IT.test(ahead[1]!) && !askedAbout(before.slice(0, ahead.index), ahead[1]!)));
+    const stillTheKey = ahead && ((KEY_BEFORE.test(clause) && !isForAnother(clause)) || (justShown(before.slice(0, ahead.index)) && SAID_OF_IT.test(ahead[1]!) && !askedAbout(before.slice(0, ahead.index), ahead[0].slice(0, ahead[0].length - ahead[1]!.length), ahead[1]!)));
     if (stillTheKey && !NOT_HERE.test(before.slice(0, ahead.index)) && (KEY_OF_A_WALLET.test(ahead[1]!) || !(AN_ADDRESS.test(ahead[1]!) || THEN_AN_ADDRESS.test(before.slice(ahead.index)) || IS_THE_WALLET.test(after)))) return true;
     const behind = KEY_BEHIND.exec(after);
     if (behind && ONLY_JOINING.test(behind[1]!) && !GONE.test(behind[2]!) && !IS_A_WALLET.test(behind[1]!)) return true;

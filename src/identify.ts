@@ -300,11 +300,13 @@ export function nameOnItems(text: string): { name: string; comic: boolean } | nu
   return words.length > 0 && words.length <= 4 && /\p{L}{2}/u.test(name) ? { name, comic: /^comic/i.test(said[2]!) } : null;
 }
 /** Which of Candy's families to look in: the one whose sets have that name in their title most often, "Superman" DC and "NASCAR" Other. */
-export function groupOf(asked: { name: string; comic: boolean }): "MLB" | "DC" | "Other" {
+export function groupOf(asked: { name: string; comic: boolean }): "MLB" | "DC" | "Other" | null {
   if (asked.comic) return "DC";
   const words = asked.name.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
   const counts = { MLB: 0, DC: 0, Other: 0 };
   for (const e of REGISTRY) if (e.group && e.group in counts) { const title = new Set(e.name.toLowerCase().split(/[^\p{L}\p{N}]+/u)); if (words.every((w) => title.has(w))) counts[e.group as keyof typeof counts]++; }
+  // "Lex Luthor", "John Cena" and "Aaron Judge" stand in no title alike.
+  if (counts.MLB + counts.DC + counts.Other === 0) return null;
   return counts.DC > counts.MLB && counts.DC >= counts.Other ? "DC" : counts.Other > counts.MLB ? "Other" : "MLB";
 }
 /** The projects read by hand, by every name they go under. Candy's sets are found by their own words. */
@@ -2231,7 +2233,7 @@ async function runIdentify(q: string, signal: AbortSignal, timedOut: () => boole
     if (within) next.push("get_collection_stats");
     if (onItems) next.push("find_in_group");
     if (onItems?.comic === false) next.push("find_listings");
-    summary = renamed ? "" : onItems ? `No collection called "${shown}" was found. If "${onItems.name}" is a player, a team or a character, it is on items inside collections: find_in_group with group "${groupOf(onItems)}" and nameContains "${onItems.name}" looks through Candy's ${{ MLB: "baseball cards", DC: "comics and DC cards", Other: "sets outside baseball and DC" }[groupOf(onItems)]} and gives the cheapest${groupOf(onItems) === "MLB" ? " (for wrestling, racing, football or another subject the group is \"Other\")" : ""}${onItems.comic ? "" : `, and find_listings with symbol "collector_crypt" and nameContains "${onItems.name}" looks through graded paper cards kept in a vault (Pok\u00e9mon, One Piece, sports)`}. For one collection, find_listings with its name and the same nameContains.` : within ? `Nothing matched all of "${shown}", and there is a collection called "${within.name}" in it (${within.symbol} on Magic Eden): get_collection_stats with that name has its floor and market. Ask again with the name alone if another one was meant.` : `Nothing matched "${shown}" in the sources this server can see. That is not proof it does not exist - see notChecked for the gaps, and search_collections for close names.${looksLikeAddress(q) ? "" : ` ${INSIDE_A_SET}`}`;
+    summary = renamed ? "" : onItems ? `No collection called "${shown}" was found. If "${onItems.name}" is a player, a team, a character or a subject, it is on items inside collections: find_in_group with group "${groupOf(onItems) ?? "MLB"}" and nameContains "${onItems.name}" looks through Candy's ${{ MLB: "baseball cards", DC: "comics and DC cards", Other: "sets outside baseball and DC" }[groupOf(onItems) ?? "MLB"]} and gives the cheapest${groupOf(onItems) === null ? " (for a comic character the group is \"DC\", and for wrestling, racing, football or another subject \"Other\")" : ""}${onItems.comic ? "" : `, and find_listings with symbol "collector_crypt" and nameContains "${onItems.name}" looks through graded paper cards kept in a vault (Pok\u00e9mon, One Piece, sports)`}. For one collection, find_listings with its name and the same nameContains.` : within ? `Nothing matched all of "${shown}", and there is a collection called "${within.name}" in it (${within.symbol} on Magic Eden): get_collection_stats with that name has its floor and market. Ask again with the name alone if another one was meant.` : `Nothing matched "${shown}" in the sources this server can see. That is not proof it does not exist - see notChecked for the gaps, and search_collections for close names.${looksLikeAddress(q) ? "" : ` ${INSIDE_A_SET}`}`;
     next.push("search_collections");
   }
 

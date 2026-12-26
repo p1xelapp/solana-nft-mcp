@@ -10,7 +10,9 @@ const items = new Map();
 const bookOf = (symbol) =>
   (symbol.length % 2 ? [1, 2, 3] : [1, 1.01, 1.02, 2, 3]).map((n, i) => {
     const mint = address(`${symbol} ${n}`);
-    const name = `Superman of ${symbol} #${i + 1}`;
+    // As with the real cards, NASCAR is on the set and not on its cards.
+    // And of five football cards one has the word in its name.
+    const name = symbol.includes("football") && i === 0 ? `Football Pack #1` : `Superman of ${symbol.replace(/nascar_|football_/, "")} #${i + 1}`;
     items.set(mint, name);
     return { pdaAddress: address(`order ${symbol} ${n}`), tokenMint: mint, tokenAddress: mint, seller: address("a seller of comics"), price: n + (symbol.length % 7) / 10, tokenSize: 1, listingSource: "M2", token: { mintAddress: mint, name, collection: symbol } };
   });

@@ -85,8 +85,14 @@ Items and addresses
 - `find_in_group` looks for a name: "the cheapest Aaron Judge card" across Candy's 91
   MLB sets, twenty sets a call. The group can also be Candy, for all its collections.
   Sets with the name in their own title are read first: the cheapest Superman comic comes
-  in the first call, where the Superman sets were the last of 278. At most three of each
-  collection and 24 in all are shown, cheapest first, and the rest are counted.
+  in the first call, where the Superman sets were the last of 278. A few of each collection
+  and 24 in all are shown, cheapest first, and the rest are counted. With a price limit,
+  the count is of those within it.
+- "Cheapest NASCAR card" finds the cards of Candy's NASCAR sets, and says that the word is
+  on the set and not on the card. The answer was that none is listed, since a card
+  carries its driver's name.
+- Two pairs of Candy sets share one name and lead to one Magic Eden page. `find_in_group`
+  read it for both, so each of its listings was shown and counted twice. It is read once.
 - `explain_mechanics` answers how to get cards out of a Candy wallet and into one of your
   own, how to change or cancel a listing, why a purchase failed and what that costs, and
   whether Magic Eden, Tensor, OpenSea or Candy is down or closed. "Is Magic Eden down"

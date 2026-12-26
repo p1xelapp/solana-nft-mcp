@@ -604,7 +604,7 @@ const ROUTES: readonly Route[] = [
   },
   {
     show: ["q-not-showing-in-my-wallet", "q-moved-to-unknown-wallet"],
-    when: /\b(?:not|dont|doesnt|cant|cannot|wont|didnt|isnt|arent|never|havent|hasnt|no longer|stopped) (?:\w+ )?(?:see|seeing|show|showing|showed|shows|appear|appeared|appearing|find|arrive|arrived|come|came|receive|received|get|got|there|in my wallet|visible)\b|\b(?:disap+ear\w*|dis+ap+ear\w*|vanish\w*|went missing|goes missing|is missing|are missing|missing from|(?:is|are|was|were|all|just|nfts?|cards?|its) gone|shows? (?:nothing|no nfts?|empty|zero|0)|gone from|gone missing|where (?:did|are|is|has)(?: \w+){0,4} (?:nfts?|cards?|items?|comics?|collection|go|gone|went))\b/,
+    when: /\b(?:not|dont|doesnt|cant|cannot|wont|didnt|isnt|arent|never|havent|hasnt|no longer|stopped) (?:\w+ )?(?:see|seeing|show|showing|showed|shows|appear|appeared|appearing|find|arrive|arrived|come|came|receive|received|get|got|there|in (?:my wallet|phantom|solflare|backpack)|visible)\b|\b(?:disap+ear\w*|dis+ap+ear\w*|vanish\w*|went missing|goes missing|is missing|are missing|missing from|(?:is|are|was|were|all|just|nfts?|cards?|its) gone|shows? (?:nothing|no nfts?|empty|zero|0)|gone from|gone missing|where (?:did|are|is|has)(?: \w+){0,4} (?:nfts?|cards?|items?|comics?|collection|go|gone|went))\b/,
     unless: /\b(?:floor|cheapest|site is gone|sales?|sell|sold|dont get (?:it|how|why|what)|not getting (?:it|how))\b/,
   },
   {
@@ -678,7 +678,7 @@ const ROUTES: readonly Route[] = [
   {
     show: ["q-how-to-sell", "q-cost-to-buy-or-sell"],
     when: /\b(?:how|where|help|want|wanna|need|trying|like|ready|steps?|can i|should i|best (?:way|place))\b(?: \w+){0,6} (?:sell|selling|list|get rid of)\b|\bsell (?:my|this|these|it|them|an?)\b/,
-    unless: /\b(?:cant|cannot|wont|unable|buy ?back|back to|sell (?:it |them )?back|domains?|sns|bonfida|tensor|opensea|he|she|they|someone|tax\w*|did|last)\b/,
+    unless: /\b(?:cant|cannot|wont|unable|buy ?back|back to|sell (?:it |them )?back|selling for|domains?|sns|bonfida|tensor|opensea|he|she|they|someone|tax\w*|did|last)\b/,
   },
   {
     show: ["q-how-to-buy", "q-is-it-genuine"],
@@ -746,14 +746,14 @@ const OWN = /\b(?:wallet|phantom|solflare|backpack|account|sol|money|funds|balan
  */
 const UNEASY = new RegExp(
   // Somebody else is in it, and asks, says or does something.
-  "\\b(?:he|she|him|they|(?:to|gave|give|sent|send|tell|told|paid|pay|trust|let|with) them|guy|gentleman|volunteer|recruiter|helper|manager|trader|man|woman|lady|someone|somebody|stranger|agents?|admins?|mods?|moderators?|staff|experts?|support|helpdesk|customer (?:service|care)|influencer|friend said|buyers?|sellers?|caller|scam\\w*|fraud\\w*|fake|phish\\w*|hack\\w*|thief|thieves)\\b|" +
-  "\\b(?:told|tells?|asks?|asked|asking|says i|said|saying|claims? (?:that|i|to be)|insists?|demands?|wants? (?:me|my|a|the|to|sol|money)|wanted|needs me|sent me|gave me|texted|called me|contacted|messaged|dms?|dmed|emailed|(?:an|the|this|got|from|by|via) (?:\\w+ )?(?:email|mail|text|sms|message|dm|link|call|popup|pop up)|(?<!\\b(?:bots?|alerts?|webhook) (?:for|in|on|to) (?:my |a |the )?)discord|telegram|whatsapp|instagram|facebook|twitter|tiktok|reddit|paypal|qr|offer(?:s|ed) (?:to|me)|being told|like the man|legit)\\b(?! (?:bot|channel|alerts?|server)\\b)|" +
+  "\\b(?:he|she|him|they|(?:to|gave|give|sent|send|tell|told|paid|pay|trust|let|with) them|guy|gentleman|volunteer|recruiter|helper|manager|trader|(?<!\\b(?:wonder|super|bat|cat|spider|plastic|elongated|hour|animal|martian|bird|iron|x|mets|yankees|first|last|card) )(?:man|woman)(?! of (?:steel|tomorrow)| alive)|lady|someone|somebody|stranger(?! things)|agents?|admins?|mods?|moderators?|staff|experts?|support|helpdesk|customer (?:service|care)|influencer|friend said|buyers?|sellers?|caller|scam\\w*|fraud\\w*|fake|phish\\w*|hack\\w*|thief|thieves)\\b|" +
+  "\\b(?:told|tells?(?! (?:me|us) about)|asks?|asked|asking(?! prices?)|says i|said|saying|claims? (?:that|i|to be)|insists?|demands?|wants? (?:me|my|a|the|to|sol|money)|wanted|needs me|sent me|gave me|texted|called me|contacted|messaged|dms?|dmed|emailed|(?:an|the|this|got|from|by|via) (?:\\w+ )?(?:email|mail|text|sms|message|dm|link|call|popup|pop up)|(?<!\\b(?:bots?|alerts?|webhook) (?:for|in|on|to) (?:my |a |the )?)discord|telegram|whatsapp|instagram|facebook|twitter|tiktok|reddit|paypal|qr|offer(?:s|ed) (?:to|me)|being told|like the man|legit)\\b(?! (?:bot|channel|alerts?|server)\\b)|" +
   "\\b(?:site|website|page|app|bot|wallet|popup|pop up|window|extension|email|message) (?:says|said|asks?|asked|wants?|needs?|told|keeps? asking|shows? i|made me|opened)\\b|" +
   // A hurry, or money and secrets first.
   "\\b(?:hurry|urgent\\w*|immediately|asap|last chance|final (?:notice|warning)|expires?|expiring|(?:before|by|until) (?:tonight|tomorrow|today|midnight|noon|monday|tuesday|wednesday|thursday|friday|saturday|sunday)|within \\w+ (?:hours?|minutes?|days?)|(?:hours?|minutes?|mins?) (?:left|to)|or (?:i |else|it |they )?(?:will )?(?:lose|losing|be (?:deleted|burned|gone|locked)))\\b|" +
-  "\\b(?:deposit|upfront|up front|fee first|pay first|first pay|release|unlock\\w*|validat\\w*|verif\\w*|synchroni\\w*|sync|rectify|whitelist\\w*|airdrop\\w*|giveaway|free|reward\\w*|refund (?:form|link|page|team)|recover\\w*|restore|one time code|code (?:i got|they|from)|(?:my|the|a|his|her) code|otp|seed|phrase|private key|secret|12 words|24 words|approv\\w*|sign(?:ed|ing)?|permissions?|remote|screen ?shar\\w*|teamviewer|anydesk)\\b|" +
+  "\\b(?:deposit|upfront|up front|fee first|pay first|first pay|release|unlock\\w*|validat\\w*|verif\\w*|synchroni\\w*|sync|rectify|whitelist\\w*|airdrop\\w*|giveaway|(?<!\\b(?:is it|for|gas) )free|(?<!\\b(?:league|rainbow|overdrive) )reward\\w*|refund (?:form|link|page|team)|recover\\w*|restore|one time code|code (?:i got|they|from)|(?:my|the|a|his|her) code|otp|seed|phrase|private key|secret|12 words|24 words|approv\\w*|sign(?:ed|ing)?|permissions?|remote|screen ?shar\\w*|teamviewer|anydesk)\\b|" +
   // Something is gone, or happened by itself.
-  "\\b(?:gone|lost|lose|losing|missing|empty|emptied|disappear\\w*|vanish\\w*|stolen|stole|steal\\w*|rob\\w*|took|taken|takes|taking my|drain\\w*|compromised|leaked?|leaves|left my|(?:has|have|had|all|cards?|nfts?|sol|money|it) left|by (?:it|them)sel(?:f|ves)|by themself|on its own|out of nowhere|opened itself|accept themsel\\w*|keeps? going out|going out|not me|(?:not|wasnt) (?:by |done by )?me|not mine|(?:not|isnt) (?:mine|my wallet)|never (?:made|listed|sold|did|signed|sent|asked|got|came|arrived)|(?:i|we) (?:did not|didnt|dont|havent|have not|never) (?:\\w+ )?(?:do|make|made|sign|send|list|sell|approve|order|ask|request|remember|recogni[sz]e|know (?:who|why|this|that|the))|without (?:me|my|asking|permission)|unknown|unauthori[sz]ed|strange|weird|suspicious|sketchy|worried|scared|panic\\w*|help me|locked out|cant get in|suspended|banned|blocked|changed (?:by|to|it|my)|got changed|was changed|were (?:moved|sent|sold|transferred)|was (?:moved|sent|sold|transferred|charged)|who (?:sent|moved|sold|changed|listed)|yesterday|this morning|last night|suddenly|again and again|every time|each time|keeps? (?:taking|charging|moving))\\b",
+  "\\b(?:gone|lost|lose|losing|missing|empty|emptied|disappear\\w*|vanish\\w*|stolen|stole|steal\\w*|rob(?:s|bed|bing|bery|bers?)?|took|taken|takes|taking my|drain\\w*|compromised|leaked?|leaves|left my|(?:has|have|had|all|cards?|nfts?|sol|money|it) left|by (?:it|them)sel(?:f|ves)|by themself|on its own|out of nowhere|opened itself|accept themsel\\w*|keeps? going out|going out|not me|(?:not|wasnt) (?:by |done by )?me|not mine|(?:not|isnt) (?:mine|my wallet)|never (?:made|listed|sold|did|signed|sent|asked|got|came|arrived)|(?:i|we) (?:did not|didnt|dont|havent|have not|never) (?:\\w+ )?(?:do|make|made|sign|send|list|sell|approve|order|ask|request|remember|recogni[sz]e|know (?:who|why|this|that|the))|without (?:me|my|asking|permission)|unknown|unauthori[sz]ed|strange|weird(?! war)|suspicious|sketchy|worried|scared|panic\\w*|help me|locked out|cant get in|suspended|banned|blocked|changed (?:by|to|it|my)|got changed|was changed|were (?:moved|sent|sold|transferred)|was (?:moved|sent|sold|transferred|charged)|who (?:sent|moved|sold|changed|listed)|yesterday|this morning|last night|suddenly|again and again|every time|each time|keeps? (?:taking|charging|moving))\\b",
 );
 
 /** Which safety entry a troubled question needs, and whether before all others; null when nothing in it says trouble. */
@@ -867,7 +867,15 @@ const ROBBED = /украл|украд|взлом|мошен|вкрал|шахр�
 
 /** Ids of the entries a question is about, best first; empty when no rule knows it. A term on its own ("escrow") is left to the word count. */
 /** Whether a question shows any sign of a loss, a stranger or a hurry. */
-export const uneasy = (topic: string): boolean => UNEASY.test(plain(topic));
+export const uneasy = (topic: string): boolean => showsTrouble(plain(topic));
+/**
+ * "What is a whitelist", "do offers expire", "who pays the royalty, buyer or seller": the alarming word is what is asked
+ * about. Only short ones that open like that and speak of nobody, of nothing of one's own and of nothing that happened.
+ */
+const IN_GENERAL = /^(?:what (?:is|are) (?:an?|the)|what does|how (?:does|do) (?:an?|the)|do (?:offers|listings|buyers|sellers)|who pays|is phantom free|does (?:magic eden|opensea|tensor|phantom|solflare|backpack|candy))\b(?!.*\b(?:me|my|i|we|our|he|she|him|her|they|them|somebody|someone|guy|stranger|told|tells?|asks?|asked|says|said|sent|gave|got|wants?|needs?|site|website|link|page|popup|email|message|dm|call|support|agent|admin|code|phrase|seed|key|secret(?! rare)|unlock\w*|synchroni\w*|validat\w*|urgent\w*|deposit|scam\w*|fake|stolen|hack\w*|drain\w*)\b)/;
+const showsTrouble = (q: string): boolean => UNEASY.test(q) && !(q.split(" ").length <= 10 && IN_GENERAL.test(q));
+/** Whether an entry opens with the warning itself, so that none has to stand before it. */
+export const saysItFirst = (id: string): boolean => SAFETY.has(id);
 /** Whether an entry is itself a warning, or about a loss. */
 export const isWarning = (id: string): boolean => WARNS.has(id);
 
@@ -877,7 +885,7 @@ export function routesFor(topic: string): string[] {
   if (!q.includes(" ")) return [];
   if (PUBLIC.test(q) && !NOT_JUST_PUBLIC.test(q)) return ["q-wallet-is-public", "q-is-this-a-scam"];
   const ids: string[] = [];
-  const troubled = UNEASY.test(q);
+  const troubled = showsTrouble(q);
   for (const r of ROUTES) {
     if ((troubled && r.calm) || !r.when.test(q) || r.unless?.test(q)) continue;
     // The best of each rule first, then what stands behind it.

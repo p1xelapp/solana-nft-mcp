@@ -248,7 +248,7 @@ await check("the words for a key hold it in the plural, with bytes, and as any n
   const KEYS = ["my secret bytes: X", "MY_SECRET_BYTES: X", "my seed phrases: X", "my seed keys: X", "my secret phrases: X", "my seed phrase: X", "my seed key: X", "my seed X", "my secret: X",
     'const walletPrivateKey = "X"', "walletSecretKey: X", '{"walletPrivateKey": "X"}', '"botSecretKey": "X"', "const walletSecretKey = 'X'", "export WALLET_PRIVATE_KEY=X",
     "my private key, can you restore X", "here is my private key, how do i login with X", "my private key, can you sign with X", "here is my private key, can you check if X is valid", "'here is my private key, please check X", "my private key, how to import wallet with X",
-    "key question: here is my private key, please check X", "quick key question, my private key, can you restore X", "i have my recovery phrase, how do i restore X"];
+    "i have the private key, can i restore X", "i have my wallet key, can i recover X", "i have a private key, how do i get X", "key question: here is my private key, please check X", "quick key question, my private key, can you restore X", "i have my recovery phrase, how do i restore X", "here is my recovery phrase, can i restore X", "my private key, i have my recovery phrase, can i restore X"];
   assert.deepEqual(KEYS.filter((q) => !held(q)), []);
   // The phrase is there, and the characters are what the question is about.
   const CALM = ["i have my seed phrase, can i restore X", "i still have my recovery phrase, how do i get X", "here is my private key question: who owns X", 'const publicKey = "X"', "walletAddress: X", '{"mintKey": "X"}', "the secret bytes trait on X"];

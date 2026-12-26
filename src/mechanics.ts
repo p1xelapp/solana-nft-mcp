@@ -33,7 +33,7 @@
 export type MechanicsCategory = "standard" | "plugin" | "external-plugin" | "venue" | "question";
 
 import { clean } from "./lib/untrusted.js";
-import { routesFor } from "./lib/question-routes.js";
+import { routesFor, uneasy } from "./lib/question-routes.js";
 
 export interface MechanicsEntry {
   /** Stable slug. Safe to reference from other tools' output. */
@@ -51,8 +51,11 @@ export interface MechanicsEntry {
   power?: string;
   /** Who normally holds that authority: owner, update authority, or a program. */
   heldBy?: string;
-  /** Found by a rule in question-routes.ts or by its id, never by counting words: "my nft is not in phantom" shares three with how to leave Candy's wallet. */
-  onlyByRule?: true;
+  /**
+   * Leads by a rule in question-routes.ts, by its id or by one of its own phrases, and not by single words: "my nft is not in
+   * phantom" shares three with how to leave Candy's wallet. Never by words where the question shows trouble.
+   */
+  seldomFirst?: true;
   /** What it means for the person holding the item. Plain words, under 80 words. */
   plain: string;
   /** The wrong conclusion this entry exists to prevent. */
@@ -1240,7 +1243,7 @@ export const MECHANICS: MechanicsEntry[] = [
   },
   {
     id: "q-is-it-still-running",
-    onlyByRule: true,
+    seldomFirst: true,
     category: "question",
     title: "Is Magic Eden, Tensor, OpenSea or Candy down, or closed?",
     plain:
@@ -1253,7 +1256,7 @@ export const MECHANICS: MechanicsEntry[] = [
     verified: true,
     source: "https://github.com/p1xelapp/solana-nft-mcp#readme",
     sourceRead: "2026-12-25",
-    keywords: ["still open", "still in business", "still around", "still working", "site down", "offline", "outage"],
+    keywords: ["still open", "still in business", "still around", "still working", "site down", "offline", "outage", "slow today", "candy digital closing", "tensor closing", "happened to tensor", "still using tensor", "marketplaces down"],
   },
   {
     id: "q-closed-marketplaces",
@@ -1304,7 +1307,7 @@ export const MECHANICS: MechanicsEntry[] = [
   },
   {
     id: "q-change-or-cancel-listing",
-    onlyByRule: true,
+    seldomFirst: true,
     category: "question",
     title: "How do I change the price of my listing, or cancel it?",
     plain:
@@ -1316,11 +1319,11 @@ export const MECHANICS: MechanicsEntry[] = [
     verified: true,
     source: "https://support.opensea.io/en/articles/16779895-how-do-i-cancel-a-solana-listing-or-change-the-price",
     sourceRead: "2026-12-25",
-    keywords: ["edit price", "lower my price", "cancel listing", "cancel a listing", "delist", "unlist", "take down my listing", "remove my listing"],
+    keywords: ["edit price", "lower my price", "cancel listing", "cancel a listing", "delist", "unlist", "take down my listing", "remove my listing", "reprice", "reprice my cards", "stop selling", "listed too high", "update my prices", "make my card cheaper", "back from the marketplace"],
   },
   {
     id: "q-transaction-failed",
-    onlyByRule: true,
+    seldomFirst: true,
     category: "question",
     title: "Why did my purchase or transaction fail, and did it cost me anything?",
     plain:
@@ -1332,7 +1335,7 @@ export const MECHANICS: MechanicsEntry[] = [
     verified: true,
     source: "https://support.opensea.io/en/articles/16779845-what-if-my-solana-transaction-fails",
     sourceRead: "2026-12-25",
-    keywords: ["transaction failed", "purchase failed", "failed", "fail", "transaction expired", "stuck", "pending", "not enough sol", "insufficient", "error buying", "did not go through"],
+    keywords: ["transaction failed", "purchase failed", "failed", "fail", "transaction expired", "stuck", "pending", "not enough sol", "insufficient", "error buying", "did not go through", "buy button", "nothing happened", "just spins", "slippage error", "need more sol", "simulation failed", "blockhash expired", "if a transaction fails", "transaction went through", "failed buy", "failed to buy", "cant i buy this"],
   },
   {
     id: "q-paper-or-digital",
@@ -1609,14 +1612,14 @@ export const MECHANICS: MechanicsEntry[] = [
   },
   {
     id: "q-candy-to-own-wallet",
-    onlyByRule: true,
+    seldomFirst: true,
     category: "question",
     title: "How do I get my cards or comics out of my Candy wallet, into Phantom or another wallet of mine?",
     venue: "candy",
     plain:
       "First claim the new Candy wallet at wallet.candy.io, with your Candy account's email and the one-time code sent to it; claiming has no deadline. Candy has said items can then go to any Solana wallet. On 30 October 2026 its Transfer NFT button still said Coming Soon, and no post read here says it is on, so look in the wallet itself. Connecting the wallet to Magic Eden, OpenSea or Tensor to sell works since 6 November.",
     pitfall:
-      "There is no private key to export: Candy says nobody holds it, \"not even you\", so an offer to export or recover it is a theft. Type the one-time code only at wallet.candy.io, and give it, or a recovery phrase, to nobody. Send one cheap item first and compare the whole address. A card never moved to Solana cannot be sent; Candy has said that move can be asked for up until 31 December 2026.",
+      "There is no private key to export: Candy says nobody holds it, \"not even you\", so an offer to export or recover it is a theft. Type the one-time code only at wallet.candy.io, and give it, or a recovery phrase, to nobody. Send one cheap item first and compare the whole address. A card never moved to Solana cannot be sent; Candy has said that move can be asked for up until 31 December 2026, for a fee.",
     documented:
       "Candy's post of 22 October 2026 has \"No private keys, by design\". Its post of 23 October lists transfers to other wallets as the last step, with no date. Its post of 6 November explains the connection to marketplaces, and the one of 17 November about its new site does not mention sending.",
     verified: true,
@@ -2601,9 +2604,10 @@ export function explainMechanics(topic: string): MechanicsEntry[] {
     }
   }
 
+  const troubled = uneasy(topic);
   const scored: { entry: MechanicsEntry; score: number }[] = [];
   for (const entry of MECHANICS) {
-    if (exactIds.has(entry.id) || entry.onlyByRule) continue;
+    if (exactIds.has(entry.id) || (entry.seldomFirst && troubled)) continue;
     // Keywords are joined with a separator no word contains, so a phrase can
     // match inside one keyword but never across two of them.
     const keys = entry.keywords.map((k) => wordsOf(k)).join("|");
@@ -2627,7 +2631,14 @@ export function explainMechanics(topic: string): MechanicsEntry[] {
   const counted = scored.filter((s) => s.score >= best * 0.35 && !routed.includes(s.entry)).sort((a, b) => b.score - a.score || a.entry.id.localeCompare(b.entry.id)).map((s) => s.entry);
   // "How do I confirm a transaction went through" shares words with the entry on
   // stolen items, and nothing in it says trouble: such an entry does not lead then.
-  if (exact.length === 0 && routed.length === 0 && counted.length > 1 && counted[0]!.id === "q-wallet-drained" && topic.trim().split(/\s+/).length > 3) counted.splice(0, 2, counted[1]!, counted[0]!);
+  const afterAll = (e: MechanicsEntry) => e.id === "q-wallet-drained" && topic.trim().split(/\s+/).length > 3;
+  const inItsWords = (e: MechanicsEntry) => e.keywords.some((k) => k.includes(" ") && hasTerm(wordsOf(phrase), wordsOf(k).trim()));
+  if (exact.length === 0 && routed.length === 0) {
+    const lead = counted.find((e) => !afterAll(e) && !(e.seldomFirst && !inItsWords(e))) ?? counted.find((e) => !afterAll(e) && !e.seldomFirst);
+    if (lead) counted.splice(0, counted.length, lead, ...counted.filter((e) => e !== lead));
+    // Alone and found by single words only: nothing fits.
+    else if (counted.every((e) => e.seldomFirst)) counted.length = 0;
+  }
   return [...exact.sort((a, b) => a.id.localeCompare(b.id)), ...routed, ...counted];
 }
 

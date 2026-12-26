@@ -8,6 +8,7 @@ const { explainMechanics, unknownWords, MECHANICS } = await import("../dist/mech
 const { readLink, questionSubject } = await import("../dist/identify.js");
 const { borrowedName } = await import("../dist/lib/site.js");
 const { isWarning, uneasy } = await import("../dist/lib/question-routes.js");
+const { REGISTRY } = await import("../dist/registry.js");
 import { AT_EASE, AT_RISK } from "./helpers/uneasy-sentences.mjs";
 
 const WANT = {
@@ -163,6 +164,19 @@ check("a calm answer steps aside for somebody who is being tricked, and few plai
   assert.ok(AT_RISK.length === 200 && warned(AT_RISK) >= 180, `${warned(AT_RISK)} of ${AT_RISK.length} at risk`);
   const bothered = AT_EASE.filter((t) => !isWarning(first(t) ?? "") && uneasy(t));
   assert.ok(AT_EASE.length === 200 && bothered.length <= 24, `${bothered.length} plain ones`);
+});
+
+check("a name with an alarming word in it is no sign of trouble", () => {
+  // Every set in the list. "Robin", "Jackie Robinson" and "Wonder Woman" brought the warning up.
+  const alarming = REGISTRY.map((e) => e.name.replace("Candy Digital - ", "")).filter((n) => uneasy(`how do i list my ${n} card`));
+  assert.deepEqual(alarming, []);
+  for (const t of ["how do i list my wonder woman comic", "how do i sell my robin comic", "is there a luis robert card", "what is an asking price", "how do i change my asking price"]) assert.equal(uneasy(t), false, t);
+  for (const t of ["a man wants to buy my card", "i was robbed", "some woman is helping me", "he is asking for the code"]) assert.equal(uneasy(t), true, t);
+});
+
+check("those entries are still found by their own words", () => {
+  for (const [t, id] of [["simulation failed", "q-transaction-failed"], ["error when buying", "q-transaction-failed"], ["my nft is not in phantom", "q-not-showing-in-my-wallet"], ["buy button does nothing", "q-transaction-failed"], ["how do i reprice my cards", "q-change-or-cancel-listing"], ["cancel listing magic eden", "q-change-or-cancel-listing"], ["what is the candy wallet", "q-candy-to-own-wallet"], ["candy to phantom", "q-candy-to-own-wallet"], ["magic eden outage", "q-is-it-still-running"], ["is the site down", "q-is-it-still-running"]])
+    assert.ok(explainMechanics(t).slice(0, 3).some((e) => e.id === id), `${t}: ${explainMechanics(t).slice(0, 3).map((e) => e.id).join(", ")}`);
 });
 
 check("a word in common is not enough to open with one of those entries", () => {
