@@ -176,7 +176,7 @@ check("a name with an alarming word in it is no sign of trouble", () => {
 
 check("a question in general terms is calm only while nothing else in it is wrong", () => {
   for (const t of ["what is a whitelist", "do offers expire on magic eden", "who pays the royalty, buyer or seller", "how does an airdrop work", "is phantom free to use", "what does approve mean in phantom"]) assert.equal(uneasy(t), false, t);
-  for (const t of ["what does it mean if phantom is empty this morning", "what does it mean when cards vanish from phantom", "what does unknown transaction in phantom mean", "what is the fee to release frozen sol", "do buyers normally pay by qr", "do sellers take paypal upfront", "how does the buyer pay by whatsapp", "does phantom have staff on telegram", "does solflare send a qr to restore wallets", "i was robed of all my nfts", "my wallet got robd", "asking price for unfreezing my wallet is 1 sol"]) assert.equal(uneasy(t), true, t);
+  for (const t of ["what does it mean if phantom is empty this morning", "what does it mean when cards vanish from phantom", "what does unknown transaction in phantom mean", "what is the fee to release frozen sol", "do buyers normally pay by qr", "do sellers send a link to pay", "do sellers take paypal upfront", "how does the buyer pay by whatsapp", "does phantom have staff on telegram", "does solflare send a qr to restore wallets", "i was robed of all my nfts", "my wallet got robd", "asking price for unfreezing my wallet is 1 sol"]) assert.equal(uneasy(t), true, t);
 });
 
 check("those entries are still found by their own words", () => {

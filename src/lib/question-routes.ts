@@ -872,7 +872,7 @@ export const uneasy = (topic: string): boolean => showsTrouble(plain(topic));
  * "What is a whitelist", "do offers expire", "who pays the royalty, buyer or seller": the alarming word is what is asked
  * about. A short question that opens like that is looked at again without those few words: any other sign still counts.
  */
-const IN_GENERAL = /^(?:what (?:is|are) (?:an?|the)|what does|how (?:does|do) (?:an?|the)|do (?:offers|listings|buyers|sellers)|who pays|is phantom free|does (?:magic eden|opensea|tensor|phantom|solflare|backpack|candy))\b/;
+const IN_GENERAL = /^(?:what (?:is|are) (?:an?|the)|what does|how (?:does|do) (?:an?|the)|do (?:offers|listings|buyers|sellers)|who pays|is phantom free|does (?:magic eden|opensea|tensor|phantom|solflare|backpack|candy))\b(?!.*\b(?:me|my|i|we|our|he|she|him|her|they|them|somebody|someone|guy|stranger|told|tells?|asks?|asked|says|said|sent|gave|got|wants?|needs?|site|website|link|page|popup|email|message|dm|call|support|agent|admin|code|phrase|seed|key|secret(?! rare)|unlock\w*|synchroni\w*|validat\w*|urgent\w*|deposit|scam\w*|fake|stolen|hack\w*|drain\w*)\b)/;
 const ASKED_ABOUT = /\b(?:whitelists?|airdrops?|buyers?|sellers?|expires?|approve|signed|verified|release(?= date)|free(?= to use|$)|secret(?= rare))\b/g;
 const showsTrouble = (q: string): boolean => UNEASY.test(q) && !(q.split(" ").length <= 10 && IN_GENERAL.test(q) && !UNEASY.test(q.replace(ASKED_ABOUT, " ")));
 /** Whether an entry opens with the warning itself, so that none has to stand before it. */

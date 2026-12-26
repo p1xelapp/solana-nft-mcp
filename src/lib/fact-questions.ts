@@ -24,7 +24,7 @@ const FACTS: { when: RegExp; unless?: RegExp; say: string; tools: string[] }[] =
   },
   {
     when: /\b(?:sales?|trades?|buys|purchases|activity|history|transactions)\b(?: \w+){0,3} (?:of|from|by|for|in) (?:a|my|this|that|the|his|her|their|another|someones|any) (?:\w+ )?(?:wallet|address)\b|\b(?:check|track|follow|look up|spy on|analy[sz]e)\b(?: \w+){0,2} (?:wallets?|address(?:es)?)\b|\bwhen (?:did (?:i|my wallet) (?:buy|sell|get|mint)|i sold)\b|\bfind out when i (?:bought|sold|got|minted)\b|\bwhat (?:a|this|that|another|my) wallet (?:bought|sold|buys|sells)\b|\bmy (?:sales?|trades?|trading|purchase|buying) history\b|\b(?:sales?|trades?|activity) history of\b|\b(?:csv|spreadsheet|export|list) (?:of|with) (?:all )?my (?:trades?|sales?|buys|purchases)\b/,
-    unless: /\b(?:tax\w*|worth|should|happens|royalt\w*|safe|safety|wrong|right|approv\w*|permissions?|connected|balance|before|hardware|ledger|app|extension|copy|copied|adress|typed|type|why|recover\w*|new|security|secure|malware|virus|leaks?|connections?|hidden|instructions?|elsewhere|went to|has my|holiday)\b/,
+    unless: /\b(?:tax\w*|worth|should|happens|royalt\w*|safe|safety|wrong|right|approv\w*|permissions?|connected|balance|before|hardware|ledger|app|extension|copy|copied|adress|typed|type|why|recover\w*|new|security|secure|malware|virus|leaks?|connections?|hidden|instructions?|elsewhere|went to|has my|holiday|moved)\b/,
     say: "What a wallet bought and sold is a fact to look up: get_wallet_activity with the wallet's address gives its sales, buys and transfers with dates and prices. For one item, get_asset_provenance with its address says who held it and when.",
     tools: ["get_wallet_activity", "get_asset_provenance"],
   },

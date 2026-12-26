@@ -7157,8 +7157,10 @@ registerTool(
       const other = (l: me.MeListing) => (needle === null ? null : otherName(l, needle));
       /** Why a row is not simply the thing asked for. */
       const nameNote = (l: me.MeListing) => (bySetOnly(l) ? SET_ONLY : other(l) ? aboutName(other(l)!) : null);
-      const titleOnly = (l: me.MeListing) => somebodyHere && nameNote(l) !== null;
-      const itselfFirst = (rows: me.MeListing[]) => (somebodyHere ? [...rows.filter((l) => !titleOnly(l)), ...rows.filter(titleOnly)] : rows);
+      // "Robinson" is in the name of the Jackie Robinson Day set: Brooks Robinson's own card stands before whatever else is in there.
+      const namedHere = setHasIt && listings.some((l) => matchesName(l, needle));
+      const titleOnly = (l: me.MeListing) => (somebodyHere && nameNote(l) !== null) || (namedHere && bySetOnly(l));
+      const itselfFirst = (rows: me.MeListing[]) => [...rows.filter((l) => !titleOnly(l)), ...rows.filter(titleOnly)];
       const byNumber = (a: me.MeListing, b: me.MeListing) => serialOf.get(a)!.serial - serialOf.get(b)!.serial;
       /** By its name and number alone, whatever it costs. */
       const asked = (l: me.MeListing) => named(l) && (anySerial || (serialOf.get(l) !== null && (lowestOnly || wanted.has(serialOf.get(l)!.serial))));
@@ -7263,7 +7265,7 @@ registerTool(
         matches.push(row);
       }
     }
-    const byTitleOnly = (a: Record<string, unknown>, b: Record<string, unknown>) => (somebody ? Number("nameMatch" in a) - Number("nameMatch" in b) : 0);
+    const byTitleOnly = (a: Record<string, unknown>, b: Record<string, unknown>) => Number(inSetOnly.has(a)) - Number(inSetOnly.has(b)) || (somebody ? Number("nameMatch" in a) - Number("nameMatch" in b) : 0);
     matches.sort((a, b) => byTitleOnly(a, b) || ((a.priceSol as number | null) ?? Infinity) - ((b.priceSol as number | null) ?? Infinity));
     // Three from each of twenty sets were 22,000 letters to read past for one cheapest.
     const MATCHES_SHOWN = 24;
@@ -7290,7 +7292,7 @@ registerTool(
         const one = (m: Record<string, unknown>) => `${typeof m.name === "string" && m.name ? m.name : `#${String(m.serial)}`} in ${String(m.collection)}${typeof m.priceSol === "number" ? `, ${m.priceSol} SOL` : ", at a price that is not in SOL or could not be read"}`;
         const best = lowestOnly ? [...matches].sort((a, b) => byTitleOnly(a, b) || (a.serial as number) - (b.serial as number))[0] : matches[0];
         const amount = (m: Record<string, unknown> | undefined) => (typeof m?.priceSol === "number" ? m.priceSol : Infinity);
-        const beside = !somebody || !best || "nameMatch" in best ? undefined
+        const beside = (!somebody && inSetOnly.size === 0) || !best || "nameMatch" in best ? undefined
           : [...titled, ...matches.filter((m) => "nameMatch" in m)].filter((m) => (lowestOnly ? (m.serial as number) < (best.serial as number) : amount(m) < amount(best))).sort((a, b) => (lowestOnly ? (a.serial as number) - (b.serial as number) : amount(a) - amount(b)))[0];
         // A collection whose read was refused before a single row came was counted as read, and "none has #1 listed" was said of it.
         const failedReads = scanned.filter((s) => s.error && !s.listingsRead).length;

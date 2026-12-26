@@ -99,6 +99,10 @@ await check("a set known by a player is not all that player's, and part of a wor
   assert.equal((await ask("find_in_group", { ...only, nameContains: "Ohtani", lowestOnly: true })).matches[0].serial, 3);
   assert.deepEqual((await ask("find_in_group", { ...only, nameContains: "Bo" })).matches.map((m) => m.name), ["Bo Bichette #2"]);
   for (const who of ["Soto", "Sale", "Price"]) assert.equal((await ask("find_in_group", { ...only, nameContains: who })).matches.length, 0, who);
+  // A set that is called after one Robinson, with another's card in it: that card first, and what is only in the set behind it.
+  const day = await ask("find_in_group", { group: "MLB", nameContains: "Robinson", batch: 1 });
+  assert.equal(day.matches[0]?.name, "Brooks Robinson #3", day.summary);
+  assert.match(day.summary, /the cheapest "Robinson" on Magic Eden in these is Brooks Robinson #3 .* A cheaper one, Tarik Skubal #1 .* is in a set known by "Robinson", and its own name does not have it/, day.summary);
   // The same as part of the whole group, where that set is read among the first.
   const all = await ask("find_in_group", { group: "MLB", nameContains: "Ohtani", batch: 3 });
   assert.match(all.summary, /the cheapest "Ohtani" on Magic Eden in these is Shohei Ohtani #3 in /, all.summary);
