@@ -6,15 +6,17 @@
  * allowance and honor the pause on a 429.
  */
 
-import { cached, fetchJson, HttpError, OversizedBodyError, rateLimiter, StopError } from "../lib/http.js";
+import { AbortedError, cached, fetchJson, HttpError, OversizedBodyError, rateLimiter, StopError } from "../lib/http.js";
+import { BoundedMap } from "../lib/bounded.js";
 import { clean, safeHttpsUrl } from "../lib/untrusted.js";
 import { USER_AGENT } from "../lib/version.js";
 import { appendAll, assertPageSize, finitePositive, isCollectionSymbol, objectRows } from "../lib/shapes.js";
-import { NotFoundError, EscrowError, UpstreamUnavailableError } from "../lib/errors.js";
+import { assertUsable, noteFormat, numbersFromText } from "../lib/format-check.js";
+import { UnknownSymbolError, EscrowError, UpstreamUnavailableError } from "../lib/errors.js";
 import { isoFromBlockTime, usableBlockTime } from "../lib/time.js";
 import { mePayment, tensorRelayQuote, TENSOR_RELAY_NOTE, TENSOR_RELAY_SOURCE } from "../lib/reconcile.js";
 import { isSelfFill, saleRowFlags } from "../market.js";
-import { isBase58Address, venueAddress } from "./solana.js";
+import { isBase58Address, MAGIC_EDEN_COMPRESSED_ESCROW, MAGIC_EDEN_ESCROW, venueAddress } from "./solana.js";
 
 const BASE = "https://api-mainnet.magiceden.dev/v2";
 const HEADERS = {
@@ -73,7 +75,9 @@ async function me<T>(
 ): Promise<T> {
   const kind = routeKind(path);
   const remaining = (pausedUntil.get(kind) ?? 0) - Date.now();
-  if (remaining > 0) {
+  // More than the longest pause there is: the computer's clock was set back.
+  if (remaining > PAUSE_MAX_MS) pausedUntil.delete(kind);
+  else if (remaining > 0) {
     throw new HttpError(`Magic Eden asked readers to pause; about ${Math.ceil(remaining / 1000)} s of that pause is left`, 429, "rate limited", remaining);
   }
   try {
@@ -82,13 +86,13 @@ async function me<T>(
       const left = (pausedUntil.get(kind) ?? 0) - Date.now();
       if (left > 0) throw new StopError("Magic Eden asked readers to pause", left);
     };
-    return await fetchJson<T>("Magic Eden", `${BASE}${path}`, { headers: HEADERS }, {
+    return numbersFromText(await fetchJson<T>("Magic Eden", `${BASE}${path}`, { headers: HEADERS }, {
       gate: pausedGate,
       signal,
       background: opts.background,
       ...(opts.retries !== undefined ? { retries: opts.retries } : {}),
       ...(opts.timeoutMs !== undefined ? { timeoutMs: opts.timeoutMs } : {}),
-    });
+    })) as T;
   } catch (e) {
     if (e instanceof HttpError && e.status === 429) {
       const wait = Math.min(Math.max(e.retryAfterMs ?? opts.pauseDefaultMs ?? PAUSE_DEFAULT_MS, 1_000), PAUSE_MAX_MS);
@@ -105,6 +109,22 @@ async function me<T>(
  */
 function page<T>(what: string, batch: unknown): T[] {
   return objectRows<T>("Magic Eden", what, batch);
+}
+
+/** An event whose type this version knows. */
+const knownEvent = (a: { type?: unknown }): boolean => typeof a.type === "string" && KNOWN_EVENTS.has(a.type);
+
+/** Refuses a page of events when none has a type this version knows, or none carries a time at all. */
+function assertEvents(what: string, rows: readonly { type?: unknown; blockTime?: unknown }[]): void {
+  assertUsable("Magic Eden", what, rows.length, Math.min(rows.filter(knownEvent).length, rows.filter((a) => a.blockTime !== undefined).length));
+}
+
+/** Whether Magic Eden shows the item for sale, or null when its record does not say in a way this version reads. */
+export function shownListed(t: { listStatus?: unknown; readFromChain?: true }): boolean | null {
+  if (t.readFromChain) return null;
+  const said = t.listStatus === "listed" ? true : t.listStatus === "unlisted" ? false : null;
+  noteFormat("Magic Eden", "listed-or-not mark on items", said !== null);
+  return said;
 }
 
 const LAMPORTS = 1_000_000_000;
@@ -236,7 +256,7 @@ export async function symbolIsKnown(symbol: string, opts: { signal?: AbortSignal
 
 /** The same check, as a refusal. Throws the typed not-found the wording layer reads. */
 export async function assertSymbolKnown(symbol: string, opts: { signal?: AbortSignal } = {}): Promise<void> {
-  if (!(await symbolIsKnown(symbol, opts))) throw new NotFoundError(SYMBOL_UNKNOWN_MESSAGE);
+  if (!(await symbolIsKnown(symbol, opts))) throw new UnknownSymbolError(SYMBOL_UNKNOWN_MESSAGE, symbol);
 }
 
 export async function collectionStats(symbol: string, opts: { fresh?: boolean; signal?: AbortSignal } = {}) {
@@ -257,17 +277,23 @@ export async function collectionStats(symbol: string, opts: { fresh?: boolean; s
   }
   const volume7dSol = sol(data.volume7d);
   const listedCount = count(data.listedCount);
+  // Listings and no floor at all: the field is gone, not the asks.
+  // A floor of 0 beside listings is no price either.
+  const floorSol = sol(data.floorPrice) || null;
+  const floorNotGiven = (listedCount ?? 0) > 0 && floorSol === null;
+  if ((listedCount ?? 0) > 0) noteFormat("Magic Eden", "floor prices", !floorNotGiven);
   return {
     // The marketplace writes this back; `collectionAttributes` already cleans
     // the same field, and a symbol that arrives as something else is text.
     symbol: clean(data.symbol),
     // A floor beside "0 listed" in the same answer is the last floor the
     // venue kept, not an ask anyone can fill now.
-    floorPriceSol: listedCount === 0 ? null : sol(data.floorPrice),
+    floorPriceSol: listedCount === 0 ? null : floorSol,
     listingValidityChecked: false,
-    ...(listedCount === 0 && sol(data.floorPrice) !== null
+    ...(floorNotGiven ? { floorNotGiven: true as const, floorNote: `Magic Eden counts ${listedCount} listed and sent no usable floor with it, so the floor is unknown, not absent. find_listings reads the listings themselves.` } : {}),
+    ...(listedCount === 0 && floorSol !== null
       ? { floorNote: "Magic Eden reports no listings, so there is no current ask to quote; the floor it still carries is an old one." }
-      : sol(data.floorPrice) !== null
+      : floorSol !== null
         ? { floorNote: "Magic Eden's index-reported ask. Custody and active orders were not checked; an API listing can remain after the asset moves to another wallet." }
         : {}),
     listedCount,
@@ -408,6 +434,7 @@ export async function recentSales(symbol: string, limit: number) {
         await me<unknown>(`/collections/${encodeURIComponent(symbol)}/activities?offset=${pageNo * 100}&limit=100&type=buyNow`),
       );
       assertPageSize("Magic Eden", "collection activities", batch, 100);
+      assertEvents("sales feed", batch);
       pagesRead++;
       if (batch.length === 0) { venueReportedEnd = true; break; }
       scanned += batch.length;
@@ -583,7 +610,7 @@ interface MeToken {
 }
 
 /** Token metadata + marketplace view of one asset. Null when ME doesn't know it. Carries cache freshness. */
-export async function token(mint: string): Promise<(MeToken & { stale: boolean; cachedAt: string }) | null> {
+export async function token(mint: string, opts: { fresh?: boolean; signal?: AbortSignal } = {}): Promise<(MeToken & { stale: boolean; cachedAt: string }) | null> {
   const { data, stale, cachedAt } = await cached(`me:token:${mint}`, 300_000, async () => {
     try {
       const t = await me<MeToken>(`/tokens/${mint}`);
@@ -604,8 +631,14 @@ export async function token(mint: string): Promise<(MeToken & { stale: boolean; 
       if (e instanceof HttpError && e.status === 404) return null;
       throw e;
     }
-  });
+  }, opts);
   return data && data.mintAddress ? { ...data, stale, cachedAt } : null;
+}
+
+/** Whose listing an item in Magic Eden's escrow is, by Magic Eden's record of it, or null. Read anew: a copy of a few minutes ago can name the seller before. */
+export async function sellerInEscrow(mint: string, signal?: AbortSignal): Promise<string | null> {
+  const owner = await token(mint, { fresh: true, signal }).then((t) => venueAddress(t?.owner), () => null);
+  return owner === MAGIC_EDEN_ESCROW || owner === MAGIC_EDEN_COMPRESSED_ESCROW ? null : owner;
 }
 
 /**
@@ -624,7 +657,7 @@ export async function token(mint: string): Promise<(MeToken & { stale: boolean; 
  * events were all relists, with its two sales on the second page (observed
  * 2026-11-10).
  */
-export async function tokenSales(mint: string, opts: { signal?: AbortSignal; maxPages?: number } = {}) {
+export async function tokenSales(mint: string, opts: { signal?: AbortSignal; maxPages?: number; /** Read on after the first page that holds a sale. */ every?: boolean } = {}) {
   const seenActivities = new Set<string>();
   const seenFills = new Set<string>();
   const futureCutoff = Date.now() + FUTURE_TOLERANCE_MS;
@@ -645,6 +678,7 @@ export async function tokenSales(mint: string, opts: { signal?: AbortSignal; max
   let pagesRead = 0;
   let reachedEnd = false;
   let repeatedPage = false;
+  let cut = false;
 
   const parseSale = (a: MeActivity): TokenSaleRow | null => {
     if (a.type !== "buyNow" && a.type !== "buy") return null;
@@ -672,8 +706,17 @@ export async function tokenSales(mint: string, opts: { signal?: AbortSignal; max
   };
 
   for (let p = 0; p < (opts.maxPages ?? 5); p++) {
-    const rows = page<MeActivity>("token activities", await me<unknown>(`/tokens/${encodeURIComponent(mint)}/activities?offset=${p * 100}&limit=100`, opts.signal));
-    assertPageSize("Magic Eden", "token activities", rows, 100);
+    let rows: MeActivity[];
+    try {
+      rows = page<MeActivity>("token activities", await me<unknown>(`/tokens/${encodeURIComponent(mint)}/activities?offset=${p * 100}&limit=100`, opts.signal));
+      assertPageSize("Magic Eden", "token activities", rows, 100);
+      assertEvents("item history", rows);
+    } catch (e) {
+      // The sales already read stand; `reachedEnd` stays false, so nobody takes them for all of them.
+      if (sales.length === 0) throw e;
+      cut = true;
+      break;
+    }
     pagesRead++;
     // Only an empty page reports the end of the feed; Magic Eden has served
     // short pages mid-feed and more rows on the next offset.
@@ -707,9 +750,9 @@ export async function tokenSales(mint: string, opts: { signal?: AbortSignal; max
       repeatedPage = true;
       break;
     }
-    if (sales.length > 0) break;
+    if (sales.length > 0 && !opts.every) break;
   }
-  return { mint, sales, selfFills, eventsRead, pagesRead, reachedEnd, ...(repeatedPage ? { repeatedPage } : {}), readAt: new Date().toISOString(), source: "magiceden" as const };
+  return { mint, sales, selfFills, eventsRead, pagesRead, reachedEnd, ...(repeatedPage ? { repeatedPage } : {}), ...(cut ? { cut } : {}), readAt: new Date().toISOString(), source: "magiceden" as const };
 }
 
 /** Wallet holdings as Magic Eden sees them (indexed collections only). */
@@ -758,7 +801,7 @@ export async function walletTokens(wallet: string, limit: number) {
       // A link is venue text like any other. Only https survives: a
       // javascript: or private-network URL in a gallery is an injection.
       image: safeHttpsUrl(t.image),
-      listed: t.listStatus === "listed",
+      listed: shownListed(t),
     })),
     stale,
     cachedAt,
@@ -805,6 +848,7 @@ export async function walletActivities(wallet: string, pages: number) {
       try {
         const batch = page<MeWalletActivity>("wallet activities", await me<unknown>(`/wallets/${wallet}/activities?offset=${offset}&limit=100`));
         assertPageSize("Magic Eden", "wallet activities", batch, 100);
+        assertEvents("wallet history", batch);
         return batch;
       } catch (e) {
         if (offset === 0) throw e;
@@ -830,7 +874,7 @@ export async function walletActivities(wallet: string, pages: number) {
     const stopReason: "end" | "page-cap" | "page-failed" = exhausted ? "end" : failed ? "page-failed" : "page-cap";
     return { events: all, exhausted, stopReason };
   });
-  return { events: data.events, truncated: !data.exhausted, stopReason: data.stopReason, stale, cachedAt };
+  return { events: data.events, unknownTypes: data.events.filter((a) => !knownEvent(a)).length, truncated: !data.exhausted, stopReason: data.stopReason, stale, cachedAt };
 }
 
 export interface MeWalletToken {
@@ -844,7 +888,12 @@ export interface MeWalletToken {
   sellerFeeBasisPoints?: number;
   updateAuthority?: string;
   supply?: number;
+  /** Built from the item's own account, which has no listed-or-not mark to miss. */
+  readFromChain?: true;
 }
+
+/** Wallet walks that stopped part-way, for the next try. */
+const cutWallets = new BoundedMap<{ tokens: MeWalletToken[]; seen: string[]; rawRows: number; overlap: number; offset: number }>(20, 5 * 60_000);
 
 /**
  * Every collectible Magic Eden indexes for a wallet, paged 500 at a time up
@@ -859,12 +908,24 @@ export interface MeWalletToken {
  * the inflation, it cannot recover the omission.
  */
 export async function walletTokensAll(wallet: string, max: number) {
-  const { data, stale, cachedAt } = await cached(`me:wall:v2:${wallet}:${max}`, 120_000, async () => {
-    const tokens: MeWalletToken[] = [];
-    const seen = new Set<string>();
-    let rawRows = 0;
-    let overlap = 0;
-    let offset = 0;
+  const key = `${wallet}:${max}`;
+  const { data, stale, cachedAt } = await cached(`me:wall:v2:${key}`, 120_000, async () => {
+    // A walk the time limit ended goes on where it stopped, if the row it
+    // stopped at is still in the same place. Started over each time, a large
+    // wallet on a slow day was never read to its end, however often asked.
+    const before = cutWallets.get(key);
+    const last = before?.tokens.at(-1)?.mintAddress;
+    let from = 0;
+    if (before && typeof last === "string") {
+      const [row] = page<MeWalletToken>("wallet tokens", await me<unknown>(`/wallets/${wallet}/tokens?offset=${before.offset - 1}&limit=1&listedOnly=false`));
+      if (row?.mintAddress === last) from = before.offset;
+    }
+    const kept = from > 0 ? before! : null;
+    const tokens: MeWalletToken[] = kept ? [...kept.tokens] : [];
+    const seen = new Set<string>(kept?.seen);
+    let rawRows = kept?.rawRows ?? 0;
+    let overlap = kept?.overlap ?? 0;
+    let offset = from;
     while (offset < max) {
       let batch: MeWalletToken[];
       try {
@@ -878,6 +939,7 @@ export async function walletTokensAll(wallet: string, max: number) {
             `Magic Eden will not list holdings for ${wallet} - it is a marketplace escrow or program account, not a user wallet.`,
           );
         }
+        if (offset > 0) cutWallets.set(key, { tokens: [...tokens], seen: [...seen], rawRows, overlap, offset });
         throw e;
       }
       assertPageSize("Magic Eden", "wallet tokens", batch, Math.min(500, max - offset));
@@ -947,6 +1009,8 @@ export const ACTIVITY_TYPES = [
   // checked against the requested types after they arrive (see below).
 ] as const;
 export type ActivityType = (typeof ACTIVITY_TYPES)[number];
+/** Every type seen on the feeds. "transfer" is served and is not a filter. */
+const KNOWN_EVENTS: ReadonlySet<string> = new Set([...ACTIVITY_TYPES, "transfer"]);
 
 /**
  * One row of the collection activity feed.
@@ -988,7 +1052,13 @@ export interface CollectionActivityRead {
    * an unfiltered feed under the requested label.
    */
   typeMismatchDropped?: number;
+  /** Of those, rows of a kind this version does not know: they may be sales. */
+  unknownKinds?: number;
+  /** The page that could not be read, where the walk stopped with what it had. */
+  failedPage?: number;
   oldestSeen: number | null;
+  /** How far back the walk came, whatever single rows with an odd date say. */
+  reachedUnix: number | null;
   newestSeen: number | null;
   stale: boolean;
   cachedAt: string;
@@ -1018,6 +1088,7 @@ export async function collectionActivities(
   const events: MeCollectionActivity[] = [];
   let pagesRead = 0;
   let oldestSeen: number | null = null;
+  let reachedUnix: number | null = null;
   let newestSeen: number | null = null;
   let truncated = false;
   let stale = false;
@@ -1026,19 +1097,36 @@ export async function collectionActivities(
   // accepts rows labelled with either.
   const wanted = types.length ? new Set<string>(types.flatMap((t) => (t === "buy" || t === "buyNow" ? ["buy", "buyNow"] : [t]))) : null;
   let dropped = 0;
+  let unknownKinds = 0;
+  let failedPage: number | undefined;
 
   for (let p = 0; p < budget; p++) {
     const offset = p * ACTIVITY_PAGE;
     const hit = await cached(
       `me:cact:${symbol}:${types.join(",")}:${offset}:${ACTIVITY_PAGE}`,
       60_000,
-      () =>
-        me<unknown>(
-          `/collections/${encodeURIComponent(symbol)}/activities?offset=${offset}&limit=${ACTIVITY_PAGE}${filter}`,
-        ),
-    );
-    const batch = page<MeCollectionActivity>("collection activities", hit.data);
-    assertPageSize("Magic Eden", "collection activities", batch, ACTIVITY_PAGE);
+      // Checked before it is kept, so a bad answer is not kept with it.
+      async () => {
+        const rows = page<MeCollectionActivity>(
+          "collection activities",
+          await me<unknown>(`/collections/${encodeURIComponent(symbol)}/activities?offset=${offset}&limit=${ACTIVITY_PAGE}${filter}`),
+        );
+        assertPageSize("Magic Eden", "collection activities", rows, ACTIVITY_PAGE);
+        assertEvents("sales feed", rows);
+        return rows;
+      },
+    ).catch((e: unknown) => {
+      // Only the first page may fail the call. A later one ends the walk with
+      // the sales in hand, and the answer says where it stopped.
+      if (p === 0 || e instanceof AbortedError) throw e;
+      return null;
+    });
+    if (hit === null) {
+      failedPage = p + 1;
+      truncated = true;
+      break;
+    }
+    const batch = hit.data;
     stale = stale || hit.stale;
     // Pages are cached separately, so a walk mixes a page fetched now with one
     // fetched 55 seconds ago. The answer is only as fresh as its stalest page;
@@ -1047,18 +1135,25 @@ export async function collectionActivities(
     pagesRead++;
     const kept = wanted ? batch.filter((a) => typeof a.type === "string" && wanted.has(a.type)) : batch;
     dropped += batch.length - kept.length;
+    unknownKinds += batch.filter((a) => !knownEvent(a)).length;
     appendAll(events, kept);
     // The window boundary is read from every row the venue sent, kept or not:
     // the walk's position in time does not depend on the filter.
+    const times: number[] = [];
     for (const a of batch) {
       // Only a REPRESENTABLE time can set the boundary. A blockTime of -1e20
       // on one row became oldestSeen, satisfied the window check, and ended
       // the walk after page one with truncated: false.
       const t = usableBlockTime(a.blockTime);
       if (t === null) continue;
+      times.push(t);
       if (oldestSeen === null || t < oldestSeen) oldestSeen = t;
       if (newestSeen === null || t > newestSeen) newestSeen = t;
     }
+    // How far back the walk has come: the newest of the page's last three times.
+    // One row dated a year back, in the middle of today's, used to end the walk
+    // there and call the week complete: 500 of 2,000 sales.
+    if (times.length > 0) reachedUnix = Math.max(...times.slice(-3));
     // Only an EMPTY page is the end of what ME will serve. A short one is not:
     // the listings endpoint on the same API has answered 99 of 100 and then
     // served more at the next offset, so a short page here only means "keep
@@ -1069,7 +1164,7 @@ export async function collectionActivities(
     }
     // Newest-first: once a page reaches past the caller's window there is
     // nothing older left to want.
-    if (opts.sinceUnix !== undefined && oldestSeen !== null && oldestSeen <= opts.sinceUnix) {
+    if (opts.sinceUnix !== undefined && reachedUnix !== null && reachedUnix <= opts.sinceUnix) {
       truncated = false;
       break;
     }
@@ -1077,7 +1172,7 @@ export async function collectionActivities(
     truncated = true;
   }
 
-  return { events, truncated, pagesRead, oldestSeen, newestSeen, stale, cachedAt, ...(dropped > 0 ? { typeMismatchDropped: dropped } : {}) };
+  return { events, truncated, pagesRead, oldestSeen, reachedUnix, newestSeen, stale, cachedAt, ...(dropped > 0 ? { typeMismatchDropped: dropped } : {}), ...(unknownKinds > 0 ? { unknownKinds } : {}), ...(failedPage ? { failedPage } : {}) };
 }
 
 /**
@@ -1092,6 +1187,15 @@ const LISTING_PAGE_MAX = 100;
  * nothing was listed. Asked for 100, the same page held 68.
  */
 const LISTING_PAGE_MIN = 100;
+/**
+ * A page can also hold MORE than was asked for. A pool that sells its items at
+ * one price is one block to the venue, which sends all of it or none: asked for
+ * 20 of Alpha Pharaohs it sent the 63 of one pool, asked for 100 it sent 101
+ * (2026-12-25). Refusing that page hid the collection's whole market. The
+ * longest seen held 1,016. The rows past this many are cut, and `cut` says so:
+ * a cap of 500 without that word called a list whole that had 860 rows.
+ */
+const LISTING_ROWS_MAX = 2_000;
 
 export type ListingSort = "listPrice" | "updatedAt";
 export type SortDirection = "asc" | "desc";
@@ -1108,6 +1212,9 @@ export interface MeListing {
   tokenAddress?: string;
   seller?: string;
   price?: number; // SOL
+  /** Asked in another token; the number is Magic Eden's own conversion to SOL, which no comparison may use. */
+  otherToken?: { convertedSol: number | null };
+  priceInfo?: unknown;
   expiry?: number;
   listingSource?: string;
   rarity?: {
@@ -1123,8 +1230,24 @@ export interface MeListing {
   };
 }
 
+/**
+ * A listing asked in another token carries that token under priceInfo, and
+ * `price` is then Magic Eden's own conversion (an 800 USDC sale read 6.73). It
+ * is no SOL ask, so it is passed on with no price: counted, never compared.
+ */
+const solAsks = (rows: MeListing[]): MeListing[] => rows.map((l) => (mePayment(l).kind === "sol" ? l : { ...l, price: undefined, otherToken: { convertedSol: typeof l.price === "number" ? l.price : null } }));
+
 export interface CollectionListingsRead {
   listings: MeListing[];
+  /** All the rows of the page, a pool's surplus included, for a caller that walks the book. */
+  rows: MeListing[];
+  /**
+   * The page held more than was asked for. The same pool can fill the next page
+   * as well, so there a page with nothing new is not the venue repeating itself.
+   */
+  overfull: boolean;
+  /** Rows were left out of an absurdly long page, so nothing read after it makes the list whole. */
+  cut: boolean;
   /** True unless the venue answered with an empty page: there may be more listings at the next offset. */
   more: boolean;
   /**
@@ -1207,11 +1330,10 @@ export async function collectionListings(
       { fresh: opts.fresh },
     );
   const { data, stale, cachedAt } = await readFrom(offset);
-  const served = page<MeListing>("collection listings", data);
-  // The venue has answered 41 rows to a request for 25. Over-delivery below
-  // its documented page cap is the venue's habit, not a shape change; past
-  // the cap it is one, and the guard still refuses it.
-  assertPageSize("Magic Eden", "collection listings", served, LISTING_PAGE_MAX);
+  const full = page<MeListing>("collection listings", data);
+  const overfull = full.length > venueLimit;
+  const cut = full.length > LISTING_ROWS_MAX;
+  const served = solAsks(full.slice(0, LISTING_ROWS_MAX));
   const listings = served.slice(0, appliedLimit);
   // A short page is NOT the end of the book. Asked for 100, the venue has
   // answered 99 and then 85 more at the next offset, and treating the 99 as
@@ -1227,7 +1349,7 @@ export async function collectionListings(
   let nextRows: MeListing[] = [];
   if (venueReportedEnd && offset === 0) {
     const next = await readFrom(LISTING_PAGE_MAX);
-    nextRows = page<MeListing>("collection listings", next.data);
+    nextRows = solAsks(page<MeListing>("collection listings", next.data).slice(0, LISTING_ROWS_MAX));
     if (next.stale)
       throw new UpstreamUnavailableError("Magic Eden's first listing page came back empty and its next page could not be refreshed.", {
         headline: "Magic Eden did not finish answering just now, so whether anything is listed could not be told.",
@@ -1236,7 +1358,7 @@ export async function collectionListings(
     if (nextRows.length > 0) venueReportedEnd = false;
   }
   const more = !venueReportedEnd;
-  return { listings, more, venueReportedEnd, ...(nextRows.length > 0 ? { firstRowsMissing: true, nextRows } : {}), requestedLimit, appliedLimit, offset, stale, cachedAt };
+  return { listings, rows: served, overfull, cut, more, venueReportedEnd, ...(nextRows.length > 0 ? { firstRowsMissing: true, nextRows } : {}), requestedLimit, appliedLimit, offset, stale, cachedAt };
 }
 
 export interface MeAvailableAttribute {
@@ -1275,27 +1397,30 @@ export async function collectionAttributes(
   const { data, stale, cachedAt } = await cached(
     `me:cattr:${symbol}`,
     300_000,
-    (producer) =>
-      me<{ results?: { symbol?: string; availableAttributes?: unknown } }>(
+    async (producer) => {
+      const body = await me<{ results?: { symbol?: string; availableAttributes?: unknown } }>(
         `/collections/${encodeURIComponent(symbol)}/attributes`,
         producer,
         {
           ...(opts.retries !== undefined ? { retries: opts.retries } : {}),
           ...(opts.timeoutMs !== undefined ? { timeoutMs: opts.timeoutMs } : {}),
         },
-      ),
+      );
+      // This endpoint wraps its array; a missing wrapper is an outage, not "no traits".
+      // Checked before it is kept: a bad answer used to be served for five more minutes.
+      if (!body || typeof body !== "object" || !body.results) {
+        throw new UpstreamUnavailableError(`Magic Eden returned an unexpected shape for ${symbol} attributes (outage or API change)`, {
+          headline: "Magic Eden sent back an unexpected response for collection traits, so this server stopped rather than guess.",
+          next: "Try again in a minute, or call get_source_status to check source health.",
+        });
+      }
+      return { symbol: body.results.symbol, rows: page<MeAvailableAttribute>("collection attributes", body.results.availableAttributes ?? []) };
+    },
     { signal: opts.signal },
   );
-  // This endpoint wraps its array; a missing wrapper is an outage, not "no traits".
-  if (!data || typeof data !== "object" || !data.results) {
-    throw new UpstreamUnavailableError(`Magic Eden returned an unexpected shape for ${symbol} attributes (outage or API change)`, {
-      headline: "Magic Eden sent back an unexpected response for collection traits, so this server stopped rather than guess.",
-      next: "Try again in a minute, or call get_source_status to check source health.",
-    });
-  }
-  const rows = page<MeAvailableAttribute>("collection attributes", data.results.availableAttributes ?? []);
+  const rows = data.rows;
   return {
-    symbol: clean(data.results.symbol ?? symbol),
+    symbol: clean(data.symbol ?? symbol),
     attributes: rows
       .filter((r) => r.attribute && typeof r.attribute.trait_type === "string")
       .map((r) => ({
@@ -1329,10 +1454,11 @@ export interface LeaderboardRead {
 /** Biggest traders of a collection as Magic Eden counts them: its own fills only. */
 export async function collectionLeaderboard(symbol: string, limit: number): Promise<LeaderboardRead> {
   const n = Math.max(1, Math.min(100, Math.floor(limit)));
-  const { data, stale, cachedAt } = await cached(`me:clead:${symbol}:${n}`, 300_000, () =>
-    me<unknown>(`/collections/${encodeURIComponent(symbol)}/leaderboard?limit=${n}`),
-  );
-  const rows = page<MeLeaderboardRow>("collection leaderboard", data);
+  const { data: rows, stale, cachedAt } = await cached(`me:clead:${symbol}:${n}`, 300_000, async () => {
+    const got = page<MeLeaderboardRow>("collection leaderboard", await me<unknown>(`/collections/${encodeURIComponent(symbol)}/leaderboard?limit=${n}`));
+    assertUsable("Magic Eden", "list of top traders", got.length, got.filter((r) => venueAddress(r.wallet) !== null).length);
+    return got;
+  });
   return {
     symbol,
     traders: rows
@@ -1385,10 +1511,9 @@ export async function popularCollections(timeRange: PopularTimeRange): Promise<P
   if (!(POPULAR_TIME_RANGES as readonly string[]).includes(timeRange)) {
     throw new Error(`Magic Eden accepts only ${POPULAR_TIME_RANGES.join(", ")} for a popularity window.`);
   }
-  const { data, stale, cachedAt } = await cached(`me:pop:${timeRange}`, 300_000, () =>
-    me<unknown>(`/marketplace/popular_collections?timeRange=${timeRange}&limit=50`),
+  const { data: rows, stale, cachedAt } = await cached(`me:pop:${timeRange}`, 300_000, async () =>
+    page<Record<string, unknown>>("popular collections", await me<unknown>(`/marketplace/popular_collections?timeRange=${timeRange}&limit=50`)),
   );
-  const rows = page<Record<string, unknown>>("popular collections", data);
   return {
     timeRange,
     collections: rows,
@@ -1584,6 +1709,9 @@ export async function collectionsIndex(maxPages: number): Promise<CollectionsInd
       }
       partial = true;
     }
+    // Kept for a day, so an empty or renamed list must not be: names newer
+    // than the bundled ones would read as "no such collection" all that time.
+    if (collections.length === 0) throw new UpstreamUnavailableError("Magic Eden's list of collections came back with none this version can read");
     return { collections, partial, atVenuePagingLimit, pagesRead, rowsRejected, ...(rowsOversized > 0 ? { rowsOversized } : {}) };
   });
   return { ...data, stale, cachedAt };

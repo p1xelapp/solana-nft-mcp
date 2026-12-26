@@ -5,6 +5,7 @@
  * derived marketplace replies (only changing named fields per test mode)
  * so every server response runs over real stdio without network access.
  */
+import "./endpoint-probes.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";

@@ -4,6 +4,7 @@
  * Every block asserts the correct behaviour and every one failed before its
  * fix. Nothing here touches the network.
  */
+import "./helpers/endpoint-probes.mjs";
 import assert from "node:assert";
 import fs from "node:fs";
 import path from "node:path";
@@ -100,7 +101,8 @@ const mintTx = (tag) => ({ signature: signature(`mint-${tag}`), tx: tx([coreIx("
 // A readable transfer beside an undecodable sibling is kept, the sibling is a
 // hole in place; a mint and a transfer in one transaction are both rows.
 {
-  const owner = address("owner-a");
+  // The wallet the saved account names, so that the last move fits it.
+  const owner = "1BWutmTvYPwDtmw9abTkS4Ssr8no61spGAvW1X6NDix";
   rpcFor("sibling-with-log", [{ signature: signature("s1"), tx: tx([coreIx("F", owner), { programId: CORE, accounts: coreIx("F", owner).accounts }], T) }, mintTx("a")]);
   const withLog = await sol.getProvenance(MINT, 15, { fresh: true });
   assert.deepStrictEqual(kinds(withLog), ["minted", "transferred", "unread_gap"], JSON.stringify(kinds(withLog)));

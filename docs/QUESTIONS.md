@@ -21,7 +21,7 @@ collection name or address.
 | "what's the floor on Claynosaurz" | Collection stats: Magic Eden floor plus OpenSea's with a key; for Core collections of up to 37,000 items, OpenSea's and Tensor's cheapest from the chain with no key; currencies kept separate | ANSWERS NOW |
 | "is this collection dead or just quiet" | Floor and listed count next to recent sales and how many events were scanned to find them | ANSWERS NOW |
 | "how much volume did this do in the last 7 days" | Collection sales over a window: count, volume, highest sale | ANSWERS NOW |
-| "what's hot on Magic Eden right now" | Trending list with the numbers behind the ranking | ANSWERS NOW |
+| "what's hot on Magic Eden right now" | Magic Eden's trending list, or OpenSea's order when that is empty; with neither, the busiest of about two dozen well-known collections, said to be that | ANSWERS NOW |
 | "is the floor real or is it one guy" | Floor plus listed count plus last ten sales; a thin book gets called thin | ANSWERS NOW |
 | "what are people actually paying, not asking" | Recent sales only counts completed buys, never listings | ANSWERS NOW |
 | "did the floor move this week" | The daily sales series shows what cleared each day; there is no stored history of asks, so movement is read from sales rather than from past floors | PARTIAL (sales, not historical floors) |
@@ -60,19 +60,19 @@ collection name or address.
 | Question | How it is answered | Status |
 |---|---|---|
 | "what is this" (pastes a mint or a marketplace link) | Identify works out what the string is and what to look up next | ANSWERS NOW |
-| "who has owned this card" | Full ownership history for Core assets decoded from RPC, dated, marketplaces named | ANSWERS NOW (Core only) |
+| "who has owned this card" | Ownership history decoded from the item's own transactions, dated, marketplaces named; every stretch not read is marked | ANSWERS NOW |
 | "has this ever been sold" | A complete Core history without transfers can confirm no on-chain sale. Transfers alone leave the claim unverifiable; sale records need a separate check | PARTIAL (Core history; a transfer is not a sale) |
 | "is this legit" | Identify plus collection stats plus the custody decode; the answer describes, it does not certify | ANSWERS NOW |
 | "did I overpay" | Recent sales and the floor at the time of asking, against what was paid | ANSWERS NOW |
-| "can they take this back from me" | Custody decode: permanent transfer, freeze and burn delegates read from the asset bytes | ANSWERS NOW (Core only) |
-| "is the royalty actually enforced or just written down" | Royalty plugin decode: the rate, and whether a program rule set limits where the item can trade. No on-chain rule checks that the fee is paid, and the answer says so | ANSWERS NOW (Core only) |
-| "can they change the art after I buy it" | Metadata mutability flag from the asset account | ANSWERS NOW (Core only) |
+| "can they take this back from me" | Custody decode: permanent transfer, freeze and burn delegates read from the asset bytes; for older NFTs the mint's freeze right, delegates and lock | ANSWERS NOW |
+| "is the royalty actually enforced or just written down" | Royalty plugin decode: the rate, and whether a program rule set limits where the item can trade. No on-chain rule checks that the fee is paid, and the answer says so | ANSWERS NOW |
+| "can they change the art after I buy it" | Metadata mutability flag from the item's own account, and whose key it is | ANSWERS NOW |
 | "is this a 1 of 1 for real" | Chain supply for the collection plus on-chain edition data where it exists, versus a number typed into the name | ANSWERS NOW |
 | "why does the owner show as some random address" | Escrow detection: a listed item is held by the marketplace escrow, and the answer says so | ANSWERS NOW |
 | "what traits does this have" | Asset lookup returns marketplace metadata including traits | ANSWERS NOW |
 | "is this the pack or the card" | Identify distinguishes pack assets, card assets, collection accounts and non-assets | ANSWERS NOW |
 | "who owns it right now" | Authoritative on-chain owner decoded from the asset account, with escrow flagged | ANSWERS NOW (Core authoritative; others via marketplace index) |
-| "this is an SPL NFT from 2022, same questions" | Marketplace data yes; decoded provenance and custody are Core only and say so | PARTIAL (gap named, not returned empty) |
+| "this is an SPL NFT from 2022, same questions" | The same tools: marketplace data, history from its transactions, and custody from its mint, metadata and token record accounts | ANSWERS NOW (long histories in part, gaps marked) |
 
 ---
 
@@ -115,7 +115,7 @@ or marketplace listing alone cannot identify who holds the card.
 | "has anyone traded this in the last month" | Recent sales plus window sales count | ANSWERS NOW |
 | "can the team still mint more" | Update authority and collection state from the chain; mint authority behaviour is read from the collection account | PARTIAL (authority visible, future intent is not) |
 | "did they burn the supply they said they burned" | Collection account reports minted versus current size. The difference also moves when assets change collection, so it is a size difference, not a burn count; burns need each asset's decoded history | PARTIAL |
-| "is the royalty they advertise real" | Royalty plugin decode: the declared rate and any program rule set, versus advisory only | ANSWERS NOW (Core only) |
+| "is the royalty they advertise real" | The declared rate, and whether a rule on chain enforces it or it is only a request, for Core items, pNFTs and older tokens | ANSWERS NOW |
 | "are they listed on both marketplaces" | Collection stats reports presence per marketplace, plus the OpenSea Solana index with a key | ANSWERS NOW |
 | "what happened to the floor after the announcement" | Daily series of completed sales around the date. Sale prices are not past asks, so it shows what sold, not where the floor sat; OpenSea's floor history covers recent windows only | PARTIAL |
 | "how many unique buyers this month" | Top buyers and window sales give the buyer side; unique-buyer count is derived from the same window | ANSWERS NOW |
@@ -145,7 +145,7 @@ or marketplace listing alone cannot identify who holds the card.
 
 | Question | How it is answered | Status |
 |---|---|---|
-| "what does owning this actually mean" | Custody decode translated into plain sentences about freeze, transfer, burn and edit rights | ANSWERS NOW (Core only) |
+| "what does owning this actually mean" | Custody decode translated into plain sentences about freeze, transfer, burn and edit rights | ANSWERS NOW |
 | "why is the owner a marketplace address" | Glossary plus escrow detection: listing moves the asset into escrow, the seller is the wallet that sent it in | ANSWERS NOW |
 | "what is a floor, exactly" | Glossary: a floor is the lowest current ask, not a value and not a sale | ANSWERS NOW |
 | "can I sell on Magic Eden something I bought on OpenSea" | Glossary: the asset is the same on chain, marketplaces are storefronts | ANSWERS NOW |
@@ -153,7 +153,7 @@ or marketplace listing alone cannot identify who holds the card.
 | "why does a pack have a burn delegate" | The opening program needs to consume it; expected on a pack, a flag on a card meant to be kept | ANSWERS NOW |
 | "what is a compressed NFT and do I have any" | Glossary plus the compressed count in the wallet profile | ANSWERS NOW |
 | "how do marketplaces actually work on Solana" | Marketplace mechanics explainer covering escrow, order book, pools, fills and fees | ANSWERS NOW |
-| "who can freeze my item" | Freeze delegate holder read from the asset bytes | ANSWERS NOW (Core only) |
+| "who can freeze my item" | Freeze delegate or freeze authority, read from the item's own accounts | ANSWERS NOW |
 | "is my serial number on chain or just printed in the name" | Edition data on chain versus a number inside the name string, distinguished in the answer | ANSWERS NOW (Core only) |
 | "what is the difference between minted and existing supply" | Collection account exposes both counters; the gap is burns plus assets moved out, less assets moved in | ANSWERS NOW |
 | "should I sell" | Not a data question; facts are given, advice is declined | NOT YET (never, by design) |
@@ -184,7 +184,7 @@ or marketplace listing alone cannot identify who holds the card.
 | Question | How it is answered | Status |
 |---|---|---|
 | "give me a stat for a post about this collection" | Window sales: count, volume, top sale, with the marketplace and timestamp to cite | ANSWERS NOW |
-| "write a thread about who has owned this card" | Dated ownership history with marketplaces named, as the thread's spine | ANSWERS NOW (Core only) |
+| "write a thread about who has owned this card" | Dated ownership history with marketplaces named, as the thread's spine | ANSWERS NOW |
 | "what is the top sale today" | Highest sale over a one-day window | ANSWERS NOW |
 | "I need the image for this card for my post" | Image URL comes back with the asset; downloading and reuse rights are yours to check | PARTIAL (URL yes, rights not adjudicated) |
 | "who bought the most this week" | Top buyers over the window | ANSWERS NOW |
@@ -205,7 +205,7 @@ or marketplace listing alone cannot identify who holds the card.
 | "what are the odds on this pack" | Odds are an operator claim the chain cannot verify, and the answer says so | NOT YET (odds are unverifiable on chain) |
 | "does opening a pack destroy it" | Depends on the product; the custody decode shows permissions, while opening behaviour needs a linked opening record | ANSWERS NOW |
 | "how many of this card exist" | Chain supply for the card's collection, plus the population printed on the card where present | ANSWERS NOW |
-| "trace these auction packs to their winners" | Transfer decoding walks each pack to its final owner | ANSWERS NOW (Core only) |
+| "trace these auction packs to their winners" | Transfer decoding walks each pack to its final owner | ANSWERS NOW |
 | "is the announced print run accurate" | Claim verification against the collection account | ANSWERS NOW |
 | "show me every card in this set" | The asset index pages a Metaplex Core collection in full; the answer is size-capped and says how many rows it left out | PARTIAL (by collection address) |
 | "how many were burned" | Minted minus current size is a size difference, not a burn count: moves between collections change it too. A burn count needs decoded history | PARTIAL |
@@ -247,4 +247,25 @@ or marketplace listing alone cannot identify who holds the card.
 
 ---
 
-**Total: 144 questions.**
+## 13. Everyday questions
+
+| Question | How it is answered | Status |
+|---|---|---|
+| "how do I get the money to my bank" | The steps from a sale to a bank account, with what to check before sending | ANSWERS NOW |
+| "can I get a refund" | What can and cannot be undone on the chain, and who to ask about a purchase | ANSWERS NOW |
+| "do I pay tax on this" | No tax is worked out; it says where to get the raw facts and that rules differ by country | PARTIAL (facts for a tax adviser, no tax figure) |
+| "what happens if Candy shuts down" | What stays on the chain and what stops with the company | ANSWERS NOW |
+| "when did Candy move to Solana" | Candy's own dates, and what became of items nobody asked to move | ANSWERS NOW |
+| "I lost my phone, are my cards gone" | What restores a wallet and what cannot | ANSWERS NOW |
+| "how do I send this to a friend" | The steps, what blocks a transfer, and that it cannot be called back | ANSWERS NOW |
+| "can I print this on a shirt" | Owning the token and owning the picture are two things; the project's terms decide | ANSWERS NOW |
+| "is a rare one worth more" | What rarity counts, why sites rank differently, and where to see real sales | ANSWERS NOW |
+| "how do I make my own NFT" | Where to start and what it costs; nothing here can create one | ANSWERS NOW |
+| "how do I send something to all my holders" | The holder list comes from here, the sending from a tool of your own | PARTIAL (the list, not the sending) |
+| "what's the best offer on mine" | Offers are not read; it says where each marketplace shows them | NOT YET (bids are not read) |
+| "how do I borrow against it" | How such loans work in general; no loan is read | PARTIAL (general, no loan terms) |
+| "what happened to Exchange Art" | Marketplaces that closed, when, and what that means for items bought there | ANSWERS NOW |
+
+---
+
+**Total: 158 questions.**

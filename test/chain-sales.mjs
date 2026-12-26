@@ -11,6 +11,7 @@
  * the same captured replies. Each block carries a control, so a test cannot
  * pass by calling everything a sale or nothing a sale.
  */
+import "./helpers/endpoint-probes.mjs";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
@@ -221,6 +222,27 @@ await check("Tensor buy_core and take_bid_core decode, including a take_bid with
   assert.equal(bid2.sellerReceived, 0.088);
   for (const s of ["5rkXdHRH", "4LpSHwhD", "d7VsRSh6"]) assert.equal(decode(s).venue, "Tensor", s);
   assert.equal(decode("4LpSHwhD").sellerReceived, 0.44);
+});
+
+await check("a creator's wallet that was empty before the sale still counts as paid", () => {
+  // The same real sale, with each account that gained SOL starting from zero.
+  let changed = 0;
+  for (const short of ["2gAgsKK7", "3NoxXys3"]) {
+    const real = decode(short);
+    const pre = tx(short).meta.preBalances;
+    for (let i = 0; i < pre.length; i++) {
+      const copy = structuredClone(tx(short));
+      const gained = copy.meta.postBalances[i] - copy.meta.preBalances[i];
+      if (copy.meta.preBalances[i] === 0 || gained <= 0) continue;
+      copy.meta.preBalances[i] = 0;
+      copy.meta.postBalances[i] = gained;
+      const sale = decodeSale(copy, ITEM[short] ?? firstMoved(copy), sig(short));
+      if (sale.status !== "sale") continue;
+      assert.equal(sale.price, real.price, `${short}, account ${i}`);
+      changed++;
+    }
+  }
+  assert.ok(changed >= 3, `only ${changed} account(s) were tried`);
 });
 
 await check("OpenSea accepted offers decode from the four real ones read on 19 Nov, formats 0 and 1", () => {
@@ -766,6 +788,7 @@ await check("a failure reason reads as a sentence, and its code sits in its own 
   const cases = [
     [new Error("Solana RPC -32603: Internal error"), /overloaded/, "solana-rpc -32603"],
     [new Error("Solana RPC -32603 from your SOLANA_RPC_URL (its message is not relayed, because a provider can echo your key in it)"), /your own Solana endpoint/, "solana-rpc -32603"],
+    [new Error("public Solana RPC is not answering right now. Every endpoint was tried and none returned a result (your SOLANA_RPC_URL (rpc.example.com) HTTP 401; rpc-publicnode HTTP 503)."), /^your own Solana endpoint/, "solana-rpc HTTP 401"],
     [new DOMException("The operation was aborted.", "AbortError"), /ran past its time budget/, "timeout"],
     [new Error("public Solana RPC is not answering right now. Every endpoint that keeps transaction history was tried and none returned a result (rpc-mainnet-beta HTTP 429: asked for a 10 s pause; rpc-publicnode HTTP 503). That is the free public RPC being busy."), /none of the Solana endpoints asked answered, and at least one asked for a pause/, "solana-rpc HTTP 429"],
     [new Error("the Solana endpoint this read was pinned to stopped answering part-way (rpc-mainnet-beta HTTP 503)"), /^the Solana endpoint this read was pinned to stopped answering part-way$/, "solana-rpc HTTP 503"],

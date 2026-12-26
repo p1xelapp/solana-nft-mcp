@@ -160,11 +160,15 @@ for (const [query, id] of [["mad lads", "mad_lads"], ["2026 MLB ICON Series", "c
 // A genuinely broad query stays ambiguous, and says so without printing the
 // whole registry at the reader.
 {
-  const broad = JSON.parse((await client.callTool({ name: "identify", arguments: { query: "candy" } })).content[0].text);
+  const broad = JSON.parse((await client.callTool({ name: "identify", arguments: { query: "batman" } })).content[0].text);
   const reg = broad.checked.find((c) => c.source === "registry");
   assert.equal(reg.result, "ambiguous", "a one-word query matching hundreds of entries is ambiguous");
   assert.ok(reg.detail.length < 400, `the ambiguity note must stay short, got ${reg.detail.length} characters`);
   assert.ok(/and \d+ more/.test(reg.detail), "the ambiguity note should say how many it did not list");
+  // A whole family by its name is told as one, with its size.
+  const family = JSON.parse((await client.callTool({ name: "identify", arguments: { query: "candy" } })).content[0].text);
+  assert.equal(family.kind, "ambiguous");
+  assert.match(family.summary, /^Candy Digital has \d{3} collections on Solana in the list bundled here/);
 }
 
 // -- untrusted text neutralisation (security, pure logic) -----------------

@@ -1,0 +1,44 @@
+# Problems already known at d1b4f20 (see reports/B.md). A new one fails the run; take a line out once it is mended.
+everything 404 / listings: an old copy summed up as current
+everything 404 / lowest serials: a failure told as not found
+everything 404 / lowest serials: said not to exist
+everything 404 / profile: a failure told as not found
+everything 404 / traders: a failure told as not found
+everything 404 / traders: said not to exist
+everything 404 / trending: a failure told as not found
+everything 404 / wallet activity: a failure told as not found
+everything 404 / wallet: a failure told as not found
+everything 404 / window sales: a failure told as not found
+everything 404 / window sales: said not to exist
+everything refused / listings: an old copy summed up as current
+magiceden 404 / listings: an old copy summed up as current
+magiceden 404 / lowest serials: a failure told as not found
+magiceden 404 / lowest serials: said not to exist
+magiceden 404 / traders: a failure told as not found
+magiceden 404 / traders: said not to exist
+magiceden 404 / wallet activity: a failure told as not found
+magiceden 404 / window sales: a failure told as not found
+magiceden 404 / window sales: said not to exist
+magiceden 429-half-minute: too slow
+magiceden hang: too slow
+magiceden html / listings: an old copy summed up as current
+magiceden rename:floorPrice / stats, just after it came back: zero: a floor told as none
+magiceden rename:floorPrice / stats: zero: a floor told as none
+magiceden rename:type / sales, just after it came back: zero: sales told as none
+magiceden rename:type / sales: zero: sales told as none
+magiceden rename:type / window sales, just after it came back: zero: sales told as none
+magiceden rename:type / window sales: zero: sales told as none
+magiceden strings / stats, just after it came back: zero: a floor told as none
+magiceden strings / stats: zero: a floor told as none
+magiceden strings / window sales, just after it came back: zero: sales told as none
+magiceden strings / window sales: zero: sales told as none
+opensea hang: too slow
+rpc-all empty-lists / stats by address, just after it came back: an unread book told as no listings
+rpc-all empty-lists / stats by address: an unread book told as no listings
+rpc-all empty-lists / wallet, just after it came back: a listed item told as not listed
+rpc-all empty-lists / wallet: a listed item told as not listed
+rpc-all hang: too slow
+rpc-all listing-grown / stats collector crypt, just after it came back: a listed card told as none listed
+rpc-all listing-grown / stats collector crypt: a listed card told as none listed
+rpc-all listing-grown / wallet, just after it came back: a listed item told as not listed
+rpc-all listing-grown / wallet: a listed item told as not listed

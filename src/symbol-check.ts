@@ -21,6 +21,9 @@ import * as me from "./sources/magiceden.js";
 import * as das from "./sources/das.js";
 import { BoundedMap } from "./lib/bounded.js";
 import { clean } from "./lib/untrusted.js";
+import { nameForSymbol, symbolForCollectionName, symbolsForCollectionName } from "./names.js";
+import { TypedError } from "./lib/errors.js";
+import * as sol from "./sources/solana.js";
 import { venueAddress } from "./sources/solana.js";
 
 /** An upstream error's words, made safe to put in a `detail` a client prints. */
@@ -36,6 +39,8 @@ export interface SymbolCheck {
   sampledMint?: string;
   /** The collection that item actually belongs to, when the index named one. */
   sampledCollection?: string;
+  /** The item only names a collection: the index says its membership was never verified. */
+  sampledUnverified?: true;
 }
 
 const TTL_MS = 6 * 60 * 60_000;
@@ -102,12 +107,20 @@ export async function checkSymbolMatchesCollection(symbol: string, coreCollectio
         sampledMint: mint,
       });
     }
-    if (belongsTo === coreCollection) {
+    if (belongsTo === coreCollection && read.asset?.collectionVerified !== false) {
       return store({
         verdict: "matches",
         detail: `Checked: an item listed under "${symbol}" belongs to this collection on chain.`,
         sampledMint: mint,
         sampledCollection: belongsTo,
+      });
+    }
+    if (read.asset?.collectionVerified === false) {
+      return store({
+        verdict: "unknown",
+        detail: `${mint}, listed under "${symbol}", names ${belongsTo} as its collection without being a verified member of it, so the symbol could not be checked.`,
+        sampledMint: mint,
+        sampledUnverified: true,
       });
     }
     return store({
@@ -125,4 +138,116 @@ export async function checkSymbolMatchesCollection(symbol: string, coreCollectio
       sampledMint: mint,
     };
   }
+}
+
+export type FoundSymbol =
+  | { symbol: string; note: string; check: SymbolCheck }
+  /** `why` is one sentence for the answer: Magic Eden was not read for this collection, and what is known instead. */
+  | { symbol: null; why: string; inEscrow: number | null; /** The asset index lists items under the address, so it is a collection all the same. */ hasItems?: true };
+
+/**
+ * The symbol of a collection of the older kind (Token Metadata), given its
+ * address: by the name in the asset index's record, checked on an item listed
+ * under it, or else by Magic Eden's own record of one of its items. Magic Eden
+ * also files some collections under the address itself.
+ */
+async function olderCollectionSymbol(address: string, signal?: AbortSignal): Promise<FoundSymbol> {
+  const asset = await das.getAsset(address, { signal }).then((r) => r.asset, () => null);
+  const no = (why: string) => ({ symbol: null, why, inEscrow: null });
+  if (asset?.collection) return no(`It is a single item of the collection ${asset.collection}, whose address or symbol this needs.`);
+  const called = asset?.name ? `It is recorded as "${asset.name}", and` : null;
+  const candidates = [...new Set([...(nameForSymbol(address) !== null ? [address] : []), ...(asset?.name ? symbolsForCollectionName(asset.name) : [])])].slice(0, 3);
+  let open: { symbol: string; check: SymbolCheck } | null = null;
+  for (const symbol of candidates) {
+    const check = await checkSymbolMatchesCollection(symbol, address);
+    if (check.verdict === "matches") {
+      const f: FoundSymbol = { symbol, note: `Magic Eden's symbol was found by the collection's name, ${asset?.name ?? symbol}, and an item listed under it belongs to this collection.`, check };
+      found.set(address, f);
+      return f;
+    }
+    if (check.verdict === "unknown") open ??= { symbol, check };
+  }
+  const held = await das.holdersByGroup(address, signal).catch(() => null);
+  if (!held?.items.length) {
+    if (open && candidates.length === 1) return { ...open, note: `Magic Eden's symbol was found by the collection's name, ${asset?.name ?? open.symbol}, and could not be checked: ${open.check.detail}` };
+    return no(held === null ? `${called ?? "The asset index could not be read just now, and"} no Magic Eden symbol could be shown to be that collection's.` : called ? `${called} no Magic Eden symbol could be shown to be that collection's.` : "The asset index has no record of it.");
+  }
+  const forSale = held.items.filter((i) => i.owner === sol.MAGIC_EDEN_ESCROW || i.owner === sol.MAGIC_EDEN_COMPRESSED_ESCROW);
+  for (const { id } of [...forSale, ...held.items].slice(0, 3)) {
+    const symbol = await me.token(id).then((t) => t?.collection, () => undefined);
+    if (typeof symbol !== "string" || !SYMBOL.test(symbol)) continue;
+    const check = await checkSymbolMatchesCollection(symbol, address);
+    if (check.verdict === "different") return { ...no(`Magic Eden files this collection's items under "${symbol}" together with another collection's, so its floor there is not this collection's alone and is left out. Pass "${symbol}" to read it.`), hasItems: true };
+    const f: FoundSymbol = { symbol, note: "Magic Eden's symbol was read from its record of one of this collection's items.", check };
+    found.set(address, f);
+    return f;
+  }
+  return { ...no("Magic Eden was not read, because the symbol it files this collection under is not known. A cheaper one may be there."), hasItems: true };
+}
+
+const found = new BoundedMap<FoundSymbol>(2_000, TTL_MS);
+const SYMBOL = /^[a-z0-9_.-]{1,80}$/i;
+
+/**
+ * The other way round: the address of the collection a symbol's items belong
+ * to, for the tools that read by address and are given a name. It rests on one
+ * item listed under the symbol and the asset index's word for its collection.
+ */
+export async function addressForSymbol(symbol: string): Promise<{ address: string; detail: string } | { address: null; detail: string }> {
+  // Held against no address, so any collection the item names is "another" one.
+  const found = await checkSymbolMatchesCollection(symbol, "");
+  if (found.sampledUnverified) return { address: null, detail: `${found.sampledMint}, an item listed under "${symbol}" on Magic Eden, names a collection without being a verified member of it, which anybody can write.` };
+  return found.sampledCollection
+    ? { address: found.sampledCollection, detail: `${found.sampledMint}, an item listed under "${symbol}" on Magic Eden, belongs to it by the asset index.` }
+    : { address: null, detail: found.detail };
+}
+
+/**
+ * Magic Eden's symbol for a Core collection known only by its address, which
+ * is how identify and search_collections hand one over. Without it Magic Eden
+ * was never asked, and a collection with 90 listings there from 0.0092 SOL was
+ * answered with "lowest 0.3499 SOL" from Tensor (Everdraw, 2026-12-23).
+ *
+ * First the collection's own name in the directory, kept only when a listed
+ * item proves it. Then an item Magic Eden's escrow holds for a seller: Magic
+ * Eden's record of that item names the symbol.
+ */
+export async function symbolForCoreCollection(core: string, known: { name?: string | null; currentSize?: number | null } = {}, signal?: AbortSignal): Promise<FoundSymbol> {
+  const kept = found.get(core);
+  if (kept) return kept;
+  let { name, currentSize } = known;
+  if (name === undefined) {
+    const c = await sol.getCoreAccount(core, { signal }).catch((e: unknown) => {
+      if (e instanceof TypedError && e.kind === "wrong-kind") return "not-core" as const;
+      throw e;
+    });
+    if (c === "not-core") return olderCollectionSymbol(core, signal);
+    if (c?.kind !== "collection") return { symbol: null, why: "The address is not a Metaplex Core collection.", inEscrow: null };
+    ({ name, currentSize } = c);
+  }
+  const keep = (f: FoundSymbol): FoundSymbol => (found.set(core, f), f);
+  const byName = name ? symbolForCollectionName(name) : null;
+  if (byName) {
+    const check = await checkSymbolMatchesCollection(byName.symbol, core);
+    if (check.verdict === "matches") return keep({ symbol: byName.symbol, note: "Magic Eden's symbol was found by the collection's on-chain name, and an item listed under it belongs to this collection.", check });
+  }
+  const unknown = "Magic Eden was not asked, because its symbol for this collection is not known";
+  if (typeof currentSize === "number" && currentSize > sol.HOLDER_SCAN_MAX_ITEMS) return { symbol: null, why: `${unknown} and the collection is too large to look for one of its items there.`, inEscrow: null };
+  let held: string[];
+  try {
+    held = (await sol.coreHolderScan(core, { signal })).items.filter((i) => i.owner === sol.MAGIC_EDEN_ESCROW).map((i) => i.id);
+  } catch {
+    return { symbol: null, why: `${unknown} and the chain could not be read just now to look for it.`, inEscrow: null };
+  }
+  if (held.length === 0) return { symbol: null, why: `${unknown}. Its escrow account holds none of this collection's items, so nothing looks listed there.`, inEscrow: 0 };
+  const count = `its escrow account holds ${held.length} of this collection's items for sale`;
+  for (const mint of held.slice(0, 2)) {
+    const symbol = await me.token(mint).then((t) => t?.collection, () => undefined);
+    if (typeof symbol !== "string" || !SYMBOL.test(symbol)) continue;
+    const check = await checkSymbolMatchesCollection(symbol, core);
+    if (check.verdict === "different")
+      return keep({ symbol: null, why: `Magic Eden files this collection's items under "${symbol}" together with another collection's, so its floor there is not this collection's alone and is left out; ${count}. Pass "${symbol}" to read it.`, inEscrow: held.length });
+    return keep({ symbol, note: `Magic Eden's symbol was read from its record of one of this collection's items, which its escrow account holds for sale.`, check });
+  }
+  return { symbol: null, why: `Magic Eden was not read, though ${count}: which symbol it files them under could not be read just now. A cheaper one may be there.`, inEscrow: held.length };
 }

@@ -41,6 +41,9 @@ export const TOKEN = id("token");
 export const LEGACY = id("legacy");
 export const LEGACY_QUIET = id("legacy-quiet");
 export const CNFT = id("cnft");
+/** An older collection's own token, and a Token-2022 group. */
+export const OLDER_COL = id("older-collection");
+export const TOKEN_GROUP = id("token-group");
 export const MISSING = id("missing");
 export const BUSY = id("busy");
 /** A Core item whose first read meets a public node's internal error and whose next read is answered. */
@@ -66,7 +69,14 @@ if (home) {
   const counts = Buffer.alloc(8); counts.writeUInt32LE(3, 0); counts.writeUInt32LE(3, 4);
   const coreCollection = Buffer.concat([Buffer.from([5]), decode(OTHER), str("Wrong Input Fixture"), str("https://example.invalid/c.json"), counts]).toString("base64");
   const mint = (decimals, supply) => { const b = Buffer.alloc(82); b.writeUInt32LE(1, 0); decode(OTHER).copy(b, 4); b.writeBigUInt64LE(BigInt(supply), 36); b[44] = decimals; b[45] = 1; return b.toString("base64"); };
+  // The account type, then one extension: its number, its length, its updater, its mint, how many were made and how many can be.
+  const group = Buffer.alloc(166 + 4 + 80);
+  Buffer.from(mint(0, 0), "base64").copy(group);
+  group[165] = 1;
+  group.writeUInt16LE(21, 166); group.writeUInt16LE(80, 168); decode(OTHER).copy(group, 170); decode(TOKEN_GROUP).copy(group, 202); group.writeBigUInt64LE(1234n, 234); group.writeBigUInt64LE(5000n, 242);
   const accounts = {
+    [OLDER_COL]: { owner: TOKEN_PROGRAM, data: mint(0, 1) },
+    [TOKEN_GROUP]: { owner: "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb", data: group.toString("base64") },
     [ASSET]: { owner: CORE, data: coreAsset(WALLET, "Absolute Batman #1 (12/250)") },
     [ESCROWED]: { owner: CORE, data: coreAsset(ESCROW, "Absolute Batman #1 (13/250)") },
     [COL]: { owner: CORE, data: coreCollection },
@@ -80,6 +90,8 @@ if (home) {
     id: assetId, interface: iface, content: { metadata: { name } }, ownership: { owner: WALLET }, compression: { compressed: false }, grouping: [], ...extra,
   });
   const dasAssets = {
+    [OLDER_COL]: dasRecord(OLDER_COL, "V1_NFT", "The Older Set"),
+    [TOKEN_GROUP]: dasRecord(TOKEN_GROUP, "FungibleToken", "Phone Token"),
     [CANARY]: { id: CANARY, interface: "MplCoreCollection", content: { metadata: { name: "canary" } } },
     [ASSET]: dasRecord(ASSET, "MplCoreAsset", "Absolute Batman #1 (12/250)", { grouping: [{ group_key: "collection", group_value: COL, verified: true }] }),
     [TOKEN]: dasRecord(TOKEN, "Custom", "Fixture Coin"),
@@ -88,7 +100,7 @@ if (home) {
     [CNFT]: dasRecord(CNFT, "V1_NFT", "Fixture cNFT", { compression: { compressed: true, tree: OTHER, leaf_id: 1 } }),
   };
   let busyOnceAsked = 0;
-  const groupRow = (i) => ({ ...dasRecord(id(`member-${i}`), "MplCoreAsset", `Member ${i}`), grouping: [{ group_key: "collection", group_value: COL, verified: true }] });
+  const groupRow = (i, of = COL) => ({ ...dasRecord(id(`member-${i}`), of === COL ? "MplCoreAsset" : "V1_NFT", `Member ${i}`), grouping: [{ group_key: "collection", group_value: of, verified: true }] });
   function rpc(b) {
     const p = b.params;
     switch (b.method) {
@@ -107,7 +119,7 @@ if (home) {
         if (!dasAssets[p.id]) return { jsonrpc: "2.0", id: b.id, error: { code: -32000, message: "Database Error: RecordNotFound Error: Asset not found" } };
         return { jsonrpc: "2.0", id: b.id, result: dasAssets[p.id] };
       }
-      case "getAssetsByGroup": return { jsonrpc: "2.0", id: b.id, result: { total: p.groupValue === COL ? 3 : 0, items: p.groupValue === COL ? [0, 1, 2].map(groupRow) : [] } };
+      case "getAssetsByGroup": return { jsonrpc: "2.0", id: b.id, result: { total: p.groupValue === COL ? 3 : p.groupValue === OLDER_COL ? 1 : 0, items: p.groupValue === COL ? [0, 1, 2].map((n) => groupRow(n)) : p.groupValue === OLDER_COL ? [groupRow(9, OLDER_COL)] : [] } };
       case "getSignaturesForAddress": return { jsonrpc: "2.0", id: b.id, result: [] };
       default: return { jsonrpc: "2.0", id: b.id, error: { code: -32601, message: `wrong-input preload does not serve ${b.method}` } };
     }

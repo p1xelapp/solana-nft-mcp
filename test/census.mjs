@@ -9,6 +9,7 @@
  * throwaway home folder, and real sockets refused. Case numbers follow
  * the report the fixes came from.
  */
+import "./helpers/endpoint-probes.mjs";
 import assert from "node:assert";
 import fs from "node:fs";
 import path from "node:path";
@@ -103,7 +104,13 @@ const tx = (instructions, logs, inner = []) => ({
 const TRANSFER_LOG = ["Program log: Instruction: Transfer"];
 const CREATE_LOG = ["Program log: Instruction: Create"];
 const NOISE_LOG = ["Program log: Instruction: AddPlugin"];
-/** One synthetic RPC per scenario. `stopAfter` moves the clock forward after that many transaction reads. */
+/** The fixture's account, held by the wallet of this label. */
+const heldBy = (label) => {
+  const bytes = Buffer.from(coreFixture, "base64");
+  createHash("sha256").update(label).digest().copy(bytes, 1);
+  return bytes.toString("base64");
+};
+/** One synthetic RPC per scenario. `ownedBy` is the label of the wallet the account names. `stopAfter` moves the clock forward after that many transaction reads. */
 function rpcFor(host, txs, opts = {}) {
   let reads = 0;
   process.env.SOLANA_RPC_URL = `https://${host}.invalid`;
@@ -111,7 +118,7 @@ function rpcFor(host, txs, opts = {}) {
     if (!String(url).startsWith(process.env.SOLANA_RPC_URL)) throw new Error(`unexpected ${url}`);
     const body = JSON.parse(String(init.body));
     let result;
-    if (body.method === "getAccountInfo") result = { context: { slot: 123 }, value: { owner: CORE, data: [coreFixture, "base64"] } };
+    if (body.method === "getAccountInfo") result = { context: { slot: 123 }, value: { owner: CORE, data: [opts.ownedBy ? heldBy(opts.ownedBy) : coreFixture, "base64"] } };
     else if (body.method === "getSignaturesForAddress") result = txs.map((t) => ({ signature: t.signature, blockTime: 1_700_000_000, err: null }));
     else if (body.method === "getTransaction") {
       reads++;
@@ -192,7 +199,7 @@ const kinds = (r) => r.events.map((e) => e.event);
     { signature: signature("swap"), tx: tx([coreIx("F", mid), coreIx("F", owner)], [...TRANSFER_LOG, ...TRANSFER_LOG]) },
     { signature: signature("mint"), tx: tx([coreIx("11", address("minter"))], CREATE_LOG) },
   ];
-  rpcFor("two-transfers", txs);
+  rpcFor("two-transfers", txs, { ownedBy: "final-owner" });
   const r = await sol.getProvenance(MINT, 15, { fresh: true });
   const transfers = r.events.filter((e) => e.event === "transferred");
   assert.strictEqual(transfers.length, 2, "both transfers are rows");
@@ -291,7 +298,7 @@ const kinds = (r) => r.events.map((e) => e.event);
   assert.strictEqual(holed.historyComplete, false);
 
   // Control: a complete trail still reads direction both ways.
-  rpcFor("complete-direction", [fill, listing, mintTx]);
+  rpcFor("complete-direction", [fill, listing, mintTx], { ownedBy: "buyer" });
   const whole = await sol.getProvenance(MINT, 15, { fresh: true });
   assert.strictEqual(whole.historyComplete, true);
   assert.strictEqual(whole.events.find((e) => e.newOwner === escrow).escrowDirection, "into");
@@ -309,7 +316,7 @@ const kinds = (r) => r.events.map((e) => e.event);
   const other = address("some-other-asset");
   const foreign = { signature: signature("foreign"), tx: tx([coreIx("F", MINT, other)], TRANSFER_LOG) };
   const mintTx = { signature: signature("mint-3"), tx: tx([coreIx("11", address("minter"))], CREATE_LOG) };
-  rpcFor("foreign-transfer", [foreign, mintTx]);
+  rpcFor("foreign-transfer", [foreign, mintTx], { ownedBy: "minter" });
   const r = await sol.getProvenance(MINT, 15, { fresh: true });
   assert.ok(!r.events.some((e) => e.event === "transferred"), `a transfer OF another asset is not a transfer of this one: ${JSON.stringify(kinds(r))}`);
   assert.strictEqual(r.unreadableTransactions, 0, "a decoded foreign instruction is not a hole either");
@@ -539,10 +546,15 @@ const kinds = (r) => r.events.map((e) => e.event);
     return { res, body: res.structuredContent ?? JSON.parse(res.content[0].text), bytes: Buffer.byteLength(JSON.stringify(res)) };
   };
   try {
-    // R5-03: a short page bigger than the cap is not a complete census.
-    const capped = await read("cap-short", { max: 1 });
+    // `max` is no longer a cap below 1,000: "the top 10 holders" came with max 10 and was answered from ten items.
+    const small = await read("small", { max: 1 });
+    assert.strictEqual(small.body.assetsInCollection, 3, "three items are counted whole whatever max says");
+    assert.strictEqual(small.body.membershipComplete, true);
+
+    // R5-03: a last page that goes past the cap is not a complete census.
+    const capped = await read("cap-short", { max: 1, namePrefix: "Pack" });
     assert.strictEqual(capped.body.truncated, true, "rows beyond the cap were seen: not complete");
-    assert.strictEqual(capped.body.assetsInCollection, 1);
+    assert.strictEqual(capped.body.assetsInCollection, null, "one row read is not the size of the collection");
     assert.strictEqual(capped.body.membershipComplete, false);
     assert.ok(capped.body.readThis.some((s) => /INCOMPLETE/.test(s)), "the sentence says so");
     assert.ok(!capped.body.readThis.some((s) => /Every asset the index reports/.test(s)));
@@ -598,7 +610,8 @@ const kinds = (r) => r.events.map((e) => e.event);
 
     // R5-10: a 2,000-row census fits what a client carries; the counts are whole.
     const big = await read("big");
-    assert.strictEqual(big.body.assetsInCollection, 2000);
+    assert.strictEqual(big.body.matched, 2000);
+    assert.strictEqual(big.body.assetsInCollection, big.body.truncated ? null : 2000, "a read that stopped early does not say how many the collection has");
     assert.strictEqual(big.body.distinctHolders, 2000);
     assert.ok(big.bytes <= 100_000, `a default census must fit a client: ${big.bytes} bytes`);
     assert.ok(big.body.holdersOmitted > 0 && big.body.assetsOmitted > 0, "the lists are bounded and say so");

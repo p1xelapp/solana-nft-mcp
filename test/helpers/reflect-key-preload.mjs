@@ -8,6 +8,7 @@
  * the canary is never written over the real key file of whoever runs the
  * suite. Nothing here reaches the network.
  */
+import "./endpoint-probes.mjs";
 import os from "node:os";
 import { syncBuiltinESMExports } from "node:module";
 

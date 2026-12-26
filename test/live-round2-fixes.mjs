@@ -9,6 +9,7 @@
  *    oracle confirms burn rejected, and explain_mechanics explains buyback supply/holder impact.
  * 4. Optional collectionAttributes supports fast fail without retrying 18s+ hangs.
  */
+import "./helpers/endpoint-probes.mjs";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
@@ -116,9 +117,8 @@ const realFetch = globalThis.fetch;
     const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
     const u = new URL(url);
     hitsByHost.set(u.hostname, (hitsByHost.get(u.hostname) ?? 0) + 1);
-    if (u.hostname === "solana-rpc.publicnode.com") throw tlsErr();
-    if (u.hostname === "api.mainnet-beta.solana.com") return new Response("service unavailable", { status: 503 });
-    // Fallback endpoint (leorpc) answers cleanly!
+    // The first node, under both of its names, refuses the connection. The next one answers.
+    if (/^api\.mainnet(-beta)?\.solana\.com$/.test(u.hostname)) throw tlsErr();
     const body = JSON.parse(String(init?.body ?? "{}"));
     if (Array.isArray(body)) {
       return json([
@@ -132,18 +132,18 @@ const realFetch = globalThis.fetch;
   try {
     await check("rpcHealth reports TLS cause code (ERR_SSL_TLSV1_ALERT_ACCESS_DENIED) instead of bare fetch failed", async () => {
       const health = await sol.rpcHealth(4_000);
-      const pub = health.find((r) => /\(solana-rpc\.publicnode\.com\)$|^solana-rpc\.publicnode\.com$/.test(r.endpoint) || r.endpoint === "publicnode (solana-rpc.publicnode.com)");
-      assert.ok(pub && pub.ok === false, "publicnode should report ok: false");
+      const pub = health.find((r) => /\bapi\.mainnet-beta\.solana\.com\)?$/.test(r.endpoint));
+      assert.ok(pub && pub.ok === false, "the first node should report ok: false");
       assert.match(pub.note, /TLS connection refused \(ERR_SSL_TLSV1_ALERT_ACCESS_DENIED\)/);
-      const leo = health.find((r) => r.ok === true);
-      assert.ok(leo, "fallback RPC endpoint still reports healthy");
+      const other = health.find((r) => r.ok === true);
+      assert.ok(other, "fallback RPC endpoint still reports healthy");
     });
 
-    await check("rpc() rotates past TLS-refused publicnode in 1 attempt and records TLS reason in trace", async () => {
+    await check("rpc() rotates past a node refusing TLS in 1 attempt and records TLS reason in trace", async () => {
       hitsByHost.clear();
       const trace = {};
       await sol.getCoreAccountWithMeta(fx.buybackTx.asset, { fresh: true, trace });
-      assert.equal(hitsByHost.get("solana-rpc.publicnode.com"), 1, "TLS refusal should rotate immediately without sleeping to retry");
+      assert.equal(hitsByHost.get("api.mainnet-beta.solana.com"), 1, "TLS refusal should rotate immediately without sleeping to retry");
       assert.ok(trace.rotations?.some((r) => /ERR_SSL_TLSV1_ALERT_ACCESS_DENIED/.test(r)), `trace missing TLS code: ${JSON.stringify(trace.rotations)}`);
     });
   } finally {

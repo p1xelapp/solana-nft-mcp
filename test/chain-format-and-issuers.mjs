@@ -12,21 +12,25 @@
  *
  * Run: npm run build && node test/chain-format-and-issuers.mjs
  */
+import "./helpers/endpoint-probes.mjs";
 import assert from "node:assert";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import zlib from "node:zlib";
 import { createHash } from "node:crypto";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport, getDefaultEnvironment } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { collectionRows, newer, savedList } from "./helpers/saved-collections.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, "..");
 const fixture = (name) => JSON.parse(fs.readFileSync(path.join(here, "fixtures", name), "utf8"));
 const TX = fixture("transaction-versions-2026-11-14.json");
-const GPA = JSON.parse(zlib.gunzipSync(fs.readFileSync(path.join(here, "fixtures", "collections-by-authority-2026-11-14.json.gz"))).toString("utf8"));
+/** The saved list, and a row for each collection added to the table since. */
+const GPA = { ...savedList, reply: { ...savedList.reply, result: collectionRows } };
+const LISTED = collectionRows.length;
+const MINT = fixture("candy-mint-2026-12-23.json");
 
 const ASSET = "AUjRXCikevZrK7JPEvgPE3HquYyYc2WF51pmS2ZuiQF9";
 const V1_SALE = "5wrdbZQqjeqDGM1UuPe9eXJYPc1ZyM5d4ho55pqaVoq7qHmUou2j1wnyryA8qZcX8wn5ueV3TJNUbRn5PKVT63nZ";
@@ -57,7 +61,7 @@ const requests = [];
 let script = () => null;
 /** When set, the public endpoints behind the person's own one answer through this instead of being denied. */
 let publicScript = null;
-const PUBLIC_HOSTS = new Set(["api.mainnet-beta.solana.com", "solana-rpc.publicnode.com", "solana.leorpc.com"]);
+const PUBLIC_HOSTS = new Set(["api.mainnet-beta.solana.com", "solana-rpc.publicnode.com"]);
 const envelope = (id, body) => new Response(JSON.stringify({ ...body, id }), { status: 200, headers: { "content-type": "application/json" } });
 globalThis.fetch = async (url, init = {}) => {
   const host = new URL(String(url)).hostname;
@@ -99,6 +103,7 @@ const realHistory = (body) => {
 const sol = await import("../dist/sources/solana.js");
 const issuers = await import("../dist/issuers.js");
 const das = await import("../dist/sources/das.js");
+const sigOf32 = (label) => sol.base58Encode(createHash("sha256").update(label).digest());
 
 // ======================================================= transaction formats
 
@@ -259,7 +264,7 @@ await check("a refusal is retried at most once, and never above the ceiling", as
     publicScript = (body) => (body.method === "getTransaction" ? bare : null);
     const unnamed = await sol.getParsedTransaction(V1_SALE).then(() => null, (e) => e);
     assert.strictEqual(unnamed?.kind, "unsupported");
-    assert.strictEqual(requests.filter((r) => r.method === "getTransaction").length, 4, "each endpoint once, none twice");
+    assert.strictEqual(requests.filter((r) => r.method === "getTransaction").length, 3, "each endpoint once, none twice");
   } finally {
     publicScript = null;
   }
@@ -286,7 +291,7 @@ await check("a node refusing a format the request already allowed is passed over
     assert.strictEqual(all.kind, "chain-unavailable", all.message);
     assert.match(all.wording.headline, /older software, not a gap in the chain/);
     assert.ok(!/Update solana-nft-mcp/.test(all.wording.next));
-    assert.strictEqual(requests.filter((r) => r.method === "getTransaction").length, 4, "each endpoint once, none twice");
+    assert.strictEqual(requests.filter((r) => r.method === "getTransaction").length, 3, "each endpoint once, none twice");
   } finally {
     publicScript = null;
   }
@@ -445,6 +450,66 @@ await check("a collection is an issuer's only with items and a place in the tabl
   assert.strictEqual(stranger.issuer, null);
 });
 
+/** The saved mint with its collection changed to one no list knows, and one more thing changed. */
+const mintInto = (collection, change = (t) => t) => change(JSON.parse(JSON.stringify(MINT).replaceAll(MINT_COLLECTION, collection)));
+const MINT_COLLECTION = "ECffcW9xU1vA75XuykVHhb1fRirj9G65XiCsEzyEW1kM";
+const MINT_SIGNATURE = MINT.transaction.signatures[0];
+const unsigned = (t) => { t.transaction.message.accountKeys.find((k) => k.pubkey === CANDY_AUTHORITY).signer = false; return t; };
+
+await check("only the key's own signature on a mint into the collection counts as the issuer's", () => {
+  const UNLISTED = sigOf32("a drop newer than the table");
+  assert.ok(sol.signsItemInto(MINT, MINT_COLLECTION, CANDY_AUTHORITY), "the real mint of 2026-12-23");
+  assert.ok(sol.signsItemInto(mintInto(UNLISTED), UNLISTED, CANDY_AUTHORITY));
+  assert.ok(!sol.signsItemInto(MINT, UNLISTED, CANDY_AUTHORITY), "a mint into another collection");
+  assert.ok(!sol.signsItemInto(MINT, MINT_COLLECTION, sigOf32("somebody else")), "somebody else's key");
+  assert.ok(!sol.signsItemInto(mintInto(UNLISTED, unsigned), UNLISTED, CANDY_AUTHORITY), "the key is named and did not sign");
+  assert.ok(!sol.signsItemInto({ ...MINT, meta: { ...MINT.meta, err: { InstructionError: [0, "Custom"] } } }, MINT_COLLECTION, CANDY_AUTHORITY), "a transaction that failed");
+  const otherAuthority = structuredClone(MINT);
+  for (const ix of otherAuthority.transaction.message.instructions) if (ix.accounts?.[2] === CANDY_AUTHORITY) ix.accounts[2] = sigOf32("the planter");
+  assert.ok(!sol.signsItemInto(otherAuthority, MINT_COLLECTION, CANDY_AUTHORITY), "it signed the transaction, and another key was the collection's authority");
+  const transfers = structuredClone(MINT);
+  for (const ix of transfers.transaction.message.instructions) if (ix.data) ix.data = sol.base58Encode(Buffer.from([14, 0]));
+  assert.ok(!sol.signsItemInto(transfers, MINT_COLLECTION, CANDY_AUTHORITY), "a transfer is not a mint");
+  for (const broken of [null, {}, { meta: {} }, { meta: {}, transaction: { message: { accountKeys: "x" } } }]) assert.strictEqual(sol.signsItemInto(broken, MINT_COLLECTION, CANDY_AUTHORITY), false);
+});
+
+await check("a drop newer than the table is the issuer's once its key is seen signing for it, and unverified until then", async () => {
+  const history = (tx) => (body) =>
+    body.method === "getSignaturesForAddress" ? { jsonrpc: "2.0", result: [{ signature: MINT_SIGNATURE, err: null, blockTime: MINT.blockTime, slot: 1 }] }
+    : body.method === "getTransaction" ? { jsonrpc: "2.0", result: tx }
+    : null;
+  const ask = async (label, answer, items = 150) => {
+    const collection = sigOf32(label);
+    script = answer(collection);
+    publicScript = script;
+    try { return await issuers.collectionIssuerLive(collection, CANDY_AUTHORITY, items); } finally { publicScript = null; }
+  };
+  const signed = await ask("signed drop", (c) => history(mintInto(c)));
+  assert.strictEqual(signed.verdict, "issued", signed.note);
+  assert.strictEqual(signed.issuer, "Candy Digital");
+  assert.strictEqual(signed.signedItem.signature, MINT_SIGNATURE);
+  assert.match(signed.note, /that key itself signed an item into it on 2026-12-23/);
+  const planted = await ask("planted copy", (c) => history(mintInto(c, unsigned)));
+  assert.strictEqual(planted.verdict, "not-in-registry");
+  assert.strictEqual(planted.issuer, null, "a copy that only names the key is never called the issuer's");
+  assert.match(planted.note, /unverified/);
+  assert.ok(!/could not be read/.test(planted.note), planted.note);
+  const unread = await ask("unread history", () => (body) => ({ jsonrpc: "2.0", error: { code: -32603, message: "Internal error" } }));
+  assert.strictEqual(unread.issuer, null);
+  assert.match(unread.note, /could not be read just now; ask again/, "a look that failed is not a look that found nothing");
+  // Nothing is asked about a collection with no items, or about a stranger's key.
+  requests.length = 0;
+  assert.strictEqual((await ask("empty drop", (c) => history(mintInto(c)), 0)).verdict, "no-items");
+  assert.strictEqual(requests.length, 0);
+});
+
+await check("a registered collection whose key has changed since the table says whose it was", () => {
+  const moved = issuers.collectionIssuer(REGISTERED_WITH_ITEMS, sigOf32("a new key"), 630);
+  assert.strictEqual(moved.issuer, null);
+  assert.match(moved.note, /The table lists this collection under Candy Digital's key .* has a new key since/);
+  assert.ok(!/lists this collection/.test(issuers.collectionIssuer(sigOf32("never listed"), sigOf32("a new key"), 5).note));
+});
+
 // ======================================================= collections by key
 
 await check("the saved list of collections under Candy's key is the code's own query, and decodes", () => {
@@ -452,8 +517,8 @@ await check("the saved list of collections under Candy's key is the code's own q
   const d = sol.decodeCollectionsByAuthority(CANDY_AUTHORITY, GPA.reply.result);
   assert.strictEqual(d.state, "ok");
   assert.strictEqual(d.unreadable, 0);
-  assert.strictEqual(d.collections.length, 401);
-  assert.strictEqual(d.collections.filter((c) => c.numMinted > 0).length, 391);
+  assert.strictEqual(d.collections.length, LISTED);
+  assert.strictEqual(d.collections.filter((c) => c.numMinted > 0).length, 391 + newer.length);
   const halloween = d.collections.find((c) => c.address === REGISTERED_WITH_ITEMS);
   assert.strictEqual(halloween.name, "Batman: The Long Halloween");
   assert.strictEqual(halloween.numMinted, 630, "the same counter the account read gives");
@@ -486,7 +551,6 @@ const rowAt = (row, label, minted) => {
   b.writeUInt32LE(minted, 41 + nameLen + uriLen);
   return { ...row, pubkey: sigOf32(label), account: { ...row.account, data: [b.toString("base64"), "base64"] } };
 };
-const sigOf32 = (label) => sol.base58Encode(createHash("sha256").update(label).digest());
 
 await check("a flood of collections with items is refused; an account the filter should not have let through is not taken", () => {
   const rows = GPA.reply.result;
@@ -518,7 +582,7 @@ await check("a flood of empty collections naming the key is set aside, and the i
   const junk = Array.from({ length: 700 }, (_, i) => rowAt(rows[i % rows.length], `empty-junk-${i}`, 0));
   const d = sol.decodeCollectionsByAuthority(CANDY_AUTHORITY, [...rows, ...junk], table);
   assert.strictEqual(d.state, "ok", d.note);
-  assert.strictEqual(d.collections.length, 401, "the table's collections, the ten empty ones among them, stay");
+  assert.strictEqual(d.collections.length, LISTED, "the table's collections, the ten empty ones among them, stay");
   assert.ok(d.collections.some((c) => c.address === REGISTERED_EMPTY), "an empty collection the table lists is kept");
   assert.match(d.note, /700 empty collection\(s\) the issuer table does not list were set aside/);
   // Control: the same flood with items in every junk collection is refused.
@@ -547,14 +611,14 @@ const longUriJunk = () => {
 await check("an account that does not decode is set aside and counted; a list missing a collection the table lists, or with nothing readable, is a failed read", () => {
   const rows = GPA.reply.result;
   const table = issuers.tableCollectionsOf(CANDY_AUTHORITY);
-  assert.strictEqual(table.length, 401);
-  // One junk collection beside the real 401: once enough to fail the list for every question.
+  assert.strictEqual(table.length, LISTED);
+  // One junk collection beside the real ones: once enough to fail the list for every question.
   const withJunk = sol.decodeCollectionsByAuthority(CANDY_AUTHORITY, [...rows, longUriJunk()], table);
   assert.strictEqual(withJunk.state, "ok", withJunk.note);
-  assert.strictEqual(withJunk.collections.length, 401);
+  assert.strictEqual(withJunk.collections.length, LISTED);
   assert.strictEqual(withJunk.unreadable, 1);
-  assert.strictEqual(withJunk.accountsReturned, 402);
-  assert.match(withJunk.note, /1 of the 402 account\(s\) in the endpoint's answer did not decode as a collection .*, and it was set aside, so a collection among them cannot be found by name here/);
+  assert.strictEqual(withJunk.accountsReturned, LISTED + 1);
+  assert.match(withJunk.note, new RegExp(`1 of the ${LISTED + 1} account\\(s\\) in the endpoint's answer did not decode as a collection .*, and it was set aside, so a collection among them cannot be found by name here`));
   // 400 accounts whose bytes are not collections: once "the chain lists 0 collections".
   const noise = rows.slice(0, 400).map((r, i) => ({ ...r, account: { ...r.account, data: [Buffer.from(`garbage-${i}-`.repeat(20)).toString("base64"), "base64"] } }));
   const junk = sol.decodeCollectionsByAuthority(CANDY_AUTHORITY, noise, table);
@@ -570,14 +634,14 @@ await check("an account that does not decode is set aside and counted; a list mi
   // An empty answer, and one short of a collection the table lists.
   const empty = sol.decodeCollectionsByAuthority(CANDY_AUTHORITY, [], table);
   assert.strictEqual(empty.state, "failed");
-  assert.match(empty.note, /leaves out 401 of the 401/);
+  assert.match(empty.note, new RegExp(`leaves out ${LISTED} of the ${LISTED}`));
   const shortOne = sol.decodeCollectionsByAuthority(CANDY_AUTHORITY, rows.slice(1), table);
   assert.strictEqual(shortOne.state, "failed");
-  assert.match(shortOne.note, /leaves out 1 of the 401/);
+  assert.match(shortOne.note, new RegExp(`leaves out 1 of the ${LISTED}`));
   // Control: the saved answer is whole and is used.
   const whole = sol.decodeCollectionsByAuthority(CANDY_AUTHORITY, rows, table);
   assert.strictEqual(whole.state, "ok");
-  assert.strictEqual(whole.collections.length, 401);
+  assert.strictEqual(whole.collections.length, LISTED);
 });
 
 await check("a failed list is not kept as the list, and the next question does not read it as one", async () => {
@@ -590,7 +654,7 @@ await check("a failed list is not kept as the list, and the next question does n
   assert.deepStrictEqual(first.collections, []);
   const second = await sol.collectionsByAuthority(KEY);
   assert.strictEqual(second.state, "failed", "the next question hears that the list was not read, never an empty list");
-  assert.match(second.note, /not asked for again within half an hour/);
+  assert.match(second.note, /asked for again 1 minute\(s\) after a failure/);
   // Asked fresh, the next answer is read and used.
   const keyBytes = createHash("sha256").update("discovery-not-kept").digest();
   const good = GPA.reply.result.slice(0, 3).map((r) => {
@@ -650,7 +714,7 @@ await check("the list is read once and kept, and a failure is not asked again pe
   assert.strictEqual(first.collections.length, 5);
   assert.deepStrictEqual(second.collections, first.collections);
   assert.strictEqual(requests.filter((r) => r.method === "getProgramAccounts").length, 1, "one request for both");
-  // A refusal by the node is remembered for half an hour.
+  // A refusal by the node is remembered, for longer each time.
   const KEY_B = keyOf("discovery-cache-b").address;
   requests.length = 0;
   script = (body) => (body.method === "getProgramAccounts" ? { jsonrpc: "2.0", error: { code: -32010, message: "this endpoint does not serve that query" } } : null);
@@ -659,8 +723,32 @@ await check("the list is read once and kept, and a failure is not asked again pe
   assert.strictEqual(failedOnce.state, "failed");
   assert.deepStrictEqual(failedOnce.collections, []);
   assert.strictEqual(failedAgain.state, "failed");
-  assert.match(failedAgain.note, /not asked for again within half an hour/);
+  assert.match(failedAgain.note, /asked for again 1 minute\(s\) after a failure/);
   assert.strictEqual(requests.filter((r) => r.method === "getProgramAccounts").length, 1);
+});
+
+await check("one registered collection closed or handed on does not switch off the search for new drops", async () => {
+  const table = issuers.tableCollectionsOf(CANDY_AUTHORITY);
+  const [gone] = collectionRows;
+  const answer = (account) => {
+    script = (body) =>
+      body.method === "getProgramAccounts" ? { jsonrpc: "2.0", result: collectionRows.slice(1) }
+      : body.method === "getMultipleAccounts" ? { jsonrpc: "2.0", result: { context: { slot: 9 }, value: body.params[0].map(() => account) } }
+      : null;
+    return sol.collectionsByAuthority(CANDY_AUTHORITY, { fresh: true, expected: table });
+  };
+  const bytes = Buffer.from(gone.account.data[0], "base64");
+  const handedOn = Buffer.from(bytes);
+  Buffer.alloc(32, 7).copy(handedOn, 1);
+  const closed = await answer(null);
+  assert.strictEqual(closed.state, "ok", closed.note);
+  assert.strictEqual(closed.staleBecause, undefined, closed.staleBecause);
+  assert.strictEqual(closed.collections.length, LISTED - 1);
+  const moved = await answer({ ...gone.account, data: [handedOn.subarray(0, 33).toString("base64"), "base64"] });
+  assert.strictEqual(moved.staleBecause, undefined, moved.staleBecause);
+  // Control: it is still there under the key, so the list was cut short and is not used as the current one.
+  const cut = await answer({ ...gone.account, data: [bytes.subarray(0, 33).toString("base64"), "base64"] });
+  assert.ok(cut.staleBecause, "a list that leaves out a collection still under the key is not whole");
 });
 
 await check("a list kept after a failed refresh is searched as stale, never as the chain's current list", async () => {
@@ -683,7 +771,7 @@ await check("a list kept after a failed refresh is searched as stale, never as t
     const later = await findOnChainByName(NAME, { exact: true });
     assert.deepStrictEqual(later.searched, [], "a stale list is not a search of the chain's list");
     assert.strictEqual(later.stale.length, 1);
-    assert.match(later.stale[0], /401 collection\(s\) the chain lists under Candy Digital's key .*: that is the last list read, because the refresh just now failed .*, so a collection created since is not in it/);
+    assert.match(later.stale[0], /\d{3} collection\(s\) the chain lists under Candy Digital's key .*: that is the last list read, because the refresh just now failed .*, so a collection created since is not in it/);
     // Within the half hour after that failure, the same.
     const again = await findOnChainByName(NAME, { exact: true });
     assert.strictEqual(again.stale.length, 1);
@@ -826,6 +914,8 @@ await check("an arweave picture is the same picture through any gateway or proxy
       assert.strictEqual(hit.issuer.verdict, "not-in-registry");
       assert.strictEqual(hit.issuer.issuer, null);
       assert.doesNotMatch(r.foundOnChain.readThis, /older than/, "the registry's age is not read anywhere");
+      assert.ok(r.summary.startsWith(`"Superman Unlimited (2025-) #6" is on chain at ${NEW_DROP}`), r.summary);
+      assert.match(r.summary, /says whose key it names, which does not show who made it/);
       const up = await call("search_collections", { query: "Absolute Batman (2024) #99" });
       const empty = up.foundOnChain?.matches?.find((m) => m.address === NEW_EMPTY);
       assert.ok(empty, `found: ${JSON.stringify(up.foundOnChain)}`);
@@ -889,9 +979,10 @@ await check("an arweave picture is the same picture through any gateway or proxy
       assert.strictEqual(res.isError, true);
       const text = res.content[0].text;
       assert.ok(!/-32603|not relayed|\(its message/.test(text), `plumbing in the prose: ${text}`);
-      assert.match(text, /your own Solana endpoint \(SOLANA_RPC_URL\) answered with an error/);
+      assert.match(text, /Your own Solana endpoint \(SOLANA_RPC_URL\) answered with an error, and the public ones did not answer either/);
+      assert.doesNotMatch(text, /not your setup|set SOLANA_RPC_URL/, "it is set already");
       assert.strictEqual(res.structuredContent.code, "solana-rpc -32603");
-      assert.match(res.structuredContent.detail, /-32603/, "the raw detail is kept for whoever debugs it");
+      assert.match(res.structuredContent.detail, /-32603/, `the raw detail is kept for whoever debugs it: ${JSON.stringify(res.structuredContent)}`);
     });
 
     await check("verify_claim says why item or currency do not belong on a claim other than a sale", async () => {

@@ -53,12 +53,16 @@ claude mcp add solana-nft -- npx -y solana-nft-mcp
 
 ```bash
 git clone https://github.com/p1xelapp/solana-nft-mcp.git
-cd solana-nft-mcp && npm install && npm run build
+cd solana-nft-mcp
+npm install
+npm run build
 ```
 
 Use an absolute path to the built file in each example. On Windows, a path
 such as `C:/projects/solana-nft-mcp/dist/index.js` works in JSON. If the app
-cannot find Node, use the full path to the Node executable for `command`.
+cannot find Node or `solana-nft-mcp`, give the full path to the Node program as
+`command`. For an npm install the file is in the folder `npm root -g` prints, at
+`solana-nft-mcp/dist/index.js`. This is common on a Mac with Homebrew's Node, and on Windows.
 
 **Claude Desktop.** Add this entry in Settings > Developer > Edit Config and
 restart Desktop. You can also install the release's `.mcpb` from extension settings.
@@ -73,25 +77,26 @@ restart Desktop. You can also install the release's `.mcpb` from extension setti
 claude mcp add --transport stdio solana-nft -- node "/absolute/path/to/dist/index.js"
 ```
 
-**Cursor.** Add to `.cursor/mcp.json`.
+**Cursor.** Add to `.cursor/mcp.json` in a project, or `~/.cursor/mcp.json` for all of them.
 
 ```json
-{"mcpServers":{"solana-nft":{"command":"node","args":["/absolute/path/to/dist/index.js"]}}}
+{"mcpServers":{"solana-nft":{"type":"stdio","command":"node","args":["/absolute/path/to/dist/index.js"]}}}
 ```
 
-**VS Code with Copilot.** Add to the workspace root's `.mcp.json` (or `.vscode/mcp.json` using `"servers"` instead of `"mcpServers"`).
+**VS Code with Copilot.** Add to the workspace root's `.mcp.json`. Copilot CLI reads the same file, or takes `copilot mcp add solana-nft -- npx -y solana-nft-mcp`.
 
 ```json
 {"mcpServers":{"solana-nft":{"type":"stdio","command":"node","args":["/absolute/path/to/dist/index.js"],"tools":["*"]}}}
 ```
 
-**Windsurf (now Devin Desktop).** For Devin Local, add to `.devin/mcp_config.local.json`.
+**Windsurf (now Devin Desktop).** For Devin Local, add to `.devin/mcp_config.local.json` in a project, or for all of them
+`~/.config/devin/mcp_config.json` (`%APPDATA%\devin\mcp_config.json` on Windows).
 
 ```json
 {"mcpServers":{"solana-nft":{"command":"node","args":["/absolute/path/to/dist/index.js"]}}}
 ```
 
-**Gemini CLI.** Add to `~/.gemini/settings.json`.
+**Gemini CLI.** Google replaced it with Antigravity (below) in June 2026. If you still run it, add to `~/.gemini/settings.json`.
 
 ```json
 {"mcpServers":{"solana-nft":{"command":"node","args":["/absolute/path/to/dist/index.js"]}}}
@@ -107,7 +112,10 @@ codex mcp add solana-nft -- node "/absolute/path/to/dist/index.js"
 [mcp_servers.solana-nft]
 command = "node"
 args = ["/absolute/path/to/dist/index.js"]
+tool_timeout_sec = 120
 ```
+
+Codex stops waiting for an answer after 60 s unless `tool_timeout_sec` says otherwise.
 
 **Google Antigravity (agy CLI and IDE).** Run this, or add the same entry under `mcpServers` in `~/.gemini/config/mcp_config.json`:
 
@@ -127,7 +135,7 @@ agy mcp add solana-nft node "/absolute/path/to/dist/index.js"
 {"mcpServers":{"solana-nft":{"command":"node","args":["/absolute/path/to/dist/index.js"]}}}
 ```
 
-**Goose.** Add under `extensions` in `config.yaml`.
+**Goose.** Add under `extensions` in `~/.config/goose/config.yaml`.
 
 ```yaml
 extensions:
@@ -139,6 +147,9 @@ extensions:
     args: ["/absolute/path/to/dist/index.js"]
 ```
 
+**JetBrains AI Assistant, LM Studio.** Both take the Cursor block above: in JetBrains under
+Settings > Tools > AI Assistant > Model Context Protocol, in LM Studio in its `mcp.json`.
+
 **ChatGPT developer mode.** ChatGPT accepts an HTTPS MCP URL or a Secure MCP Tunnel.
 For this stdio package, the tunnel client runs Node on your computer. Use an
 existing tunnel ID, workspace access and a Platform runtime credential supplied
@@ -148,6 +159,8 @@ to the tunnel client. Choose Tunnel when adding the server in ChatGPT. [Tunnel g
 tunnel-client init --sample sample_mcp_stdio_local --profile solana-nft --tunnel-id YOUR_TUNNEL_ID --mcp-command "node /absolute/path/to/dist/index.js"
 tunnel-client run --profile solana-nft
 ```
+
+The second command has to stay open while you use it.
 
 **Claude Messages API.** Its MCP connector calls tools on a publicly reachable Streamable HTTP or SSE server. Local SDK clients can call this package over stdio. The API's programmatic tool calling feature excludes connector-provided tools. [Connector](https://platform.claude.com/docs/en/agents-and-tools/mcp-connector) and [programmatic calling](https://platform.claude.com/docs/en/agents-and-tools/tool-use/programmatic-tool-calling)
 
@@ -180,7 +193,7 @@ in [PRIVACY.md](https://github.com/p1xelapp/solana-nft-mcp/blob/main/PRIVACY.md)
 
 If you just connected the server and want to try it right away, start with any of these five questions:
 
-1. **Identify something you pasted:** "What is this address or link?" (paste any Solana wallet, mint, collection address, transaction signature, or marketplace URL).
+1. **Identify something you pasted:** "What is this address or link?" (paste any Solana wallet, mint, collection address, transaction signature, or marketplace URL). The other tools take the link to an item's, wallet's or collection's page too.
 2. **Check a collection's market and supply:** "What is the current floor, listed count, and on-chain supply for Absolute Batman (2024) #1?"
 3. **Check recent paid sales, not just asks:** "What have 2022 Leadoff ICONs actually sold for recently, and what currency were they paid in?"
 4. **Inspect what a wallet holds:** "What collectibles are in this wallet, and does it usually flip or hold?" (paste any public Solana wallet address).
@@ -211,7 +224,7 @@ what it left out.
 
 | Source | Answers | Key |
 |---|---|---|
-| Solana RPC (three public endpoints, rotated) | supply, current owner from decoded Core account bytes, transfer history, wallet age | none |
+| Solana RPC (two public endpoints; one of them keeps full history) | supply, current owner from decoded Core account bytes, transfer history, wallet age | none |
 | Asset index (DAS) on the public RPC | a second, independent opinion on ownership and wallet contents | none |
 | Magic Eden v2 | floors, listings, sales, activity, top traders, trending | none |
 | OpenSea v2 | second-marketplace floors, sales, supply, royalty, wallet transfers | self-issued |
@@ -238,24 +251,24 @@ without raising an error.
 |---|---|
 | `identify` | what an address or name is, where it trades, which tool to call next |
 | `verify_claim` | confirmed, contradicted or unverifiable, with the numbers seen and how to re-check; for a posted sale, the venue, buyer, seller and amounts read from the transaction itself |
-| `get_asset_trust` | Core plugins decoded from bytes: delegates, frozen state, oracle checks that refuse transfers or burns right now, enforced vs advisory royalties, mutable metadata, editions |
+| `get_asset_trust` | who besides the holder can act on an item. Core plugins decoded from bytes: delegates, frozen state, oracle checks that refuse transfers or burns right now, enforced vs advisory royalties, mutable metadata, editions. Older token NFTs, pNFTs and compressed ones: freeze right, lock, who can change it, royalty rule set, and whether the collection has verified it |
 | `get_integration_recipe` | endpoints, pacing, running cost, skeleton and the silent failure modes for a given build |
 | `search_collections` | name lookup across the Magic Eden directory and the OpenSea Solana index, saying which layers were read |
 | `get_collection_stats` | chain supply, floors per marketplace, and a reconciliation that refuses to rank SOL against USDC |
 | `get_collection_holders` | census of a Core collection from the items' own accounts on chain (up to 8,000 items; the chain's asset index past that or with a trait filter), each holder with a role (issuer, marketplace escrow, wallet), capped and saying so |
-| `get_floor_prices` | current floor and listed count for up to 10 collections, Magic Eden only |
+| `get_floor_prices` | current floor and listed count for up to 10 collections, by name or symbol, Magic Eden only |
 | `get_recent_sales` | latest completed fills with buyer, seller, price in the currency paid, mint and signature; with `chainScan`, the sales the feeds miss, read from the chain |
 | `get_asset` | three readers for one item: the marketplace, a byte-level decode, and the chain's asset index, with owner agreement reported |
-| `get_asset_provenance` | bounded ownership history of a Core asset, dated, marketplaces named, every unread hole marked in place. `historyComplete` says every transaction was read; `mintObserved` says the mint itself was decoded. They are different claims |
+| `get_asset_provenance` | bounded ownership history of an item of any kind (Core, older token NFT, pNFT, compressed), dated, marketplaces named, every unread hole marked in place. `historyComplete` says every transaction was read; `mintObserved` says the mint itself was decoded. They are different claims |
 | `get_wallet_holdings` | holdings from two independent readers, with the gap between them named |
 | `get_wallet_profile` | holdings by collection, share of wallet and of supply, listed and compressed counts, floor ceiling with assumptions, wallet age |
 | `get_wallet_activity` | buys and sells, net flow, marketplace split, every flip with hold time and P&L, a behaviour label with its reason |
 | `get_collection_sales` | sales over a window: count, volume, median, buyers, sellers, per-day series, per-name breakdown, how far back the feed was read |
-| `find_in_group` | one edition number hunted across a whole family of collections, each match against its own floor |
+| `find_in_group` | a player, a character or an edition number hunted across a whole family of collections, each match against its own floor |
 | `find_listings` | cheapest-first listings, trait filters, a name filter that says what it matched, a lowest-serials mode, each ask against its trait floor on both marketplaces |
 | `get_top_traders` | the largest wallets in a collection by Magic Eden volume |
-| `get_trending` | Magic Eden's trending list, with an explicit note when the marketplace publishes nothing |
-| `explain_mechanics` | escrow, freezing, delegates, royalties, wash trades and migrations, per standard and marketplace, each entry citing its source |
+| `get_trending` | Magic Eden's trending list and OpenSea's order; when neither has one, the busiest of the well-known collections, labelled as that |
+| `explain_mechanics` | escrow, freezing, delegates, royalties, wash trades and migrations, and everyday questions such as refunds, scams, a lost phone or cashing out, each entry citing its source |
 | `get_source_status` | every source pinged live: tier, fallback, what it cannot see, credential state |
 
 Three prompts: `getting_started`, `collection_report`, `wallet_report`. No MCP resources, on
@@ -276,13 +289,17 @@ secondary market sale. Wallet indexes can retain the old owner; `get_asset`
 checks current Core ownership against account bytes.
 
 - Buying, selling, listing and signing are absent. No code exists for them.
-- Provenance and trust decoding cover Metaplex Core only. Legacy SPL and compressed NFTs are
-  reported as named gaps, never as empty lists. Holdings and activity cover both.
+- An older NFT's history can be thousands of transactions long, most of them price changes. The
+  newest moves, the known sales and the mint are read first, and every stretch left out is marked
+  in its place. Sales of older NFTs are told by who was paid, not by each marketplace's own format.
+- One free endpoint keeps the full history. When it does not list an item's transactions in time,
+  `get_asset_provenance` answers with the holder and the sales Magic Eden recorded, and says that
+  the rest is missing. Your own endpoint in `SOLANA_RPC_URL` helps if it keeps history.
 - Marketplace feeds: Magic Eden and OpenSea only. Tensor gives API access on request (its API
   page, read 2026-11-14), so its API is not called and its bids and pools stay unread.
   Fixed-price listings on Tensor and OpenSea are read from the chain with no key: one item's by
-  `get_asset`, one wallet's by `get_wallet_holdings`, and a Core collection's cheapest and count by
-  `get_collection_stats`, for collections of up to 37,000 items. Listings on Collector Crypt's own marketplace are read the same way,
+  `get_asset`, one wallet's by `get_wallet_holdings`, and a collection's cheapest and count by
+  `get_collection_stats`, for Core collections of up to 37,000 items and older ones of up to 20,000. Listings on Collector Crypt's own marketplace are read the same way,
   by the same three tools. Tensor's sales of Metaplex Core items, OpenSea's own Solana sales that Magic Eden's feed misses, and
   sales on Collector Crypt's own marketplace are decoded from the chain instead: one transaction at a time by `verify_claim` with
   `claim: "sale"`, and as a bounded scan by `get_recent_sales` with `chainScan: true`, each

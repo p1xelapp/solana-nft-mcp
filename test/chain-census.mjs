@@ -2,6 +2,7 @@
  * Holder lists and wallet holdings read from the chain in one request, and
  * what happens when a source is busy: no network, every upstream synthetic.
  */
+import "./helpers/endpoint-probes.mjs";
 import assert from "node:assert";
 import fs from "node:fs";
 import path from "node:path";
@@ -50,10 +51,50 @@ await check("a Core collection's holders come whole from the item accounts, with
   assert.ok(!asked.includes("getAssetsByGroup"), `asked: ${asked}`);
   assert.doesNotMatch(body.summary, /not verified/);
 });
+await check("the wallet that received Candy's buyback is named, and is no collector", async () => {
+  const buyback = "8nD7stModHb7crpUWq3Q1mwDxHmciDa2gbLwKcKp7v7f";
+  const { body } = await call("get_collection_holders", { collection: col("buyback") });
+  assert.strictEqual(body.holders[0].owner, buyback);
+  assert.match(body.holders[0].roleNote, /buyback/);
+  assert.strictEqual(body.heldInNamedWallets, 3);
+  assert.strictEqual(body.heldByCollectors, 1);
+  assert.ok(body.summary.includes(`The largest other wallet, ${address("alice")}, holds 1.`), body.summary);
+});
+await check("a program's account at the top is not told as a person's wallet", async () => {
+  const { body } = await call("get_collection_holders", { collection: col("vault") });
+  assert.strictEqual(body.holders[0].role, "unknown");
+  assert.ok(body.summary.includes(`held by ${address("vault")}, which is not known to be a person's wallet. The largest other wallet, ${address("alice")}, holds 1.`), body.summary);
+});
+await check("who holds a collection can be asked by its name or its Magic Eden symbol", async () => {
+  const named = (await call("get_collection_holders", { collection: registered.name })).body;
+  assert.strictEqual(named.collection, registered.coreCollection);
+  assert.strictEqual(named.askedFor, registered.name);
+  assert.ok(named.summary.startsWith(`${registered.name}: 2 item(s) held by 2 address(es)`), named.summary);
+  assert.match(named.collectionFrom, /registry/);
+  // A symbol the registry has no address for: an item listed under it says which collection it is.
+  const bySymbol = (await call("get_collection_holders", { collection: "rare_weitsmans" })).body;
+  assert.strictEqual(bySymbol.collection, col("whole"));
+  assert.ok(bySymbol.summary.startsWith("Rare Weitsmans: 3 item(s) held by"), bySymbol.summary);
+  assert.match(bySymbol.collectionFrom, /an item listed under "rare_weitsmans" on Magic Eden/);
+  // Nothing listed to work it out from: the reason is given, and no other collection's holders.
+  const unknown = await call("get_collection_holders", { collection: "giraffish_moments" });
+  assert.strictEqual(unknown.error, true);
+  assert.match(unknown.body.message, /read by the collection's address, and the one for "Giraffish Moments" could not be worked out/);
+  assert.ok(!unknown.asked.includes("getProgramAccounts"));
+  // Control: by address nothing is said about how it was found.
+  assert.strictEqual((await call("get_collection_holders", { collection: col("whole") })).body.askedFor, undefined);
+});
 await check("a name filter runs on names read from the chain", async () => {
   const { body } = await call("get_collection_holders", { collection: col("whole"), namePrefix: "gold pack" });
   assert.strictEqual(body.matched, 1);
   assert.strictEqual(body.ownershipVerifiedOnchain, true);
+});
+await check("holders counted from part of a collection say in the summary that it is a part", async () => {
+  const { body } = await call("get_collection_holders", { collection: col("many"), max: 200 });
+  assert.strictEqual(body.ownershipVerifiedOnchain, false);
+  assert.match(body.summary, /These counts cover the \d+ items read.*not the whole collection; max reads up to 5000/);
+  const whole = await call("get_collection_holders", { collection: col("whole") });
+  assert.doesNotMatch(whole.body.summary, /not the whole collection/);
 });
 await check("a trait filter still reads the index and does not claim chain ownership", async () => {
   const { body, asked } = await call("get_collection_holders", { collection: col("traits"), trait: "Item Type", value: "Pack" });
@@ -178,6 +219,13 @@ await check("an empty trending list is the feed's state, not a quiet market", as
   const { body } = await call("get_trending", {});
   assert.strictEqual(body.count, 0);
   assert.match(body.summary, /came back empty for 1d; that is its feed, not a quiet market/);
+  // With no marketplace's ranking to give, the known collections are read one by one, and told as that.
+  // Two of 32 answered, so nothing is called the busiest.
+  assert.match(body.summary, /asked for one by one instead, and Magic Eden answered for only 2, so busier ones may be missing\. Those, by its 7-day volume: Okay Bears 876\.8 SOL, Mad Lads 383\.4 SOL\. That is not a ranking of the market/);
+  assert.doesNotMatch(body.summary, /the busiest/);
+  assert.deepStrictEqual(body.knownCollections.rows.map((r) => r.symbol), ["okay_bears", "mad_lads"]);
+  assert.ok(body.knownCollections.checked > 20);
+  assert.strictEqual(body.knownCollections.notRead.length, body.knownCollections.checked - 2, "each one that did not answer is named");
 });
 await client.close();
 
@@ -224,7 +272,8 @@ const realTimeout = globalThis.setTimeout;
 const countingWaits = async (fn) => {
   let waits = 0;
   globalThis.setTimeout = (cb, ms, ...rest) => {
-    if (ms < 9_000 || ms > 10_100) return realTimeout(cb, ms, ...rest);
+    // The wait is what is left of the ten seconds: a computer that stalled for one of them made it shorter, and the count wrong.
+    if (ms < 5_000 || ms > 10_100) return realTimeout(cb, ms, ...rest);
     waits++;
     laterBy(ms);
     return realTimeout(cb, 0, ...rest);

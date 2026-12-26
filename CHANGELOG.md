@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.20.0 - 2026-12-25
 
 Items and addresses
 
@@ -12,6 +12,212 @@ Items and addresses
   each and the cheapest, for collections of up to 37,000 items, and compares
   them with Magic Eden's floor. OpenSea's price is what the buyer pays in
   total; Tensor's is what the seller receives, and each answer says so.
+- The same for older collections of up to 20,000 items, Mad Lads, Claynosaurz
+  and Okay Bears among them, in `get_collection_stats` and `find_listings`.
+  The asset index says who holds each item, and each listing is read from its
+  own account. The answer now also says how many items such a collection has.
+- `get_asset_provenance` answers for older token NFTs, pNFTs and compressed
+  ones, which it used to refuse: who held the item before, when it was listed,
+  sold, taken back or staked, and what the seller received. It names the wallet
+  behind a marketplace's or a vault's account, and marks every stretch of
+  transactions it did not read.
+- `get_asset_trust` answers for them too: who could freeze, move or burn the
+  item without its holder, whether it is locked, who can still change it,
+  whether its royalty can be enforced, and whether its collection has verified
+  it. A compressed item in a Metaplex Core collection gets that collection's
+  rules. Magic Eden's escrow is named where it holds the item.
+- Every tool takes the link to an item's, a wallet's or a collection's page where
+  it took an address or a symbol, from Magic Eden, OpenSea, Tensor and the
+  usual explorers. The address is read out of the link and the page is never
+  opened. A site that only looks like one of them is refused. Where another
+  marketplace files a collection under a name of its own, the answer says to
+  let `identify` check it first.
+- `explain_mechanics` answers everyday questions too: refunds and wrong
+  addresses, getting money to a bank, taxes, a lost phone, sending to a friend,
+  copyright, rarity, offers, whether something is worth buying, making an NFT,
+  sending to all holders, time zones, two tools naming two owners, what happens
+  when a company closes, what a whitelist is, and when Candy moved to Solana. A name from another
+  chain or app, such as VeVe or Bored Ape, is said to be one.
+- `explain_mechanics` understands a worried question. "Someone hacked me and
+  took everything" was answered with Magic Eden's order book; it now leads with
+  what to do when a wallet is being emptied. When a longer question gets no safety
+  entry, the answer says which two topics to ask for if money is at risk.
+- `explain_mechanics` also covers how to buy and sell, serial numbers, a paper comic
+  and its digital one, who is behind a wallet, and a child with a wallet. "Pay a
+  marketplace fee before we release your money" is called a fraud, whatever the fee
+  is named. A question in another alphabet is sent back to be asked in English.
+- A second link hidden behind a real one is the one the answer speaks of.
+- A name one letter off a well-known one, such as "Mad Ladz", is told as that, and as
+  the way copies are named.
+- `get_asset` says in its first line whether Magic Eden shows the item for sale.
+- `explain_mechanics` answers for this server too: what it can and cannot do, what
+  it keeps, where it runs, how it is updated. "Is this server safe" got the advice
+  on scams. It also says what happens to an item while Solana is down, and names
+  the right tool when a question is about facts and no entry fits.
+- `explain_mechanics` says what a word means: floor sweep, rug pull, whale, gas fee,
+  PFP, open edition and about seventy more. "What is a whale" was answered with
+  Candy's update key.
+- `explain_mechanics` also answers why an answer is slow or only partly there, whether
+  other people can see a wallet, what to do about a copy of your own art, how a
+  collection gets onto a marketplace, and that this server sends no alerts.
+- `explain_mechanics` also answers "I sold my NFT and never got the money", and whether
+  items can be kept on a Ledger or another hardware wallet. A question with a known sign
+  of trouble in it (a stranger asking for the seed words, a fee to unlock a sale, a
+  "support" account that writes first) opens with the warning, whatever else it is about.
+- "What is the latest Candy drop", "newest Batman comic" and "most recent MLB ICONs" are
+  answered by the release date on Candy's items, and by the chain for drops newer than the
+  list in the package. A comic whose items carry two dates is dated by the day it went on
+  sale. Those that give only a year, or no date, are named. `identify` says when one of
+  them was released and, for an older release that Candy moved to Solana in the summer of
+  2026, since when it has been there. A drop
+  that is announced and not minted yet cannot be seen, and the answer says so. A
+  collection that only names Candy's key is not called Candy's, and one whose signature
+  could not be read is named as not checked.
+- `identify` answers a whole question too. "My wallet was drained, what do I do" and "how
+  do I sell my NFT" get the answer of `explain_mechanics`, and "who owns 9xQe...", "is
+  9xQe... legit" and "CA: 9xQe..." look up the address in them. They got "Nothing matched".
+  "My wallet 9xQe... was drained" says what to do first, and "is Mad Lads legit" that a
+  name or a listing proves nothing and what to compare.
+- "Who wrote Absolute Batman #1" and "who drew the cover" find the comic and say which of
+  its items' traits name the writer and the artists.
+- An address of a Candy set or another collection in the bundled list is named from that
+  list while the chain cannot be read.
+- `find_in_group` looks for a name: "the cheapest Aaron Judge card" across Candy's 91
+  MLB sets, twenty sets a call. The group can also be Candy, for all its collections.
+  Sets with the name in their own title are read first: the cheapest Superman comic comes
+  in the first call, where the Superman sets were the last of 278. A few of each collection
+  and 24 in all are shown, cheapest first, and the rest are counted. With a price limit,
+  the count is of those within it.
+- "Cheapest NASCAR card" finds the cards of Candy's NASCAR sets, and says that the word is
+  on the set and not on the card. The answer was that none is listed, since a card
+  carries its driver's name.
+- Two pairs of Candy sets share one name and lead to one Magic Eden page. `find_in_group`
+  read it for both, so each of its listings was shown and counted twice. It is read once.
+- `explain_mechanics` answers how to get cards out of a Candy wallet and into one of your
+  own, how to change or cancel a listing, why a purchase failed and what that costs, and
+  whether Magic Eden, Tensor, OpenSea or Candy is down or closed. "Is Magic Eden down"
+  was answered with its fees. A question about facts, such as "who is the biggest
+  collector" or "what sold from this wallet", is sent to the tool that knows.
+- An answer about an ordinary task steps aside when the question names a loss, a stranger
+  or a hurry: "they say transfer all my cards from Candy to Phantom before Friday or lose
+  them" opens with the scam warning. Where another answer leads all the same, or none
+  fits, the first line says to sign and send nothing if somebody asked for it.
+- "Cheapest Aaron Judge card" and "a Wonder Woman comic under 1 SOL" are answered with
+  the call that finds them. A project named in a sentence nothing else understood, in any
+  language, is pointed at: "was ist der Floor von Okay Bears".
+- "What Candy collections are there" is answered with how many there are and of what
+  kind. It named two of 403.
+- Candy's sets are also found by what they are about: "WWE NFT", "NASCAR", "Netflix",
+  "comics on Solana". 14 sets of racing, wrestling, basketball, football and general ones
+  were filed as MLB cards, "official MLB license" and all.
+- "Superman #1" and "Batman issue 608" lead to the comic with that number, each run of
+  the series named, with its special editions said beside it. They led to a special
+  edition, whose price is another one.
+- A search by name reads on when the first cards only have that name in their title, as
+  "Mewtwo" does for "Mew", and says how many cheaper ones it passed over. A card with two
+  players on it is found by either. When fewer were found than asked for, the first line
+  says how many of the cheapest listings were looked through.
+- "The cheapest Yankees card" works: `nameContains` in `find_in_group`, `find_listings`
+  and `get_collection_sales` also finds a team, which stands on an item and not in its
+  name. "Aaron Judge Yankees" is that player, and not the cheapest of the team.
+- The chain keeps 32 characters of a name, so an older Candy item reads "2024 MLB AllStar
+  522". Its serial is now read from the item's own Serial Number, "(522/1443)", so copies
+  of one card are counted together in the sales by name, and low serials on OpenSea and
+  Tensor are found.
+- A question about graded Pokemon, One Piece, football, soccer, hockey or other cards is
+  told that they trade as items of Collector Crypt, and how to look for one. "Moonbirds"
+  and "Pudgy Penguins" are Ethereum collections, and their boxes and cards that trade on
+  Solana are named.
+- `find_listings` with a trait or name filter says so in its first sentence, so the
+  cheapest of a trait is not read as the collection's floor.
+- `get_collection_holders` counts a whole collection of up to 20,000 items
+  whatever `max` says. "The top 10 holders" came with `max` 10 and was answered
+  from ten items.
+- `get_wallet_holdings` says when its Magic Eden list was cut at `limit`.
+- `search_collections` leads with the collections whose names carry every word.
+  "Star atlas" came back with fifteen Candy All-Star sets on top.
+- Histories asked for one after another all come back. The free Solana endpoint allows
+  ten transactions and ten transaction lists in ten seconds; the third history in a row
+  was "not listed", and nothing else was read for ten seconds. This server now keeps to
+  the allowance the endpoint names, a refusal of one kind of read stops that kind only,
+  and a short pause is waited out where no other source has the answer.
+- Arguments are read the way different AI apps send them: a number as text, one value
+  where a list belongs, a list as text, null for "not given", or another word for the
+  same argument. These calls were refused. An argument a tool does not take is named
+  in the answer, where `hours: 24` was dropped without a word.
+- `identify`, `get_asset`, `get_collection_stats` and `get_collection_holders` tell a
+  collection's own address from an item and from a coin, for older collections and for
+  Token-2022 ones, with how many items a Token-2022 one has.
+- Solana Mobile's Seeker and Saga Genesis Tokens are known: they belong to one phone
+  each and have no market. A listing under either name is a copy or another project,
+  and asking for one by name used to lead there.
+- When every cheap listing of a collection is dead, the answer says so and reads on.
+  `find_in_group` does the same for low serial numbers.
+- A Magic Eden listing whose item sits in another person's wallet is left out as dead,
+  and `find_listings` reads on past dead ones to listings that can be bought. 44 of
+  the 68 Collector Crypt cards checked there were of that kind.
+- `find_listings` and `find_in_group` say what they could not look at: a page that was
+  refused, a listing that came without a name or a price, traits that did not come.
+  Each was told as "none listed" before.
+- An item's holder is told as current only when that was checked. Two sources that
+  agree can both be old, and an item's own account can be newer than its list.
+- `explain_mechanics` says who is behind a project, as far as a chain can show it.
+- A question that is calm in its words but tells of a loss or a demand for money, such as
+  "this server says I need to pay to unlock my NFT", opens with the safety entry.
+- An item's holder is not told from a list that is older than the item's own account.
+- `identify` leads with the chain a name belongs to when no Solana collection has
+  it, Trump Digital Trading Cards (Polygon) among them.
+- `get_asset` says first when an item only names a collection that has not
+  verified it, which is how a copy looks.
+- `get_trending` reads 32 well-known collections one by one when neither
+  marketplace gives a ranking, and says that it is not one.
+- A collection whose cheapest items sit in one big pool shows its listings again. Magic
+  Eden sends a pool whole, 101 rows for the 100 asked for on Alpha Pharaohs and 820 on
+  Moose Crew, and that page used to be refused as broken. A name search looks past such
+  a pool, and a page too long to keep never makes a list count as read to its end.
+- 99 well-known or older collections that Magic Eden's own directory leaves out, because
+  it stops at 30,000, are found by name and by the short names people use:
+  Transdimensional Fox Federation ("tFF"), Stoned Ape Crew, Boryoku Dragonz,
+  Blocksmith Labs, Thugbirdz and Trippin Ape Tribe among them. A name that only
+  resembles a bundled one no longer hides one the marketplace knows, and a
+  collection that trades under a new name is offered with both.
+- `get_floor_prices`, `find_listings`, `get_collection_sales`,
+  `get_top_traders` and floor claims take a collection's plain name, not only
+  its symbol. A name two collections share is refused with both listed.
+- A pasted link means the collection written in it. The link to `sac` was
+  answered with Stoned Ape Crew, whose nickname that is, and the same happened with
+  `fenix`, `monkes` and `degen_apes`. A nickname typed by hand now says what it was
+  read as, and so does one word that is a symbol of one collection and the name of
+  another. A link can stand in brackets, in quotes or in a sentence, and one to
+  another chain is refused by that chain's name.
+- A name in Magic Eden's directory is no longer answered with a better known
+  collection that shares a word: "The Bull Club" was read as Fearless Bulls Club.
+- A well-known collection of another chain, such as Pudgy Penguins or
+  Moonbirds, is said to be one before the Solana collections that borrow its
+  name. Pokemon, One Piece and Yu-Gi-Oh cards lead to Collector Crypt.
+- A wallet question about a marketplace's own account or an issuer's key says so
+  first, before any count. Magic Eden's main escrow is answered at once; it used
+  to take 25 seconds to fail.
+- Holders of a large older collection: when the free index cannot list it, the
+  answer says so and names what does work, instead of advising a retry.
+- An ownership or never-traded claim about a collection's name says that it is a
+  question about one item. It used to report that the chain could not be read.
+- `explain_mechanics` also covers which marketplaces are read and
+  where else an item can be sold, marketplaces that have closed (Exchange Art,
+  Hyperspace, Formfunction), listing on Tensor, staking, loans, hiding spam,
+  what a burn pays back, cancelling an approval, a picture that does not load,
+  bridging to another chain, hybrid collections and inscriptions.
+- `identify` knows a marketplace's name for one. "Exchange art" was answered
+  with a baseball set, on the "art" in "Starting": a word of up to four
+  letters now has to begin a word of the name.
+- The first name search after a start takes about half the work it did.
+- A supply claim about an older collection says how many items the asset index
+  lists and how that compares, instead of only that it cannot be settled.
+- An older collection's address works in `get_collection_stats` even when
+  Magic Eden files it under a name the server cannot match.
+- A compressed NFT listed on Magic Eden is recognised as listed. It sits in a
+  holding account of Magic Eden's that this server did not know, so its listing
+  was called unconfirmed.
 - Listings on Collector Crypt's own marketplace are read from the chain, with no
   key. `get_asset` shows a card's price there, `get_wallet_holdings` what a
   wallet has for sale, and `get_collection_stats` how many cards are listed, the
@@ -33,6 +239,52 @@ Items and addresses
 - "Absolute Batman (2024) #1" in `search_collections` finds that issue in the
   bundled list, which files it as "(2024-) #1", and not its Ashcan edition.
 
+Older NFTs
+
+- The holder in a history comes from the wallets' own token accounts. When the
+  newest transaction and the chain disagree, nobody is named instead of the wrong
+  wallet. A move for a price, a private sale and a failed read are told apart.
+- A Token-2022 item that is paused, taxed, tied to a program or fixed to one wallet
+  says so first in `get_asset_trust`.
+- Items burned down to a supply of none are left out of counts, holders and
+  listings. A royalty is added to a price only when every item owes it, and
+  the answer says why when it is not.
+- A slow or broken-off list of transactions gives what was read, with the gap
+  named, within the time a client waits. When no endpoint lists an item's
+  transactions at all, the answer is built from the sales Magic Eden recorded and
+  the newest transactions a second endpoint still has, and says so.
+- `verify_claim` checks "never sold" against an older item's own transactions. One
+  sold on Tensor used to be "cannot be told", because only Magic Eden was asked.
+- In a purchase of several items, a payment is told as its seller's own and not as
+  the price of everything in it. A sale paid in USDC is told in USDC. An item put in
+  a pool and taken back is not counted as a possible sale.
+- A wallet whose own accounts no longer hold the item is never named as its holder.
+- A transfer fee that has ended is no warning. A fee or a blocking program that
+  somebody can still turn on is.
+- A count of a collection no longer ends at a page the index served short, or at
+  one that holds nothing but burned items.
+- An item in a marketplace's account is said to be the wallet's that listed it, by
+  the listing itself or by Magic Eden's record of it. When transactions in between
+  were not read, the first lister is no longer taken for the present one.
+- The newest transactions are read anew for every question. Somebody who looked at
+  an item, bought it and looked again within two minutes was shown the seller.
+- An NFT that used to be a compressed one is said to have a life before the first
+  transaction in its list, so it is no longer "never sold".
+- A trade of one item for another is told as a trade, with money on top or without.
+- A last holder is confirmed by the wallet's own accounts. An item that left by a
+  transfer its own list does not have was still said to be with the wallet before,
+  and "never sold".
+- When only an older copy of an item's account can be had, its history says at what
+  time that was read, or names the buyer from the item's transactions.
+- `get_asset_trust` names each party that can move, freeze or burn an item without its
+  holder, where one name used to stand for all of them.
+- `verify_claim` settles a sale of an older item from two records, Magic Eden's and
+  the chain's. It says so when the two disagree, when the chain shows no payment, and
+  when Magic Eden's could not be read.
+- The same for a Metaplex Core item, such as a Candy card, and for a compressed one: when
+  its transactions are not listed in time, the answer gives the sales Magic Eden recorded,
+  names a Core item's holder, and says what is missing. It used to be an error.
+
 Holders and wallets
 
 - `get_collection_holders` reads a Metaplex Core collection of up to 8,000
@@ -40,11 +292,21 @@ Holders and wallets
   from one slot, with no page limit. Absolute Batman #1 now lists all 2,480
   items and 585 holders, where the default used to stop at 2,000 rows from the
   asset index. Trait filters, larger collections and other standards still use
-  the index, and `ownershipVerifiedOnchain` says which one answered.
+  the index, and `ownershipVerifiedOnchain` says which one answered. Without a
+  filter the index's list of up to 20,000 items is now read whole as well, its
+  pages side by side: an item given twice counts once, and one whose copies
+  disagree about the holder is left out and counted as such.
 - `get_wallet_profile` and `get_wallet_holdings` list a wallet's Metaplex Core
   items from the chain when Magic Eden or the asset index does not answer,
   and name what that leaves out. A busy marketplace used to fail the whole
   profile.
+- How many people hold an older collection is counted over all of it, up to 20,000
+  items. It was answered from the first 2,000.
+- What a wallet bought and sold on Magic Eden is told in each currency it was paid in.
+  Three purchases in USDC used to be left out beside one in SOL.
+- The first lines say more of what was asked: which items a wallet holds, what it
+  bought and sold and over which stretch of time, how much of its value rests on
+  one collection, who the biggest trader is, and which floor could not be read.
 - A collection too big for the free asset index to list says so, instead of
   advising a retry that cannot work.
 - When neither Magic Eden nor the chain could be read for a wallet, the profile
@@ -71,9 +333,49 @@ Names
   is meant instead of picking one. A symbol such as `lil_chillers_`, which used to
   come back as `lil_chillers`, another collection, is taken as the answer. An
   ordinary word is not, unless the collection is called that.
+- A well-known name typed without its spaces finds the real collection in every tool.
+  "okaybears" led to two copies with that word in their symbol, and "madlads" had no
+  price. A symbol that is somebody else's stays theirs.
+- When the directory's symbol for a name has nothing left, the living collection of
+  that name is looked for: Pixel Penguins has nine listings under another symbol.
+- The bundled list of Magic Eden's collections was read again: 459 new ones. Magic Eden
+  gives its newest 30,000 only, so the 457 older ones it has no room for are kept, each
+  with the date it was last listed.
+- A name in that list is found when two better known collections share one word each
+  with it.
+- A collection Magic Eden has nothing left for is named, with the date of the list that
+  holds it, where the answer was that nothing matched.
+
+New drops and who made them
+
+- A Candy drop newer than the bundled list is called Candy's on the day it goes
+  on chain, when a transaction shows Candy's own key signing an item into it;
+  the answer names that transaction. Naming a key needs no signature and a mint
+  does, so a copy that only names the key stays "unverified". `identify`,
+  `search_collections` and `get_collection_holders` all ask, and say so when the
+  look itself failed.
+- "2026 MLB Postseason ICONs" and "2026 MLB Award Winners", both put on chain on
+  2026-12-23, are in the bundled list, which now holds 403 Candy collections.
+- One bundled collection being closed or handed to another key no longer stops
+  the search for new drops.
+- A registered collection whose update authority has changed says whose it was,
+  not only that the new key is unknown.
+- `get_collection_holders` takes a collection's name, registry id or Magic Eden
+  symbol, not only its address, and its summary says when only part of a large
+  collection was counted.
+- The wallet that received the cards sold back in Candy's buyback (29 November to
+  11 December 2026) is named, and is not counted as a collector.
 
 Listings
 
+- `find_in_group` reads up to 1,000 listings of each collection, where it read the
+  cheapest 200. A low serial number is often the dearest listing, so "the lowest
+  serial for sale" named the wrong one. When not all were read, the answer says so.
+- `find_listings` answers from Tensor, OpenSea and Collector Crypt on chain when
+  Magic Eden is down, and keeps the pages it had read when a later one fails. A
+  search for the lowest serial does both too.
+- Listings that could not be read are never told as none for sale by `find_in_group`.
+- A card with thirty traits is shown by the eight that say what it is.
 - `find_listings` with a small limit no longer answers "0 listings" for a
   collection that has thousands. Magic Eden drops some rows from a page after
   counting them: the first 32 of Collector Crypt's 2,972 listings on 2026-12-22,
@@ -81,8 +383,30 @@ Listings
   when a first page comes back empty every listing search reads the next one and
   says the cheapest rows were left out.
 
+Pasted secrets
+
+- An address that a sentence calls a key, a password or a recovery phrase ("pk: ...",
+  "my phantom pass is ...", in some 25 languages) is not sent and not repeated until it
+  is asked alone. "I lost my password, my wallet is ..." is looked up.
+- A private key, a recovery phrase or an API key pasted into any tool is refused
+  before anything is looked up, is not repeated, and comes with what to do next.
+  That holds for a key split over lines, in hexadecimal or with an invisible
+  character in it, and for a phrase run together, shortened to four letters a word,
+  or one word short. A list of exactly 32 numbers that could be a key's seed is refused
+  unless it is called serials, editions or the like. A key that looks like an address or
+  a transaction is refused where the text calls it a private key or a secret, in the
+  common ways of saying so, misspelled or in Spanish, French, Russian and other languages; "my key is ..."
+  alone is not enough, because a public address is a key too, but `identify` and
+  `search_collections` then send nothing of it anywhere, and say how to ask again if it
+  is an address. "I lost my private key, this is the wallet: ..." is not refused.
+- Offers to recover stolen items for a fee get the warning about scams.
+- A site such as "walletsupport.me" or "nftrefund.help" is warned about by name,
+  wherever it stands in a sentence.
+
 Busy sources
 
+- No question waits longer than 56 seconds, whatever a connection does. One that
+  never answered and did not stop when told to left three tools silent for good.
 - A transaction older than about two days is no longer reported as not
   returned because the main public endpoint was pausing and the fallback, which
   keeps only recent transactions, did not have it. A pause of up to 12 seconds
@@ -128,6 +452,9 @@ Collector Crypt
   agreeing, or no sale is called. `verify_claim` settles a price claim on such
   a card, and `get_recent_sales` with `chainScan` takes one card's mint. Sales
   of token NFTs on other marketplaces are still not decoded from the chain.
+- A purchase paid out of the buyer's own escrow there is read too, with a tip of a few
+  lamports beside it. Of 94 sales on 24 December 2026, 88 now have their price; the
+  others say that it could not be told.
 - A note left through the SPL Noop program beside a sale no longer hides a price
   read from the marketplace's own transfers.
 - A self-fill is neither confirmed nor contradicted by the currency claimed for it.
@@ -157,6 +484,118 @@ Collector Crypt
   its marketplace, swap, buyback and gacha programs are named wherever an account
   they own appears, and `explain_mechanics` covers insured value, instant
   buyback, gacha packs, its USDC marketplace and its two collections.
+
+Prices compared like for like
+
+- Marketplaces are ranked by what the buyer pays. Magic Eden and Tensor quote
+  what the seller asks, and their fee and the royalty come on top; OpenSea's
+  price is the total. The dearer one was named cheapest in 4 of 16 collections.
+- A collection asked for by address reaches Magic Eden too, and the address of
+  an older collection such as Mad Lads is accepted. A marketplace that was not
+  read is named, so "cheapest" never covers one that nobody asked.
+- Volume is unknown, not 0 SOL, when none of the sales carried a price. What a
+  top buyer spent is the price the seller asked, and the answer says that the
+  fee and the royalty came on top.
+- Nothing is called cheapest while a marketplace's price is old or missing, when a
+  cheaper one could not be checked, or when two are level.
+- One Magic Eden listing priced in another token no longer switches the floor
+  check off for the rest; it is set aside and counted.
+- The newest sale named is the newest by time that has a settled price. Later sales
+  without one are counted, not skipped in silence.
+- A sale whose date arrives in milliseconds keeps its real date.
+- A sale paid out of a second wallet, by a swap, or straight from a program's
+  account is "cannot be told", no longer "contradicted: no payment". A creator's
+  first ever royalty counts toward the price.
+- `verify_claim` confirms the seller of a Tensor or OpenSea listing as the item's
+  owner, and reads who holds an older or compressed item.
+- One sale in two feeds is counted once in the first sentence.
+
+When a source is slow, down or has changed
+
+- An answer comes within 50 seconds, with what is ready, and names what was
+  not read. One silent marketplace used to hold it for up to three minutes, and
+  most apps stop listening after one.
+- When a later page of sales fails, the pages before it are kept and the gap is named.
+- Each endpoint is remembered for what it refused, so a pause on one read no longer
+  stops the others, and a computer clock that was set back does not freeze a source.
+- An old copy is used for a limited time and its age is in the first sentence.
+  After that the answer is "could not be read".
+- A renamed field reads as "the format changed", never as 0 sales or no floor.
+- No internet, a company network that blocks secure connections, a busy source
+  and a page that moved each get their own words and next step. While Magic Eden
+  does not answer, the error names the tool that still can.
+- Solana's next software drops 31 kinds of read, expected on the main network in
+  January 2027. A node that no longer serves one is passed over for the next
+  node, for that read only. LeoRPC no longer answers and was removed.
+- Your own endpoint: if its history is short, the answer never calls it complete,
+  and an error from it is told as yours to check.
+- A free OpenSea key that stops working is replaced once.
+
+Safety
+
+- A pasted private key or recovery phrase is refused before anything is sent, with
+  what to do next, also when it is split over lines, numbered, encoded or has one
+  word mistyped. API keys and mail addresses are refused and not repeated either.
+  Links to copies of known sites and claim pages are flagged, also in the middle of
+  a sentence and with a real link beside them.
+- More ways of writing a secret are caught: a phrase inside a sentence, a key as hex
+  pairs or a list of numbers, one glued to a word. Of 69,657 ordinary names, texts
+  and questions, none was taken for a secret except 14 image links that carry a
+  token.
+- A collection that borrows a known collection's name carries a warning with the real
+  address. That now covers 20 older projects such as Mad Lads, Okay Bears and DeGods,
+  whose addresses were read from verified members on 2026-12-24, and names dressed
+  up with accents, zeros for O, plurals or changed word order.
+- Among several new collections with one name, the one its issuer signed an item
+  into is the answer, and the others are named as possible copies. A new drop that
+  reuses an old name is not called a copy. A key its issuer has retired proves
+  nothing it signed since.
+- An item that only names a known collection gets no credit for it: the bait warning
+  stays unless membership is verified.
+- Bait and text written to steer an assistant are recognised in more forms and
+  twelve more languages, and names such as "Claim Jumper #4" and "Act as a Team" are not.
+- Text from marketplaces is checked in the five fields that were missed, and
+  before links are removed from it.
+
+Everyday questions
+
+- `explain_mechanics` answers "my wallet was drained", "is this a scam", "what does
+  buying cost me" and "why is it not in my wallet", and knows Phygitals, Beezie and
+  Courtyard. It gives the best three entries and lists the rest by name, and says
+  when nothing it holds covers a place you name.
+- "Who owns the most Mad Lads" and "how much is my Ohtani icon worth" are searched
+  for by the name in them. `explain_mechanics` answers in its first sentence, and has
+  an entry for "is my card genuine".
+- A wallet or one card where a collection belongs, a shortened address, two
+  addresses at once, a coin, a collection of another chain or a player's name:
+  each is told apart, with what to paste instead. Accents no longer matter.
+- A search says which word no collection carries. "The Bullpen" no longer matches 89
+  collections on the word "the".
+- Lowest serials are found when Magic Eden leaves the names out.
+- A site that asks for a fee or a tax before it pays you out is called what it is. After
+  a drained wallet the advice is a new recovery phrase, because a new account under
+  the old one is just as open.
+- A question about money at risk is recognised in the larger European languages and in
+  Russian, Ukrainian, Chinese, Japanese, Korean, Arabic and Hindi. The entries
+  themselves are in English.
+- Why a listing shows on one marketplace and not on another, whether one item can be
+  listed on two, and what a padlock on an item means.
+- Whoever accepts an offer pays the fee and the royalty out of it; the entries on
+  offers said otherwise.
+- With the chain down, `get_collection_stats` still gives the market's figures and says
+  what is missing.
+
+Apps and installing
+
+- The MCP SDK is 1.32.3.
+- The update notice fits how this copy was installed. Claude Desktop's extension is
+  updated by installing the new `.mcpb` over the old one; it used to be told to run
+  npm, which cannot update it. If you have the 1.18.0 extension, do that once.
+- A message too long to read is answered with an error, not silence.
+- The rules that keep an answer honest come first in the server's instructions,
+  because some apps keep only the first 512 characters.
+- README: company networks, a Mac or Windows app that cannot find Node, Codex's
+  time limit, Copilot CLI, JetBrains and LM Studio.
 
 ## 1.19.0 - 2026-11-15
 

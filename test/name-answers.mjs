@@ -15,7 +15,7 @@ for (const k of ["SOLANA_RPC_URL", "DAS_RPC_URL", "OPENSEA_API_KEY", "SOLANA_NFT
 process.env.SOLANA_NFT_MCP_NO_AUTO_KEYS = "1";
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const unzip = (...p) => JSON.parse(zlib.gunzipSync(fs.readFileSync(path.join(root, ...p))).toString());
-const recorded = unzip("test", "fixtures", "collections-by-authority-2026-11-14.json.gz").reply.result;
+const { collectionRows: recorded } = await import("./helpers/saved-collections.mjs");
 const directory = new Map(unzip("data", "me-collections.json.gz").collections.map((c) => [c.s, c.n]));
 const CANDY = "7wixESeixiY4f2A6JaDKNewNoiip9Tk9s5u1dze7nRwL";
 /** On the chain under Candy's address, and in no list this server ships. */
@@ -111,7 +111,9 @@ const TABLE = [
   ["collector_crypt_", { meSymbol: "collector_crypt_" }, SETTLED],
   ["collector_crypt", { meSymbol: "collector_crypt" }, SETTLED],
   // Never one collection's address with another's market.
-  ["rli", { ...bundled("candy-2023-darlington-commemorative-collection"), meSymbol: undefined }, SETTLED],
+  ["tomorrow", { ...bundled("candy-supergirl-woman-of-tomorrow-2021-2022-1"), meSymbol: "supergirl_woman_of_tomorrow_20212022_1" }, SETTLED],
+  // Three letters inside "Darlington" are not that collection's name: this is a symbol, typed exactly.
+  ["rli", { meSymbol: "rli", coreCollection: undefined }, /^"Retardio Land II" \(rli\)/],
   // A short word tells two names apart, and two namesakes on chain are both shown.
   ["Red Hood II", chain("Red Hood II"), /similar name/],
   [TWICE, {}, new RegExp(`2 collections on the chain's list.*(${address("first")}.*${address("second")}|${address("second")}.*${address("first")}).*none is verified`)],
@@ -144,8 +146,13 @@ await check("a collection the directory holds is not called unmatched because Ma
   assert.match(r.summary, /did not answer just now/);
   assert.strictEqual(r.confidence, "low");
 });
-await check("a symbol that was set aside says why", async () => {
+await check("a word of one collection's name that is another's symbol is set aside, and says why", async () => {
+  const { REGISTRY } = await import("../dist/registry.js");
+  const entry = REGISTRY.find((e) => e.id === "candy-2023-darlington-commemorative-collection");
+  entry.aliases = ["Darlington RLI Set"];
   const r = await identify("rli");
+  assert.strictEqual(r.identifiers.coreCollection, entry.coreCollection);
+  assert.strictEqual(r.identifiers.meSymbol, undefined, "never one collection's address with another's market");
   assert.match(r.checked.find((c) => c.source === "magiceden" && c.result === "skipped")?.detail ?? "", /"rli" was not used as this collection's symbol\. \S/);
 });
 clearInterval(alive);

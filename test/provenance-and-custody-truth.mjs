@@ -424,6 +424,12 @@ try {
     await sol.collectionsByAuthority(auth, { fresh: true });
     assert.ok(hosts.length >= 2 && hosts[0] === "truth-agave5.invalid" && hosts[1] !== "truth-agave5.invalid");
 
+    // The token account scan was deprecated with it, and moves on the same way.
+    hosts.length = 0;
+    globalThis.fetch = ((inner) => async (url, init) => (JSON.parse(init.body).method === "getTokenAccountsByOwner" && new URL(String(url)).hostname !== "truth-agave5.invalid" ? (hosts.push("next"), jsonRes({ jsonrpc: "2.0", id: 1, result: { context: { slot: 1 }, value: [] } })) : inner(url, init)))(globalThis.fetch);
+    assert.equal(await sol.walletHoldsMint(addrOf("agave-wallet"), addrOf("agave-mint")), false);
+    assert.deepEqual(hosts, ["truth-agave5.invalid", "next"]);
+
     // When every endpoint refuses with -32601, state is failed with a clear deprecation message.
     hosts.length = 0;
     refuseAll = true;

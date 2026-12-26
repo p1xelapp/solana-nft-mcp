@@ -1,11 +1,11 @@
 {
  "source": "CandyScan tracker (p1xel.app/candymigration), reconciled against the chain daily",
- "takenAt": "2026-10-08",
- "count": 401,
+ "takenAt": "2026-12-24",
+ "count": 403,
  "categories": {
-  "MLB": 103,
-  "Other": 26,
-  "DC": 272
+  "MLB": 91,
+  "Other": 34,
+  "DC": 278
  },
  "collections": [
   {
@@ -26,7 +26,7 @@
   {
    "address": "HZ3twSTyCut9dc8tdKP47o6wxiWByQF8cRYP1x9JE4i",
    "name": "1 of 1 Player Highlights",
-   "category": "Other"
+   "category": "MLB"
   },
   {
    "address": "2TdvL2H1VpT7GsWxgisusRV4MHocKfLF65eXzGb2EhpR",
@@ -41,7 +41,7 @@
   {
    "address": "6YFyzYrEJJpTgTA81n2ivqfrqmxQWcPTHAqQisXPWmCK",
    "name": "2021 Kyle Larson Championship Collection",
-   "category": "MLB"
+   "category": "Other"
   },
   {
    "address": "9AbBUZwqFjL1AryeSz6T4bDrZCZTj3ivG6iWwu7vX1go",
@@ -51,7 +51,7 @@
   {
    "address": "D3iKJpDo4e43u8o2272cqZ9VVd4zfPe26x583EUKnEMb",
    "name": "2021 Team Candy Jerseys",
-   "category": "MLB"
+   "category": "Other"
   },
   {
    "address": "HkgdgPsoNSwF9TwkBA3yTqDYpzYTpyamEVoXVG8twwMi",
@@ -76,7 +76,7 @@
   {
    "address": "9aJ8KwLHhBLrg4sM63NmVQo38GymEi7EzPvqjpim1kWz",
    "name": "2022 Basketball ICONs",
-   "category": "MLB"
+   "category": "Other"
   },
   {
    "address": "7MffsqeByLRzRqDVsJf9gtkAw4wYqtj2RM5nvchwuszm",
@@ -86,22 +86,22 @@
   {
    "address": "7oii9s5vDNPaApf3Wd1jfSfUGyX8noNYmLRxtTXkZtXx",
    "name": "2022 Candy Celebratory Collection",
-   "category": "MLB"
+   "category": "Other"
   },
   {
    "address": "ASKe7yuoDAMoGeHj2DnJRQS2bpand9z17Bpzu7vQGKS1",
    "name": "2022 Championship Title",
-   "category": "MLB"
+   "category": "Other"
   },
   {
    "address": "8XB1MesePR16ahrWGZgUCkyho28AP2xRCqRArPSYkj1t",
    "name": "2022 Digi-Cast Trophies",
-   "category": "MLB"
+   "category": "Other"
   },
   {
    "address": "5Ug99KENFADXXEV3qGK7y2PB5NXkgpBfitjLkkk8rsN7",
    "name": "2022 Digi-Casts",
-   "category": "MLB"
+   "category": "Other"
   },
   {
    "address": "395bWxWLo8vy8djuuRYn1n3kofdkRpbpTVZt3jmFLxax",
@@ -111,7 +111,7 @@
   {
    "address": "6CDCajjHA12RzRpExQAStbDVZcA4HNywcKrrbzN4RY94",
    "name": "2022 Football ICONs",
-   "category": "MLB"
+   "category": "Other"
   },
   {
    "address": "HZg6KoU8n9AKB22fqkiSFpWb2cQLSWcV5tuwB3yMfRni",
@@ -146,7 +146,7 @@
   {
    "address": "GbgMCsv8KmWqcoawBdsYswLwdMg724QLTwpzSQd1qfCX",
    "name": "2022 NASCAR Driver ICONs",
-   "category": "MLB"
+   "category": "Other"
   },
   {
    "address": "FriWJ1cz2e3LKx9SDnT96iN5R6yZdwGfeJYPpxuXN2Pn",
@@ -161,7 +161,7 @@
   {
    "address": "9BsVt3N59dyfML1FqPSQjwQv89qS87wPBJtrJquHyhte",
    "name": "2022 Shawn Michaels Collection",
-   "category": "MLB"
+   "category": "Other"
   },
   {
    "address": "HHAgGf984ziGeFFmRG7ArGhcA8HefDrk7vVn1eMrrtxo",
@@ -186,7 +186,7 @@
   {
    "address": "2BdcCQ73Hu86xPh63NZUZZyMzSmy9gighNPGBRei3ETd",
    "name": "2022 Track Titans: Richard Petty Collection",
-   "category": "MLB"
+   "category": "Other"
   },
   {
    "address": "6jR3NkgHHXFhj5RbMbw8cLLEsrQbWGwU4KDkSm1wWQx3",
@@ -231,7 +231,7 @@
   {
    "address": "2Sj5WTXSp9kD6nrAkr99b7MT84qTcrajUyHBomxq1mnN",
    "name": "2023 Candy Celebratory Collection",
-   "category": "MLB"
+   "category": "Other"
   },
   {
    "address": "CuthwEPuhQCG8HPNJowBjwdzrqwQJckZBrvaCxkrGG7f",
@@ -246,7 +246,7 @@
   {
    "address": "BgwKJSmYHvkveAJWotJEgx5Vi951b5ESdUkMYJzN21KM",
    "name": "2023 Darlington Commemorative Collection",
-   "category": "MLB"
+   "category": "Other"
   },
   {
    "address": "6XWEFsJiGScfSNDs3NENGkB7ACWfpQxfsTdmJSKSWe7a",
@@ -519,6 +519,11 @@
    "category": "MLB"
   },
   {
+   "address": "ECffcW9xU1vA75XuykVHhb1fRirj9G65XiCsEzyEW1kM",
+   "name": "2026 MLB Award Winners",
+   "category": "MLB"
+  },
+  {
    "address": "68RmmVKLMSNoh6vJdfTvkQBabg4m4zfCNfDP8W9nhekg",
    "name": "2026 MLB Base Icons - Prototype 2",
    "category": "MLB"
@@ -541,6 +546,11 @@
   {
    "address": "8BvHMsQZ2vihNBWFw3NcLYdpJzKsuz3kSrJUUwC5Lx4K",
    "name": "2026 MLB Gold Series ICONs - Candy Digital",
+   "category": "MLB"
+  },
+  {
+   "address": "3KQDEBqDnrnhXWHG4JMvX8XfNTHsqUB69pTs4x71Az94",
+   "name": "2026 MLB Postseason ICONs",
    "category": "MLB"
   },
   {
@@ -741,7 +751,7 @@
   {
    "address": "yY21qPjqf7Qb4WZZ7gJf8xnJhZoPU16jrBPXh6MzJ8j",
    "name": "Achievements",
-   "category": "Other"
+   "category": "DC"
   },
   {
    "address": "6fmzH39Qwd6p6GXtT9FJ5dkBJaCRqtfwCGNwTKUYaTq7",
@@ -1431,12 +1441,12 @@
   {
    "address": "EcdSc1ChZNgy6MXe3fqsLBzE2mFcJvMVHaD2qAdYSNW8",
    "name": "GCDK Mysteries: A Mysterious Pulse",
-   "category": "Other"
+   "category": "DC"
   },
   {
    "address": "8Wd6c9K82xLhB4smoxSXG6sMASDkSoKjvQRoFBX18pvX",
    "name": "GCDK Ranks",
-   "category": "Other"
+   "category": "DC"
   },
   {
    "address": "GEED57M9MfUYNptKLfopH271WWr5B6XDhy1Yc8jF3RAH",
@@ -1631,7 +1641,7 @@
   {
    "address": "5e2ga7CDSjgKExBtahuHAcggeLEaNQsjWokqewb3C1vZ",
    "name": "MCNY Commemorative Tickets",
-   "category": "MLB"
+   "category": "Other"
   },
   {
    "address": "4KMoxSNjhGpCWUVxEvxGnSZzj37GyuzPcRuPgcUp5qwZ",
@@ -1676,12 +1686,12 @@
   {
    "address": "Cgud5HNWvULrXWKcisLEWxP9kXsorCVaT81CSkXeRm1o",
    "name": "Overdrive Cells",
-   "category": "Other"
+   "category": "DC"
   },
   {
    "address": "435FtYksaDbfu563FfDJe6zcLfRySBfNgBm4YeCnsMfp",
    "name": "Overdrive Rewards",
-   "category": "MLB"
+   "category": "DC"
   },
   {
    "address": "5miCvwpUw54M4g1cCLJ6ULMANcLowmPddRLxUa84bHfk",
@@ -1911,7 +1921,7 @@
   {
    "address": "6kpsEnof3eVrMWfy3csLsZuc768TELA2fQrsS4NECQBw",
    "name": "The Court of Owls Mask",
-   "category": "Other"
+   "category": "DC"
   },
   {
    "address": "BC43qRGjhRDJ1NCKAUWPMPzHebbd93MupNFHr6wxxS4G",

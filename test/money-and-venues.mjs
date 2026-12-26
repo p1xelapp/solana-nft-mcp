@@ -209,7 +209,7 @@ await check("wrapped SOL splPrice works everywhere while zero, malformed, and Te
   // Tensor relay carrying WSOL splPrice stays a quote.
   const tensorWsol = { ...base, source: "tensortrade", price: undefined, priceInfo: { splPrice: { address: WRAPPED_SOL_MINT, rawAmount: "1000000000", decimals: 9 } } };
   assert.equal(reconcile.tensorRelayQuote(tensorWsol), 1);
-  assert.equal(market.summarizeSales([tensorWsol], windowOf([tensorWsol])).volumeSol, 0);
+  assert.equal(market.summarizeSales([tensorWsol], windowOf([tensorWsol])).volumeSol, null, "a quote is no price, so there is no total");
 
   // Control: normal SOL row keeps its price across summarizeSales and firstBuyInWindow.
   const ctrl = wallet.summarizeActivity(base.buyer, [base], false);

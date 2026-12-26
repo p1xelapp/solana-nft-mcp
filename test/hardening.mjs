@@ -6,6 +6,7 @@
  * network: the two tests that need an upstream stub `globalThis.fetch` and
  * restore it afterwards.
  */
+import "./helpers/endpoint-probes.mjs";
 import assert from "node:assert";
 import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -76,7 +77,7 @@ const ok = (what) => {
     { windowStartUnix: at - 10, windowEndUnix: at + 10 },
   );
   assert.strictEqual(s.sales, 1, "one fill, answered twice");
-  assert.strictEqual(s.volumeSol, 0, "a contested price contributes no volume");
+  assert.strictEqual(s.volumeSol, null, "a contested price contributes no volume, and the one sale was not free");
   assert.strictEqual(s.coverage.unsettled, 1);
   ok("a10 an event whose copies disagree is a sale with no money attached");
 }
@@ -280,19 +281,19 @@ const jsonResponse = (body, headers = {}) =>
 }
 
 // ------------------------------------------------------------------ b13 (live path)
-// The same rule, through a real source: a venue over-serving a page is refused.
+// The listings endpoint is the exception: Magic Eden sends a pool whole, so a
+// longer page is real. It stays bounded, and a caller gets no more than it asked for.
 {
-  globalThis.fetch = () => Promise.resolve(jsonResponse(new Array(250).fill({ tokenMint: "m", price: 1 })));
+  globalThis.fetch = (url) => Promise.resolve(jsonResponse(new Array(String(url).includes("probe_b13_pool") ? 250 : 50_000).fill({ tokenMint: "m", price: 1 })));
   try {
-    await assert.rejects(
-      me.collectionListings("some_collection_probe_b13", { limit: 100, offset: 0 }),
-      /not honouring its own page size/,
-      "250 listings for a request of 100 must be refused, not appended",
-    );
+    const pool = await me.collectionListings("probe_b13_pool", { limit: 100, offset: 0 });
+    assert.deepStrictEqual([pool.listings.length, pool.rows.length, pool.overfull], [100, 250, true]);
+    const flood = await me.collectionListings("probe_b13_flood", { limit: 100, offset: 0 });
+    assert.deepStrictEqual([flood.listings.length, flood.rows.length, flood.overfull, flood.cut], [100, 2000, true, true]);
   } finally {
     restore();
   }
-  ok("b13 an over-served listings page is refused at the source boundary");
+  ok("b13 an over-served listings page is cut at the source boundary");
 }
 
 // ------------------------------------------------------------------ b14
@@ -382,6 +383,13 @@ const jsonResponse = (body, headers = {}) =>
   assert.strictEqual(u.latest, "1.9.0");
   assert.match(updateNotice(u), /1\.8\.2 is behind: 1\.9\.0 is published/);
   assert.match(u.howTo, /npm run build/);
+  assert.doesNotMatch(u.howTo, /&&/, "Windows PowerShell 5.1 refuses &&");
+  process.env.SOLANA_NFT_MCP_INSTALLED_AS = "mcpb";
+  resetUpdateCheck();
+  const bundled = await checkForUpdate("0.0.1", { fetch: async () => new Response(JSON.stringify({ version: "9.9.9" }), { status: 200 }) });
+  delete process.env.SOLANA_NFT_MCP_INSTALLED_AS;
+  assert.match(bundled.howTo, /\.mcpb/);
+  assert.doesNotMatch(bundled.howTo, /npm |git pull/, "commands that cannot update a Claude Desktop bundle are not offered");
 
   resetUpdateCheck();
   u = await checkForUpdate("1.8.2", { fetch: stub("0.0.1") });

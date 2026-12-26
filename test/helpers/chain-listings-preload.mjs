@@ -14,6 +14,7 @@
 // LISTING_TEST_ME gives it a Magic Eden row from the same seller at that price,
 // LISTING_TEST_ITEM (burned or moved) empties the listing, LISTING_TEST_MANY
 // gives the seller that many listings.
+import "./endpoint-probes.mjs";
 import dns from "node:dns/promises";
 import fs from "node:fs";
 import path from "node:path";

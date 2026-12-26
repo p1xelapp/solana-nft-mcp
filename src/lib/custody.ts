@@ -12,12 +12,16 @@
  * A Metaplex Core asset names its owner in its own account bytes, so a listing
  * can be checked for the price of one batched read per hundred rows: the item
  * is either still with the seller (or in the venue's escrow), or it is not.
+ * A compressed NFT has no account at all; the asset index is the only record
+ * of who holds it, so it is judged by that.
  * A Token Metadata or programmable NFT is judged by the token account a
- * Magic Eden order or pool listing names, and is called stale only when that
- * account is closed or empty and the seller holds no unit of the item at all.
+ * Magic Eden order or pool listing names. It is called stale when that account
+ * is closed or empty and the seller holds no unit of the item at all, or when
+ * the item is in it and it belongs to another person's wallet.
  * Anything else that is not Core is never guessed at, and a read that failed
  * is reported as unread, never as either verdict.
  */
+import * as das from "../sources/das.js";
 import * as sol from "../sources/solana.js";
 import * as me from "../sources/magiceden.js";
 import { clean } from "./untrusted.js";
@@ -117,6 +121,10 @@ export async function custodyOfListings(
     sellerHolds.set(key, await sol.walletHoldsMint(r.seller, m, { signal: (confirmTimer ??= AbortSignal.timeout(STALE_CONFIRM_MS)) }));
   }
 
+  // An item with no account is compressed, or gone: the asset index knows which.
+  const accountless = mints.filter((m): m is string => m !== null && owners.get(m)?.kind === "no-account");
+  const indexed = accountless.length > 0 ? await das.getAssetNames(accountless, { maxAgeMs: 60_000 }).then((r) => (r.stale ? null : r.names), () => null) : null;
+
   return rows.map((r, i): Custody => {
     const m = mints[i];
     if (!m) return { state: "not-checked", why: "the listing carries no usable item address, so it was not checked against the chain" };
@@ -126,8 +134,8 @@ export async function custodyOfListings(
       // A Token Metadata or programmable NFT: judged by the token account the
       // listing names. Only two outcomes are certain. The account belongs to
       // the seller or to Magic Eden's escrow and holds the item, or it is gone
-      // or empty. A per-listing account owned by someone else is how Magic
-      // Eden holds many live listings, so it gets no verdict.
+      // or empty, or in another wallet. A per-listing account owned by a
+      // program is how Magic Eden holds some live listings, so it gets no verdict.
       const ta = listedAccount(r, m);
       const t = ta ? tokenAccounts.get(ta) : undefined;
       if (!ta || !t) return { state: "not-checked", nonCore: true, why: "not a Metaplex Core item, and no token account from a Magic Eden order or pool listing was available to check, so whether the seller still holds it was not checked here" };
@@ -160,7 +168,23 @@ export async function custodyOfListings(
           : { state: "not-checked", nonCore: true, why: "the seller's own token account holds the item but no listing delegate is set on it, so whether this listing can be filled was not checked" };
       }
       if (t.owner === sol.MAGIC_EDEN_ESCROW) return { state: "backed", heldBy: "magic-eden-escrow", chainOwner: t.owner, why: "the item sits in a token account of Magic Eden's escrow, where a live Magic Eden listing keeps it" };
+      // An escrow is an address no key exists for: only its program can sign.
+      // One that has a key is somebody's wallet. 44 of the 68 Collector Crypt
+      // cards on Magic Eden were in such wallets, moved there months before,
+      // and the cheapest of them was given as the price to buy at (2026-12-24).
+      if (t.amount === 1n && sol.isOnEd25519Curve(t.owner)) {
+        if (typeof r.seller !== "string") return { state: "not-checked", nonCore: true, why: `the item is in the wallet ${short(t.owner)}, and the listing does not name its seller, so whether that is the seller was not checked` };
+        return { state: "not-backed", reason: "moved", chainOwner: t.owner, why: `the token account this listing names (${short(ta)}) belongs to another wallet now (${short(t.owner)}), and the item is in it, so the seller no longer holds it and this listing cannot be bought` };
+      }
       return { state: "not-checked", nonCore: true, why: `the item is in a token account owned by ${short(t.owner)}, which may be a per-listing escrow, so whether this listing can be bought was not checked` };
+    }
+    const record = o.kind === "no-account" ? indexed?.get(m) : undefined;
+    if (record?.standard === "compressed") {
+      if (record.burnt) return { state: "not-backed", reason: "burned", chainOwner: null, why: "the asset index, the only record of a compressed NFT, has it as burned, so this listing cannot be bought" };
+      if (record.owner === sol.MAGIC_EDEN_COMPRESSED_ESCROW) return { state: "backed", heldBy: "magic-eden-escrow", chainOwner: record.owner, why: "the asset index, the only record of who holds a compressed NFT, names Magic Eden's escrow for them, where a live Magic Eden listing keeps it" };
+      if (record.owner && typeof r.seller === "string" && record.owner !== r.seller && sol.isOnEd25519Curve(record.owner))
+        return { state: "not-backed", reason: "moved", chainOwner: record.owner, why: `the asset index, the only record of who holds a compressed NFT, names another wallet (${short(record.owner)}), so the seller cannot deliver it` };
+      return { state: "not-checked", nonCore: true, why: `the asset index names ${record.owner === null ? "no holder" : record.owner === r.seller ? "the seller, and not Magic Eden's escrow, where a live listing of a compressed NFT is kept" : `${short(record.owner)}, a program's account`}, so whether this listing can be bought was not established` };
     }
     if (o.kind === "no-account") return { state: "not-checked", why: "there is no account at this address (a compressed item has none, and neither does a closed one), so custody was not checked" };
     if (o.kind === "core-other") return { state: "not-checked", why: "the address is a Metaplex Core account that is not an item, so there is no owner to check" };
@@ -280,6 +304,8 @@ export interface CheckedFloor {
   listingsRead: { mint: string; seller: string | null; priceSol: number | null; custody: Custody["state"] }[];
   /** A few of the stale listings, cheapest first. */
   staleExamples: { mint: string; priceSol: number | null; seller: string | null; why: string }[];
+  /** Magic Eden's own figure when it is below the checked floor and no stale listing explains it: a cheaper ask was reported and not seen. */
+  cheaperUnchecked?: number;
   sentence: string;
 }
 
@@ -310,7 +336,15 @@ export async function checkedFloor(symbol: string, venueFloorSol: number | null,
   if (page.stale) {
     return { ...base, status: "unread", floorSol: venueFloorSol, checked: false, sentence: "Magic Eden's listing book did not answer just now (a cached page was all there was), so its floor was not checked against the chain; this is Magic Eden's own figure." };
   }
-  const rows = [...page.listings].sort((a, b) => (usableAsk(a.price) ?? Infinity) - (usableAsk(b.price) ?? Infinity));
+  // One asked in another token has no place in a SOL price order. It is set
+  // aside, and the listings in SOL are still checked.
+  const inSol = page.listings.filter((l) => !l.otherToken);
+  const aside = page.listings.length - inSol.length;
+  const asideNote = aside ? ` ${aside} listing(s) priced in another token are not in this check.` : "";
+  if (aside && inSol.length === 0) {
+    return { ...base, status: "unread", floorSol: venueFloorSol, checked: false, sentence: `Every listing Magic Eden returned is priced in another token, so its SOL figure is its own conversion and no SOL ask was checked.` };
+  }
+  const rows = [...inSol].sort((a, b) => (usableAsk(a.price) ?? Infinity) - (usableAsk(b.price) ?? Infinity));
   if (rows.length === 0) {
     return { ...base, status: "unread", floorSol: venueFloorSol, checked: false, sentence: `${page.firstRowsMissing ? "Magic Eden left the first 100 rows out of its own list, the cheapest ones" : "Magic Eden returned no listings to check"}, so its floor was not checked against the chain; this is Magic Eden's own figure.` };
   }
@@ -344,13 +378,16 @@ export async function checkedFloor(symbol: string, venueFloorSol: number | null,
         ? ` ${stale} cheaper listing(s) on Magic Eden were skipped because the chain shows the seller no longer holds the item (moved, burned or listed elsewhere).`
         : "";
     if (c.state === "backed") {
+      const cheaper = venueFloorSol !== null && stale === 0 && venueFloorSol < price * (1 - 1e-6);
+      const converted = cheaper && page.listings.some((o) => typeof o.otherToken?.convertedSol === "number" && Math.abs(o.otherToken.convertedSol - venueFloorSol) <= venueFloorSol * 0.02);
       return {
         ...common,
+        ...(cheaper ? { cheaperUnchecked: venueFloorSol } : {}),
         status: "backed",
         floorSol: price,
         checked: true,
         floorListing: { mint: l.tokenMint as string, seller: sol.venueAddress(l.seller), priceSol: price },
-        sentence: `Checked against the chain: ${price} SOL is the cheapest of Magic Eden's ${rows.length} cheapest listings whose item is still held by its seller or Magic Eden's escrow.${skipped}${venueFloorSol !== null && venueFloorSol !== price ? ` Magic Eden's own reported floor is ${venueFloorSol} SOL.` : ""}`,
+        sentence: `Checked against the chain: ${price} SOL is the cheapest of the ${rows.length} listings Magic Eden returned whose item is still held by its seller or Magic Eden's escrow.${skipped}${venueFloorSol !== null && venueFloorSol !== price ? ` Magic Eden's own reported floor is ${venueFloorSol} SOL.${converted ? " That is its own conversion of a listing priced in another token." : cheaper ? " That cheaper ask, probably one of its pools, was not in the list it returned, so it was not checked." : ""}` : ""}${asideNote}`,
       };
     }
     if (c.state === "unread") {

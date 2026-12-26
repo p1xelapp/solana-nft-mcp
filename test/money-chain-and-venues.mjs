@@ -1,5 +1,6 @@
 // Regression tests built from live mainnet and Magic Eden replies captured on 2026-12-09.
 // Accepts an optional target root (process.argv[2]) so baseline vs fixed builds can be compared.
+import "./helpers/endpoint-probes.mjs";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -223,10 +224,8 @@ await check("Solana RPC rotates immediately on TLS refusal and reports TLS error
   route = (u, init) => {
     attemptsByHost[u.hostname] = (attemptsByHost[u.hostname] ?? 0) + 1;
     const req = JSON.parse(String(init?.body ?? "{}"));
-    if (u.hostname === "api.mainnet-beta.solana.com") {
-      return json({ error: "busy" }, 503);
-    }
-    if (u.hostname === "solana-rpc.publicnode.com") {
+    // The first node under both of its names.
+    if (/^api\.mainnet(-beta)?\.solana\.com$/.test(u.hostname)) {
       const tlsErr = Object.assign(new Error("140000:error:SSL routines:ssl3_read_bytes:tlsv1 alert access denied"), {
         code: "ERR_SSL_TLSV1_ALERT_ACCESS_DENIED",
       });
@@ -245,7 +244,8 @@ await check("Solana RPC rotates immediately on TLS refusal and reports TLS error
   const trace = {};
   const acct = await sol.getCoreAccount("6uTKNQ96GsQDULodRNcNtgNnFAr7VpDnN2V9MFSerhfV", { fresh: true, trace });
   assert.equal(acct?.kind, "asset");
-  assert.equal(attemptsByHost["solana-rpc.publicnode.com"], 1, `TLS refusal should not retry; got ${attemptsByHost["solana-rpc.publicnode.com"]} attempts`);
+  assert.equal(attemptsByHost["api.mainnet-beta.solana.com"], 1, `TLS refusal should not retry; got ${attemptsByHost["api.mainnet-beta.solana.com"]} attempts`);
+  assert.equal(attemptsByHost["solana-rpc.publicnode.com"], 1, "the next endpoint answered");
   assert.ok(
     (trace.rotations ?? []).some((r) => r.includes("ERR_SSL_TLSV1_ALERT_ACCESS_DENIED")),
     `expected TLS error code in trace.rotations, got ${JSON.stringify(trace.rotations)}`,
