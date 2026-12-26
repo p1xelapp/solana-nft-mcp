@@ -13,7 +13,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 const here = path.dirname(fileURLToPath(import.meta.url));
 const build = path.resolve(process.argv[2] || path.join(here, ".."));
 const preload = pathToFileURL(path.join(here, "helpers", "group-names-preload.mjs")).href;
-const { nameOnItems, collectionNamedIn } = await import(pathToFileURL(path.join(build, "dist", "identify.js")).href);
+const { nameOnItems, groupOf, collectionNamedIn } = await import(pathToFileURL(path.join(build, "dist", "identify.js")).href);
 let passed = 0;
 let failed = 0;
 async function check(name, fn) {
@@ -33,6 +33,11 @@ await check("the name on a card or a comic is told from the words around it", ()
     ["cheapest superman comic", "superman", true], ["anyone selling a wonder woman comic under 1 sol", "wonder woman", true], ["lowest price harley quinn comic", "harley quinn", true],
   ]) assert.deepEqual(nameOnItems(q), { name, comic }, q);
   for (const q of ["how do i sell my cards", "is my card worth anything", "what is a card worth", "trading cards", "rare comics", "candy digital cards", "mlb cards", "dc comics", "does candy make cards", "where did my batman comic go", "most expensive card ever sold on candy", "mad lads"]) assert.equal(nameOnItems(q), null, q);
+});
+await check("a family is picked by every word of a name, not by one", () => {
+  assert.equal(groupOf({ name: "superman", comic: false }), "DC");
+  assert.equal(groupOf({ name: "superman smith", comic: false }), null);
+  assert.equal(groupOf({ name: "lex luthor", comic: true }), "DC");
 });
 await check("a well-known project is found in a sentence of any language, and none in an everyday one", () => {
   for (const q of ["ist der floor von okay bears", "cual es el floor de okay bears", "okay bears taban fiyat", "cuanto vale un okay bear", "okay bears\u306e\u6700\u4f4e\u4fa1\u683c", "\u043a\u0430\u043a\u0430\u044f \u0446\u0435\u043d\u0430 \u0443 okay bears"]) assert.equal(collectionNamedIn(q)?.symbol, "okay_bears", q);
@@ -95,6 +100,7 @@ await check("a set known by a player is not all that player's, and part of a wor
   const d = await ask("find_in_group", { ...only, nameContains: "Ohtani" });
   assert.deepEqual(d.matches.map((m) => m.name), ["Shohei Ohtani #3"], d.summary);
   assert.equal(d.scanned[0].listingsInSetOfThatName, undefined);
+  assert.match(d.summary, /; 1 listing\(s\) have that name, and all are shown\./, d.summary);
   assert.equal((await ask("find_in_group", { ...only, nameContains: "Ohtani", maxPriceSol: 1.5 })).matches.length, 0);
   assert.equal((await ask("find_in_group", { ...only, nameContains: "Ohtani", lowestOnly: true })).matches[0].serial, 3);
   assert.deepEqual((await ask("find_in_group", { ...only, nameContains: "Bo" })).matches.map((m) => m.name), ["Bo Bichette #2"]);
@@ -141,6 +147,9 @@ await check("two sets with one name lead to one page, and it is read and counted
 await check("without a name the order is the list's own, and every row is there", async () => {
   const d = await ask("find_in_group", { group: "DC", serials: [1], batch: 3 });
   assert.equal(d.matches.length, 3);
+  assert.equal(d.matchesLeftOut, undefined);
+  // A number asked for: the others with that name are not left out.
+  assert.equal((await ask("find_in_group", { group: "DC", nameContains: "Superman", serials: [1], batch: 2 })).matchesLeftOut, undefined);
   assert.doesNotMatch(d.summary, /read first|same nameContains/, d.summary);
 });
 await check("a player and a character get the call that finds them, and a name in a sentence is pointed at", async () => {
@@ -189,6 +198,16 @@ await check("somebody a stranger is after is warned in the first words, whatever
     assert.ok(/^First: if somebody told you to do this/.test(d.summary) || /^q-(?:is-this-a-scam|wallet-drained)$/.test(d.entries[0]?.id ?? ""), `${q}: ${d.summary.slice(0, 120)}`);
   }
   for (const q of ["how do i list my card on tensor", "what is a pnft", "how do royalties work", "how do i send a card to my other wallet", "what is a whitelist", "do offers expire on magic eden", "how does an airdrop work", "how do i lower the price on my wonder woman comic"]) assert.doesNotMatch((await ask("explain_mechanics", { topic: q })).summary, /^First: if somebody/, q);
+});
+await check("the first words are said once, and not over a term or two words", async () => {
+  const scam = await ask("explain_mechanics", { topic: "somebody asked for my seed phrase" });
+  assert.equal(scam.entries[0].id, "q-is-this-a-scam");
+  assert.doesNotMatch(scam.summary, /^First: if somebody/, scam.summary);
+  for (const q of ["verify collection", "stolen nft", "what is phishing"]) assert.doesNotMatch((await ask("explain_mechanics", { topic: q })).summary, /^First: if somebody/, q);
+  // Somebody else is in it: a tool to look a number up is not what comes first.
+  const he = await ask("explain_mechanics", { topic: "he wants to know how many mad lads exist" });
+  assert.doesNotMatch(he.summary, /is a fact to look up/, he.summary);
+  assert.match(he.summary, /^First: if somebody told you to do this/, he.summary);
 });
 await client.close();
 fs.rmSync(home, { recursive: true, force: true });
