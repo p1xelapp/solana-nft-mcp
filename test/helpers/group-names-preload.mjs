@@ -12,7 +12,8 @@ const bookOf = (symbol) =>
     const mint = address(`${symbol} ${n}`);
     // As with the real cards, NASCAR is on the set and not on its cards.
     // And of five football cards one has the word in its name.
-    const name = symbol.includes("football") && i === 0 ? `Football Pack #1` : `Superman of ${symbol.replace(/nascar_|football_/, "")} #${i + 1}`;
+    // A baseball set has other players in it, the cheapest first, whatever it is known by.
+    const name = symbol.includes("gold_series") ? `${["Tarik Skubal", "Bo Bichette", "Shohei Ohtani"][i]} #${i + 1}` : symbol.includes("football") && i === 0 ? `Football Pack #1` : `Superman of ${symbol.replace(/nascar_|football_/, "")} #${i + 1}`;
     items.set(mint, name);
     return { pdaAddress: address(`order ${symbol} ${n}`), tokenMint: mint, tokenAddress: mint, seller: address("a seller of comics"), price: n + (symbol.length % 7) / 10, tokenSize: 1, listingSource: "M2", token: { mintAddress: mint, name, collection: symbol } };
   });

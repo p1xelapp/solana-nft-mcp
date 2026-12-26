@@ -1256,7 +1256,7 @@ export const MECHANICS: MechanicsEntry[] = [
     verified: true,
     source: "https://github.com/p1xelapp/solana-nft-mcp#readme",
     sourceRead: "2026-12-25",
-    keywords: ["still open", "still in business", "still around", "still working", "site down", "offline", "outage", "slow today", "candy digital closing", "tensor closing", "happened to tensor", "still using tensor", "marketplaces down"],
+    keywords: ["still open", "still in business", "still around", "site down", "offline", "outage", "slow today", "candy digital closing", "tensor closing", "happened to tensor", "still using tensor", "marketplaces down"],
   },
   {
     id: "q-closed-marketplaces",
@@ -1319,7 +1319,7 @@ export const MECHANICS: MechanicsEntry[] = [
     verified: true,
     source: "https://support.opensea.io/en/articles/16779895-how-do-i-cancel-a-solana-listing-or-change-the-price",
     sourceRead: "2026-12-25",
-    keywords: ["edit price", "lower my price", "cancel listing", "cancel a listing", "delist", "unlist", "take down my listing", "remove my listing", "reprice", "reprice my cards", "stop selling", "listed too high", "update my prices", "make my card cheaper", "back from the marketplace"],
+    keywords: ["edit price", "lower my price", "cancel listing", "cancel a listing", "delist", "unlist", "take down my listing", "remove my listing", "reprice", "reprice my cards", "stop selling my", "listed too high", "update my prices", "make my card cheaper", "back from the marketplace"],
   },
   {
     id: "q-transaction-failed",
@@ -1335,7 +1335,7 @@ export const MECHANICS: MechanicsEntry[] = [
     verified: true,
     source: "https://support.opensea.io/en/articles/16779845-what-if-my-solana-transaction-fails",
     sourceRead: "2026-12-25",
-    keywords: ["transaction failed", "purchase failed", "failed", "fail", "transaction expired", "stuck", "pending", "not enough sol", "insufficient", "error buying", "did not go through", "buy button", "nothing happened", "just spins", "slippage error", "need more sol", "simulation failed", "blockhash expired", "if a transaction fails", "transaction went through", "failed buy", "failed to buy", "cant i buy this"],
+    keywords: ["transaction failed", "purchase failed", "failed", "fail", "transaction expired", "stuck", "pending", "not enough sol", "insufficient", "error buying", "did not go through", "buy button", "just spins", "slippage error", "need more sol", "simulation failed", "blockhash expired", "if a transaction fails", "transaction went through", "failed buy", "failed to buy", "cant i buy this"],
   },
   {
     id: "q-paper-or-digital",

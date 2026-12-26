@@ -7027,7 +7027,14 @@ registerTool(
     const family = collections?.length || !group?.trim() ? [] : (familyAsked(group)?.entries ?? REGISTRY.filter((e) => (e.group ?? "").toLowerCase() === clean(group).toLowerCase()));
     // "Superman" is in the name of the sets it is most likely in, and they came last of 278, behind every "Absolute". The order is the same for the same name, so startAt goes on where it stopped.
     const titledSo = needle === null ? [] : family.filter((e) => wordsMissingFrom(needle, entryText(e)).length === 0);
-    const knownSo = new Set(titledSo.map((e) => e.name));
+    // Narrower than the order above: every listing of such a set counts as a match, and "Ohtani" is a keyword of a set whose
+    // other cards are other players. Whole words of the set's own name, and its keywords only outside baseball and DC, where
+    // they are the subject ("NASCAR"). "May" is a month there, and Dustin May a pitcher.
+    const setIsAbout = (name: string): boolean => {
+      if (needle === null || /^(?:january|february|march|april|may|june|july|august|september|october|november|december)$/i.test(needle)) return false;
+      const e = REGISTRY.find((x) => x.name === name);
+      return mentions(e?.group === "Other" ? `${name} ${e.keywords.join(" ")}` : name, needle);
+    };
     const chosen: (ReturnType<typeof resolve> & { requested: string; unresolved?: string })[] = collections?.length
       ? collections.map((c) => safely(c))
       : [...titledSo, ...family.filter((e) => !titledSo.includes(e))].map((e) => {
@@ -7138,7 +7145,7 @@ registerTool(
       listings.sort((a, b) => (usableAsk(a.price) ?? Infinity) - (usableAsk(b.price) ?? Infinity));
       // The cheapest hundred settle the floor; beyond them only the rows that could be an answer are checked.
       const serialOf = new Map(listings.map((l) => [l, parseSerial(l.token?.name ?? null)] as const));
-      const setHasIt = needle !== null && (knownSo.has(c.requested) || (c.name ? wordsMissingFrom(needle, c.name).length === 0 : false));
+      const setHasIt = needle !== null && setIsAbout(c.name ?? c.requested);
       const bySetOnly = (l: me.MeListing) => setHasIt && !matchesName(l, needle);
       const named = (l: me.MeListing) => needle === null || setHasIt || matchesName(l, needle);
       // "Charizard & HO-Oh EX Deck" is a Ho-Oh card: a row whose own name is another's comes after those that are the Charizard.
@@ -7570,7 +7577,7 @@ registerTool(
     // "Who is the biggest Candy collector" is no matter of how something works: the tool that knows comes first, and one entry is enough.
     const project = collectionNamedIn(topic, true);
     const itsOwnEntry = project !== null && entries[0] !== undefined && mentions(`${entries[0].title} ${entries[0].keywords.join(" ")}`, project.name.toLowerCase());
-    const fact = word || translate || elsewhere || routesFor(topic).length > 0 || uneasy(topic) ? null : factPointer(topic, itsOwnEntry ? null : project);
+    const fact = word || translate || elsewhere || routesFor(topic).length > 0 || uneasy(topic) || (project === null && entries[0] !== undefined && saysItFirst(entries[0].id) && !/\b(?:check|look up|track|follow) (?:an?|another|this|that) (?:\w+ )?wallet(?: address)?(?: on (?:solana|here))?\W*$/i.test(topic)) ? null : factPointer(topic, itsOwnEntry ? null : project);
     const SHOWN = fact ? 1 : 3;
     // "How do I send all my cards to my new investment manager" is answered with how to send. Said first, since many read no further.
     const beCareful = !word && !translate && topic.trim().split(/\s+/).length >= 3 && !(entries[0] !== undefined && saysItFirst(entries[0].id)) && uneasy(topic)

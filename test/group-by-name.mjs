@@ -89,6 +89,22 @@ await check("under a price limit, what is dearer is not told as left out", async
   assert.equal(none.matches.length, 0);
   assert.equal(none.matchesLeftOut, undefined, JSON.stringify(none.matchesLeftOut));
 });
+await check("a set known by a player is not all that player's, and part of a word is no name", async () => {
+  // The Gold Series has "ohtani" among its keywords, and its cheapest card is another player's.
+  const only = { collections: ["Candy Digital - 2026 MLB Gold Series ICONs"] };
+  const d = await ask("find_in_group", { ...only, nameContains: "Ohtani" });
+  assert.deepEqual(d.matches.map((m) => m.name), ["Shohei Ohtani #3"], d.summary);
+  assert.equal(d.scanned[0].listingsInSetOfThatName, undefined);
+  assert.equal((await ask("find_in_group", { ...only, nameContains: "Ohtani", maxPriceSol: 1.5 })).matches.length, 0);
+  assert.equal((await ask("find_in_group", { ...only, nameContains: "Ohtani", lowestOnly: true })).matches[0].serial, 3);
+  assert.deepEqual((await ask("find_in_group", { ...only, nameContains: "Bo" })).matches.map((m) => m.name), ["Bo Bichette #2"]);
+  for (const who of ["Soto", "Sale", "Price"]) assert.equal((await ask("find_in_group", { ...only, nameContains: who })).matches.length, 0, who);
+  // The same as part of the whole group, where that set is read among the first.
+  const all = await ask("find_in_group", { group: "MLB", nameContains: "Ohtani", batch: 3 });
+  assert.match(all.summary, /the cheapest "Ohtani" on Magic Eden in these is Shohei Ohtani #3 in /, all.summary);
+  // "2025 MLB Gems | May" is a month, not Dustin May or Willie Mays.
+  for (const who of ["May", "Mays"]) assert.ok((await ask("find_in_group", { group: "MLB", nameContains: who, batch: 3 })).scanned.every((s) => s.listingsInSetOfThatName === undefined), who);
+});
 await check("a subject that only the set names finds what is in the set, and says so", async () => {
   const d = await ask("find_in_group", { group: "Other", nameContains: "nascar", batch: 8 });
   assert.ok(d.matches.length > 0, d.summary);
@@ -155,7 +171,7 @@ await check("a question about facts is sent to the tool that knows, and one abou
     assert.ok(d.entries.length <= 1, q);
   }
   for (const q of ["what is a whale", "how do i sell my candy cards", "collector crypt instant buyback", "is magic eden down", "what is a pnft", "do i pay taxes on my sales", "someone stole all my mad lads",
-    "check if my wallet is safe", "check my wallet, something is wrong", "check my wallet approvals", "what happens when i sell below floor", "when i sell do i pay royalties", "do mad lads pay royalties", "are mad lads soulbound", "what plugin does mad lads use", "how many wallets can i have", "how many people can own one nft", "how many wallets does phantom hold", "can mad lads be frozen", "do okay bears have staking", "what are the biggest risks for collectors"]) {
+    "check if my wallet is safe", "check my wallet, something is wrong", "check my wallet approvals", "what happens when i sell below floor", "when i sell do i pay royalties", "do mad lads pay royalties", "are mad lads soulbound", "what plugin does mad lads use", "how many wallets can i have", "how many people can own one nft", "how many wallets does phantom hold", "can mad lads be frozen", "do okay bears have staking", "what are the biggest risks for collectors", "how to check wallet security", "check wallet connection", "check a wallet for malware", "mad lads escrow", "any reason my card is under 1 sol"]) {
     const d = await ask("explain_mechanics", { topic: q });
     assert.doesNotMatch(d.summary, /is a fact to look up/, q);
     assert.equal(d.suggestedNextTools, undefined, q);
