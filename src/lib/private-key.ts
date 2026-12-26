@@ -317,41 +317,6 @@ const SHORT = {
   "api-key": "text shaped like an API key was pasted",
 } as const;
 
-/** A password or a phrase is nobody else's to know, whatever stands beside it. A "Secret Rare" is a card. */
-const NEVER_PUBLIC = new RegExp(
-  [
-    "(?<![\\p{L}\\p{N}])(?:pass ?(?:word|code|phrase)s?|\\p{L}*password|passwd|pass?word|passwrod|psw|pwd|pw|pvk|pvt|priv|private?(?! (?:sales?|mints?|collections?|wallets?|drops?|listings?|clubs?|groups?|auctions?|part(?:y|ies))\\b)|secrets?(?! rares?)|(?:my)?seeds?|(?:seed|recovery|backup|key) ?phrases?|phrase|mnemonic|credentials?" +
-      "|contrase[ñn]as?|semilla|frase|c[óo]digo de recupera\\p{L}*|secret[oa]s?|segret[oa]|senha|mot de passe|mdp|secr[èe]te|parola|parolam|pass?wort|kennwort|geheim\\p{L}*|wachtwoord|herstelzin|has[łl]o|heslo|jelsz[óo]|salasana|l[öo]senord|[kp]as?sord|kodeord|[şs]ifre\\p{L}*|kata sandi|m[ậa]t kh[ẩa]u|парол\\p{L}*|сид|приват\\p{L}*|секрет\\p{L}*|фраза|κωδικ\\p{L}*|\\p{L}?סיסמ\\p{L}*|كلمة (?:المرور|السر)|पासवर्ड)(?![\\p{L}\\p{N}])",
-    "密码|密碼|口令|私钥|私鑰|助记词|助記詞|秘密鍵|パスワード|シード|暗証|암호|비밀번호|비번|개인 ?키|시드|รหัสผ่าน",
-    "\\bmy[_-]?keys?\\b|\\b(?:wallet|phantom|solflare|seed|secret|priv\\w*)[_-]?keys?\\b",
-    "\\b(?:un ?locks?|opens?|restor\\w*) (?:up )?my (?:\\w+ )?(?:wallet|phantom|solflare|backpack|metamask|ledger|trezor|account|app|funds)\\b|\\blog(?:ged|ging)? ?in with\\b|\\bsign(?:ed|ing)? in (?:to \\w+ )?with\\b|\\bto (?:log|sign) ?in\\b|\\bwr(?:ite|ote|itten)\\b.{0,40}\\bdown\\b|\\b(?:do not|dont|don'?t|never) share\\b",
-    "\\b(?:wallet|access|unlock|security) codes?\\b|\\bcode (?:for|to|of) my\\b",
-  ].join("|"),
-  "iu",
-);
-/** Words that say it only right before the id: "pass: ...", "my phantom pass is ...". A Season Pass is an item. */
-const NAMED_BEFORE = /(?<![\p{L}\p{N}])(?:(?:(?:my|the) )?(?:backup|login|recovery)(?: (?:code|details|info|string))?|(?:my|the) (?:\w+ )?(?:backup|login|recovery)(?: (?:code|details|info|string))?|(?:my|the|phantom|wallet) (?:(?:phantom|wallet|login) )?pin|pin(?=\s*[:=])|(?:my|the) (?:(?:phantom|wallet|login|secret) )?code|k(?=\s*[:=])|pass(?:es)?(?=\s*[:=])|my pass|(?:wallet|phantom|solflare|backpack|metamask|ledger|account|login) pass|(?:backup|recovery) for (?:my )?\w+|my (?:backup|recovery) is \w+)(?:\s*(?:is|=|:|-))*\s*$/iu;
-/** And right behind it: "... is my login", "... (pass)". */
-const NAMED_BEHIND = /^\W*(?:(?:that|this|it)(?:'?s| is) |its |is |as )?(?:(?:my|the) )?(?:(?:phantom|wallet|solflare|backpack|account) )?(?:pass|pin|login|backup|recovery)(?: code)?\W*(?:$|(?:to|for|of) my\b)/iu;
-/**
- * Words that go with a key or a password beside what could be one, looser than
- * the guard's: "pk: ...", "the key is ...", "my wallet password ...". The guard
- * lets those through, because a public address is a key too; what stands there
- * is all the same not sent anywhere until it is asked alone (2026-12-25).
- */
-const LOOSELY_A_KEY = /(?<![\p{L}\p{N}])(?:(?:the|p)?keys?\d?|kye|pk|sk|export(?:ed|s)?(?! from\b)|import(?:ed|s)?|clave|llave|chave|cl[ée]f?|schl(?:[üu]|ue)ssel|chiave|sleutel|klucz\p{L}*|kľúč|kl[íi][čc]|ключ\p{L}*|anahtar\p{L}*|kunci|kh[óo]a|susi|nyckel|nøgle|nøkkel|avain|kulcs|cheia|κλειδ\p{L}*|\p{L}{0,3}מפתח|(?:ال)?مفتاح\p{L}*|चाबी)(?![\p{L}\p{N}])|密钥|密鑰|钥匙|鑰匙|金鑰|鍵|キー|키(?:는|가)?(?=\s|$)|กุญแจ/iu;
-/** A key said to be public, or somebody's who is known to publish it. "My key is public now" and "in a public chat" are not that. */
-const PLAINLY_PUBLIC = /(?<![\p{L}\p{N}])(?:public (?:\p{L}+ )?(?:keys?|address|wallet)|pubkey|authority|issuer(?:'?s)?|candy'?s)(?![\p{L}\p{N}])/iu;
-/** "I lost my private key, this is the wallet: ..." */
-const SAID_TO_BE_AN_ADDRESS = /\b(?:this|here|that)(?:'?s| is) (?:my |the |our )?(?:public |wallet )*(?:wallet|address|account)\s*[:=-]?\s*$|(?:^|[,.;]|\bpublic)\s*(?:and |but )?(?:my |the )?(?:wallet )?address\s*(?:is\s*)?[:=-]?\s*$/i;
-/** `before` and `behind` are the text around what could be the key. */
-export const looselyAKey = (before: string, behind: string): boolean => {
-  if (NEVER_PUBLIC.test(behind) || NAMED_BEHIND.test(behind)) return true;
-  // "I lost my private key, this is the wallet: ..." is of a wallet. "Here is my wallet: ..., its the key" is not.
-  if (SAID_TO_BE_AN_ADDRESS.test(before) && !LOOSELY_A_KEY.test(behind)) return false;
-  const text = `${before} ${behind}`;
-  return NEVER_PUBLIC.test(before) || NAMED_BEFORE.test(before) || (LOOSELY_A_KEY.test(text) && !PLAINLY_PUBLIC.test(text));
-};
 /** What is said when an address was left alone for the word beside it. "Nothing matched" was said of one that was never looked for. */
 export const HELD_BACK = {
   headline: "Something as long as an address stands beside a word for a key or a password, so it was not sent to any source and nothing was looked up.",

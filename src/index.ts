@@ -6506,7 +6506,21 @@ registerTool(
     /** Read, and left out for having the name in the title only, when there were enough of those. */
     const passedOver: me.MeListing[] = [];
     // A pool can put a thousand matches on one page, and each one kept is looked at on the chain.
+    // Those with the words in the title only have a count of their own: 300 decks in a pool hid the card asked for behind them.
     const KEPT_AT_ONCE = Math.max(limit, 200);
+    const keepOrPass = (matches: me.MeListing[], enoughTitles: boolean): void => {
+      const titled = (l: me.MeListing) => needle !== null && otherName(l, needle) !== null;
+      const count = { own: 0, titled: 0 };
+      for (const l of kept) count[titled(l) ? "titled" : "own"]++;
+      for (const l of matches) {
+        const kind = titled(l) ? "titled" : "own";
+        if (count[kind] >= KEPT_AT_ONCE || (enoughTitles && kind === "titled")) passedOver.push(l);
+        else {
+          count[kind]++;
+          kept.push(l);
+        }
+      }
+    };
     let bookCut = false;
     let listingsSeen = 0;
     const readSoFar: me.MeListing[] = [];
@@ -6542,8 +6556,7 @@ registerTool(
         const fresh = readSoFar.slice(before);
         listingsSeen += added;
         bookCut ||= read.cut;
-        const [full, others] = [kept.length >= limit, onlyInTitles(kept)];
-        for (const l of fresh.filter((l) => nameOrSerial(l, needle))) (kept.length >= KEPT_AT_ONCE || (full && others && otherName(l, needle) !== null) ? passedOver : kept).push(l);
+        keepOrPass(fresh.filter((l) => nameOrSerial(l, needle)), kept.length >= limit && onlyInTitles(kept));
         // Only an empty page ends the book; a short one does not (see
         // collectionListings), so this stops on that or on the budget.
         if (!read.more) {
@@ -6631,9 +6644,7 @@ registerTool(
       if (!read.more) stopReason = bookCut ? "budget" : "end";
       else if (needle && added === 0 && !read.overfull) stopReason = "repeat";
       else if (needle && pagesRead >= NAME_PAGE_BUDGET) stopReason = "budget";
-      const more = readSoFar.slice(before).filter((l) => !needle || nameOrSerial(l, needle));
-      kept.push(...more.slice(0, KEPT_AT_ONCE));
-      passedOver.push(...more.slice(KEPT_AT_ONCE));
+      keepOrPass(readSoFar.slice(before).filter((l) => !needle || nameOrSerial(l, needle)), false);
       traitCheck = checkTraitFilters(kept, traits);
       alive = await judgeRows();
       await takePassedOver();
@@ -6828,18 +6839,20 @@ registerTool(
         ? `Magic Eden did not answer for the rest of its list, so only its ${listingsSeen} cheapest listings were looked through and a match can be missing: ask again in a minute.`
         : readOnRefused
           ? `Magic Eden did not answer for the rest of its list, so only its ${listingsSeen} cheapest listings were checked, and ones that can be bought may be missing: ask again in a minute.`
-          : liveRows.length === 0 && staleRows.length > 0 && !wholeList
-            ? `None of ${needle ? `the ${staleRows.length} matching among its` : "its"} ${listingsSeen} cheapest listings can be bought. Its list goes on past them, and one call reads no further.`
-            : // "1 listing shown" for Mew, with 468 of some 2,900 read.
-              needle && stopReason === "budget" && (liveRows.length < limit || notItsName)
-              ? `One call looks through ${
-                  listings.firstRowsMissing
-                    ? `${listingsSeen} of its listings, so a match can be missing`
-                    : meName && !titleOnly
-                      ? `its ${listingsSeen} cheapest listings, so a dearer match can be missing`
-                      : `its ${listingsSeen} cheapest listings, so a match further on can be missing${listingQuotes.length > 0 ? ", also one cheaper than those elsewhere" : ""}`
-                }; a trait filter narrows it.`
-              : null;
+          : liveRows.length === 0 && staleRows.length > 0 && passedOver.length > 0
+            ? `None of the ${staleRows.length} checked in time can be bought, and ${passedOver.length} more that were read could not be checked: ask again.`
+            : liveRows.length === 0 && staleRows.length > 0 && !wholeList
+              ? `None of ${needle ? `the ${staleRows.length} matching among its` : "its"} ${listingsSeen} cheapest listings can be bought. Its list goes on past them, and one call reads no further.`
+              : // "1 listing shown" for Mew, with 468 of some 2,900 read.
+                needle && stopReason === "budget" && (liveRows.length < limit || notItsName)
+                ? `One call looks through ${
+                    listings.firstRowsMissing
+                      ? `${listingsSeen} of its listings, so a match can be missing`
+                      : meName && !titleOnly
+                        ? `its ${listingsSeen} cheapest listings, so a dearer match can be missing`
+                        : `its ${listingsSeen} cheapest listings, so a match further on can be missing${listingQuotes.length > 0 ? ", also one cheaper than those elsewhere" : ""}`
+                  }; a trait filter narrows it.`
+                : null;
     const listingsSummary =
       // Without the filter named, the cheapest of a trait reads as the collection's floor.
       `${nameForSymbol(symbol) ?? symbol}${traits?.length ? `, only items with the trait${traits.length === 1 ? "" : "s"} asked for` : ""}${nameContains ? `, only items with "${clean(nameContains)}" in the name${kept.some((l) => teamAsked(l, clean(nameContains)) !== null) ? " or as the team" : ""}` : ""}: ${fitted.rows.length} Magic Eden listing(s) shown` +
@@ -6865,7 +6878,7 @@ registerTool(
               byReason,
               sentence:
                 `${staleRows.length} of the ${checkedRows.length} listing(s) read are on Magic Eden's book but cannot be bought: the chain shows the seller no longer holds the item. They are left out of the deals and the trait floors.` +
-                (liveRows.length === 0 ? ` Every listing read was stale. ${wholeList ? "That is the whole list." : readOnRefused ? "The rest of the list was refused just now: ask again in a minute." : "The list goes on past them, and one call reads no further: get_collection_sales shows what items were really sold for."}` : ""),
+                (liveRows.length === 0 ? ` Every listing ${passedOver.length > 0 ? "checked" : "read"} was stale. ${passedOver.length > 0 ? `${passedOver.length} more were read and not checked in time: ask again.` : wholeList ? "That is the whole list." : readOnRefused ? "The rest of the list was refused just now: ask again in a minute." : "The list goes on past them, and one call reads no further: get_collection_sales shows what items were really sold for."}` : ""),
               examples: staleRows.slice(0, 5).map(({ l, c }) => ({ tokenMint: sol.venueAddress(l.tokenMint), name: l.token?.name ? clean(l.token.name) : null, priceSol: usableAsk(l.price), seller: sol.venueAddress(l.seller), why: c.why })),
             },
           }

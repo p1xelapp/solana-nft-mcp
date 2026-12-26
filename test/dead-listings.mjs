@@ -92,6 +92,7 @@ await check("the pool of 788 behind 32 single listings that Moose Crew has is re
   const bears = await find(book, { nameContains: "Pool Bear" });
   assert.equal(bears.search.matched, 788);
   assert.match(bears.summary, /3 Magic Eden listing\(s\) shown, cheapest at 0\.0303 SOL/, bears.summary);
+
   // The first 300 of a pool cannot be bought: the next ones are looked at, on the same page and past it.
   const gone = await find({ rows: rows.slice(32).map((r, i) => (i < 500 ? { ...r, dead: true } : r)), pool: 788 }, { nameContains: "Pool Bear" });
   assert.equal(gone.deals.length, 3, gone.summary);
@@ -194,6 +195,10 @@ await check("a name search reads on past cards that have the name in their title
   const d = await find({ rows }, { nameContains: "Charizard" });
   assert.match(d.summary, /cheapest at 3 SOL \(25 cheaper, from 0\.1 SOL, are others': that one's own Card Name is "HO-Oh EX"\)/, d.summary);
   assert.deepEqual(d.deals.map((x) => x.priceSol), [3, 0.1, 0.101]);
+  // 300 decks of one pool fill what is looked at on the chain, and the card asked for stands behind them.
+  const decks = await find({ rows: [...Array.from({ length: 300 }, (_, i) => hoOh(i + 1, 0.5)), zard(1), zard(2)], pool: 300 }, { nameContains: "Charizard", limit: 3 });
+  assert.match(decks.deals[0].name, /Charizard PSA 5 Base/, decks.summary);
+  assert.match(decks.summary, /cheapest at 1 SOL/, decks.summary);
   const one = await find({ rows: [hoOh(1, 0.1), zard(3)] }, { nameContains: "Charizard", limit: 1 });
   assert.deepEqual(one.deals.map((x) => x.priceSol), [3], one.summary);
 });

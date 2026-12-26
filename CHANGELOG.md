@@ -364,6 +364,9 @@ Listings
 
 Pasted secrets
 
+- An address that a sentence calls a key, a password or a recovery phrase ("pk: ...",
+  "my phantom pass is ...", in some 25 languages) is not sent and not repeated until it
+  is asked alone. "I lost my password, my wallet is ..." is looked up.
 - A private key, a recovery phrase or an API key pasted into any tool is refused
   before anything is looked up, is not repeated, and comes with what to do next.
   That holds for a key split over lines, in hexadecimal or with an invisible

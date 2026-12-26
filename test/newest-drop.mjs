@@ -10,6 +10,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { address, collectionBytes, CORE } from "./helpers/core-bytes.mjs";
+import { NAMES_A_KEY, NAMES_NONE } from "./helpers/key-sentences.mjs";
 import { collectionRows } from "./helpers/saved-collections.mjs";
 
 for (const k of ["SOLANA_RPC_URL", "DAS_RPC_URL", "OPENSEA_API_KEY", "SOLANA_NFT_MCP_OFFLINE"]) delete process.env[k];
@@ -214,12 +215,29 @@ await check("what is loosely called a key or a password is not taken out of its 
   // A public key is one that everybody may know.
   for (const q of ["what is the public key X", "is X the mint address", "is this candy's key X", "update authority key X", "who holds X", "who owns the Season Pass X", "is X a secret rare", "i lost my private key, this is the wallet: X", "i lost my key, my wallet address is X", "is this season pass real X", "my vip pass X does not show", "what is this pass X", "redeem code X", "is the private mint X real", "how do i unlock my nft X", "is X exported from candy", "candy's public key X"]) assert.equal(idInside(q.replace("X", at)), at, q);
 });
+await check("a word for a key holds an address back only where it names it", async () => {
+  const { heldBack } = await load("identify");
+  const at = address("a made-up key");
+  const held = (q) => heldBack(q.replaceAll("X", at)) !== null;
+  // Written by the reviewers of three rounds, and by us: too narrow sent keys out, too wide refused every Yankees card in Japanese.
+  assert.ok(NAMES_A_KEY.length > 300 && NAMES_NONE.length > 350);
+  assert.deepEqual(NAMES_A_KEY.filter((q) => !held(q)), []);
+  assert.deepEqual(NAMES_NONE.filter(held), []);
+  // Long rows of one sign or word: a pattern that hangs stops the server for everybody.
+  const from = performance.now();
+  for (const piece of ["-", "= ", "my key ", "it is my ", "key to my ", "keykey", ", ", "ключ", "is ", "("]) for (const n of [200, 20_000]) held(`${piece.repeat(Math.ceil(n / piece.length))} X ${piece.repeat(Math.ceil(n / piece.length))}`);
+  assert.ok(performance.now() - from < 5_000, `${Math.round(performance.now() - from)} ms`);
+});
+await check("is a marketplace safe: its address is typed by hand, and no NFT is compared", async () => {
+  const about = await identify("is magic eden legit");
+  assert.match(about.summary, /type its address yourself and never follow a link to it/, about.summary);
+});
 await check("what to do comes before what the address is, where somebody was robbed", async () => {
   const at = REGISTRY.find((e) => e.name === "Candy Digital - Batman (2025-) #1 : Crafted Edition").coreCollection;
   noAccounts = true;
   const robbed = await identify(`my nft ${at} was stolen from my wallet, what do i do`);
   const calm = [];
-  for (const q of [`who owns ${at}`, `is ${at} a scam`, `is ${at} stolen`, `is ${at} a hacker`, `can i trust ${at}`]) calm.push(await identify(q));
+  for (const q of [`who owns ${at}`, `is ${at} a scam`, `is ${at} stolen`, `is ${at} a hacker`, `can i trust ${at}`, `is my wallet ${at} empty`, `is my card ${at} rare`]) calm.push(await identify(q));
   const lured = [];
   for (const q of [`should i pay the fee to ${at} to release my funds`, `recovery expert wants 1 sol to ${at}`, `my wallet ${at} was drained, what do you see`, `is my wallet ${at} hacked`, `can i trust ${at} he says pay first`, `is someone stealing from ${at}`]) lured.push(await identify(q));
   noAccounts = false;

@@ -28,7 +28,8 @@ import * as das from "./sources/das.js";
 import { splMintAuthority } from "./lib/coreplugins.js";
 import { ANOTHERS_SYMBOL, REGISTRY, searchRegistry, hasWordLike, type RegistryEntry, copiedNameWarning, registryByAddress, familyAsked, newestAsked, comicIssue, candyGroup, candyListReadOn } from "./registry.js";
 import { collectionIssuer, collectionIssuerLive, currentIssuerKeys, describeIssuerKey, knownIssuer, namedWallet, tableCollectionsOf, type CollectionIssuer } from "./issuers.js";
-import { HELD_BACK, WalletSecretError, looselyAKey, walletSecretIn } from "./lib/private-key.js";
+import { HELD_BACK, WalletSecretError, walletSecretIn } from "./lib/private-key.js";
+import { namedAsKey } from "./lib/named-as-key.js";
 import { baitWarning } from "./spam.js";
 import { entryRunTogether, unknownSymbol, entryForSymbol, otherOfThisWord, readAsNote, resolveName, symbolForCollectionName, symbolsForCollectionName, collectionNameKey, findLookalikes, nameForSymbol, LOOKALIKE_WARNING, type Lookalike } from "./names.js";
 import { aliveUnderAnother, findSymbolByName, venueNameFor, type DirectConflict } from "./direct-symbol.js";
@@ -232,7 +233,7 @@ export function heldBack(text: string): string | null {
   const ids = [...new Set([...idsIn(text), ...joined])].filter((id) => id !== text.trim());
   const isOne = ids.some((id) => {
     const at = text.indexOf(id);
-    return looselyAKey(text.slice(0, at), text.slice(at + id.length));
+    return namedAsKey(text.slice(0, at), text.slice(at + id.length));
   });
   return isOne ? ids.reduce((t, id) => t.split(id).join(" "), text) : null;
 }

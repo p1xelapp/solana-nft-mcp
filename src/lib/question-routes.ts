@@ -29,7 +29,7 @@ const ROUTES: readonly Route[] = [
   // Offered to people who were robbed already, and mostly a second theft. It opened with what to do about a lost phone.
   {
     show: ["q-is-this-a-scam", "q-wallet-drained"],
-    when: /\brecovery (?:services?|agents?|agency|experts?|compan(?:y|ies)|specialists?|hackers?|firms?)\b|\brecovery teams?\b(?! (?:traits?|nfts?|collections?|cards?)\b| in the\b)|\b(?:hacker|expert|company|service|agency|guy|man|woman|someone|somebody|he|she|they)\b(?: \w+){0,4} (?:can|could|will|offers? to|offered to|promise[sd]? to) (?:(?:recover|retrieve|hack back) (?!(?:(?:the|its|their|a) )?(?:floor|rent|metadata|image|art|symbol|price|value|volume|soon|eventually|again|after|from|by|next|this|someday|if|when|over)\b)\w+|(?:get back|trace)\b(?: \w+){0,3} (?:stolen|lost|thief|thieves|hacker|scammer|funds|money|nfts?|crypto|coins|everything|where)\b)/,
+    when: /\brecovery (?:services?|agents?|agency|experts?|compan(?:y|ies)|specialists?|hackers?|firms?)\b|\brecovery teams?\b(?! (?:traits?|nfts?|collections?|cards?)\b| in the\b)|\b(?:hacker|expert|company|service|agency|guy|man|woman|someone|somebody|he|she|they)\b(?: \w+){0,4} (?:can|could|will|offers? to|offered to|promise[sd]? to) (?:(?:recover|retrieve|hack back) (?!(?:(?:the|its|their|a) )?(?:floor|rent|metadata|image|art|symbol|price|value|volume)\b)(?:(?:my|your|our|the|it|them|an?|any\w*|all|every\w*|what\w*|stolen|lost|nfts?|cards?|crypto|wallets?|accounts?|funds|money|coins?|tokens?|assets?)\b|sol\b(?! from\b))|(?:get back|trace)\b(?: \w+){0,3} (?:stolen|lost|thief|thieves|hacker|scammer|funds|money|nfts?|crypto|coins|everything|where it)\b)/,
   },
   {
     show: ["q-cost-to-buy-or-sell", "q-who-gets-paid"],
@@ -319,7 +319,7 @@ const ROUTES: readonly Route[] = [
   },
   {
     show: ["q-refund-or-undo", "q-is-it-genuine"],
-    when: /\b(?:i|we) (?:\w+ )?(?:bought|got|paid for|minted)\b(?: \w+){0,4} (?:fakes?|counterfeits?|knock ?offs?)\b|\b(?:bought|got|paid for|minted)\b.*\b(?:just|only) a copy\b|\b(?:bought|got|paid for|minted) (?:a |the )?(?:copy|copies)\b.*\b(?:by mistake|by accident|instead|not the (?:real|original))\b|\bcop(?:y|ies)\b.*\b(?:my|our|the|your|his|her|their|want|need|give me) (?:\w+ )?(?:sol|money|usdc|funds) back\b|\bturned out to be (?:a |an )?(?:\w+ )?(?:fake|copy|counterfeit|knock ?off)\b/,
+    when: /\b(?:i|we) (?:\w+ )?(?:bought|got|paid for|minted)\b(?: \w+){0,4} (?:fakes?|counterfeits?|knock ?offs?)\b|\b(?:bought|got|paid for|minted)\b.*\b(?:just|only) a copy\b|\b(?:bought|got|paid for|minted) (?:a |the )?(?:copy|copies)\b.*\b(?:by mistake|by accident|instead|not the (?:real|original))\b|\bcop(?:y|ies)\b.*\b(?:my|our|the|your|his|her|their|want|need|give me|(?:can|could|do|how to|to) (?:i |we )?get) (?:\w+ )?(?:sol|money|usdc|funds) back\b|\bturned out to be (?:a |an )?(?:\w+ )?(?:fake|copy|counterfeit|knock ?off)\b/,
   },
   {
     show: ["q-refund-or-undo"],
@@ -580,6 +580,8 @@ const plain = (s: string): string =>
     .replace(/(\w)\.sol\b/g, "$1 .sol")
     .replace(/[^a-z0-9. ]+/g, " ")
     .replace(/\.(?!sol\b)/g, " ")
+    // Token accounts with nothing in them hold a deposit to take back: no wallet was emptied.
+    .replace(/\bempty (?=(?:token )?accounts\b|token account\b)/g, "unused ")
     .replace(/\s+/g, " ")
     .trim();
 
@@ -768,6 +770,7 @@ export function worryBeside(text: string): string | null {
   // Not with a loss or a payment of one's own in it: "is my wallet 9xQe... hacked", "can I trust 9xQe..., he says pay first".
   const about = /^(?:is|was|are|who is|whos|whose|what is|whats|(?:can|should|could|do) (?:i|you|we) trust)\b((?: \w+){0,4})$/.exec(said);
   if (about && !/\b(?:i|im|ive|my|me|he|she|they|some(?:one|body)|drain\w*|first|pay\w*|send\w*)\b/.test(about[1]!)) return null;
+  if (/^(?:is|was|are) my (?:\w+ )?(?:wallet|account|nft|card|item|comic)s? (?:really |still )?(?:empty|public|safe|listed|rare|real|fake)$/.test(said)) return null;
   if (!q.includes(" ") || calmQuestion(q)) return null;
   if (/\bwhat (?:do|can) you see\b/.test(q) && !/\b(?:drain|hack|stol|steal|gone|empt|scam|seed|phrase|lost|missing|took|taken|robbed)\w*/.test(said)) return null;
   const sign = trouble(q);
