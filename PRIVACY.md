@@ -11,7 +11,7 @@ name) to the service that can answer it, and to nobody else:
 
 | Service | Host | When | What it receives |
 |---|---|---|---|
-| Solana RPC and asset index | `api.mainnet-beta.solana.com`, `solana-rpc.publicnode.com`, `solana.leorpc.com`, or the endpoint you set in `SOLANA_RPC_URL` / `DAS_RPC_URL` | Any question answered from the chain | The addresses being read |
+| Solana RPC and asset index | `api.mainnet-beta.solana.com` (or `api.mainnet.solana.com`, the same service's newer name), `solana-rpc.publicnode.com`, or the endpoint you set in `SOLANA_RPC_URL` / `DAS_RPC_URL` | Any question answered from the chain | The addresses being read |
 | Magic Eden | `api-mainnet.magiceden.dev` | Listings, floors, sales, wallet activity | Collection symbols, mint and wallet addresses |
 | OpenSea | `api.opensea.io` | Stats, listings and sales that OpenSea carries | Collection slugs, mint and wallet addresses, and an API key |
 | Public metadata gateways | `arweave.net`, `ar-io.net`, `gateway.irys.xyz`, `uploader.irys.xyz`, `permaweb.candy.io`, `ipfs.io`, `shdw-drive.genesysgo.net`, and subdomains of `arweave.net`, `ar-io.net` and `permaweb.candy.io` | Only in `get_asset`, when the index omits an item's image or traits, or for a Collector Crypt card, whose current insured value is in that file. Its on-chain URI has to use an allowlisted HTTPS gateway (private/reserved IPs and other hosts are refused) | The item's on-chain metadata path |
@@ -21,7 +21,18 @@ Each of those services sees your IP address and HTTP request headers. Marketplac
 reads, asset-index (DAS) reads, metadata gateway reads and the update check name this package
 and its version in the user-agent; raw Solana RPC reads and key issuance use the runtime's user-agent. What they keep is covered by their own policies. Your
 questions, the assistant's answers and your chat never go to any of them: only the addresses
-and names a tool call needs.
+and names a tool call needs. A short search text may be sent to Magic Eden as a guessed
+collection symbol ("mad lads" as `mad_lads`); a mail address never is.
+
+A wallet's private key, a recovery phrase or an API key pasted into any tool by mistake is
+refused before any request is made, and the reply does not repeat it. It says what to do next,
+because your AI app has already sent the text to its own provider by then. A key of 43 or 44
+characters looks exactly like an address, so it is refused only where the text calls it a private
+key or a secret. A key cut into pieces, called only "my key", or named in an unusual way can still
+pass: this is a safety net, not a promise.
+
+When you paste a link to a page of a marketplace or an explorer, only the address or the
+collection name in it is used. The page itself is never opened.
 
 Nothing is sent to the author of this package.
 

@@ -16,8 +16,9 @@
 
 import type { MeCollectionActivity, MeListing, TraitFloor, MeCollectionIndexEntry } from "./sources/magiceden.js";
 import { clean } from "./lib/untrusted.js";
+import { besideTheTeam, foldName, nameHas } from "./lib/item-name.js";
 import { mePayment, tensorRelayQuote, TENSOR_RELAY_NOTE } from "./lib/reconcile.js";
-import { venueAddress } from "./sources/solana.js";
+import { plainId, venueAddress } from "./sources/solana.js";
 
 /** The most traits this will read off one listing. A minter chooses how many there are. */
 const TRAITS_PER_LISTING_MAX = 64;
@@ -511,18 +512,20 @@ export interface SalesSummary {
   sales: number;
   /** The subset carrying a usable price - the only rows any money figure here is built from. */
   pricedSales: number;
-  volumeSol: number;
+  /** Null when there were sales and none carried a price that could be added up: 0 would say they were free. */
+  volumeSol: number | null;
   highest: SaleRef | null;
   lowest: SaleRef | null;
   medianSol: number | null;
   averageSol: number | null;
   uniqueBuyers: number;
   uniqueSellers: number;
-  topBuyers: { wallet: string; sales: number; spentSol: number; currency: "SOL" }[];
-  topSellers: { wallet: string; sales: number; receivedSol: number; currency: "SOL" }[];
+  /** spentSol and receivedSol are null when none of the wallet's sales had a usable price; unpricedSales counts the ones left out. */
+  topBuyers: { wallet: string; sales: number; spentSol: number | null; unpricedSales?: number; currency: "SOL" }[];
+  topSellers: { wallet: string; sales: number; receivedSol: number | null; unpricedSales?: number; currency: "SOL" }[];
   daily: DailyPoint[];
   /** Fills grouped by the execution venue the feed reported for them, not by the site a person was looking at. */
-  venues: { venue: string; sales: number; volumeSol: number; currency: "SOL" }[];
+  venues: { venue: string; sales: number; volumeSol: number | null; unpricedSales?: number; currency: "SOL" }[];
   /** Present when some sales were paid in USDC or another token: counted in `sales`, outside every SOL figure. */
   otherCurrencies?: OtherCurrencySales[];
   coverage: {
@@ -579,7 +582,7 @@ export interface SalesSummary {
  */
 export function summarizeSales(
   events: MeCollectionActivity[],
-  opts: { windowStartUnix: number; windowEndUnix: number; truncated?: boolean; stale?: boolean; cachedAt?: string | null },
+  opts: { windowStartUnix: number; windowEndUnix: number; truncated?: boolean; stale?: boolean; cachedAt?: string | null; reachedUnix?: number | null; failedPage?: number | undefined; unknownKinds?: number | undefined },
 ): SalesSummary {
   const { windowStartUnix, windowEndUnix } = opts;
   const truncated = Boolean(opts.truncated);
@@ -609,8 +612,12 @@ export function summarizeSales(
     // Outside the window is not a data problem, so it is skipped before the
     // dedupe counter - it must not read as a duplicate.
     if (bt === null || bt < windowStartUnix || bt > windowEndUnix) continue;
-    inWindow.push(e);
+    // Addresses and signatures are printed as they are, so anything of another
+    // shape is dropped here: it is the venue's text, not an address.
+    inWindow.push({ ...e, buyer: plainId(e.buyer) ?? undefined, seller: plainId(e.seller) ?? undefined, tokenMint: plainId(e.tokenMint) ?? undefined, signature: plainId(e.signature) ?? undefined });
   }
+  // How far back the feed was read. One row with an odd old date is not that.
+  const reach = truncated && oldestSeen !== null && typeof opts.reachedUnix === "number" ? Math.max(oldestSeen, opts.reachedUnix) : oldestSeen;
   const deduped = dedupeEvents(inWindow);
   const duplicateEvents = deduped.duplicates;
   const conflictingDuplicates = deduped.conflictingDuplicates;
@@ -753,17 +760,24 @@ export function summarizeSales(
     bump(venues, clean(s.e.source ?? "") || "unknown", s.price);
   }
 
+  // Nothing priced is not zero spent: 19 purchases read "spentSol: 0".
+  const unpricedIn = (v: Tally) => (v.priced < v.sales ? { unpricedSales: v.sales - v.priced } : {});
   const rank = (m: Map<string, Tally>) =>
     [...m.entries()].sort((a, b) => b[1].sales - a[1].sales || b[1].sol - a[1].sol).slice(0, 10);
 
   const notes: string[] = [];
   notes.push(
-    truncated
+    opts.failedPage
+      ? `Page ${opts.failedPage} of Magic Eden's feed could not be read, so this covers only the most recent part of the window, up to where the read stopped - older sales exist. Ask again in a minute for the rest.`
+      : truncated
       ? "The activity feed was still returning full pages when the page budget ran out, so this covers only the most recent part of the window - older sales exist. Raise the page budget for the full window."
       : stale
         ? `Magic Eden did not answer for this read, so these figures come from the feed as it stood at ${cachedAt ?? "an unrecorded earlier time"}. They are LAST-KNOWN, not current: anything that sold since is missing, and the window's closing hours are not covered. Ask again in a minute for a live read.`
-        : "The activity feed ran out before the page budget did, so this is everything Magic Eden held for the window at the moment of this read.",
+        : opts.unknownKinds
+          ? "The activity feed ran out before the page budget did, so the whole window was read."
+          : "The activity feed ran out before the page budget did, so this is everything Magic Eden held for the window at the moment of this read.",
   );
+  if (opts.unknownKinds) notes.push(`${opts.unknownKinds} row(s) in it are of a kind this version does not know. They are in no figure here, so sales may be missing.`);
   if (deduped.identityFallbacks) {
     notes.push(
       `${deduped.identityFallbacks} row(s) carried no transaction signature and were identified by item, type, both sides, price and block time instead. That identity is weaker than a signature: two genuinely separate fills of the same item at the same price in the same block would be counted once.`,
@@ -787,6 +801,11 @@ export function summarizeSales(
   if (malformedPrices) {
     notes.push(
       `${malformedPrices} sale-shaped row(s) carried a price that was not a finite number above zero (negative, zero, a string, or infinite). They are counted as sales and excluded from every money figure rather than being summed.`,
+    );
+  }
+  if (priced.length) {
+    notes.push(
+      "Prices, volume and spentSol are the seller's price. The buyer paid Magic Eden's 2% fee and any creator royalty on top (4% to 12% more on the sales checked against the chain), so spentSol is less than what left the wallet.",
     );
   }
   if (unpricedSales) {
@@ -858,7 +877,7 @@ export function summarizeSales(
     },
     sales: sales.length,
     pricedSales: priced.length,
-    volumeSol: round(volume),
+    volumeSol: sales.length > 0 && priced.length === 0 ? null : round(volume),
     highest: byPrice.length ? ref(byPrice[byPrice.length - 1]!) : null,
     lowest: byPrice.length ? ref(byPrice[0]!) : null,
     medianSol: median === null ? null : round(median),
@@ -867,8 +886,8 @@ export function summarizeSales(
     averageSol: priced.length ? round(volume / priced.length) : null,
     uniqueBuyers: buyers.size,
     uniqueSellers: sellers.size,
-    topBuyers: rank(buyers).map(([wallet, v]) => ({ wallet, sales: v.sales, spentSol: round(v.sol), currency: "SOL" as const })),
-    topSellers: rank(sellers).map(([wallet, v]) => ({ wallet, sales: v.sales, receivedSol: round(v.sol), currency: "SOL" as const })),
+    topBuyers: rank(buyers).map(([wallet, v]) => ({ wallet, sales: v.sales, spentSol: v.priced ? round(v.sol) : null, ...unpricedIn(v), currency: "SOL" as const })),
+    topSellers: rank(sellers).map(([wallet, v]) => ({ wallet, sales: v.sales, receivedSol: v.priced ? round(v.sol) : null, ...unpricedIn(v), currency: "SOL" as const })),
     // Every UTC day in the window is present, so a day with no sales is an
     // explicit zero and a day the feed never reached is marked, rather than
     // both being an absent row a chart would draw the same way.
@@ -881,7 +900,7 @@ export function summarizeSales(
         if (row.covered === false) return row;
         const dayStart = Date.UTC(Number(row.date.slice(0, 4)), Number(row.date.slice(5, 7)) - 1, Number(row.date.slice(8, 10))) / 1000;
         const dayEnd = dayStart + 86_400;
-        const cut = truncated && oldestSeen !== null ? oldestSeen : -Infinity;
+        const cut = truncated && reach !== null ? reach : -Infinity;
         const from = Math.max(dayStart, windowStartUnix, cut);
         // The window end is an inclusive second: a window ending 23:59:59 covers the whole day.
         const to = Math.min(dayEnd, windowEndUnix + 1);
@@ -897,7 +916,7 @@ export function summarizeSales(
       const quietButCovered = sparse.length === 0 && oldestSeen !== null && oldestSeen <= windowStartUnix && !truncated && !stale;
       if ((sparse.length === 0 && !quietButCovered) || !Number.isFinite(spanDays) || spanDays > 400) return sparse.map(covered).sort((a, b) => a.date.localeCompare(b.date));
       const byDate = new Map<string, DailyPoint>(sparse.map((d) => [d.date, d]));
-      const oldestDay = truncated && oldestSeen !== null ? utcDay(oldestSeen) : null;
+      const oldestDay = truncated && reach !== null ? utcDay(reach) : null;
       for (let t = windowStartUnix; t <= windowEndUnix + 86_399; t += 86_400) {
         const date = utcDay(t);
         if (!date || byDate.has(date) || date > (utcDay(windowEndUnix) ?? date)) continue;
@@ -911,10 +930,10 @@ export function summarizeSales(
     })(),
     venues: [...venues.entries()]
       .sort((a, b) => b[1].sales - a[1].sales)
-      .map(([venue, v]) => ({ venue, sales: v.sales, volumeSol: round(v.sol), currency: "SOL" as const })),
+      .map(([venue, v]) => ({ venue, sales: v.sales, volumeSol: v.priced ? round(v.sol) : null, ...unpricedIn(v), currency: "SOL" as const })),
     ...(otherPaid.size ? { otherCurrencies: [...otherPaid.values()] } : {}),
     coverage: {
-      oldestSeen: iso(oldestSeen),
+      oldestSeen: iso(reach),
       newestSeen: iso(newestSeen),
       truncated,
       eventsRead: Array.isArray(events) ? events.length : 0,
@@ -955,31 +974,38 @@ export function summarizeSales(
  */
 export function applyNameFilter(
   windowEvents: MeCollectionActivity[],
-  names: Map<string, { name: string | null }> | null,
+  names: Map<string, { name: string | null; traits?: { trait: string; value: string }[] }> | null,
   needle: string | null,
 ): {
   status: "not-requested" | "applied" | "unavailable";
   events: MeCollectionActivity[] | null;
+  /** Of the events, those that have the words as the item's team and not in its name. */
+  byTeam: number;
   /** Events whose item name the index returned, so the filter could judge them. */
   resolved: number;
   /** Events the filter could NOT judge: no mint on the row, or no name for it in the index. Unmatched, not non-matching. */
   unresolved: number;
 } {
-  if (!needle) return { status: "not-requested", events: null, resolved: 0, unresolved: 0 };
-  if (names === null) return { status: "unavailable", events: null, resolved: 0, unresolved: 0 };
-  const lower = needle.toLowerCase();
+  if (!needle) return { status: "not-requested", events: null, byTeam: 0, resolved: 0, unresolved: 0 };
+  if (names === null) return { status: "unavailable", events: null, byTeam: 0, resolved: 0, unresolved: 0 };
   let resolved = 0;
   let unresolved = 0;
+  let byTeam = 0;
   const rows = (Array.isArray(windowEvents) ? windowEvents : []).filter((e) => {
-    const nm = e?.tokenMint ? names.get(e.tokenMint)?.name : undefined;
+    const item = e?.tokenMint ? names.get(e.tokenMint) : undefined;
+    const nm = item?.name;
     if (typeof nm !== "string") {
       unresolved++;
       return false;
     }
     resolved++;
-    return nm.toLowerCase().includes(lower);
+    // The name on the chain is cut short; the player and the team are traits of their own.
+    const row: MeListing = { token: { name: nm, attributes: (item?.traits ?? []).map((t) => ({ trait_type: t.trait, value: t.value })) } };
+    const team = teamAsked(row, needle) !== null;
+    if (team) byTeam++;
+    return team || matchesName(row, needle);
   });
-  return { status: "applied", events: rows, resolved, unresolved };
+  return { status: "applied", events: rows, byTeam, resolved, unresolved };
 }
 
 // ----------------------------------------------------------- listings
@@ -1034,6 +1060,12 @@ export interface DealFreshness {
   traitFloorsStale: boolean;
   traitFloorsReadAt: string | null;
 }
+
+/**
+ * Traits that tell one item from the next and are no rarity: a graded card's
+ * strongest trait came out as "Set Url: [link removed]" and "Insured Value: 13".
+ */
+const NAMES_THE_ITEM = /\b(?:ur[li]|links?|website|ids?|uuid|hash|serial|cert(?:ificate|ification)?|insured|dates?|(?:card|edition|item|token|grading|mint) (?:number|no))\b|#/i;
 
 /**
  * Listings ordered cheapest first, each read against the floor of the traits
@@ -1102,7 +1134,7 @@ export function bestDeals(listings: MeListing[], attributes: TraitFloor[], fresh
 
     let strongest: DealTrait | null = null;
     for (const t of traits) {
-      if (t.traitFloorSol === null) continue;
+      if (t.traitFloorSol === null || NAMES_THE_ITEM.test(t.traitType) || /\[link removed\]|:\/\//.test(t.value)) continue;
       if (strongest === null || t.traitFloorSol > (strongest.traitFloorSol ?? 0)) strongest = t;
     }
     const strongestFloor = strongest?.traitFloorSol ?? null;
@@ -1184,8 +1216,25 @@ export interface NameMatch {
   hasCNFTs: boolean;
 }
 
-const normalise = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+const normalise = (s: string) => s.normalize("NFKD").replace(/\p{M}+/gu, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 const words = (s: string) => normalise(s).split(" ").filter(Boolean);
+
+interface SearchText { symbol: string; name: string; nSymbol: string; nName: string; has: Set<string> }
+/** What each directory entry is searched by. Cleaning 30,000 names again took most of a second on every search, and held up every other question. */
+const searchTexts = new WeakMap<MeCollectionIndexEntry, SearchText>();
+function searchText(c: MeCollectionIndexEntry): SearchText {
+  let t = searchTexts.get(c);
+  if (t) return t;
+  // Both fields are venue-supplied text that reaches a model, so both are
+  // cleaned before scoring and before being returned.
+  const symbol = clean(c.symbol);
+  const name = clean(c.name ?? "");
+  const nSymbol = normalise(symbol);
+  const nName = normalise(name);
+  t = { symbol, name, nSymbol, nName, has: new Set(words(`${nName} ${nSymbol}`)) };
+  searchTexts.set(c, t);
+  return t;
+}
 
 /**
  * Find the symbol behind a name a person typed.
@@ -1204,13 +1253,8 @@ export function findByName(index: MeCollectionIndexEntry[], query: string): Name
 
   for (const c of Array.isArray(index) ? index : []) {
     if (!c || typeof c.symbol !== "string" || !c.symbol) continue;
-    // Both fields are venue-supplied text that reaches a model, so both are
-    // cleaned before scoring and before being returned.
-    const symbol = clean(c.symbol);
-    const name = clean(c.name ?? "");
+    const { symbol, name, nSymbol, nName, has } = searchText(c);
     if (!symbol) continue;
-    const nSymbol = normalise(symbol);
-    const nName = normalise(name);
 
     let score = 0;
     let why = "";
@@ -1224,9 +1268,7 @@ export function findByName(index: MeCollectionIndexEntry[], query: string): Name
       score = 80;
       why = "name or symbol starts with the query";
     } else {
-      const hay = `${nName} ${nSymbol}`;
-      const hayWords = new Set(words(hay));
-      const hit = qWords.filter((w) => hayWords.has(w)).length;
+      const hit = qWords.filter((w) => has.has(w)).length;
       if (hit === qWords.length && qWords.length > 0) {
         score = 70;
         why = `every query word appears (${hit} of ${qWords.length})`;
@@ -1237,7 +1279,7 @@ export function findByName(index: MeCollectionIndexEntry[], query: string): Name
         // collection with confidence.
         score = Math.round((hit / qWords.length) * 50);
         why = `matched ${hit} of ${qWords.length} query words`;
-      } else if (hay.includes(q)) {
+      } else if (`${nName} ${nSymbol}`.includes(q)) {
         score = 30;
         why = "query appears inside the name";
       }
@@ -1268,7 +1310,9 @@ export function findByName(index: MeCollectionIndexEntry[], query: string): Name
  * came out of. Collector Crypt publishes "Card Name"; sports sets publish a
  * player.
  */
-const NAME_TRAITS = new Set(["card name", "player", "player name", "character", "name", "subject"]);
+const NAME_TRAITS = new Set(["card name", "player", "player name", "character", "character name", "driver", "driver name", "name", "subject"]);
+/** "The cheapest Yankees card": the team is on the item, not in its name. */
+const TEAM_TRAITS = new Set(["team", "team name", "player team"]);
 
 export interface NameMatchDetail {
   /** The text appears somewhere in the item's full name. */
@@ -1279,6 +1323,8 @@ export interface NameMatchDetail {
    * text was found in the surrounding title, not in what the item actually is.
    */
   nameTrait: { traitType: string; value: string; matched: boolean } | null;
+  /** The item's team, when that is what was asked for. */
+  team?: string;
 }
 
 /**
@@ -1301,27 +1347,74 @@ export interface NameMatchDetail {
 const NAME_TRAIT_SCAN_MAX = 256;
 
 export function nameMatchDetail(listing: MeListing, needle: string): NameMatchDetail {
-  const want = String(needle ?? "").toLowerCase();
-  const inItemName = (listing?.token?.name ?? "").toLowerCase().includes(want);
+  const want = String(needle ?? "");
+  const inItemName = nameHas(String(listing?.token?.name ?? ""), want);
   let nameTrait: NameMatchDetail["nameTrait"] = null;
+  let team: string | undefined;
+  let withPlayer: { team: string; player: string } | null = null;
   for (const t of (listing?.token?.attributes ?? []).slice(0, NAME_TRAIT_SCAN_MAX)) {
     if (!t || typeof t.trait_type !== "string") continue;
-    if (!NAME_TRAITS.has(t.trait_type.trim().toLowerCase())) continue;
+    const kind = t.trait_type.trim().toLowerCase();
+    if (team === undefined && TEAM_TRAITS.has(kind) && typeof t.value === "string") {
+      const rest = besideTheTeam(clean(t.value), want);
+      if (rest === "") team = clean(t.value);
+      else if (rest !== null) withPlayer = { team: clean(t.value), player: rest };
+    }
+    if (!NAME_TRAITS.has(kind)) continue;
     // Only a string or a number is a name. A trait whose value is an object
     // would stringify to "[object Object]" and match nothing meaningful.
-    const raw: unknown = t.value;
-    const value = typeof raw === "string" || typeof raw === "number" ? clean(String(raw)) : "";
-    if (!value) continue;
-    nameTrait = { traitType: clean(t.trait_type), value, matched: value.toLowerCase().includes(want) };
-    break;
+    // A card of two players has two of these traits, or one that holds a list.
+    const all: unknown[] = Array.isArray(t.value) ? (t.value as unknown[]).slice(0, 20) : [t.value];
+    for (const raw of all) {
+      const value = typeof raw === "string" || typeof raw === "number" ? clean(String(raw)) : "";
+      if (!value) continue;
+      const matched = nameHas(value, want);
+      if (nameTrait === null || (matched && (!nameTrait.matched || (insideAWord(nameTrait.value, want) && !insideAWord(value, want))))) nameTrait = { traitType: clean(t.trait_type), value, matched };
+    }
   }
-  return { inItemName, nameTrait };
+  // "Aaron Judge Yankees": of that team, and that player.
+  if (team === undefined && withPlayer && couldBeAName(withPlayer.player)) {
+    const d = nameMatchDetail(listing, withPlayer.player);
+    if (d.nameTrait ? d.nameTrait.matched && !insideAWord(d.nameTrait.value, withPlayer.player) : d.inItemName) team = withPlayer.team;
+  }
+  return { inItemName, nameTrait, ...(team === undefined ? {} : { team }) };
 }
 
-/** True when the listing matches the filter at all, in its name or in a name trait. */
+/** "Mew" in "Mewtwo EX": the letters are there, and the card is another's. A plural is the same word. */
+function insideAWord(value: string, needle: string): boolean {
+  const [name, want] = [foldName(value), foldName(needle).trim()];
+  if (!want || !name.includes(want)) return false;
+  const letter = String.raw`\p{Script=Latin}`;
+  return !new RegExp(`(?<!${letter})${want.replace(/[\\^$.*+?()[\]{}|/-]/g, "\\$&")}(?:e?s)?(?!${letter})`, "u").test(name) && /^\p{Script=Latin}|\p{Script=Latin}$/u.test(want);
+}
+
+const asWords = (s: string): string => ` ${foldName(s).replace(/[^\p{L}\p{N}]+/gu, " ").trim()} `;
+/**
+ * The row's own name when that is somebody else's: "Ho-Oh" on a card from a
+ * "Charizard & Ho-Oh" deck. Null when the words asked for are in it, or it is
+ * part of them, as the Character "Batman" is of "Absolute Batman". "Mewtwo"
+ * is somebody else's where "Mew" was asked for.
+ */
+export function otherName(listing: MeListing, needle: string): { traitType: string; value: string } | null {
+  const { nameTrait, team } = nameMatchDetail(listing, needle);
+  return nameTrait && (!nameTrait.matched || insideAWord(nameTrait.value, needle)) && team === undefined && !asWords(needle).includes(asWords(nameTrait.value)) ? { traitType: nameTrait.traitType, value: nameTrait.value } : null;
+}
+/** A year, a number or a grade is nobody's name, even where a card's name trait repeats the whole title. */
+export const couldBeAName = (needle: string): boolean => /\p{L}{2}/u.test(foldName(needle).replace(/\b(?:psa|cgc|bgs|sgc|gem|mint|mt)\b/g, " "));
+export const ownName = (listing: MeListing, needle: string): boolean => {
+  const own = couldBeAName(needle) ? nameMatchDetail(listing, needle).nameTrait : null;
+  return own?.matched === true && !insideAWord(own.value, needle);
+};
+
+/** True when the listing matches the filter at all, in its name, in a name trait or as its team. */
 export const matchesName = (listing: MeListing, needle: string): boolean => {
   const d = nameMatchDetail(listing, needle);
-  return d.inItemName || d.nameTrait?.matched === true;
+  return d.inItemName || d.nameTrait?.matched === true || d.team !== undefined;
+};
+/** The team, for a row that has the words nowhere in its name. */
+export const teamAsked = (listing: MeListing, needle: string): string | null => {
+  const d = nameMatchDetail(listing, needle);
+  return d.inItemName || d.nameTrait?.matched ? null : (d.team ?? null);
 };
 
 export interface TraitFilter {
@@ -1438,7 +1531,7 @@ export interface SerialMatch {
   serial: number;
   of: number | null;
   /** How the serial was written: the format decides how certain the read is. */
-  format: "trailing-hash" | "hash-fraction" | "of-form" | "bare-fraction" | "hash";
+  format: "trailing-hash" | "after-issue" | "hash-fraction" | "of-form" | "bare-fraction" | "hash";
   start: number;
   end: number;
 }
@@ -1486,6 +1579,12 @@ export function matchSerial(name: string | null | undefined): SerialMatch | null
   // "#12/250" anywhere: the hash makes the fraction a serial, not a date.
   const hashFrac = s.match(/#\s*(\d{1,6})\s*\/\s*(\d{1,7})/);
   if (hashFrac) return found(Number(hashFrac[1]), Number(hashFrac[2]), "hash-fraction", hashFrac);
+
+  // "Absolute Batman (2024-) #1 29" is how the chain names copy 29 of issue 1.
+  // Magic Eden's own name for it says "#1 (29/810)". The issue number alone
+  // made every copy "#1", and copies on OpenSea led a lowest-serial hunt.
+  const afterIssue = s.match(/(?<=#\s*\d{1,7})\s+(\d{1,7})\s*$/);
+  if (afterIssue) return found(Number(afterIssue[1]), null, "after-issue", afterIssue);
 
   // 2. "N of M" spelled out - unambiguous wherever it appears.
   const ofForm = s.match(/\b(\d{1,6})\s+of\s+(\d{1,7})\b/i);

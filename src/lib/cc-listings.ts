@@ -16,6 +16,8 @@
  */
 import * as sol from "../sources/solana.js";
 import { getAssetNames } from "../sources/das.js";
+import type { MeListing } from "../sources/magiceden.js";
+import { traitFilterVerdict, type TraitFilter } from "../market.js";
 import { CC_COLLECTION_CORE, CC_COLLECTION_LEGACY, CC_COLLECTION_PACKS, CC_MARKETPLACE } from "./phygital.js";
 
 /** The collections whose items are listed there. */
@@ -44,7 +46,8 @@ export function ccListingAddress(mint: string, seller: string): string | null {
 }
 
 export function decodeCcListing(account: string, bytes: Buffer): CcListing | null {
-  if (bytes.length !== LISTING_SIZE || !bytes.subarray(0, 8).equals(LISTING)) return null;
+  // Longer is read too: a program that grows an account adds to its end.
+  if (bytes.length < LISTING_SIZE || !bytes.subarray(0, 8).equals(LISTING)) return null;
   const key = (o: number) => sol.base58Encode(bytes.subarray(o, o + 32));
   const listed = new Date(Number(bytes.readBigInt64LE(114)) * 1000);
   const changed = new Date(Number(bytes.readBigInt64LE(122)) * 1000);
@@ -101,8 +104,12 @@ export interface CcListings {
 /** Every listing in one collection, or by one seller, in one request. */
 export async function ccListings(by: { collection: string } | { seller: string }, signal?: AbortSignal): Promise<CcListings> {
   const filter = "seller" in by ? { offset: 8, bytes: by.seller } : { offset: 72, bytes: by.collection };
-  const read = await sol.programAccounts(CC_MARKETPLACE, [{ offset: 0, bytes: sol.base58Encode(LISTING) }, filter], LISTING_SIZE, { signal, maxBytes: sol.CENSUS_BODY_BYTES });
-  const listings = read.accounts.flatMap((a) => decodeCcListing(a.address, a.bytes) ?? []);
+  const read = await sol.programAccounts(CC_MARKETPLACE, [{ offset: 0, bytes: sol.base58Encode(LISTING) }, filter], { signal, maxBytes: sol.CENSUS_BODY_BYTES });
+  // Longer accounts than this version knows are believed when the first of them
+  // sit at the address their own item and seller lead to.
+  const rows = read.accounts.map((a) => ({ long: a.bytes.length > LISTING_SIZE, l: decodeCcListing(a.address, a.bytes) }));
+  const grownRight = rows.filter((r) => r.long).slice(0, 3).every((r) => r.l !== null && ccListingAddress(r.l.mint, r.l.seller) === r.l.account);
+  const listings = rows.flatMap((r) => (r.l && (!r.long || grownRight) ? [r.l] : []));
   return { listings: listings.sort((a, b) => a.price - b.price), unread: read.accounts.length - listings.length, stale: read.stale, readAt: read.cachedAt };
 }
 
@@ -138,21 +145,51 @@ const SHOWN = 5;
 const WALLET_CHECKED = 100;
 const WALLET_SHOWN = 20;
 
-/** One collection's market on Collector Crypt's own marketplace: how many are listed, and the cheapest that can still be bought. */
-export async function ccMarket(collection: string, signal?: AbortSignal): Promise<{ summary: string; block: Record<string, unknown> }> {
-  const read = await ccListings({ collection }, signal);
+/** Cards by the thousand are in each of these; the packs are a collection of their own. */
+export const CC_CARD_COLLECTIONS: readonly string[] = [CC_COLLECTION_CORE, CC_COLLECTION_LEGACY];
+
+/**
+ * What is for sale on Collector Crypt's own marketplace in these collections:
+ * how many, and the cheapest that can still be bought. Its cards are in two
+ * collections, and the older one alone read "from 12.81 USDC (5258 listed)"
+ * while 7,070 more were listed from 10 USDC (2026-12-23).
+ */
+export async function ccMarket(collections: readonly string[], signal?: AbortSignal): Promise<{ summary: string; block: Record<string, unknown> }> {
+  const reads = await Promise.allSettled(collections.map((collection) => ccListings({ collection }, signal)));
+  const good = reads.flatMap((r, i) => (r.status === "fulfilled" ? [{ collection: collections[i]!, ...r.value }] : []));
+  if (!good.length) throw (reads[0] as PromiseRejectedResult).reason;
+  const missing = collections.filter((c) => !good.some((g) => g.collection === c));
+  const read: CcListings = {
+    listings: good.flatMap((g) => g.listings).sort((a, b) => a.price - b.price),
+    unread: good.reduce((n, g) => n + g.unread, 0),
+    stale: good.some((g) => g.stale),
+    readAt: good.map((g) => g.readAt).sort()[0]!,
+  };
+  const others = CC_LISTED_COLLECTIONS.filter((c) => !collections.includes(c));
   const front = read.listings.slice(0, CHECKED);
   const { of, name } = await standing(front, signal);
   const cheapest = front.filter((l) => of(l) !== "gone");
   const gone = front.length - cheapest.length;
   const checked = front.filter((l) => of(l) !== "unchecked").length;
-  const middle = read.listings.length ? read.listings[read.listings.length >> 1]!.price : null;
+  // One whose seller no longer has the card is nobody's lowest ask.
+  const seen = new Set(front);
+  const lowestIn = (rows: CcListing[]) => {
+    const l = rows.find((x) => !seen.has(x) || of(x) !== "gone");
+    return { lowestAsk: l?.price ?? null, ...(l && !(seen.has(l) && of(l) === "held") ? { lowestAskSellerChecked: false } : {}) };
+  };
+  const n = read.listings.length;
+  const middle = n ? Math.round((read.listings[(n - 1) >> 1]!.price + read.listings[n >> 1]!.price) * 50) / 100 : null;
+  const part = missing.length ? ", not counting one of its collections, which could not be read just now" : collections.length === 1 ? " in this collection" : "";
   return {
     summary: cheapest[0]
-      ? `Collector Crypt's own marketplace from ${cheapest[0].price} USDC${of(cheapest[0]) === "unchecked" ? ", though whether its seller still has it was not checked" : ""} (${read.listings.length} listed, middle price ${middle} USDC${read.stale ? ", cached" : ""})`
-      : `Collector Crypt's own marketplace: ${read.listings.length} listed`,
+      ? `Collector Crypt's own marketplace from ${cheapest[0].price} USDC${of(cheapest[0]) === "unchecked" ? ", though whether its seller still has it was not checked" : ""} (${read.listings.length} listed${part}${read.unread ? `, and ${read.unread} more that could not be read` : ""}, middle price ${middle} USDC${read.stale ? ", cached" : ""})`
+      : n || !read.unread
+        ? `Collector Crypt's own marketplace: ${n} listed${part}`
+        : "Collector Crypt's own marketplace has listings this version cannot read, so what is for sale there is unknown",
     block: {
       listed: read.listings.length,
+      ...(collections.length > 1 ? { byCollection: good.map((g) => ({ collection: g.collection, listed: g.listings.length, ...lowestIn(g.listings) })) } : {}),
+      ...(missing.length ? { collectionsNotRead: missing } : {}),
       currency: "USDC",
       priceIs: "no-marketplace-fee-on-top",
       middlePrice: middle,
@@ -165,8 +202,88 @@ export async function ccMarket(collection: string, signal?: AbortSignal): Promis
         "Listings on Collector Crypt's marketplace program, read from the chain with no key. An item stays with its seller while it is listed. " +
         `Of the ${front.length} cheapest, ${checked} could be checked for that` +
         (gone ? `, and ${gone} of them were left out because the seller no longer has the item` : "") +
-        ". listed and middlePrice are of every listing, checked or not. Whether an item is locked, or the marketplace paused, was not checked. Each card is a different card, so the cheapest is not a price for the others. Collector Crypt's other collections are not counted here." +
+        ". listed and middlePrice are of every listing, checked or not. Whether an item is locked, or the marketplace paused, was not checked. Each card is a different card, so the cheapest is not a price for the others. " +
+        (others.length ? `Not counted here: Collector Crypt's other collection${others.length === 1 ? "" : "s"} ${others.join(" and ")}.` : "") +
         (cheapest.length && cheapest.slice(0, SHOWN).every((l) => name(l) === null) ? " The names could not be read just now." : ""),
+    },
+  };
+}
+
+/** Named in this many at a time, cheapest first. */
+const NAMED_AT_ONCE = 1_000;
+const NAMED_AT_MOST = 5_000;
+
+/**
+ * Collector Crypt's own marketplace, searched by name, serial or trait. A
+ * listing carries no name, so the asset index names them cheapest first until
+ * enough match; the answer says how far that went.
+ */
+/** The card's own name, where the item's name does not hold it: those are cut at 32 letters, and "2026 Pokemon Mega Evolution Asce" was the cheapest Charizard. */
+function cardOf(item: { name?: string | null; traits?: { trait: string; value: string }[] }): string | null {
+  const card = item.traits?.find((t) => /^card name$/i.test(t.trait.trim()))?.value.trim();
+  return card && !(item.name ?? "").toLowerCase().includes(card.toLowerCase()) ? card : null;
+}
+
+export async function ccSearch(opts: { fits?: (l: MeListing) => boolean; /** Whether the card's own name is what was asked for, and that name when it is somebody else's. */ whose?: (l: MeListing) => { own: boolean; other: string | null }; traits?: readonly TraitFilter[]; limit: number; signal: AbortSignal }): Promise<{ summary: string; block: Record<string, unknown> }> {
+  if (!opts.fits && !opts.traits?.length) {
+    const all = await ccMarket(CC_CARD_COLLECTIONS, opts.signal);
+    return { ...all, summary: `${all.summary}.` };
+  }
+  const reads = await Promise.allSettled(CC_CARD_COLLECTIONS.map((collection) => ccListings({ collection }, opts.signal)));
+  const good = reads.flatMap((r) => (r.status === "fulfilled" ? [r.value] : []));
+  if (!good.length) throw (reads[0] as PromiseRejectedResult).reason;
+  const all = good.flatMap((g) => g.listings).sort((a, b) => a.price - b.price);
+  const matched: { l: CcListing; name: string; card: string | null; own: boolean; other: string | null }[] = [];
+  let looked = 0;
+  let unnamed = 0;
+  while (looked < Math.min(all.length, NAMED_AT_MOST) && matched.filter((m) => m.other === null).length < opts.limit) {
+    const chunk = all.slice(looked, looked + NAMED_AT_ONCE);
+    const names = await getAssetNames(chunk.map((l) => l.mint), { signal: opts.signal, traits: true }).then((r) => r.names, () => null);
+    if (!names) break;
+    looked += chunk.length;
+    for (const l of chunk) {
+      const item = names.get(l.mint);
+      if (!item?.name) {
+        unnamed++;
+        continue;
+      }
+      const row: MeListing = { tokenMint: l.mint, seller: l.seller, token: { name: item.name, attributes: (item.traits ?? []).map((t) => ({ trait_type: t.trait, value: t.value })) } };
+      if (traitFilterVerdict(row, opts.traits) === "match" && (!opts.fits || opts.fits(row))) matched.push({ l, name: item.name, card: cardOf(item), ...(opts.whose?.(row) ?? { own: false, other: null }) });
+    }
+  }
+  if (looked === 0 && all.length) throw new Error("no names could be read");
+  // A card that matches by itself comes before one from a deck named after it.
+  // "PSA 9" is nobody's name, and there the price alone decides.
+  const somebody = matched.some((m) => m.own);
+  const titleOnly = (m: { other: string | null }): boolean => somebody && m.other !== null;
+  matched.sort((a, b) => Number(titleOnly(a)) - Number(titleOnly(b)));
+  const front = matched.slice(0, CHECKED);
+  const { of } = await standing(front.map((m) => m.l), opts.signal);
+  const live = front.filter((m) => of(m.l) !== "gone");
+  const missing = good.length < CC_CARD_COLLECTIONS.length;
+  const whole = looked >= all.length && !unnamed && !missing;
+  const reach = whole ? `all ${all.length} listings there` : `the ${looked} cheapest of ${all.length} listings there`;
+  const best = live[0];
+  return {
+    summary:
+      (best ? `Collector Crypt's own marketplace has a match from ${best.l.price} USDC${best.other === null ? "" : `, whose own name is "${best.other}"`}${of(best.l) === "unchecked" ? ", though whether its seller still has it was not checked" : ""}, looking through ${reach}` : `No match on Collector Crypt's own marketplace, looking through ${reach}`) +
+      (missing ? "; one of its two card collections could not be read just now" : "") +
+      ".",
+    block: {
+      listed: all.length,
+      lookedThrough: looked,
+      ...(unnamed ? { unnamed } : {}),
+      matched: matched.length - (front.length - live.length),
+      ...(front.length > live.length ? { leftOut: front.length - live.length } : {}),
+      currency: "USDC",
+      priceIs: "no-marketplace-fee-on-top",
+      listings: live.slice(0, opts.limit).map(({ l, name, card, other }) => ({ price: l.price, mint: l.mint, name, ...(card ? { card } : {}), ...(titleOnly({ other }) ? { matchedTitleOnly: true } : {}), seller: l.seller, listedAt: l.listedAt, ...(of(l) === "unchecked" ? { sellerChecked: false } : {}) })),
+      note:
+        "Listings on Collector Crypt's marketplace program, read from the chain with no key and named by the asset index, cheapest first. One marked matchedTitleOnly matched in the set or deck title around the card, and comes last. " +
+        (whole ? "" : "Dearer listings were not looked through, so a match can be missing. ") +
+        "Whether an item is locked, or the marketplace paused, was not checked.",
+      stale: good.some((g) => g.stale),
+      readAt: good.map((g) => g.readAt).sort()[0]!,
     },
   };
 }
@@ -181,7 +298,7 @@ export async function ccWallet(read: CcListings): Promise<{ summary: string; blo
   const count = { live: states.filter((s) => s === "held").length, liveUnchecked: states.filter((s) => s === "unchecked").length, itemGone: states.filter((s) => s === "gone").length };
   const shown = rows.map((l, i) => ({ l, state: states[i]! })).filter((r) => r.state !== "gone");
   return {
-    summary: `; ${count.live} listed for sale on Collector Crypt's own marketplace${count.liveUnchecked ? `, and ${count.liveUnchecked} listing(s) there whose item was not checked` : ""}${read.stale ? ` (as of ${read.readAt})` : ""}`,
+    summary: `; ${rows.length ? `${count.live} listed` : "an unknown number"} for sale on Collector Crypt's own marketplace${read.unread ? ` (${read.unread} listing(s) there could not be read)` : ""}${count.liveUnchecked ? `, and ${count.liveUnchecked} listing(s) there whose item was not checked` : ""}${read.stale ? ` (as of ${read.readAt})` : ""}`,
     block: {
       ...count,
       ...(read.unread ? { unread: read.unread } : {}),

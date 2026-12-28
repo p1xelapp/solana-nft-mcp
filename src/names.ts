@@ -22,9 +22,11 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import * as me from "./sources/magiceden.js";
 import { findByName, type NameMatch } from "./market.js";
-import { searchRegistry } from "./registry.js";
+import { ANOTHERS_SYMBOL, namedRunTogether, REGISTRY, searchRegistry, type RegistryEntry } from "./registry.js";
 import { clean } from "./lib/untrusted.js";
-import { collectionNameKey, isCollectionSymbol } from "./lib/shapes.js";
+import { collectionNameKey, isCollectionSymbol, runTogetherKey } from "./lib/shapes.js";
+import type { Wording } from "./lib/errors.js";
+import { runDetached } from "./lib/context.js";
 
 export { collectionNameKey };
 
@@ -34,7 +36,10 @@ interface Snapshot {
   complete: boolean;
   /** True when the walk stopped at Magic Eden's offset ceiling rather than at the end of the catalogue. */
   atVenuePagingLimit?: boolean;
-  collections: { s: string; n: string; b: number }[];
+  /** How many rows are kept from earlier lists, because Magic Eden's own stops before them. */
+  fromEarlier?: number;
+  /** `o` is the date of the list a kept row was last on. */
+  collections: { s: string; n: string; b: number; o?: string }[];
 }
 
 /**
@@ -61,6 +66,40 @@ function loadSnapshot(): Snapshot | null {
   return snapshot;
 }
 
+/** The snapshot as it is searched: symbols that obey the grammar, names cleaned. Built once, because the snapshot does not change while the server runs. */
+let snapshotIndex: { symbol: string; name: string; isBadged: boolean; layer: "snapshot" }[] | null = null;
+function indexOf(snap: Snapshot) {
+  // The bundled snapshot is a captured venue payload, so it gets the same
+  // boundary treatment as a live directory read: a "symbol" that does not
+  // obey the symbol grammar is not an identifier and is dropped, and a name
+  // is neutralised and capped before it can be indexed, scored or returned.
+  snapshotIndex ??= snap.collections
+    .filter((c) => c && isCollectionSymbol(c.s))
+    .map((c) => ({ symbol: c.s, name: clean(c.n ?? "").slice(0, 120), isBadged: c.b === 1, layer: "snapshot" as const }));
+  return snapshotIndex;
+}
+
+/** Symbols with a capital letter in them, by their small-letter form; null when two share it. */
+let capitalised: Map<string, string | null> | null = null;
+/**
+ * A symbol the way the directory spells it. Asked for in small letters always,
+ * 550 of its symbols ("MajorFrog") were asked for by a name it does not hold.
+ */
+export function directorySpelling(symbol: string): string {
+  if (nameForSymbol(symbol) !== null) return symbol;
+  const small = symbol.toLowerCase();
+  if (nameForSymbol(small) !== null) return small;
+  if (!capitalised) {
+    capitalised = new Map();
+    for (const c of loadSnapshot()?.collections ?? []) {
+      if (!c || !isCollectionSymbol(c.s) || c.s === c.s.toLowerCase()) continue;
+      const k = c.s.toLowerCase();
+      capitalised.set(k, capitalised.has(k) ? null : c.s);
+    }
+  }
+  return capitalised.get(small) ?? small;
+}
+
 /**
  * The directory's own name for a symbol.
  *
@@ -78,6 +117,8 @@ export function nameForSymbol(symbol: string): string | null {
     const snap = loadSnapshot();
     symbolNames = new Map();
     for (const c of snap?.collections ?? []) if (c?.s && c?.n) symbolNames.set(c.s, c.n);
+    // Those past the venue's limit that the registry holds.
+    for (const e of REGISTRY) if (e.meSymbol && !symbolNames.has(e.meSymbol)) symbolNames.set(e.meSymbol, e.name);
   }
   const raw = symbolNames.get(symbol);
   return raw ? clean(raw) : null;
@@ -108,10 +149,13 @@ function warmLive(): boolean {
   // The offline suite must stay offline; a background walk started by a
   // pure-logic search would be the one network call nobody asked for.
   if (process.env.SOLANA_NFT_MCP_OFFLINE === "1") return false;
-  liveWarming = me
-    .collectionsIndex(LIVE_PAGES)
+  liveWarming = runDetached(() => me.collectionsIndex(LIVE_PAGES))
     .then((r) => {
-      liveReady = r;
+      // The venue lists more collections every month. A walk that ends with
+      // under half of the bundled count is a list cut short, however cleanly
+      // it ended, and it must not vouch that a name is missing.
+      const known = loadSnapshot()?.collections.length ?? 0;
+      liveReady = r.collections.length * 2 < known ? { ...r, partial: true } : r;
       liveReadyAt = Date.now();
       liveWarming = null;
       // The name-to-symbol index is built once and cached; a fresh live layer
@@ -226,8 +270,28 @@ export interface CloseSpelling {
  * anything that matched what the person actually typed, so a correction can
  * never be mistaken for a match.
  */
+type SpellingEntry = { symbol: string; name: string; isBadged?: boolean; layer?: "snapshot" | "live" };
+/** The spellings of each entry, worked out once: a name nothing matched took seconds on a busy computer. */
+const spellings = new WeakMap<SpellingEntry, { nSymbol: string; nName: string; tokens: string[] }>();
+function spellingOf(c: SpellingEntry): { nSymbol: string; nName: string; tokens: string[] } {
+  let s = spellings.get(c);
+  if (s) return s;
+  const nSymbol = normaliseName(c.symbol);
+  const nName = normaliseName(c.name ?? "");
+  s = { nSymbol, nName, tokens: [...new Set([...tokensOf(nSymbol), ...tokensOf(nName)])] };
+  spellings.set(c, s);
+  return s;
+}
+
+/** The live directory in the form the spelling fallback searches, kept as long as that read is. */
+let liveIndex: { from: me.CollectionsIndexRead; rows: SpellingEntry[] } | null = null;
+function liveEntries(read: me.CollectionsIndexRead): SpellingEntry[] {
+  if (liveIndex?.from !== read) liveIndex = { from: read, rows: read.collections.map((c) => ({ symbol: c.symbol, name: c.name ?? "", isBadged: c.isBadged, layer: "live" as const })) };
+  return liveIndex.rows;
+}
+
 export function closeSpellings(
-  index: { symbol: string; name: string; isBadged?: boolean; layer?: "snapshot" | "live" }[],
+  index: SpellingEntry[],
   query: string,
   limit = 5,
 ): CloseSpelling[] {
@@ -237,8 +301,7 @@ export function closeSpellings(
   const ranked: { whole: boolean; nameLength: number; hit: CloseSpelling }[] = [];
   for (const c of index) {
     if (!c || typeof c.symbol !== "string" || !c.symbol) continue;
-    const nSymbol = normaliseName(c.symbol);
-    const nName = normaliseName(c.name ?? "");
+    const { nSymbol, nName, tokens: candidateTokens } = spellingOf(c);
     // Whole-string first: "claynosaurs" against "claynosaurz".
     let distance = Math.min(
       boundedDamerau(q, nSymbol, MAX_EDITS),
@@ -253,7 +316,6 @@ export function closeSpellings(
       // Token by token: "mad ladz" against the tokens of "mad_lads". Every
       // query token has to find a partner, or this is a different collection
       // rather than a misspelling of this one.
-      const candidateTokens = [...new Set([...tokensOf(nSymbol), ...tokensOf(nName)])];
       if (candidateTokens.length === 0) continue;
       let total = 0;
       let matchedAll = true;
@@ -439,9 +501,9 @@ export function symbolForCollectionName(name: string): SymbolFromDirectory | nul
   const distinct = symbolsForCollectionName(name);
   if (distinct.length !== 1) return null;
   const snap = loadSnapshot();
-  const inSnapshot = snap?.collections.some((row) => row.s === distinct[0] && nameKey(row.n) === nameKey(name));
+  const inSnapshot = snap?.collections.find((row) => row.s === distinct[0] && nameKey(row.n) === nameKey(name));
   const origin = inSnapshot
-    ? `the bundled directory snapshot${snap?.takenAt ? ` taken ${snap.takenAt}` : ""}`
+    ? `the bundled directory snapshot${snap?.takenAt ? ` taken ${inSnapshot.o ?? snap.takenAt}` : ""}`
     : `the live directory read ${liveReady?.cachedAt ?? "at an unrecorded time"}`;
   return {
     symbol: distinct[0]!,
@@ -451,6 +513,99 @@ export function symbolForCollectionName(name: string): SymbolFromDirectory | nul
   };
 }
 
+
+/**
+ * The bundled entry whose Magic Eden symbol this is: written on the entry, or
+ * the directory's own for that name. A nickname that happens to be spelled the
+ * same does not count: "sac" is Solana Alien Club's symbol, and was answered
+ * with Stoned Ape Crew's price.
+ */
+export function entryForSymbol(symbol: string): RegistryEntry | undefined {
+  const own = REGISTRY.filter((e) => e.meSymbol === symbol);
+  if (own.length > 0) return own.find((e) => e.coreCollection) ?? own[0];
+  const name = nameForSymbol(symbol);
+  if (name === null || symbolForCollectionName(name)?.symbol !== symbol) return undefined;
+  const key = nameKey(name);
+  const so = REGISTRY.filter((e) => !e.meSymbol && [e.name, ...(e.aliases ?? [])].some((n) => nameKey(n) === key));
+  return so.length === 1 ? so[0] : undefined;
+}
+
+/**
+ * The one bundled collection whose name was typed without its spaces. For
+ * "okaybears" the directory's nearest names were two copies ("anti_okaybears"),
+ * and the price tools asked Magic Eden for a symbol that does not exist. Text
+ * that is somebody else's symbol is that symbol.
+ */
+export function entryRunTogether(typed: string): RegistryEntry | undefined {
+  const key = runTogetherKey(typed);
+  if (key === "" || nameForSymbol(directorySpelling(typed.trim())) !== null) return undefined;
+  const so = REGISTRY.filter((e) => namedRunTogether(e, key));
+  if (so.length === 1) return so[0];
+  // "degod" is DeGods, unless the directory has a collection of just that name.
+  if (so.length > 1 || symbolsForCollectionName(typed).length > 0) return undefined;
+  const one = (k: string) => k.replace(/s?\|/, "|");
+  const near = REGISTRY.filter((e) => [e.name, e.meSymbol, ...(e.aliases ?? [])].some((n) => n !== undefined && one(runTogetherKey(n)) === one(key)));
+  return near.length === 1 ? near[0] : undefined;
+}
+
+/**
+ * What to say of a symbol Magic Eden has nothing for. "Matches nothing" was
+ * said of names its own directory holds, and of a name whose real symbol is
+ * one character away.
+ */
+export function unknownSymbol(symbol: string): Wording & { named: boolean } {
+  const name = nameForSymbol(symbol);
+  const snap = loadSnapshot();
+  const row = snap?.collections.find((c) => c.s === symbol);
+  const list = snap && row ? `the list of Magic Eden collections that comes with this server, taken ${row.o ?? snap.takenAt.slice(0, 10)}` : "this server's own list of well-known collections";
+  if (name !== null) return {
+    named: true,
+    headline: `${name} (${symbol}) is on ${list}, and Magic Eden gives no floor, listings or sales for it now.`,
+    next: "It may have left Magic Eden, or trade somewhere else. Pass one item's address to identify, or use search_collections to see others with a similar name.",
+  };
+  const so = symbolsForCollectionName(symbol).filter((s) => s !== symbol);
+  return {
+    named: false,
+    headline: me.SYMBOL_UNKNOWN_MESSAGE,
+    next: so.length > 0
+      ? `Its directory files ${so.length === 1 ? "a collection" : `${so.length} collections`} under that name with another symbol: ${so.slice(0, 3).join(", ")}${so.length > 3 ? ", and more" : ""}.`
+      : "search_collections resolves a plain name to a Magic Eden symbol; identify() works out what any other identifier is.",
+  };
+}
+
+/**
+ * What to say when a nickname, or a spelling that is not quite the symbol, was
+ * taken for a bundled entry: a copy can pick "mad_lads_". Null when what was
+ * typed is the entry's own name, id, symbol or slug.
+ */
+export function readAsNote(typed: string, entry: Pick<RegistryEntry, "id" | "name" | "aliases" | "meSymbol" | "openseaSlug">): string | null {
+  const t = typed.trim();
+  const other = ANOTHERS_SYMBOL.get(nameKey(t));
+  if ((!other || other.symbol === entry.meSymbol) && ([entry.id, entry.meSymbol, entry.openseaSlug].includes(t) || nameForSymbol(t) !== null)) return null;
+  const named = `${entry.name}${entry.meSymbol ? ` (${entry.meSymbol} on Magic Eden)` : ""}`;
+  const said = nameKey(t) === nameKey(entry.name) ? `This is ${named}.` : `"${clean(t).slice(0, 80)}" was read as ${named}.`;
+  if (other && other.symbol !== entry.meSymbol) return `${said} Another collection there, ${other.name}, has the symbol "${other.symbol}": for that one, paste https://magiceden.io/marketplace/${other.symbol} as the collection.`;
+  // The well-known one is meant far more often, and a copy can file the same name.
+  const filed = namedRunTogether(entry, runTogetherKey(t)) || nameKey(t) === nameKey(entry.name) || (entry.aliases ?? []).some((a) => nameKey(a) === nameKey(t)) ? symbolsForCollectionName(t).filter((s) => s !== entry.meSymbol) : [];
+  if (filed.length > 0 && !entry.id.startsWith("candy-")) return `${said} Magic Eden files ${filed.length === 1 ? "another collection" : `${filed.length} other collections`} under that name (${filed.slice(0, 3).join(", ")}), which can be a copy: pass that symbol only if it is the one meant.`;
+  return /^[A-Za-z0-9.-]*_[A-Za-z0-9_.-]*$/.test(t) || (isCollectionSymbol(t) && nameKey(t) !== nameKey(entry.name) && !(entry.aliases ?? []).some((a) => nameKey(a) === nameKey(t))) ? `${said} If you mean a collection whose symbol is exactly "${t}", paste its Magic Eden page.` : null;
+}
+
+/**
+ * One word can be one collection's symbol and another's name: "heroes" is the
+ * symbol of Just Heroes, and a collection called Heroes has another. The price
+ * tools read the symbol and identify the name, so each names the other one.
+ */
+export function otherOfThisWord(typed: string, used: string | null): string | null {
+  const t = typed.trim();
+  const symbol = nameForSymbol(t) !== null ? t : t.toLowerCase();
+  const owner = nameForSymbol(symbol);
+  if (used === null || owner === null || nameKey(owner) === nameKey(t)) return null;
+  if (used !== symbol) return `"${symbol}" is also the symbol of another collection, ${owner}: for that one, paste https://magiceden.io/marketplace/${symbol} as the collection.`;
+  const named = symbolsForCollectionName(t).filter((s) => s !== symbol);
+  if (named.length === 0) return null;
+  return `"${symbol}" was read as the symbol of ${owner}. ${named.length === 1 ? "Another collection is" : `${named.length} other collections are`} called exactly that (${named.slice(0, 3).join(", ")}${named.length > 3 ? ", and more" : ""}): pass ${named.length === 1 ? "that symbol if that is the one meant" : "the symbol of the one meant"}.`;
+}
 
 const toMatches = (hits: NameMatch[], layer: "snapshot" | "live") =>
   hits.map((h) => ({ symbol: h.symbol, name: h.name || null, badged: h.isBadged, score: h.score, reason: h.why, layer }));
@@ -472,23 +627,17 @@ export function resolveName(query: string, limit = 8): NameResolution {
 
   // The same entries the layers above scored, kept for the spelling fallback
   // with the layer they came from so a correction cites its own source.
-  let fuzzyIndex: { symbol: string; name: string; isBadged?: boolean; layer?: "snapshot" | "live" }[] = [];
+  let fuzzyIndex: SpellingEntry[] = [];
   const snap = loadSnapshot();
   // A snapshot taken at the venue's paging ceiling is not the catalogue, even
   // when the file says complete: both flags have to agree.
   const snapshotComplete = snap ? layerComplete(snap.complete !== true, snap.atVenuePagingLimit === true) : null;
   if (snap) {
-    // The bundled snapshot is a captured venue payload, so it gets the same
-    // boundary treatment as a live directory read: a "symbol" that does not
-    // obey the symbol grammar is not an identifier and is dropped, and a name
-    // is neutralised and capped before it can be indexed, scored or returned.
-    const index = snap.collections
-      .filter((c) => c && isCollectionSymbol(c.s))
-      .map((c) => ({ symbol: c.s, name: clean(c.n ?? "").slice(0, 120), isBadged: c.b === 1 }));
+    const index = indexOf(snap);
     out.push(...toMatches(findByName(index, q).slice(0, limit), "snapshot"));
-    fuzzyIndex = index.map((c) => ({ ...c, layer: "snapshot" as const }));
+    fuzzyIndex = index;
     searched.push(
-      `Magic Eden directory snapshot (${snap.count.toLocaleString("en-US")} collections, taken ${snap.takenAt.slice(0, 10)}${snapshotComplete ? "" : ", short of the full catalogue"})`,
+      `Magic Eden directory snapshot (${snap.count.toLocaleString("en-US")} collections, taken ${snap.takenAt.slice(0, 10)}${snap.fromEarlier ? `, ${snap.fromEarlier.toLocaleString("en-US")} of them on earlier lists only` : ""}${snapshotComplete ? "" : ", short of the full catalogue"})`,
     );
   } else {
     notSearched.push("bundled directory snapshot (file missing from this install)");
@@ -499,7 +648,7 @@ export function resolveName(query: string, limit = 8): NameResolution {
   if (liveReady) {
     liveCompleteLayer = layerComplete(liveReady.partial, liveReady.atVenuePagingLimit);
     out.push(...toMatches(findByName(liveReady.collections, q).slice(0, limit), "live"));
-    fuzzyIndex = fuzzyIndex.concat(liveReady.collections.map((c) => ({ symbol: c.symbol, name: c.name ?? "", isBadged: c.isBadged, layer: "live" as const })));
+    fuzzyIndex = fuzzyIndex.concat(liveEntries(liveReady));
     searched.push(
       `Magic Eden live directory (${liveReady.collections.length.toLocaleString("en-US")} collections, read ${liveReady.cachedAt.slice(0, 16)}Z` +
         (liveCompleteLayer ? "" : ", short of the full catalogue") +

@@ -221,6 +221,7 @@ async function startServer(preloadRel, extraEnv = {}) {
       const homoglyph = await s.call("identify", { query: "C\u0430ndy Digital" });
       assert.equal(homoglyph.data.kind, "ambiguous");
       assert.ok(homoglyph.data.summary.length < 900, `summary too long: ${homoglyph.data.summary.length}`);
+      assert.match(homoglyph.data.summary, /^This name is written with letters from another alphabet/, "the warning comes before the near names");
       assert.ok(typeof homoglyph.data.followUpQuestion === "string" && homoglyph.data.followUpQuestion.includes("?"));
       assert.ok(typeof homoglyph.data.spellingWarning === "string", "disguised spelling warning preserved");
     });

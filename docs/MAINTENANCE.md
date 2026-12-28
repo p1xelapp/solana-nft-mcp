@@ -18,8 +18,19 @@ page answers those three for each one.
 | **OpenSea API** - v2 changes shape or retires a path | Same shape guards as Magic Eden, plus a stats block with no usable numbers is treated as a shape change | The OpenSea half of a cross-marketplace answer is absent and named; Magic Eden answers alone | Fix `src/sources/opensea.ts`; ~1-2 hours | Medium |
 | **The Metaplex Core account layout or the TransferV1 discriminator** - a program upgrade moves a field or renumbers an instruction | Discriminators are pinned in `src/sources/solana.ts` (AssetV1 = 1, CollectionV1 = 5, TransferV1 = 14) and a decode that does not match the pin refuses rather than guessing | "That account does not decode as a Metaplex Core asset" - the one failure mode this project refuses to paper over, because a mis-decoded byte is a confident wrong owner | Re-derive the layout against the current program and update the decoder in `src/sources/solana.ts` plus `src/lib/coreplugins.ts`; half a day, and it is the highest-care change in the repo | Low - but the highest cost if missed |
 | **The bundled collection snapshot** - it ages, and new collections are invisible to it | Every name answer reports the snapshot's date, its size, and whether it covers the whole catalogue; a miss carries `directoryComplete: false` and says so | "No collection by that name in the layers searched" - explicitly not "it does not exist", with the layers and their dates listed | Re-run `npm run snapshot`, commit the new `data/me-collections.json.gz`; ~15 minutes plus the walk | High - it ages every day by design, which is why the live layer exists behind it |
+| **The well-known collections** Magic Eden's directory leaves out - one is renamed, closed or moved, or a nickname used here becomes another collection's symbol | `node scripts/known-collections.mjs --check` compares every row with the items listed today, and `node scripts/alias-symbols.mjs` asks for every nickname | The older name or address until a row is corrected; a nickname that is somebody else's symbol says what it was read as | Run both before a release; correct the row, or add the nickname to `ANOTHERS_SYMBOL` in `src/registry.ts` | Low |
+| **The bundled Candy list** - Candy puts out a new drop, closes a collection, or moves to a new key | Name searches also read the chain's own list under Candy's key. A collection that is not in the bundled list is called Candy's only when a transaction is found in which that key signed an item into it. A listed collection missing from the chain's list is looked up by itself before the list is doubted. The weekly check compares the two | A new drop is found by name on the day it is minted, with the transaction that proves it; without one it is "unverified" | `npm run data:candy` adds what the key signed for, rebuilds `data/issuers.json` and reads when each new one was released, and the day it appeared on Solana, into `data/first-days.json`; it prints what it leaves out. A new key is added to `data/issuers.json` by hand, with the transaction that handed it over | High - every drop |
 | **Node and the MCP SDK** - a major Node release, or an SDK protocol change | `npm test` runs a real client handshake against the built server (`test/protocol.mjs`); the engines field pins the floor at Node 22 and CI runs the suite on 22 and 24 | A client that cannot connect at all, or an older client that still works because every result carries both structured and text content | Bump the SDK, run the suite, fix whatever the handshake test names; ~1-2 hours | Medium |
 | **Dependabot** - dependency advisories and version bumps | Weekly batched pull requests with a cooldown; CI runs the full suite on each | Nothing - this never reaches a user directly | Merge what passes; treat a major bump as its own task with the suite as the gate; minutes per batch | High by design |
+
+## Dates to act on
+
+| By | What | Do |
+| --- | --- | --- |
+| January 2027 | Solana's node software 5.0 stops serving 31 kinds of read. A node that drops one is passed over for the next, and `get_source_status` shows which answers | When the weekly check reports "Method not found", look for a public endpoint that still serves that read and add it in `src/sources/solana.ts` |
+| Late January 2027 | Fixes for version 1 of the MCP SDK end | Move to version 2 and keep answering the 2025-11-25 protocol |
+| January 2027 | npm tokens that skip two-factor sign-in can no longer publish | Publish by hand, or from a workflow with trusted publishing |
+| 30 April 2027 | Support for Node 22 ends | Raise the floor in `engines` and drop 22 from CI |
 
 ## Questions that can still go wrong
 
@@ -28,12 +39,12 @@ keeps an honest answer honest.
 
 | The question | What the server returns today | How to say it |
 | --- | --- | --- |
-| **A collection that only trades on Tensor** | Magic Eden and OpenSea both report no such collection; the chain still answers for supply and ownership if a Core address is known | "Neither marketplace this server reads lists it. It may trade on Tensor, which is not wired here - absence in these two is not absence from the market." |
+| **A collection that only trades on Tensor** | Its fixed-price Tensor listings are read from the chain, for a Core collection of up to 37,000 items or an older one of up to 20,000. Tensor's recent sales are read for Core collections only. Its bids and pools are not read, and the answer says so | "Magic Eden and OpenSea do not list it. Here is what is for sale on Tensor, read from the chain. Tensor's bids and pools cannot be read here, so there may be more." |
 | **A collection only on OpenSea, when key issue failed** | The OpenSea half is absent and named, with the reason and the retry window | "OpenSea could not be read for this - no key could be issued today. Chain and Magic Eden answers stand; the OpenSea figure is missing, not zero." |
 | **A brand-new collection in no directory yet** | `searched` lists every layer and its date; `directoryComplete` says whether any layer was the full catalogue | "Nothing by that name in the layers read, the newest of which is from <date>. A mint address from one of its items finds it straight from the chain instead." |
 | **A dead collection with no sales for years** | Supply and ownership answer from the chain; floor and recent sales come back empty with the feed named | "The chain still knows it. Nobody has listed or sold one on the marketplaces read, so there is no floor - no price, rather than a price of zero." |
 | **A name shared by a real and a fake collection** | Both are returned, flagged in `lookalikes`, with the warning sentence and each entry's badge status | "Several collections carry nearly the same name; fakes imitate popular names. Prefer the badged one or confirm the collection address from the project's official channel." |
-| **A compressed NFT's history** | Current state via the asset index when it is available; no byte-level ownership history, because there is no account to read | "Ownership history at this depth is a Metaplex Core answer. For a compressed item the index can say who holds it now, not the chain of transfers." |
+| **A compressed NFT's history** | Read from its transactions, which the asset index lists. With the index down there is no other list of them, and the answer says that the history could not be read | "A compressed item has no account of its own, so its history depends on one free index. That index is not answering just now. Ask again in a few minutes." |
 | **A card that was burned** | The account read fails or returns no owner; an opened Candy pack is returned to the issuer, not burned, and the glossary says so | "The asset account no longer holds an owner. For a Candy pack that usually means it was opened and returned to the issuer, not destroyed - check the provenance timeline before calling it burned." |
 | **A wallet with 10,000 items** | Pages are walked to a bounded ceiling; anything past it sets `truncated: true` with the reason, and counts say what they cover | "This covers the first N items the feed returned, not the whole wallet - the totals below are for that slice, and the wallet holds more." |
 | **A marketplace returning stale or wrong data** | A failed refresh serves the previous value labelled `stale` with its read time; two marketplaces that disagree are reported side by side and never averaged | "Magic Eden and OpenSea disagree on this, and they are quoted in different currencies. Here is each one with its marketplace and read time; this server will not merge them into one number." |
@@ -54,7 +65,7 @@ Three signals, none of which need you to remember to look:
 
 - **The weekly live check** (`.github/workflows/live-check.yml`, Mondays 15:00 UTC) opens or updates one issue titled "Live source check: a source is not answering" whenever a source fails or degrades, and pings the `LIVE_CHECK_WEBHOOK` repository secret if you set one to a Discord webhook. Close the issue when a run is green again.
 - **Dependabot** batches dependency bumps weekly; CI runs the full suite on each.
-- **Users see it too.** At startup the server asks the npm registry once and prints one line if a newer version is published; `get_source_status` reports the same in its `update` field, so an assistant can tell them. Every answer already names its source and read time, and every miss names the layer that missed, so a stale directory or a dead marketplace reads as exactly that.
+- **Users see it too.** At startup the server asks the npm registry once and prints one line if a newer version is published; `get_source_status` reports the same in its `update` field, so an assistant can tell them. The weekly check also reads the fields that prices and sales are built from: a renamed field answers normally and would otherwise read as "no sales". Every answer already names its source and read time, and every miss names the layer that missed, so a stale directory or a dead marketplace reads as exactly that.
 
 ## Files that are not code
 
@@ -77,7 +88,7 @@ Three signals, none of which need you to remember to look:
 
 ## MCP protocol migration
 
-The 1.19.0 stdio entry uses SDK v1. In a built checkout, run
+The stdio entry uses SDK v1. In a built checkout, run
 `node test/stdio-clients.mjs` for the June and November 2025 handshakes.
 Each client lists descriptors before making calls. This matters because the
 SDK caches output validators during discovery and checks structured errors too.

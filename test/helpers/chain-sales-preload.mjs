@@ -18,6 +18,7 @@
  * history with null, as a node that does not hold it does. An account nobody
  * saved is an error, never an invented "no account".
  */
+import "./endpoint-probes.mjs";
 import os from "node:os";
 import fs from "node:fs";
 import path from "node:path";

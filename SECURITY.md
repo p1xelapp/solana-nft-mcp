@@ -55,6 +55,17 @@ Error text the MCP SDK writes itself (a bad argument, an unknown method) is
 capped at 2,000 characters and redacted on its way out, and a tool call whose
 arguments hold more than 512 elements is refused before validation walks them.
 
+People paste secrets by mistake. Every tool call is checked for a wallet's private
+key, a recovery phrase and an API key before its arguments are read, and one that
+holds any is refused: nothing is sent, the text is not repeated, and the answer
+says to move what the wallet holds. A private key is told from a transaction
+signature by deriving its public half, so an ordinary signature is
+refused only where the text itself calls it a private key.
+The check knows the usual ways of writing these, among them keys split over lines
+or in hexadecimal, a seed as 32 numbers and phrases without spaces. It does not
+know every way, a key cut into pieces for one. It cannot take back what was typed:
+the chat itself already has it, and the answer says that too.
+
 Links are relayed only as ordinary public https pages on the standard port:
 an address literal, a non-standard port, a local name or one of the known
 wildcard names that resolve to this machine, a look-alike international domain,

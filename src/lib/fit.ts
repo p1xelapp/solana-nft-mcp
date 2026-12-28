@@ -18,9 +18,6 @@
  * one item but cannot ask for an item they were never told exists.
  */
 
-/** Roughly four characters to the token, which is the usual working figure. */
-export const CLIENT_TOKEN_CEILING = 25_000;
-
 /**
  * The budget one answer may spend.
  *

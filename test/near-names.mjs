@@ -10,6 +10,11 @@ globalThis.fetch = async (url) => {
   if (at.hostname === "api-mainnet.magiceden.dev") {
     const known = /^\/v2\/collections\/(mad_lads|plads|super-popular-world)\/stats$/.exec(at.pathname);
     if (known) return new Response(JSON.stringify({ symbol: known[1], floorPrice: 9e9, listedCount: 100 }), { status: 200 });
+    // Two that only the venue knows: one goes by the name asked for, one by another.
+    const [, , , symbol, what] = at.pathname.split("/");
+    const named = { thugbirdz_babies: "Thugbirdz Babies", thugbirdz_elders: "The Smeagols", thugbirdz: "Thugbirdz", transdimensional_fox_federation: "Transdimensional Fox Federation", stoned_ape_crew: "Stoned Ape Crew" }[symbol];
+    if (named && what === "stats") return new Response(JSON.stringify({ symbol, floorPrice: 1e9, listedCount: 5 }), { status: 200 });
+    if (named && what === "listings") return new Response(JSON.stringify([{ tokenMint: "1".repeat(32), price: 1, token: { name: `${named} #7`, collectionName: named } }]), { status: 200 });
     return new Response(JSON.stringify({ msg: "not found" }), { status: 404 });
   }
   throw new Error("network denied by the test");
@@ -20,10 +25,10 @@ let failed = 0;
 const check = async (what, fn) => { try { await fn(); console.log(`  ok  ${what}`); } catch (e) { failed++; console.log(`  FAIL ${what}\n       ${String(e.message).slice(0, 400)}`); } };
 
 await check("a drop that has not minted is not said to match its neighbours", async () => {
-  const r = await identify("2026 MLB Postseason ICONs");
+  const r = await identify("2026 MLB Rainout ICONs");
   assert.doesNotMatch(r.summary, /matches \d+/);
-  assert.match(r.summary, /No exact match for "2026 MLB Postseason ICONs"/);
-  assert.match(r.summary, /"postseason"/);
+  assert.match(r.summary, /No exact match for "2026 MLB Rainout ICONs"/);
+  assert.match(r.summary, /"rainout"/);
   assert.match(r.summary, /not minted yet/);
 });
 await check("a name several collections really share still lists them as matches", async () => {
@@ -31,11 +36,11 @@ await check("a name several collections really share still lists them as matches
   assert.strictEqual(r.kind, "ambiguous");
   assert.match(r.summary, /matches \d+ collections/);
 });
-for (const q of ["postseason icons", "absolute batman #99", "detective comics 27"]) {
+for (const q of ["rainout icons", "absolute batman #99", "detective comics 27"]) {
   await check(`"${q}": entries that only share a word are not called matches`, async () => {
     const r = await identify(q);
     assert.doesNotMatch(r.summary, /matches \d+/);
-    assert.match(r.summary, /No exact match for .* does not contain "(postseason|99|27)"/);
+    assert.match(r.summary, /No exact match for .* does not contain "(rainout|99|27)"/);
     if (/\d/.test(q)) assert.match(r.summary, /one item's serial/);
   });
 }
@@ -67,7 +72,7 @@ await check("no bundled name is missed in the plural, or matched by another issu
   const plural = [], number = [];
   for (const n of names) {
     assert.deepStrictEqual(wordsMissingFrom(n, n), []);
-    for (const w of n.match(/[A-Za-z]{4,}/g) ?? []) {
+    for (const w of n.match(/\b[A-Za-z]{4,}\b/g) ?? []) {
       if (/[^s]s$/i.test(w)) continue;
       const p = /(s|x|ch|sh)$/i.test(w) ? `${w}es` : /[^aeiou]y$/i.test(w) ? `${w.slice(0, -1)}ies` : `${w}s`;
       if (wordsMissingFrom(n.replace(w, p), n).length) plural.push(p);
@@ -123,9 +128,57 @@ await check("a year the collection does not carry is not taken for a serial, and
   assert.match(r.summary, /^This may not be the one you mean: its name does not contain "2027"/);
   assert.match(r.summary, /list of collections was not read whole/);
 });
+// Magic Eden lists 30,000 collections and stops, so the directory lacks some of the busiest.
+for (const [q, symbol] of [["Transdimensional Fox Federation", "transdimensional_fox_federation"], ["tFF", "transdimensional_fox_federation"], ["Stoned Ape Crew", "stoned_ape_crew"], ["thugbirdz", "thugbirdz"]]) {
+  await check(`"${q}": a well-known collection past the directory's end is found`, async () => {
+    const r = await identify(q);
+    assert.strictEqual(r.identifiers.meSymbol, symbol, r.summary);
+    assert.doesNotMatch(r.summary, /No exact match|may not be the one|Famous Fox/);
+  });
+}
+await check("a collection only the marketplace knows is not hidden by a bundled one that lacks a word", async () => {
+  const r = await identify("Thugbirdz Babies");
+  assert.strictEqual(r.identifiers.meSymbol, "thugbirdz_babies", r.summary);
+  assert.doesNotMatch(r.summary, /may not be the one/);
+});
+await check("a symbol that spells the name and goes by another is offered, not adopted", async () => {
+  const r = await identify("Thugbirdz Elders");
+  assert.match(r.summary, /under the symbol "thugbirdz_elders", which spells this name, but an item listed there is called "The Smeagols"/);
+  assert.notStrictEqual(r.identifiers.meSymbol, "thugbirdz_elders");
+  // Control: a name nobody has says nothing of the kind.
+  assert.doesNotMatch((await identify("Thugbirdz Grandpas")).summary, /which spells this name/);
+});
+await check("a well-known collection of another chain is named as that, before what borrows its name", async () => {
+  for (const q of ["Pudgy Penguins", "the pudgy penguins", "pudgypenguins", "Pudgy Penguins floor price"]) assert.match((await identify(q)).summary, /^The well-known Pudgy Penguins is an Ethereum collection, and this server reads Solana only\./, q);
+  const birds = await identify("Moonbirds");
+  assert.match(birds.summary, /^The well-known Moonbirds is an Ethereum collection.*Solana collections use the name too/);
+  assert.strictEqual(birds.confidence, "low");
+  assert.match((await identify("nodemonkes")).summary, /^The well-known NodeMonkes is a Bitcoin collection/);
+  // Controls: a longer name is somebody else's, and a Solana collection is itself.
+  for (const q of ["ai moonbirds", "Mad Lads", "Pesky Penguins", "y00ts", "DeGods"]) assert.doesNotMatch((await identify(q)).summary, /reads Solana only/, q);
+});
+await check("a printed card game leads to the collection whose items stand for its cards", async () => {
+  for (const q of ["one piece cards", "Yu-Gi-Oh", "pok\u00e9mon tcg", "graded pokemon"].slice(0, 3)) assert.match((await identify(q)).summary, /find_listings with symbol collector_crypt/, q);
+  assert.doesNotMatch((await identify("one piece of cake")).summary, /collector_crypt and the card/);
+});
+await check("the list of well-known collections holds what it says", async () => {
+  const { collections } = JSON.parse((await import("node:fs")).readFileSync(new URL("../data/known-collections.json", import.meta.url), "utf8"));
+  assert.ok(collections.length >= 60);
+  assert.strictEqual(new Set(collections.map((c) => c.s)).size, collections.length);
+  const withAddress = collections.filter((c) => c.m);
+  assert.strictEqual(new Set(withAddress.map((c) => c.m)).size, withAddress.length, "no address stands for two of them");
+  for (const c of collections) {
+    assert.match(c.s, /^[A-Za-z0-9_.-]{1,80}$/);
+    if (c.m) assert.match(c.m, /^[1-9A-HJ-NP-Za-km-z]{32,44}$/);
+    const e = REGISTRY.filter((x) => x.meSymbol === c.s);
+    assert.strictEqual(e.length, 1, `${c.s} is in the registry once`);
+  }
+  const names = REGISTRY.flatMap((e) => (e.wellKnown ? [e.name, ...(e.aliases ?? [])].map((n) => [n.toLowerCase(), e.id]) : []));
+  for (const [n, id] of names) assert.deepStrictEqual(REGISTRY.filter((e) => e.id !== id && [e.name, ...(e.aliases ?? [])].some((x) => x.toLowerCase() === n)).map((e) => e.id), [], `"${n}" means one collection`);
+});
 await check("which words count", () => {
   assert.deepStrictEqual(wordsMissingFrom("batman '89", "Batman 1989"), []);
-  assert.deepStrictEqual(wordsMissingFrom("2026 MLB Postseason ICONs", "2026 MLB All-Star Game ICONs"), ["postseason"]);
+  assert.deepStrictEqual(wordsMissingFrom("2026 MLB Rainout ICONs", "2026 MLB All-Star Game ICONs"), ["rainout"]);
   assert.deepStrictEqual(wordsMissingFrom("madlads NFT collection", "Mad Lads"), [], "spacing and filler words are not a difference");
   assert.deepStrictEqual(wordsMissingFrom("SMB Gen3", "SMB Gen2"), ["gen3"]);
   assert.deepStrictEqual(wordsMissingFrom("SMB gen 3", "SMB Gen3"), []);

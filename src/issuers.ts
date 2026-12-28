@@ -25,7 +25,7 @@
  */
 import { createRequire } from "node:module";
 
-import { knownVenueAccount } from "./sources/solana.js";
+import { itemSignedInto, knownVenueAccount } from "./sources/solana.js";
 
 interface IssuerRow {
   address: string;
@@ -51,6 +51,19 @@ const table: { derivedAt: string; issuers: IssuerRow[]; unreadable?: string[] } 
     return { derivedAt: "", issuers: [] };
   }
 })();
+
+/**
+ * Wallets with a known part to play that is neither an issuer's key nor a
+ * marketplace's escrow. The first holds thousands of cards, more than any
+ * collector, and "who holds the most" named it as one.
+ */
+const NAMED_WALLETS = new Map<string, string>([
+  [
+    "8nD7stModHb7crpUWq3Q1mwDxHmciDa2gbLwKcKp7v7f",
+    "the wallet that received the cards sold back in Candy's MLB ICON buyback (29 November to 11 December 2026). That comes from the buyback's own transactions, not from an announcement",
+  ],
+]);
+export const namedWallet = (address: string): string | null => NAMED_WALLETS.get(address) ?? null;
 
 /** The issuer a key is known for, from the dated table, or null. */
 export function knownIssuer(address: string): (IssuerRow & { derivedAt: string }) | null {
@@ -102,11 +115,12 @@ export function currentIssuerKeys(): { address: string; issuer: string }[] {
 /**
  * What a collection's update authority says about who issued it.
  *
- * issued: the key is in the table, the collection is one the table lists for
- *   it, and items have been minted into it.
+ * issued: the key is in the table, items have been minted into the
+ *   collection, and either the table lists the collection for that key or the
+ *   key was seen signing one of those items into it (`signedItem`).
  * no-items: the key is in the table and the collection has no items yet.
  * not-in-registry: the key is in the table and the collection has items, but
- *   the table does not list it.
+ *   the table does not list it and no such signature was seen.
  * unknown-key: the key is not in the table.
  */
 export type IssuerVerdict = "issued" | "no-items" | "not-in-registry" | "unknown-key";
@@ -119,6 +133,10 @@ export interface CollectionIssuer {
   keyKnownAs: string | null;
   updateAuthority: string;
   numMinted: number | null;
+  /** Present when the verdict rests on a mint the key signed, for a collection newer than the table. */
+  signedItem?: { signature: string; at: string | null };
+  /** Present when the items could not be read, so no signature was looked for: that settles nothing either way. */
+  signatureUnread?: true;
   /** Present with no-items: the collection exists and nothing has been minted into it. */
   label?: "no items yet";
   note: string;
@@ -142,14 +160,16 @@ export interface CollectionIssuer {
  *
  * So a collection is called an issuer's only when it has items AND is one of
  * the collections the table lists for that key. Anything else names the key
- * and says why that is not a verdict.
+ * and says why that is not a verdict. collectionIssuerLive goes one step
+ * further for a collection the table lacks: it looks for the key's own
+ * signature on a mint, which cannot be borrowed.
  */
 export function collectionIssuer(collection: string, updateAuthority: string, numMinted: number | null): CollectionIssuer {
   const known = knownIssuer(updateAuthority);
   const minted = typeof numMinted === "number" && Number.isFinite(numMinted) ? numMinted : null;
   const base = { updateAuthority, numMinted: minted, keyKnownAs: known?.issuer ?? null };
   if (!known) {
-    return { ...base, verdict: "unknown-key", issuer: null, note: `Its update authority, ${updateAuthority}, is not a key in the bundled issuer table, so no issuer is named.` };
+    return { ...base, verdict: "unknown-key", issuer: null, note: `Its update authority, ${updateAuthority}, is not a key in the bundled issuer table, so no issuer is named.${handedOn(collection)}` };
   }
   const whose = `${known.issuer}'s ${known.former ? "former " : ""}key`;
   if (minted === null || minted === 0) {
@@ -182,6 +202,40 @@ export function collectionIssuer(collection: string, updateAuthority: string, nu
   };
 }
 
+/** For a collection the table lists under a key that no longer holds it. */
+function handedOn(collection: string): string {
+  const before = table.issuers.find((r) => Array.isArray(r.collectionAddresses) && r.collectionAddresses.includes(collection));
+  return before
+    ? ` The table lists this collection under ${before.issuer}'s key ${before.address} (derived ${table.derivedAt.slice(0, 10)}). Only the authority a collection has can pass it on, so it was ${before.issuer}'s then and has a new key since; whose the new key is, this server does not know.`
+    : "";
+}
+
+/**
+ * The verdict, with the chain asked once more when the only thing against a
+ * collection is that the bundled table is older than it. Never throws.
+ */
+export async function collectionIssuerLive(collection: string, updateAuthority: string, numMinted: number | null, opts: { deadlineMs?: number; signal?: AbortSignal } = {}): Promise<CollectionIssuer> {
+  const verdict = collectionIssuer(collection, updateAuthority, numMinted);
+  const known = knownIssuer(updateAuthority);
+  if (verdict.verdict !== "not-in-registry" || !known) return verdict;
+  const signedItem = await itemSignedInto(collection, updateAuthority, opts);
+  if (signedItem === "unread") return { ...verdict, signatureUnread: true, note: `${verdict.note} Whether the key signed an item into it, which would settle that, could not be read just now; ask again in a minute.` };
+  if (!signedItem) return verdict;
+  // A key its issuer has stopped using proves nothing it signed since.
+  if (known.former && known.formerAsOf && !(signedItem.at && signedItem.at.slice(0, 10) <= known.formerAsOf)) {
+    return { ...verdict, note: `${verdict.note} That key did sign an item into it${signedItem.at ? `, on ${signedItem.at.slice(0, 10)}` : ", on a date the endpoint did not give"}, but ${known.issuer} had stopped using it for its collections by ${known.formerAsOf}.` };
+  }
+  return {
+    ...verdict,
+    verdict: "issued",
+    issuer: known.issuer,
+    signedItem,
+    note:
+      `Issued by ${known.issuer}: its update authority is ${known.issuer}'s ${known.former ? "former " : ""}key, and that key itself signed an item into it${signedItem.at ? ` on ${signedItem.at.slice(0, 10)}` : ""} (transaction ${signedItem.signature}), which nobody else can do. ` +
+      `It has ${verdict.numMinted} item(s) and is newer than the ${known.collections} collection(s) the bundled table lists for that key (derived ${known.derivedAt.slice(0, 10)}).`,
+  };
+}
+
 /**
  * Where the chain's own list of a key's collections and the bundled registry
  * disagree.
@@ -204,7 +258,7 @@ export function discoveryDisagreements(
   const live = new Set(discovered.map((d) => d.address));
   for (const d of discovered) {
     if (d.numMinted === 0) noItemsYet.push(`${d.address} (${d.name})${registry.has(d.address) ? "" : ", not in the registry"}`);
-    else if (!registry.has(d.address)) problems.push(`${d.address} (${d.name}): ${d.numMinted} item(s) under ${authority} but not in the registry; confirm it is the issuer's and add it by hand`);
+    else if (!registry.has(d.address)) problems.push(`${d.address} (${d.name}): ${d.numMinted} item(s) under ${authority} but not in the registry; scripts/candy-registry.mjs adds it once it finds the key's own signature on one of its items`);
   }
   for (const a of registry) {
     if (!live.has(a)) problems.push(`${a}: in the registry, but the chain lists no collection under ${authority} at that address now`);
@@ -268,6 +322,8 @@ export function roleOf(
   }
   const venue = knownVenueAccount(address);
   if (venue) return { role: "venue-escrow", note: venue };
+  const named = namedWallet(address);
+  if (named) return { role: "wallet", note: `${named}. Not counted as a collector.` };
   const hint = known
     ? known.former
       ? `known as ${known.issuer}'s former key (seen as the update authority of the registered collections on ${known.lastSeenAsAuthority ?? "an earlier table date"}, of none as of ${known.derivedAt.slice(0, 10)})`

@@ -23,8 +23,9 @@
 
 import { createHash } from "node:crypto";
 import { CC_PROGRAMS } from "../lib/phygital.js";
-import { AbortedError, cached, originGate, readBoundedJson, OversizedBodyError, sleep, assertOnline, combineSignals, requireSecureEndpoint, retryAfterMs, pauseOrigin, originPauseLeftMs, plainReason, sourceName } from "../lib/http.js";
-import { ambientSignal, noteSourceUse, runWithSignal, withAmbient } from "../lib/context.js";
+import { AbortedError, attemptMs, cached, liveOrLast, noConnection, noteNoReply, noteReach, originGate, outOfTime, turnAt, readBoundedJson, OversizedBodyError, sleep, assertOnline, combineSignals, requireSecureEndpoint, retryAfterMs, pauseOrigin, originPauseLeftMs, plainReason, sourceName } from "../lib/http.js";
+import { noteAllowance, noteSent, untilRoomMs } from "../lib/allowance.js";
+import { ambientSignal, budgetLeftMs, noteSourceUse, runDetached, runWithSignal, withAmbient } from "../lib/context.js";
 import { clean, inspectUntrusted } from "../lib/untrusted.js";
 import { PUBLIC_RPC_ENDPOINTS } from "./catalog.js";
 import { ChainUnavailableError, NotFoundError, TypedError, WrongKindError } from "../lib/errors.js";
@@ -50,6 +51,14 @@ export const OPENSEA_SOLANA_PROGRAM = "7Aru291A64wrTkUDaRv6HqxVBre6ivXWL94cUoCtQ
 
 /** Magic Eden's escrow: the owner of every item listed through its order book. */
 export const MAGIC_EDEN_ESCROW = "1BWutmTvYPwDtmw9abTkS4Ssr8no61spGAvW1X6NDix";
+/**
+ * The same for compressed NFTs, which Magic Eden lists through another of its
+ * programs: that program's address for the seeds "m3" and "signer", as the one
+ * above is its M2 program's for "m2" and "signer". Each listing there moves the
+ * item into it (read from the transactions, 2026-12-24). Not knowing it, this
+ * server called the cheapest 23 Tensorians on Magic Eden unconfirmed.
+ */
+export const MAGIC_EDEN_COMPRESSED_ESCROW = "2aSJBUGpWWUZty3dafov1Z8Edw3YPA6Z1e2X3aqXu27i";
 
 /**
  * Tensor's AMM pool program. Read on chain on 2026-11-14 as the program of a
@@ -75,6 +84,7 @@ const MARKETPLACE_PROGRAMS: Record<string, string> = {
   [OPENSEA_SOLANA_PROGRAM]: "OpenSea",
   // Collector Crypt's own marketplace; without it its fills read as plain transfers in history.
   CcmRKTuZCGJBWQwMHvDYApBRvSZNHqGJXkznqpDTSQUr: "Collector Crypt",
+  M3mxk5W2tt27WGT7THox7PmgRDp4m6NEhL5xvxrBfS1: "Magic Eden",
 };
 
 /**
@@ -96,6 +106,7 @@ const MARKETPLACE_PROGRAMS: Record<string, string> = {
  */
 export const KNOWN_VENUE_ACCOUNTS: Record<string, string> = {
   [MAGIC_EDEN_ESCROW]: "Magic Eden's escrow account: it holds every asset listed for sale on Magic Eden, so it appears as the owner of a listed item",
+  [MAGIC_EDEN_COMPRESSED_ESCROW]: "Magic Eden's escrow account for compressed NFTs: it holds every compressed NFT listed for sale on Magic Eden, so it appears as the owner of a listed one",
 };
 
 /** What an account owned by OpenSea's Solana program is, in the words every tool uses. */
@@ -178,7 +189,12 @@ interface RpcEndpoint {
   url: string;
   /** False for an endpoint known to answer history requests with an empty list. */
   keepsHistory?: boolean;
+  /** A second address of the same node, asked only while the first cannot be reached. */
+  aliasOf?: string;
 }
+
+/** The id a person's own endpoint goes by in every answer. It never carries the URL. */
+const OWN_ENDPOINT = "your SOLANA_RPC_URL";
 
 /**
  * Methods whose answer is a HISTORY LIST. An endpoint that keeps no history
@@ -193,9 +209,13 @@ interface RpcEndpoint {
  * endpoint only turned that partial, honest answer into a failed call.
  */
 const HISTORY_METHODS = new Set(["getSignaturesForAddress"]);
+/** The one free endpoint that keeps history took 11 to 17 s for a full page on 2026-12-24, and every history failed at 12. */
+const HISTORY_ATTEMPT_MS = 20_000;
 
 /** The longest rate-limit pause worth waiting out inside one read. The public node asks for about 10 s. */
 const SHORT_PAUSE_MS = 12_000;
+/** A wait for room this short is taken before another endpoint is asked. */
+const SOON_MS = 1_500;
 
 /**
  * Endpoints that paused again after a pause was waited out: how many times
@@ -213,9 +233,9 @@ const waitIsWorthIt = (url: string): boolean => {
   const w = waitsWasted.get(url);
   return !w || w.times < WAITS_BEFORE_GIVING_UP || Date.now() - w.at > WAITS_FORGOTTEN_MS;
 };
-function noteWait(url: string, served: boolean): void {
+function noteWait(url: string, method: string, served: boolean): void {
   if (served) waitsWasted.delete(url);
-  else if (originPauseLeftMs(url) > 0) {
+  else if (originPauseLeftMs(url, method) > 0) {
     const w = waitsWasted.get(url);
     const now = Date.now();
     if (w && now - w.at < SAME_PAUSE_MS) return;
@@ -237,7 +257,122 @@ function endpoints(): RpcEndpoint[] {
     registerUrlCredentials(custom);
     requireSecureEndpoint("SOLANA_RPC_URL", custom);
   }
-  return custom ? [{ id: "your SOLANA_RPC_URL", url: custom }, ...PUBLIC_RPC_ENDPOINTS] : [...PUBLIC_RPC_ENDPOINTS];
+  return custom ? [{ id: OWN_ENDPOINT, url: custom }, ...PUBLIC_RPC_ENDPOINTS] : [...PUBLIC_RPC_ENDPOINTS];
+}
+
+/**
+ * What this run has learned about each endpoint, so one that cannot serve
+ * something is not asked first for it again. Kept in memory only, and
+ * forgotten after an hour or sooner, because endpoints change.
+ */
+const LEARNED_MS = 3_600_000;
+/** `endpoint method` that answered "no such method", and until when that is believed. */
+const lacksMethod = new Map<string, number>();
+/** Endpoints whose name could not be reached, and until when their second address is asked instead. */
+const unreachable = new Map<string, number>();
+/** Whether an endpoint keeps full history, or holds accounts of every program read here. */
+const endpointFacts = new Map<string, { value: Promise<boolean | null>; until: number }>();
+/** A time still to come, and no further off than it was ever set: further means the computer's clock was put back. */
+const stillAhead = (until: number, longestMs: number): boolean => until > Date.now() && until <= Date.now() + longestMs;
+const believed = (m: Map<string, number>, key: string): boolean => stillAhead(m.get(key) ?? 0, LEARNED_MS);
+/** Something read at `at` is younger than `ttlMs`. A time in the future is a clock put back, and not young. */
+const younger = (at: number, ttlMs: number): boolean => at <= Date.now() && Date.now() - at < ttlMs;
+
+/** One small question about an endpoint itself, outside the retries and fallbacks of rpc(). Undefined when it did not answer. */
+async function askEndpoint(ep: RpcEndpoint, method: string, params: unknown[], opts: { maxBytes?: number; signal?: AbortSignal } = {}): Promise<unknown> {
+  try {
+    assertOnline(ep.url);
+    if (originPauseLeftMs(ep.url, method) > 0 || untilRoomMs(ep.url, method) > 0) return undefined;
+    await gateFor(ep.url)();
+    noteSent(ep.url, method);
+    const res = await fetch(ep.url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: ++rpcId, method, params }),
+      redirect: "manual",
+      signal: opts.signal ? AbortSignal.any([opts.signal, AbortSignal.timeout(5_000)]) : AbortSignal.timeout(5_000),
+    });
+    noteAllowance(ep.url, method, res.headers);
+    if (!res.ok) {
+      const pause = res.status === 429 ? retryAfterMs(res.headers.get("retry-after")) : 0;
+      if (pause > 0) pauseOrigin(ep.url, pause, { kind: method, headers: res.headers });
+      await res.body?.cancel().catch(() => undefined);
+      return undefined;
+    }
+    const j = await readBoundedJson<{ result?: unknown } | null>(res, ep.id, opts.maxBytes ?? 100_000);
+    return j && typeof j === "object" ? j.result : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The answer, or null as soon as the caller gives up. The question itself goes on for whoever asks next. */
+async function orGivenUp<T>(p: Promise<T>, signal: AbortSignal | undefined): Promise<T | null> {
+  if (!signal) return p;
+  if (signal.aborted) return null;
+  let stop!: () => void;
+  const left = new Promise<null>((r) => { stop = () => r(null); });
+  signal.addEventListener("abort", stop, { once: true });
+  try {
+    return await Promise.race([p, left]);
+  } finally {
+    signal.removeEventListener("abort", stop);
+  }
+}
+
+/** Ask once, share the answer, and ask again after a minute when it did not come. */
+function endpointFact(ep: RpcEndpoint, what: string, ask: () => Promise<boolean | null>): Promise<boolean | null> {
+  const key = `${ep.url} ${what}`;
+  const known = endpointFacts.get(key);
+  if (known && stillAhead(known.until, LEARNED_MS)) return known.value;
+  const entry = { value: ask(), until: Date.now() + LEARNED_MS };
+  endpointFacts.set(key, entry);
+  void entry.value.then((v) => {
+    if (v === null) entry.until = Date.now() + COOLDOWN_MS;
+  });
+  return entry.value;
+}
+
+/** A slot from May 2021. The program behind every Solana NFT standard here is younger. */
+const BEFORE_NFTS = 80_000_000;
+
+/**
+ * Whether an endpoint holds transactions back to the first NFTs. Many free
+ * plans keep hours or days, and answer an older question with a short list
+ * and no error, which reads as "2 events, complete history" for an item with
+ * six and as "one day old" for a wallet of two years.
+ */
+const keepsFullHistory = (ep: RpcEndpoint): Promise<boolean | null> =>
+  endpointFact(ep, "history", async () => {
+    const first = await askEndpoint(ep, "getFirstAvailableBlock", []);
+    return typeof first === "number" && Number.isSafeInteger(first) && first >= 0 ? first <= BEFORE_NFTS : null;
+  });
+
+/** One account that has long existed and will not close, for each program whose accounts are read here. */
+const LASTING_ACCOUNTS = [
+  "8BvHMsQZ2vihNBWFw3NcLYdpJzKsuz3kSrJUUwC5Lx4K", // Metaplex Core
+  "5x38Kp4hvdomTCnCrAny4UtMUt5rQBdB6px2K1Ui45Wq", // Token Metadata
+  "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", // SPL Token
+  "4zdNGgAtFsW1cQgHqkiWyRsxaAgxrSRRynnuunxzjxue", // Tensor
+];
+
+/**
+ * Whether an endpoint holds the accounts of every program read here. One with
+ * a partial index answers null, without an error, for an account that exists,
+ * so its null is worth nothing until this says otherwise.
+ */
+const holdsAllAccounts = (ep: RpcEndpoint): Promise<boolean | null> =>
+  endpointFact(ep, "accounts", async () => {
+    const r = (await askEndpoint(ep, "getMultipleAccounts", [LASTING_ACCOUNTS, { encoding: "base64", dataSlice: { offset: 0, length: 0 } }])) as { value?: unknown } | undefined;
+    const value = r && typeof r === "object" ? r.value : undefined;
+    if (!Array.isArray(value) || value.length !== LASTING_ACCOUNTS.length) return null;
+    return value.every((a) => a !== null);
+  });
+
+/** True when an account read came back with an account missing. */
+function saysMissing(method: string, result: unknown): boolean {
+  const value = result && typeof result === "object" ? (result as { value?: unknown }).value : undefined;
+  return method === "getAccountInfo" ? value === null : method === "getMultipleAccounts" && Array.isArray(value) && value.includes(null);
 }
 
 /** True when a fetch failure is a deterministic TLS/certificate handshake refusal rather than transient load. */
@@ -297,6 +432,9 @@ export interface RpcTrace {
 // chain. Every endpoint would answer a chain error identically, so only these
 // are worth moving on for.
 const PROVIDER_ERROR_CODES = new Set([-32429, -32029, -32052, -32005, 401, 402, 403, 429]);
+
+/** JSON-RPC's codes for a malformed request and for bad parameters. */
+const QUESTION_CODES = new Set([-32600, -32602]);
 
 const ATTEMPTS_PER_ENDPOINT = 2;
 
@@ -396,22 +534,28 @@ export async function pinnedWalk<T>(run: (pin: EndpointPin) => Promise<T>): Prom
  * Anything that says "this endpoint is not answering" - transport failure,
  * 429, 5xx, any other non-200, a non-JSON body, a provider error code, or an
  * envelope carrying neither `result` nor `error` - retries here and then moves
- * to the next endpoint. A real chain error (bad parameter, unsupported method)
- * is thrown straight out: rotating would only collect the same answer three
- * more times and cost the user ten seconds.
+ * to the next endpoint. So does "no such method": which methods a node serves
+ * is that node's choice, and Agave 5.0 drops most account and history reads
+ * from the node itself. A real chain error (a bad parameter) is thrown
+ * straight out: rotating would only collect the same answer three more times
+ * and cost the user ten seconds.
  */
+/** The shortest pause left among the public endpoints, 0 when one may be asked now. */
+export const publicEndpointPauseMs = (): number => Math.min(...endpoints().map((ep) => originPauseLeftMs(ep.url)));
+
 async function rpc<T>(method: string, params: unknown[], trace?: RpcTrace, pin?: EndpointPin, signal?: AbortSignal, waited = false): Promise<T> {
   // The request this read serves may be cancelled without anyone passing the
   // signal down; the ambient one is joined so the gate wait and the retry
   // sleep below end too, not just the fetch.
   signal = withAmbient(signal);
   const all = endpoints();
-  const now = Date.now();
-  const isCooling = (ep: RpcEndpoint) => (cooldown.get(ep.id) ?? 0) >= now;
+  const isCooling = (ep: RpcEndpoint) => stillAhead(cooldown.get(ep.id) ?? 0, COOLDOWN_MS) || believed(lacksMethod, `${ep.url} ${method}`);
   // Cooling endpoints are demoted, never removed. Skipping them entirely lets
   // one fresh endpoint fail and produce "every endpoint was tried" while two
   // recovered ones were never asked - a self-inflicted outage.
   let list = [...all.filter((ep) => !isCooling(ep)), ...all.filter(isCooling)];
+  /** Said when the person's own endpoint was left out of a history read, which is not "it did not answer". */
+  let passedOver = "";
   if (HISTORY_METHODS.has(method)) {
     // A pinned walk that landed on an endpoint without history restarts on
     // another one (pinnedWalk does that once) instead of reading nothing.
@@ -419,6 +563,16 @@ async function rpc<T>(method: string, params: unknown[], trace?: RpcTrace, pin?:
       throw new NoHistoryPinError(`${pin.ep.id} keeps no transaction history, so this walk restarts on an endpoint that does`);
     }
     list = list.filter((ep) => ep.keepsHistory !== false);
+    // The person's own endpoint is asked how far back it goes before its list
+    // is read as a history. Short, or no answer: the public node is read.
+    const own = list.find((ep) => ep.id === OWN_ENDPOINT);
+    if (own && (await orGivenUp(keepsFullHistory(own), signal)) !== true) {
+      if (pin?.ep === own || pin?.ep?.id === OWN_ENDPOINT) {
+        throw new NoHistoryPinError(`${own.id} keeps only recent transactions, so this walk restarts on an endpoint that keeps them all`);
+      }
+      list = list.filter((ep) => ep !== own);
+      passedOver = `${label(own)} was not asked, because it keeps only recent transactions or did not say how far back it goes`;
+    }
   }
   if (pin) {
     // Pinned: one endpoint for the whole walk. Rotating mid-walk is what
@@ -430,7 +584,7 @@ async function rpc<T>(method: string, params: unknown[], trace?: RpcTrace, pin?:
       );
     }
   }
-  const problems: string[] = [];
+  const problems: string[] = passedOver ? [passedOver] : [];
   /** An endpoint that keeps no history answered null for a transaction: it proves nothing about it. */
   let prunedNull = false;
   let cursorUnknown = false;
@@ -446,17 +600,33 @@ async function rpc<T>(method: string, params: unknown[], trace?: RpcTrace, pin?:
   let tlsFailures = 0;
   /** Endpoints that were pausing when this read reached them, even if the pause has ended since. */
   const pausedHere = new Set<string>();
+  /** One endpoint alone serves this read: a list of transactions, or a walk pinned to it. */
+  const alone = list.filter((ep) => ep.aliasOf === undefined || ep === pin?.ep).length === 1;
   for (const ep of list) {
+    // The same node under its other name: only worth asking while the first name fails.
+    if (ep.aliasOf && ep !== pin?.ep && !believed(unreachable, ep.aliasOf)) continue;
     const wasCooling = isCooling(ep);
-    const pausedFor = originPauseLeftMs(ep.url);
-    if (pausedFor > 0) {
-      pausedHere.add(ep.url);
-      noteSourceUse(sourceName(ep.url), { skippedForPause: 1 });
-      problems.push(`${label(ep)} asked for a pause after a rate limit; ${Math.ceil(pausedFor / 1000)} s of it is left, so it was not asked`);
-      continue;
+    const pausedFor = originPauseLeftMs(ep.url, method);
+    const busyFor = Math.max(pausedFor, untilRoomMs(ep.url, method));
+    let waitedOut = false;
+    if (busyFor > 0) {
+      // Where no other endpoint serves this read, a short wait is the answer
+      // and giving up is not: the third history in a row was "not listed" for
+      // a pause with eight seconds left.
+      const wait = busyFor <= SHORT_PAUSE_MS && busyFor + 1_000 < budgetLeftMs() && (pausedFor > 0 ? alone && waitIsWorthIt(ep.url) : alone || waited || busyFor <= SOON_MS);
+      if (!wait) {
+        pausedHere.add(ep.url);
+        noteSourceUse(sourceName(ep.url), { skippedForPause: 1 });
+        problems.push(`${label(ep)} ${pausedFor > 0 ? "asked for a pause after a rate limit" : "has a rate limit for this kind of read, and it is used up"}; ${Math.ceil(busyFor / 1000)} s of it is left, so it was not asked`);
+        continue;
+      }
+      waitedOut = pausedFor > 0;
+      await sleep(busyFor + 50, signal);
     }
     endpointsAsked++;
     let lastErr: unknown;
+    /** The question's own limit ended the attempt, which says nothing about the endpoint. */
+    let cutShort = false;
     for (let attempt = 0; attempt < ATTEMPTS_PER_ENDPOINT; attempt++) {
       // A caller that has already given up gets no further requests spent on
       // its behalf, and none of the source's rate budget either.
@@ -470,14 +640,23 @@ async function rpc<T>(method: string, params: unknown[], trace?: RpcTrace, pin?:
       // here too. Without it an offline suite still sent chain reads and the
       // error that came back read as an outage rather than a refusal.
       assertOnline(ep.url);
-      await gateFor(ep.url)(signal);
+      await turnAt(gateFor(ep.url), "the Solana endpoint", signal);
       if (signal?.aborted) throw new AbortedError("the Solana read was abandoned: the caller's deadline passed");
+      // Others that were queued with this one may have taken the room it waited for.
+      for (let room = untilRoomMs(ep.url, method); room > 0 && room <= SHORT_PAUSE_MS && room + 1_000 < budgetLeftMs() && originPauseLeftMs(ep.url, method) === 0; room = untilRoomMs(ep.url, method)) await sleep(room, signal);
       // Another caller may have received a pause while this one was queued.
-      const queuedPause = originPauseLeftMs(ep.url);
-      if (queuedPause > 0) {
-        lastErr = new RateLimitedEndpoint(`asked for a pause; ${Math.ceil(queuedPause / 1000)} s of it is left`);
+      // And with no time left to wait for room, a request sent anyway is refused and pauses the next question.
+      const queuedPause = originPauseLeftMs(ep.url, method);
+      const noRoom = untilRoomMs(ep.url, method);
+      if (queuedPause > 0 || noRoom > 0) {
+        pausedHere.add(ep.url);
+        lastErr = new RateLimitedEndpoint(queuedPause > 0 ? `asked for a pause; ${Math.ceil(queuedPause / 1000)} s of it is left` : `has a rate limit for this kind of read, and it is used up for ${Math.ceil(noRoom / 1000)} s`);
         break;
       }
+      const ms = attemptMs(ep.url, HISTORY_METHODS.has(method) ? HISTORY_ATTEMPT_MS : 12_000);
+      if (ms <= 0) throw outOfTime("the Solana endpoint");
+      const limit = combineSignals(ms, signal);
+      noteSent(ep.url, method);
       try {
         const res = await fetch(ep.url, {
           method: "POST",
@@ -487,8 +666,10 @@ async function rpc<T>(method: string, params: unknown[], trace?: RpcTrace, pin?:
           // and the body, so an endpoint that answers one can move a chain read
           // to a host of its choosing and have the reply read as chain state.
           redirect: "manual",
-          signal: combineSignals(12_000, signal),
+          signal: limit,
         });
+        noteReach(ep.url, "headers");
+        noteAllowance(ep.url, method, res.headers);
         if (res.status >= 300 && res.status < 400) {
           await res.body?.cancel().catch(() => undefined);
           throw new EndpointError(`HTTP ${res.status} redirect refused`);
@@ -499,7 +680,8 @@ async function rpc<T>(method: string, params: unknown[], trace?: RpcTrace, pin?:
         const asked = res.status === 429 ? retryAfterMs(res.headers.get("retry-after")) : 0;
         if (asked > 0) {
           await res.body?.cancel().catch(() => undefined);
-          const wait = pauseOrigin(ep.url, asked);
+          const wait = pauseOrigin(ep.url, asked, { kind: method, headers: res.headers });
+          if (waitedOut) noteWait(ep.url, method, false);
           throw new RateLimitedEndpoint(`HTTP 429: asked for a ${Math.round(wait / 1000)} s pause`);
         }
         // publicnode answers an account scan with 403 and "requires a personal
@@ -519,9 +701,13 @@ async function rpc<T>(method: string, params: unknown[], trace?: RpcTrace, pin?:
           // gigabytes must not be buffered in full before anything checks it.
           j = await readBoundedJson<{ result?: T; error?: { code: number; message: string } }>(res, ep.id, trace?.maxBytes);
         } catch (e) {
-          if (e instanceof OversizedBodyError) throw e;
+          // An account scan is as large everywhere. Any other answer this size
+          // is this endpoint's fault, and the next one is asked.
+          if (e instanceof OversizedBodyError) throw SCAN_METHODS.has(method) || trace?.maxBytes ? e : new EndpointError("sent more than this server reads");
+          if (limit.aborted) throw e;
           throw new EndpointError("returned a non-JSON body");
         }
+        noteReach(ep.url, "answered");
         // A JSON-RPC response is an object. An endpoint that answers the
         // literal `null`, or a bare string or number, is not answering the
         // protocol at all - and reading `.error` off it threw a TypeError from
@@ -563,11 +749,12 @@ async function rpc<T>(method: string, params: unknown[], trace?: RpcTrace, pin?:
             if (version === null) throw new VersionUnnamedAtEndpoint(msg);
             throw new TransactionVersionError(msg, version);
           }
-          // Account-scan methods such as getProgramAccounts were deprecated in
-          // Agave 4.5 (November 2026) and may be absent on newer or restricted
-          // nodes (-32601 Method not found) while another configured endpoint
-          // still serves them via an indexer. Move on instead of stopping here.
-          if (j.error.code === METHOD_NOT_FOUND && SCAN_METHODS.has(method)) {
+          // A node that does not serve this method, or does not index this
+          // program, says nothing about the chain. Agave 4.5 deprecated the
+          // account scans and 5.0 drops 31 reads, while another endpoint still
+          // serves them through an indexer. Move on instead of stopping here.
+          if (j.error.code === METHOD_NOT_FOUND || (j.error.code === PROGRAM_NOT_INDEXED && INDEXED_METHODS.has(method))) {
+            if (j.error.code === METHOD_NOT_FOUND) lacksMethod.set(`${ep.url} ${method}`, Date.now() + LEARNED_MS);
             throw new MethodUnsupportedAtEndpoint(own ? `provider error ${code}` : `${code}: ${upstreamMessage(j.error.message)}`);
           }
           // A history page asked to continue from a signature this node has
@@ -578,6 +765,9 @@ async function rpc<T>(method: string, params: unknown[], trace?: RpcTrace, pin?:
           if (j.error.code === CURSOR_UNKNOWN && HISTORY_METHODS.has(method) && hasCursor(params)) {
             throw new CursorUnknownAtEndpoint(own ? `provider error ${code}` : `${code}: ${upstreamMessage(j.error.message)}`);
           }
+          // Only a question that is itself wrong gets the same answer everywhere.
+          // Any other code is this node's trouble, and the next one is asked.
+          if (!QUESTION_CODES.has(j.error.code)) throw own ? new EndpointError(`provider error ${code}`) : new BusyAtEndpoint(msg, j.error.code);
           throw new ChainError(msg);
         }
         // A malformed envelope with neither result nor error must not read as
@@ -597,12 +787,19 @@ async function rpc<T>(method: string, params: unknown[], trace?: RpcTrace, pin?:
           }
         }
         cooldown.delete(ep.id);
+        if (waitedOut) noteWait(ep.url, method, true);
+        const holdsAll = saysMissing(method, j.result) ? await orGivenUp(holdsAllAccounts(ep), signal) : true;
+        // No answer about itself is no reason to believe the person's own
+        // endpoint about an absence: a partial index says "no such account".
+        if (holdsAll === false || (holdsAll === null && ep.id === OWN_ENDPOINT)) {
+          throw new PartialIndexAtEndpoint("does not hold the accounts of every program, and had no such account");
+        }
         // publicnode kept about two days of transactions on 2026-12-22 and
         // answers null for anything older, exactly as for a signature that
         // never existed. With mainnet-beta pausing, a confirmed sale read as
         // "no transaction". Such a null is held back while an endpoint that
         // does keep history is still worth asking.
-        if (method === "getTransaction" && !pin && ep.keepsHistory === false && j.result === null) {
+        if (method === "getTransaction" && !pin && j.result === null && (ep.keepsHistory === false || (ep.id === OWN_ENDPOINT && (await orGivenUp(keepsFullHistory(ep), signal)) !== true))) {
           prunedNull = true;
           problems.push(`${label(ep)} keeps only recent transactions and did not have this one`);
           break;
@@ -630,7 +827,7 @@ async function rpc<T>(method: string, params: unknown[], trace?: RpcTrace, pin?:
         // time went to a source that was not answering. A cursor or format
         // refusal is an answer, and a 429 was counted where it arrived.
         if (e instanceof BusyAtEndpoint && e.code === -32429) noteSourceUse(sourceName(ep.url), { rateLimited: 1 });
-        else if (!(e instanceof CursorUnknownAtEndpoint) && !(e instanceof RateLimitedEndpoint) && !(e instanceof VersionBehindAtEndpoint) && !(e instanceof VersionUnnamedAtEndpoint) && !(e instanceof MethodUnsupportedAtEndpoint) && !(e instanceof EndpointError && /^HTTP 429\b/.test(e.message))) noteSourceUse(sourceName(ep.url), { failed: 1 });
+        else if (!(e instanceof CursorUnknownAtEndpoint) && !(e instanceof RateLimitedEndpoint) && !(e instanceof VersionBehindAtEndpoint) && !(e instanceof VersionUnnamedAtEndpoint) && !(e instanceof MethodUnsupportedAtEndpoint) && !(e instanceof PartialIndexAtEndpoint) && !(e instanceof EndpointError && /^HTTP 429\b/.test(e.message))) noteSourceUse(sourceName(ep.url), { failed: 1 });
         if (e instanceof CursorUnknownAtEndpoint) cursorUnknown = true;
         if (e instanceof RateLimitedEndpoint) {
           pausedHere.add(ep.url);
@@ -640,6 +837,7 @@ async function rpc<T>(method: string, params: unknown[], trace?: RpcTrace, pin?:
         // straight out instead, one overloaded moment on 19 Nov 2026 made a
         // real sale "unverifiable" that the same request confirmed 167 ms later.
         if (e instanceof BusyAtEndpoint) break;
+        if (e instanceof PartialIndexAtEndpoint) break;
         if (e instanceof MethodUnsupportedAtEndpoint) {
           methodUnsupported++;
           break;
@@ -654,6 +852,13 @@ async function rpc<T>(method: string, params: unknown[], trace?: RpcTrace, pin?:
           unnamedRefusal = e.message;
           break;
         }
+        // No reply in time: the next endpoint is asked at once, not this one again.
+        if (limit.aborted && !signal?.aborted) {
+          cutShort = !noteNoReply(ep.url, ms, 12_000);
+          break;
+        }
+        // The second name of a node that is down is not a second host that is.
+        if (noConnection(e) && !ep.aliasOf) noteReach(ep.url, "no-connection");
         // A TLS refusal (for example tlsv1 alert access denied) will not clear
         // 1.5 s later on the same host: rotate to the next endpoint at once
         // and put this one on cooldown.
@@ -664,6 +869,10 @@ async function rpc<T>(method: string, params: unknown[], trace?: RpcTrace, pin?:
       }
     }
     if (prunedNull && lastErr === undefined) continue;
+    // No connection, or a host that says it moved: the node's other name is
+    // asked next, and first for the next minute. A slow or busy node is not
+    // asked again by another name; it is the same node with the same limits.
+    if (nameFailed(lastErr)) unreachable.set(ep.id, Date.now() + COOLDOWN_MS);
     if (lastErr instanceof BusyAtEndpoint) {
       busyEndpoints++;
       busyMessage = lastErr.message;
@@ -673,33 +882,34 @@ async function rpc<T>(method: string, params: unknown[], trace?: RpcTrace, pin?:
     // A busy moment is not a broken endpoint either: putting all three public
     // endpoints on a minute's cooldown after one overloaded read demoted the
     // only one that keeps history.
-    if (!(lastErr instanceof RateLimitedEndpoint) && !(lastErr instanceof CursorUnknownAtEndpoint) && !(lastErr instanceof VersionBehindAtEndpoint) && !(lastErr instanceof VersionUnnamedAtEndpoint) && !(lastErr instanceof MethodUnsupportedAtEndpoint) && !(lastErr instanceof BusyAtEndpoint)) cooldown.set(ep.id, Date.now() + COOLDOWN_MS);
+    if (!cutShort && !(lastErr instanceof RateLimitedEndpoint) && !(lastErr instanceof CursorUnknownAtEndpoint) && !(lastErr instanceof VersionBehindAtEndpoint) && !(lastErr instanceof VersionUnnamedAtEndpoint) && !(lastErr instanceof MethodUnsupportedAtEndpoint) && !(lastErr instanceof PartialIndexAtEndpoint) && !(lastErr instanceof BusyAtEndpoint)) cooldown.set(ep.id, Date.now() + COOLDOWN_MS);
     // Our own error classes carry text written here. Anything else is the
     // runtime's or the endpoint's, and for the person's own endpoint that text
     // can quote the URL, key and all, so only its kind is relayed.
     const ours = lastErr instanceof EndpointError || lastErr instanceof RateLimitedEndpoint;
     const why =
-      ep.id === "your SOLANA_RPC_URL" && !ours
+      ep.id === OWN_ENDPOINT && !ours
         ? `could not be read (${lastErr instanceof Error ? lastErr.name : "error"}; the message is not relayed, because it can contain your endpoint's URL)`
         : lastErr instanceof Error
           ? transportCause(lastErr)
           : String(lastErr);
     problems.push(`${label(ep)}${wasCooling ? " (tried as a last resort after a recent failure)" : ""} ${why}`);
   }
-  // Old transactions and account scans are served keylessly by one endpoint
-  // only. When it asked for a short pause, that is waited out once instead of
+  // Old transactions, their lists and account scans are served keylessly by one
+  // endpoint only, and a pinned walk has one. When it asked for a short pause, that is waited out once instead of
   // reporting nothing. A longer pause, or a second failure, leaves the answer
   // as it was: a null every caller words as "not returned", never as "does
   // not exist", or the failure below.
-  if (!waited && !pin && (prunedNull || SCAN_METHODS.has(method))) {
+  if (!waited && (alone || (!pin && (prunedNull || SCAN_METHODS.has(method))))) {
     // Only an endpoint that ASKED for a pause is worth waiting for. One that is
     // failing (a person's own SOLANA_RPC_URL included) has none, and asking the
     // whole list again at once only doubled the cost of the failure.
     const pausing = all
       .filter((ep) => ep.keepsHistory !== false && pausedHere.has(ep.url) && waitIsWorthIt(ep.url))
-      .map((ep) => ({ url: ep.url, left: originPauseLeftMs(ep.url) }))
+      .map((ep) => ({ url: ep.url, left: Math.max(originPauseLeftMs(ep.url, method), untilRoomMs(ep.url, method)) }))
       .sort((a, b) => a.left - b.left)[0];
-    if (pausing && pausing.left <= SHORT_PAUSE_MS) {
+    // Waited out only when there is time left to ask afterwards.
+    if (pausing && pausing.left <= SHORT_PAUSE_MS && pausing.left + 1_000 < budgetLeftMs()) {
       if (pausing.left > 0) await sleep(pausing.left + 50, signal);
       let served = false;
       try {
@@ -707,7 +917,7 @@ async function rpc<T>(method: string, params: unknown[], trace?: RpcTrace, pin?:
         served = answer !== null;
         return answer;
       } finally {
-        noteWait(pausing.url, served);
+        noteWait(pausing.url, method, served);
       }
     }
   }
@@ -719,7 +929,9 @@ async function rpc<T>(method: string, params: unknown[], trace?: RpcTrace, pin?:
     // The pinned endpoint is gone. The caller restarts the whole walk against
     // the next one rather than continuing against a second node.
     throw new PinnedEndpointError(
-      `the Solana endpoint this read was pinned to stopped answering part-way (${problems.join("; ")})`,
+      pin.ep
+        ? `the Solana endpoint this read was pinned to stopped answering part-way (${problems.join("; ")})`
+        : `no Solana endpoint that could serve this read answered (${problems.join("; ")})`,
     );
   }
   // Typed, so a history walk keeps the pages it already has and marks the
@@ -738,7 +950,7 @@ async function rpc<T>(method: string, params: unknown[], trace?: RpcTrace, pin?:
   }
   if (endpointsAsked > 0 && methodUnsupported === endpointsAsked) {
     throw new ChainUnavailableError(
-      `none of the Solana RPC endpoints asked serves ${method} (deprecated in Agave 4.5, November 2026; ${problems.join("; ")}). Point SOLANA_RPC_URL at an indexer-backed endpoint that supports it, or rely on the bundled registry.`,
+      `none of the Solana RPC endpoints asked serves ${method} (Solana's node software is dropping older reads: Agave 4.5 deprecated them and 5.0 removes them; ${problems.join("; ")}). An update of this server may know a new endpoint. Until then, point SOLANA_RPC_URL at an endpoint that serves it.`,
     );
   }
   // Every endpoint asked said it was overloaded: the reason is that, in the
@@ -759,7 +971,7 @@ async function rpc<T>(method: string, params: unknown[], trace?: RpcTrace, pin?:
     // "every endpoint refused TLS" sentence was cut every time.
     `public Solana RPC is not answering right now. ${causeNote} Every endpoint ${HISTORY_METHODS.has(method) ? "that keeps transaction history " : ""}was tried and none returned a result ` +
       `(${problems.join("; ")}). ` +
-      `Set SOLANA_RPC_URL to any endpoint you prefer - this server still needs no key of its own.`,
+      (process.env.SOLANA_RPC_URL?.trim() ? "" : "Set SOLANA_RPC_URL to any endpoint you prefer - this server still needs no key of its own."),
   );
 }
 
@@ -782,6 +994,12 @@ function errorCauseCode(e: unknown): string | null {
 function isTerminalTransportError(e: unknown): boolean {
   const code = errorCauseCode(e);
   return code !== null && TERMINAL_TRANSPORT_CODE.test(code);
+}
+
+/** True when a request never reached a node by this name, or the name's host said the node is not there. */
+export function nameFailed(e: unknown): boolean {
+  if (e instanceof EndpointError) return /^HTTP (?:3\d\d|404|410)\b/.test(e.message);
+  return e instanceof TypeError && errorCauseCode(e) !== null;
 }
 
 function transportCause(e: Error): string {
@@ -829,12 +1047,17 @@ class BusyAtEndpoint extends EndpointError {
   }
 }
 
-/** JSON-RPC code for an unsupported or removed RPC method (e.g. getProgramAccounts on nodes without account scans). */
+/** JSON-RPC code for an unsupported or removed RPC method. */
 const METHOD_NOT_FOUND = -32601;
-/** Account-scan RPC methods deprecated in Agave 4.5 where one endpoint may refuse -32601 while another still answers. */
+/** JSON-RPC code for "this node does not index that program", which only an index-backed read can get. */
+const PROGRAM_NOT_INDEXED = -32010;
+/** Account scans, which a node may serve while refusing them to callers without an account. */
 const SCAN_METHODS = new Set(["getProgramAccounts"]);
-/** One endpoint does not serve an account-scan method: move on to the next endpoint without cooling this one. */
+const INDEXED_METHODS = new Set(["getProgramAccounts", "getTokenAccountsByOwner"]);
+/** One endpoint does not serve this read: move on to the next endpoint without cooling this one. */
 class MethodUnsupportedAtEndpoint extends EndpointError {}
+/** One endpoint holds only some programs' accounts, so its "no such account" is not the chain's. */
+class PartialIndexAtEndpoint extends EndpointError {}
 
 /** The node's code for "this transaction is in a format newer than the request allows". */
 const TX_VERSION_UNSUPPORTED = -32015;
@@ -977,6 +1200,8 @@ export async function rpcHealth(timeoutMs = 6_000, signal?: AbortSignal): Promis
   signal = withAmbient(signal);
   const out: RpcEndpointHealth[] = [];
   for (const ep of endpoints()) {
+    // A second name of a node already in this list is not one more source.
+    if (ep.aliasOf) continue;
     try {
       assertOnline(ep.url);
     } catch (e) {
@@ -1132,7 +1357,30 @@ const edPow = (base: bigint, exp: bigint): bigint => {
   }
   return r;
 };
+const ED25519_LOW = (1n << 255n) - 1n;
+/** The same number modulo p, short enough to multiply again but not always below p. */
+const edFold = (a: bigint): bigint => {
+  const once = (a & ED25519_LOW) + 19n * (a >> 255n);
+  return (once & ED25519_LOW) + 19n * (once >> 255n);
+};
+const edSquare = (a: bigint, times: number): bigint => {
+  for (let i = 0; i < times; i++) a = edFold(a * a);
+  return a;
+};
 const ED25519_D = edMod(-121665n * edPow(121666n, ED25519_P - 2n));
+
+/** Any base58 text as its bytes, for instruction data, or null when it is not base58. */
+export function base58DecodeBytes(text: string): Buffer | null {
+  let n = 0n;
+  for (const ch of text) {
+    const digit = ALPHABET.indexOf(ch);
+    if (digit < 0) return null;
+    n = n * 58n + BigInt(digit);
+  }
+  const hex = n === 0n ? "" : n.toString(16);
+  const zeros = /^1*/.exec(text)![0].length;
+  return Buffer.concat([Buffer.alloc(zeros), Buffer.from(hex.length % 2 ? `0${hex}` : hex, "hex")]);
+}
 
 export function base58Decode32(address: string): Uint8Array | null {
   if (!isBase58Address(address)) return null;
@@ -1167,16 +1415,29 @@ export function base58Decode32(address: string): Uint8Array | null {
  */
 export function isOnEd25519Curve(address: string): boolean {
   const b = base58Decode32(address);
-  if (!b) return false;
-  let y = 0n;
-  for (let i = 0; i < 32; i++) y |= BigInt(b[i]! & (i === 31 ? 0x7f : 0xff)) << BigInt(8 * i);
+  return b !== null && isCurvePoint(b);
+}
+
+function isCurvePoint(b: Uint8Array): boolean {
+  const y = BigInt(`0x${Buffer.from(b).reverse().toString("hex")}`) & ED25519_LOW;
   if (y >= ED25519_P) return false;
-  const y2 = (y * y) % ED25519_P;
-  const u = edMod(y2 - 1n);
-  const v = edMod(ED25519_D * y2 + 1n);
-  const x2 = edMod(u * edPow(v, ED25519_P - 2n));
-  if (x2 === 0n) return (b[31]! & 0x80) === 0;
-  return edPow(x2, (ED25519_P - 1n) >> 1n) === 1n;
+  const y2 = edFold(y * y);
+  // x squared is u / v, which is a square exactly when u * v is one.
+  const z = edMod((y2 - 1n) * edFold(ED25519_D * y2 + 1n));
+  if (z === 0n) return (b[31]! & 0x80) === 0;
+  // Euler's test, z to the power (p - 1) / 2 = 16 * (2^250 - 1) + 6, by the
+  // usual chain of squarings: a collection's thousands of holders are each
+  // asked this, and one took 1.2 ms the long way against 0.2 ms.
+  const z9 = edFold(z * edSquare(z, 3));
+  const e5 = edFold(z9 * edSquare(edFold(z9 * edSquare(z, 1)), 1));
+  const e10 = edFold(e5 * edSquare(e5, 5));
+  const e20 = edFold(e10 * edSquare(e10, 10));
+  const e40 = edFold(e20 * edSquare(e20, 20));
+  const e50 = edFold(e10 * edSquare(e40, 10));
+  const e100 = edFold(e50 * edSquare(e50, 50));
+  const e200 = edFold(e100 * edSquare(e100, 100));
+  const e250 = edFold(e50 * edSquare(e200, 50));
+  return edMod(edSquare(e250, 4) * edFold(edSquare(z, 1) * edSquare(z, 2))) === 1n;
 }
 
 /** Cheap shape check for tool inputs - full validity is proven by the RPC call. */
@@ -1195,6 +1456,14 @@ export function isBase58Address(s: string): boolean {
  *
  * Use this at every boundary where an address arrives from somebody else.
  */
+/**
+ * An address or a signature from somebody's feed, printed as it came: one run
+ * of plain characters no longer than a signature. Anything with a space, a
+ * link or markup in it is text posing as one, and is dropped.
+ */
+const PLAIN_ID = /^[A-Za-z0-9_:-]{1,88}$/;
+export const plainId = (v: unknown): string | null => (typeof v === "string" && PLAIN_ID.test(v) ? v : null);
+
 export function venueAddress(v: unknown): string | null {
   return typeof v === "string" && isBase58Address(v) ? v : null;
 }
@@ -1370,15 +1639,26 @@ export function findProgramAddress(seeds: Uint8Array[], programId: string): stri
   const program = base58Decode32(programId);
   if (!program) return null;
   for (let bump = 255; bump >= 0; bump--) {
-    const h = createHash("sha256");
-    for (const s of seeds) h.update(s);
-    h.update(Uint8Array.of(bump));
-    h.update(program);
-    h.update("ProgramDerivedAddress");
-    const candidate = base58Encode(h.digest());
-    if (!isOnEd25519Curve(candidate)) return candidate;
+    const candidate = derived(seeds, program, bump);
+    if (!isCurvePoint(candidate)) return base58Encode(candidate);
   }
   return null;
+}
+
+const derived = (seeds: readonly Uint8Array[], program: Uint8Array, bump: number): Buffer => {
+  const h = createHash("sha256");
+  for (const s of seeds) h.update(s);
+  return h.update(Uint8Array.of(bump)).update(program).update("ProgramDerivedAddress").digest();
+};
+
+/**
+ * Whether an address can be the one derived from these seeds, for sorting out
+ * thousands of them: hashes only, a seventh of the work of deriving it. The
+ * right address is among the first 24 tried in all but one of 16 million.
+ */
+export function mayBeDerivedFrom(address: Uint8Array, seeds: readonly Uint8Array[], program: Uint8Array): boolean {
+  for (let bump = 255; bump > 231; bump--) if (derived(seeds, program, bump).equals(address)) return true;
+  return false;
 }
 
 /**
@@ -1390,6 +1670,22 @@ export function findProgramAddress(seeds: Uint8Array[], programId: string): stri
  * names no collection; throws when the account cannot be read or parsed.
  */
 export async function tokenMetadataCollection(mint: string, signal?: AbortSignal): Promise<{ key: string; verified: boolean } | null> {
+  return (await tokenMetadata(mint, signal))?.collection ?? null;
+}
+
+/** What a Token Metadata (or programmable) NFT's own metadata account says about it. */
+export interface TokenMetadata {
+  updateAuthority: string;
+  royaltyBps: number;
+  mutable: boolean;
+  collection: { key: string; verified: boolean } | null;
+  programmable: boolean;
+  /** The rule set of a programmable NFT: which programs may move it. */
+  ruleSet: string | null;
+}
+
+/** Null when the mint has no metadata account; throws when the account cannot be read or parsed. */
+export async function tokenMetadata(mint: string, signal?: AbortSignal): Promise<TokenMetadata | null> {
   const mintBytes = base58Decode32(mint);
   if (!mintBytes) return null;
   const pda = findProgramAddress([Buffer.from("metadata"), base58Decode32(TOKEN_METADATA_PROGRAM)!, mintBytes], TOKEN_METADATA_PROGRAM);
@@ -1418,7 +1714,9 @@ export async function tokenMetadataCollection(mint: string, signal?: AbortSignal
     o += len;
   }
   need(3);
-  o += 2; // seller fee basis points
+  const updateAuthority = base58Encode(b.subarray(1, 33));
+  const royaltyBps = b.readUInt16LE(o);
+  o += 2;
   if (b[o++] === 1) {
     need(4);
     const n = b.readUInt32LE(o);
@@ -1428,21 +1726,126 @@ export async function tokenMetadataCollection(mint: string, signal?: AbortSignal
     o += n * 34;
   }
   need(2);
+  const mutable = b[o + 1] === 1;
   o += 2; // primary sale happened, is mutable
+  let standard: number | null = null;
   for (let i = 0; i < 2; i++) {
     // edition nonce, then token standard: each an optional one-byte value
     need(1);
     if (b[o++] === 1) {
       need(1);
+      if (i === 1) standard = b[o]!;
       o += 1;
     }
   }
   need(1);
-  if (b[o++] !== 1) return null;
-  need(33);
-  const verified = b[o] === 1;
-  const key = base58Encode(b.subarray(o + 1, o + 33));
-  return { key, verified };
+  let collection: TokenMetadata["collection"] = null;
+  if (b[o++] === 1) {
+    need(33);
+    collection = { key: base58Encode(b.subarray(o + 1, o + 33)), verified: b[o] === 1 };
+    o += 33;
+  }
+  // Uses (17 bytes) and collection details (9), then the programmable
+  // configuration: its version and an optional rule set. An account from
+  // before those fields simply ends here.
+  for (const size of [17, 9]) if (b[o++] === 1) o += size;
+  const ruleSet = b[o] === 1 && b[o + 2] === 1 && o + 35 <= b.length ? base58Encode(b.subarray(o + 3, o + 35)) : null;
+  return { updateAuthority, royaltyBps, mutable, collection, programmable: standard === 4 || standard === 5, ruleSet };
+}
+
+/** The account that holds an NFT's own mint and freeze rights, so that nobody else does. */
+export const editionAddress = (mint: string): string | null => {
+  const key = base58Decode32(mint);
+  return key && findProgramAddress([Buffer.from("metadata"), base58Decode32(TOKEN_METADATA_PROGRAM)!, key, Buffer.from("edition")], TOKEN_METADATA_PROGRAM);
+};
+
+export interface MintFacts {
+  supply: bigint;
+  decimals: number;
+  mintAuthority: string | null;
+  freezeAuthority: string | null;
+  /** Token-2022 only: each extension's number, with the address that acts through it where one does. */
+  extensions: Map<number, string | null>;
+  /** All transfers of it are stopped at this moment. */
+  paused: boolean;
+  /** A transfer fee above zero is set, for now or from a coming epoch. The program rounds a fee up, so on a single unit it is the whole unit. */
+  takesFee: boolean;
+  /** Who can turn on a transfer fee, or a program every transfer has to pass, where none is set now. */
+  canTurnOn: { fee: string | null; hook: string | null };
+  /** The name, updater and royalty a Token-2022 mint carries itself. */
+  own: { name: string; updateAuthority: string | null; royaltyBps: number | null } | null;
+  /** The group (collection) it was made a member of, which that group's authority has to sign. */
+  group: string | null;
+  /** It is itself a group (a collection): how many items were made in it, and how many can be. */
+  holds: { size: number; max: number } | null;
+  /** The accounts it says hold its metadata and its membership, which can be itself or another program's. */
+  pointsTo: { metadata: string | null; membership: string | null };
+}
+
+/** The metadata a Token-2022 mint carries: updater, mint, name, symbol, uri, then pairs of text. Null when it does not read as that. */
+function ownMetadata(b: Buffer): MintFacts["own"] {
+  let o = 64;
+  const text = (): string | null => {
+    if (o + 4 > b.length) return null;
+    const n = b.readUInt32LE(o);
+    if (o + 4 + n > b.length) return null;
+    o += 4 + n;
+    return b.toString("utf8", o - n, o);
+  };
+  const name = text();
+  if (name === null || text() === null || text() === null || o + 4 > b.length) return null;
+  const pairs = b.readUInt32LE(o);
+  o += 4;
+  let royaltyBps: number | null = null;
+  for (let n = 0; n < Math.min(pairs, 200); n++) {
+    const [key, value] = [text(), text()];
+    if (key === null || value === null) return null;
+    // The Wen New Standard writes the royalty under this name.
+    if (key === "royalty_basis_points" && /^\d{1,5}$/.test(value) && Number(value) <= 10_000) royaltyBps = Number(value);
+  }
+  return { name, updateAuthority: b.subarray(0, 32).some((x) => x !== 0) ? base58Encode(b.subarray(0, 32)) : null, royaltyBps };
+}
+
+/** Mainnet's epochs have been this long since its first slot. */
+const SLOTS_PER_EPOCH = 432_000;
+
+/** A token's mint account, or null for a token program's account of another kind. */
+export function mintFacts(account: { data: string; owner: string; slot?: number | null }): MintFacts | null {
+  const b = Buffer.from(account.data, "base64");
+  if (!isSplTokenProgram(account.owner) || (b.length !== 82 && (b.length < 170 || b[165] !== 1)) || b[45] !== 1) return null;
+  const authority = (at: number): string | null => (b.readUInt32LE(at) === 1 ? base58Encode(b.subarray(at + 4, at + 36)) : null);
+  const extensions = new Map<number, string | null>();
+  const facts: Pick<MintFacts, "paused" | "takesFee" | "canTurnOn" | "own" | "group" | "holds" | "pointsTo"> = { paused: false, takesFee: false, canTurnOn: { fee: null, hook: null }, own: null, group: null, holds: null, pointsTo: { metadata: null, membership: null } };
+  // Each extension: its number, its length, its data. A permanent delegate and
+  // a pause authority are the address itself; a transfer hook is its
+  // authority, then its program, and so is a pointer to another account.
+  for (let o = 166; o + 4 <= b.length; ) {
+    const [kind, length] = [b.readUInt16LE(o), b.readUInt16LE(o + 2)];
+    if (kind === 0) break;
+    const at = kind === 12 || kind === 26 ? o + 4 : kind === 14 || kind === 18 || kind === 22 || kind === 23 ? o + 36 : null;
+    const key = at !== null && at + 32 <= b.length ? b.subarray(at, at + 32) : null;
+    const who = key?.some((x) => x !== 0) ? base58Encode(key) : null;
+    if (key === null || who !== null) extensions.set(kind, who);
+    const data = b.subarray(o + 4, o + 4 + length);
+    const authorityOf = data.length >= 32 && data.subarray(0, 32).some((x) => x !== 0) ? base58Encode(data.subarray(0, 32)) : null;
+    if (kind === 26 && data[32] === 1) facts.paused = true;
+    // Two authorities, what was withheld, then the present fee and the coming one: epoch, most it takes, rate.
+    if (kind === 1 && data.length >= 108) {
+      // Once the coming fee's epoch has begun, the one before it is over.
+      const over = account.slot != null && BigInt(Math.floor(account.slot / SLOTS_PER_EPOCH)) >= data.readBigUInt64LE(90);
+      facts.takesFee = (over ? [90] : [72, 90]).some((n) => data.readBigUInt64LE(n + 8) > 0n && data.readUInt16LE(n + 16) > 0);
+      if (!facts.takesFee) facts.canTurnOn.fee = authorityOf;
+    }
+    if (kind === 14 && who === null) facts.canTurnOn.hook = authorityOf;
+    if (kind === 18) facts.pointsTo.metadata = who;
+    if (kind === 19) facts.own = ownMetadata(data);
+    if (kind === 22) facts.pointsTo.membership = who;
+    // Its updater, its mint, then two counts.
+    if (kind === 21 && data.length >= 80) facts.holds = { size: Number(data.readBigUInt64LE(64)), max: Number(data.readBigUInt64LE(72)) };
+    if (kind === 23) facts.group = who;
+    o += 4 + length;
+  }
+  return { supply: b.readBigUInt64LE(36), decimals: b[44]!, mintAuthority: authority(0), freezeAuthority: authority(46), extensions, ...facts };
 }
 
 const TOKEN_PROGRAM_ID = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
@@ -1524,7 +1927,8 @@ export interface CoreAccountRead {
  */
 export async function getCoreAccountWithMeta(
   address: string,
-  opts: { fresh?: boolean; trace?: RpcTrace; pin?: EndpointPin; signal?: AbortSignal } = {},
+  /** live: read now, and use the last copy only when that fails. fresh: read now or fail. */
+  opts: { fresh?: boolean; live?: boolean; trace?: RpcTrace; pin?: EndpointPin; signal?: AbortSignal } = {},
 ): Promise<CoreAccountRead> {
   const read = async (producer?: AbortSignal) => {
     const info = await rpc<{ context?: { slot?: number }; value: { data: [string, string]; owner: string } | null }>(
@@ -1556,13 +1960,13 @@ export async function getCoreAccountWithMeta(
       return { decoded: null, group: { ...accountName(name.value), updateAuthority: base58Encode(slice.bytes.subarray(1, 33)) }, slot };
     }
     const decoded = decodeCoreAccount(info.value.data[0]);
-    return { decoded, burned: isBurnedCoreStub(info.value.data[0]), bytes: decoded?.kind === "asset" ? info.value.data[0] : undefined, slot };
+    return { decoded, burned: isBurnedCoreStub(info.value.data[0]), bytes: decoded ? info.value.data[0] : undefined, slot };
   };
   // `fresh` bypasses the stale-on-error cache: a verification must never
   // confirm ownership or supply from a value kept alive by a failed refresh.
   const hit = opts.fresh
     ? { data: await read(opts.signal), stale: false, cachedAt: new Date().toISOString() }
-    : await cached(`core:${address}`, 60_000, (producer) => read(producer), { signal: opts.signal });
+    : await (opts.live ? liveOrLast : cached)(`core:${address}`, 60_000, (producer) => read(producer), { signal: opts.signal });
   const { data } = hit;
   if ("missing" in data) throw new NotFoundError(`account ${address} does not exist on mainnet`);
   if ("notCore" in data)
@@ -1650,6 +2054,24 @@ export function accountsRaw(addresses: string[], size: number, signal?: AbortSig
   return multipleAccounts<{ owner: string; bytes: Buffer } | null | "unread">(addresses, size, (_, v) => (v === null ? null : (sliceOf(v) ?? "unread")), () => "unread", { commitment: "confirmed", signal });
 }
 
+/** Long enough for an item's owner, collection and any ordinary name. */
+const ITEM_NAME_BYTES = 200;
+
+/** The names in these Core items' own accounts. One that could not be read, or is no Core item, is left out. */
+export async function coreItemNames(mints: string[], signal?: AbortSignal): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  for (const [mint, a] of await accountsRaw(mints, ITEM_NAME_BYTES, signal)) {
+    if (a === null || a === "unread" || a.owner !== CORE_PROGRAM || a.bytes[0] !== 1) continue;
+    try {
+      const name = accountName(readString(a.bytes, a.bytes[33] === 0 ? 34 : 66).value).name;
+      if (name) out.set(mint, name);
+    } catch {
+      continue;
+    }
+  }
+  return out;
+}
+
 function sliceOf(value: unknown): { owner: string; bytes: Buffer } | null {
   if (value === null || typeof value !== "object") return null;
   const v = value as { owner?: unknown; data?: unknown };
@@ -1709,7 +2131,8 @@ export async function readAssetOwners(addresses: string[], opts: { fresh?: boole
 }
 
 /** The classic SPL Token program and Token-2022: the only owners a token account can have. */
-const SPL_TOKEN_PROGRAMS = new Set(["TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA", "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"]);
+export const TOKEN_2022_PROGRAM = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb";
+const SPL_TOKEN_PROGRAMS = new Set(["TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA", TOKEN_2022_PROGRAM]);
 
 export type ListedTokenAccountRead =
   /** The token account exists, belongs to the mint, and holds `amount` units for `owner`, with its delegate (if any) and frozen state. */
@@ -2107,7 +2530,7 @@ function isUsableTxReply(tx: ParsedTx | null): tx is ParsedTx {
 
 /** A signature walk cut short by an unknown cursor: carried out of the cache so it is used once and never kept. */
 class PartialWalk extends Error {
-  constructor(readonly walk: { sigs: { signature: string; blockTime: number | null; err: unknown }[]; complete: boolean; cursorGap: boolean }) {
+  constructor(readonly walk: { sigs: { signature: string; slot?: number; blockTime: number | null; err: unknown }[]; complete: boolean; cursorGap: boolean }) {
     super("signature walk cut short by an unknown cursor");
   }
 }
@@ -2147,7 +2570,7 @@ export async function getProvenance(
   // ONE endpoint for the account, the signature pages and the transactions.
   const trace: RpcTrace = {};
   const run = async (pin?: EndpointPin) => {
-    const accountRead = await getCoreAccountWithMeta(mint, { fresh: opts.fresh, trace, pin });
+    const accountRead = await getCoreAccountWithMeta(mint, { ...(opts.fresh ? { fresh: true } : { live: true }), trace, pin });
     const burned = accountRead.burned === true;
     // A burn removes the base fields, not the address's transactions. Keep
     // those fields unknown while reading the history the stub still has.
@@ -2198,46 +2621,50 @@ export async function getProvenance(
     // event is the real mint and totals are real totals. Capped at 5 pages of
     // 1,000; beyond that the result says the history is incomplete.
     const walkSignatures = async () => {
-      const all: { signature: string; blockTime: number | null; err: unknown }[] = [];
+      const all: { signature: string; slot?: number; blockTime: number | null; err: unknown }[] = [];
       let before: string | undefined;
       let complete = false;
+      // Without a limit of its own, a list that never comes left no time to say what else is known.
+      const listLimit = opts.fresh ? undefined : AbortSignal.timeout(Math.max(1, Math.ceil(budgetMs * 0.6 - (Date.now() - startedAt))));
       /** Set when a later page could not be listed because no endpoint knew its cursor. */
       let cursorGap = false;
       for (let page = 0; page < 5; page++) {
-        let batch: { signature: string; blockTime: number | null; err: unknown }[];
+        let batch: { signature: string; slot?: number; blockTime: number | null; err: unknown }[];
         try {
           batch = await anchored(
             (config) =>
-              rpc<{ signature: string; blockTime: number | null; err: unknown }[]>(
+              rpc<{ signature: string; slot?: number; blockTime: number | null; err: unknown }[]>(
                 "getSignaturesForAddress",
                 [mint, config],
                 trace,
                 pin,
+                listLimit,
               ),
             before ? { limit: 1000, before } : { limit: 1000 },
           );
         } catch (e) {
           // The pages read stand; everything older is a gap the result shows.
           if (e instanceof CursorUnknownError && before) { cursorGap = true; break; }
+          if (listLimit?.aborted && !ambientSignal()?.aborted) throw new ChainUnavailableError("the list of its transactions did not come in time");
           throw e;
         }
-        if (!Array.isArray(batch)) throw new Error("Solana RPC returned an unexpected signature list");
+        if (!Array.isArray(batch) || !batch.every((b) => plainId(b?.signature) !== null)) throw new Error("Solana RPC returned an unexpected signature list");
         all.push(...batch);
         if (batch.length < 1000) { complete = true; break; }
         before = batch[batch.length - 1]!.signature;
       }
       return { sigs: all, complete, cursorGap };
     };
-    // A verification must walk the chain now; a cached walk from two minutes
-    // ago can miss the transfer that just happened. A walk cut short by an
-    // unknown cursor is used once and not kept, so the next read tries again.
+    // The chain is walked for each question: somebody who looks, buys, and
+    // looks again was shown the list from before the sale as the whole story.
+    // A walk cut short by an unknown cursor is used once and not kept.
     // A list served from cache after a failed refresh is the last list seen,
     // and is said to be: carried as current and complete, it answered "who
     // owns it now" and "has it sold since" during an outage with no gap.
     let walkFromCache: string | null = null;
     const walk = opts.fresh
       ? await walkSignatures()
-      : await cached(`sigs:${mint}`, 120_000, async () => {
+      : await liveOrLast(`sigs:${mint}`, 120_000, async () => {
           const w = await walkSignatures();
           if (w.cursorGap) throw new PartialWalk(w);
           return w;
@@ -2895,7 +3322,25 @@ export async function getProvenance(
       }
     }
     const cachedCopies = fromCache ? { accountReadAt: accountRead.stale ? accountRead.cachedAt : null, listReadAt: walkFromCache as string | null } : null;
-    return { account, burned, events, skipped, abandoned, unreadable, logsDisagreed, walk, okCount: ok.length, anchorSlot, slotFloorHonoured, slotNote, issuerRead, decodedRows, cachedCopies };
+    // The account is an old copy and the list was read just now: the newest move
+    // in the list says who has it, and the copy named the wallet that sold it.
+    const lastMove = [...events].reverse().find((e) => e.event !== "marketplace_activity" && e.event !== "other");
+    // Only a move later than the copy: a node that has not listed the newest sale yet would
+    // put the seller back in front of the buyer the copy already names.
+    // A burn is the last thing that can happen to an item, whatever an old copy of it says.
+    const burnedSince = Boolean(cachedCopies?.accountReadAt) && !burned && lastMove?.event === "burned";
+    // The slots say which is newer; this computer's clock is asked only where one is missing.
+    const moveSlot = sigs.find((s) => s.signature === lastMove?.signature)?.slot;
+    const moveIsLater = anchorSlot !== null && typeof moveSlot === "number" ? moveSlot > anchorSlot : typeof lastMove?.time === "string" && cachedCopies?.accountReadAt ? Date.parse(lastMove.time) > Date.parse(cachedCopies.accountReadAt) - 30_000 : false;
+    const lastTo = lastMove?.newOwner ?? lastMove?.firstOwner ?? null;
+    const listIsNew = Boolean(cachedCopies?.accountReadAt) && !cachedCopies?.listReadAt && abandoned === 0 && !burned;
+    const movedTo = listIsNew && moveIsLater ? lastTo : null;
+    // The list has nothing later than the old copy. That is no proof that it stayed: a list can be a sale behind.
+    const noMoveSince = listIsNew && !moveIsLater && lastTo !== null && lastTo === account.owner;
+    // The account is newer than the list: a move that is not listed yet put the item where it is.
+    const newestMissing = !cachedCopies && !burned && lastTo !== null && lastTo !== account.owner;
+    if (cachedCopies && (movedTo || burnedSince)) cachedCopies.accountReadAt = null;
+    return { account: burnedSince ? { ...account, owner: null } : movedTo ? { ...account, owner: movedTo } : account, ownerFromList: movedTo !== null || burnedSince, noMoveSince, newestMissing, burned: burned || burnedSince, events, skipped, abandoned, unreadable, logsDisagreed, walk, okCount: ok.length, anchorSlot, slotFloorHonoured, slotNote, issuerRead, decodedRows, cachedCopies };
   };
 
   // A fresh read is a verification walk: one endpoint for the whole thing, or
@@ -2916,7 +3361,7 @@ export async function getProvenance(
     const retry = await walkOnce().catch(() => null);
     if (retry && retry.value.okCount > 0) ({ value, endpointPinned } = retry);
   }
-  const { account, burned, events, skipped, abandoned, unreadable, logsDisagreed, walk, okCount, anchorSlot, slotFloorHonoured, slotNote, issuerRead, decodedRows, cachedCopies } = value;
+  const { account, ownerFromList, noMoveSince, newestMissing, burned, events, skipped, abandoned, unreadable, logsDisagreed, walk, okCount, anchorSlot, slotFloorHonoured, slotNote, issuerRead, decodedRows, cachedCopies } = value;
 
   // OpenSea opens one account per listing, so unlike Magic Eden's escrow the
   // recipient cannot be recognised by address. Its owning program says it.
@@ -3017,13 +3462,19 @@ export async function getProvenance(
      */
     /** Transactions the wall-clock budget ran out on. Above zero means the newest end of the trail is unknown. */
     abandonedTransactions: abandoned,
-    historyComplete: !cachedCopies && walk.complete && unreadable === 0 && skipped === 0 && abandoned === 0 && okCount > 0,
+    historyComplete: !cachedCopies && !newestMissing && walk.complete && unreadable === 0 && skipped === 0 && abandoned === 0 && okCount > 0,
+    /** The newest move listed does not end with the wallet that holds it now, so a later one is not here. */
+    ...(newestMissing ? { newestMoveMissing: true } : {}),
     ...(cachedCopies
       ? {
           stale: true,
-          staleNote:
+          /** When the account that names the owner was read, for an old copy. Null when the owner is not from one. */
+          ownerReadAt: cachedCopies.accountReadAt,
+          ...(noMoveSince ? { noMoveListedSince: true } : {}),
+          listReadAt: cachedCopies.listReadAt,
+          staleNote: ownerFromList ? "The item's own account could not be read just now, so what became of it is taken from the newest move in its transaction list, which was read." :
             `The Solana endpoint did not answer just now, so ${[cachedCopies.accountReadAt ? `the item's account is the copy read at ${cachedCopies.accountReadAt}` : null, cachedCopies.listReadAt ? `its transaction list is the copy read at ${cachedCopies.listReadAt}` : null].filter(Boolean).join(" and ")}. ` +
-            "The owner and the history are as they stood then: a transfer or sale since is not in them. Ask again in a minute for a live read.",
+            (noMoveSince ? "Its transaction list was read and has no move since. " : "The owner and the history are as they stood then: a transfer or sale since is not in them. ") + "Ask again in a minute for a live read.",
         }
       : {}),
     /**
@@ -3119,6 +3570,102 @@ export async function findRecentCollectionAssets(
   return { assets: [...found].slice(0, max), transactionsRead, timedOut: ranOut };
 }
 
+/** The transaction in which a key signed an item into a collection. */
+export interface SignedIn {
+  signature: string;
+  at: string | null;
+}
+
+/** Whether a transaction holds a Core mint into `collection` that `key` itself signed as the authority. */
+export function signsItemInto(tx: unknown, collection: string, key: string): boolean {
+  const t = tx as ParsedTx | null;
+  if (!t?.meta || t.meta.err) return false;
+  const message = t.transaction?.message;
+  if (!Array.isArray(message?.accountKeys) || !message.accountKeys.some((k) => k?.pubkey === key && k.signer === true)) return false;
+  const outer = Array.isArray(message.instructions) ? message.instructions : [];
+  const inner = Array.isArray(t.meta.innerInstructions) ? t.meta.innerInstructions : [];
+  return [...outer, ...inner.flatMap((i) => (Array.isArray(i?.instructions) ? i.instructions : []))].some((ix) => {
+    if (!ix || ix.programId !== CORE_PROGRAM || !Array.isArray(ix.accounts)) return false;
+    const what = discriminator(ix.data);
+    if (what !== IX_CREATE_V1 && what !== IX_CREATE_V2) return false;
+    // Both creates list: asset, collection, authority, payer. An authority
+    // left out is written as the program's own address, and the payer signs.
+    const [, into, authority, payer] = ix.accounts;
+    return into === collection && (authority === CORE_PROGRAM ? payer : authority) === key;
+  });
+}
+
+/** A mint already signed cannot be unsigned, so what is found is kept for as long as the server runs. */
+const signedInFound = new BoundedMap<SignedIn>(500, Number.MAX_SAFE_INTEGER);
+const signedInMissed = new BoundedMap<true>(500, 10 * 60_000);
+
+/**
+ * One transaction in which `key` signed an item into `collection`, null when
+ * the transactions looked at hold none, or "unread" when they could not be
+ * looked at. Null is not "it did not sign": a busy history is sampled.
+ *
+ * Naming a key on a collection needs no signature from it, but minting an item
+ * into the collection does, and nobody else can make that signature. So one
+ * such transaction shows that the holder of the key is issuing there, for a
+ * drop newer than any list this server ships with. On 2026-12-23 two Candy
+ * drops went on chain and were called unverified until the next release.
+ *
+ * Mints sit at the old end of a history, so each page is tried mostly there.
+ * A search that ran to its end without finding one is repeated after ten
+ * minutes.
+ */
+export async function itemSignedInto(collection: string, key: string, opts: { deadlineMs?: number; signal?: AbortSignal } = {}): Promise<SignedIn | null | "unread"> {
+  const id = `${collection}:${key}`;
+  const found = signedInFound.get(id);
+  if (found) return found;
+  if (signedInMissed.get(id)) return null;
+  const timer = AbortSignal.timeout(opts.deadlineMs ?? 5_000);
+  const signal = opts.signal ? AbortSignal.any([opts.signal, timer]) : timer;
+  // Set when something that should have been looked at could not be: then
+  // finding nothing is not an answer, and is not kept as one.
+  let gap = false;
+  try {
+    let before: string | undefined;
+    for (let page = 0; page < 5; page++) {
+      const params = [collection, before ? { limit: 1000, before } : { limit: 1000 }];
+      // An endpoint with a short memory is no use for a history, but a mint
+      // found on it is as good as one found anywhere.
+      const sigs = (await rpc<unknown>("getSignaturesForAddress", params, undefined, undefined, signal).catch(async (e: unknown) => {
+        for (const ep of endpoints().filter((x) => x.keepsHistory === false)) {
+          const list = await askEndpoint(ep, "getSignaturesForAddress", params, { signal, maxBytes: 2_000_000 });
+          if (Array.isArray(list) && list.length > 0) {
+            gap = true;
+            return list as unknown[];
+          }
+        }
+        throw e;
+      })) as { signature: string; err: unknown }[];
+      if (!Array.isArray(sigs)) return "unread";
+      const oldestFirst = sigs.filter((s) => typeof s?.signature === "string" && !s.err).reverse();
+      const at = (page === 0 ? [0.5, 0.02, 0.08, 0.25, 1, 0] : [0.02, 0.5]).map((f) => Math.ceil(f * (oldestFirst.length - 1)));
+      for (const i of new Set(at)) {
+        const s = oldestFirst[i];
+        if (!s) continue;
+        const tx = await getParsedTransaction<ParsedTx>(s.signature, { signal });
+        if (tx === null) gap = true;
+        if (!signsItemInto(tx, collection, key)) continue;
+        const value = { signature: s.signature, at: isoFromBlockTime(tx!.blockTime) };
+        signedInFound.set(id, value);
+        return value;
+      }
+      if (sigs.length < 1000) break;
+      before = sigs.at(-1)!.signature;
+    }
+    if (gap) return "unread";
+    signedInMissed.set(id, true);
+  } catch {
+    // It only adds to an answer that stands without it, so a read that fails
+    // or runs out of time is said, and the next question tries again.
+    return "unread";
+  }
+  return null;
+}
+
 // ------------------------------------------ collections under one key
 
 /** One Core collection the chain lists under an update authority. */
@@ -3182,9 +3729,17 @@ export const DISCOVERY_MAX_ACCOUNTS = 1_000;
 const DISCOVERY_SLICE_LENGTH = 320;
 /** Hours, because a new collection appears a few times a month, and this is the public RPC's heaviest read. */
 const DISCOVERY_TTL_MS = 6 * 60 * 60_000;
-/** A failed list is not asked for again for this long, so an outage costs one request per half hour, not one per question. */
-const DISCOVERY_RETRY_AFTER_MS = 30 * 60_000;
-const discoveryFailures = new Map<string, { at: number; note: string; refused: boolean }>();
+/**
+ * A failed list is asked for again after a minute, then five, then every half
+ * hour: one bad moment used to hide every new drop for the full half hour,
+ * and an outage still costs two requests an hour and not one per question.
+ */
+const DISCOVERY_RETRY_AFTER_MS = [60_000, 5 * 60_000, 30 * 60_000];
+const discoveryFailures = new Map<string, { at: number; note: string; refused: boolean; times: number }>();
+const discoveryWaitMs = (f: { times: number; refused: boolean }): number => DISCOVERY_RETRY_AFTER_MS[f.refused ? 2 : Math.min(f.times, 3) - 1]!;
+const discoveryFailed = (authority: string, note: string, refused: boolean): void => {
+  discoveryFailures.set(authority, { at: Date.now(), note, refused, times: (discoveryFailures.get(authority)?.times ?? 0) + 1 });
+};
 
 /** The getProgramAccounts parameters for one authority's collections. Exported so a test can hold a saved reply to the exact query. */
 export function discoveryParams(authority: string): unknown[] {
@@ -3294,7 +3849,7 @@ export function decodeCollectionsByAuthority(
  * One getProgramAccounts call, answered by the public RPC in about a quarter
  * of a second with 263 KB for Candy Digital's 401 collections (2026-11-14).
  * It is still the heaviest read this server makes on a free endpoint, so it is
- * shared and kept for six hours, a failure is kept for half an hour, and it is
+ * shared and kept for six hours, a failure is kept for up to half an hour, and it is
  * never made per question. A caller that cannot wait gets "not read" and keeps
  * its own answer from the bundled registry.
  *
@@ -3311,10 +3866,10 @@ export async function collectionsByAuthority(authority: string, opts: { signal?:
   // answered "not found" as if the chain had been searched.
   const kept = (why: string): CollectionDiscovery | null =>
     good ? { ...good.value, staleBecause: why, note: `${good.value.note} This is the list read at ${good.value.readAt}; ${why}.` } : null;
-  if (!opts.fresh && good && Date.now() - good.at < DISCOVERY_TTL_MS) return good.value;
+  if (!opts.fresh && good && younger(good.at, DISCOVERY_TTL_MS)) return good.value;
   const recent = discoveryFailures.get(authority);
-  if (!opts.fresh && recent && Date.now() - recent.at < DISCOVERY_RETRY_AFTER_MS) {
-    const why = `the last attempt to refresh it, ${Math.round((Date.now() - recent.at) / 60_000)} minute(s) ago, ${recent.refused ? "was refused" : "failed"} (${recent.note}), and it is not asked for again within half an hour`;
+  if (!opts.fresh && recent && younger(recent.at, discoveryWaitMs(recent))) {
+    const why = `the last attempt to refresh it, ${Math.round((Date.now() - recent.at) / 60_000)} minute(s) ago, ${recent.refused ? "was refused" : "failed"} (${recent.note}), and it is asked for again ${Math.ceil(discoveryWaitMs(recent) / 60_000)} minute(s) after a failure`;
     return kept(why) ?? failed(`the chain's list was not read: ${why}`, recent.refused ? "refused" : "failed");
   }
   // One read for everyone asking at once. It runs detached from whichever
@@ -3322,14 +3877,28 @@ export async function collectionsByAuthority(authority: string, opts: { signal?:
   // throw away a list the next caller is waiting for.
   let run = discoveryInflight.get(authority);
   if (!run) {
-    run = runWithSignal(undefined, async (): Promise<CollectionDiscovery> => {
+    run = runDetached(async (): Promise<CollectionDiscovery> => {
       try {
         const trace: RpcTrace = {};
         const result = await rpc<unknown>("getProgramAccounts", discoveryParams(authority), trace, undefined, AbortSignal.timeout(30_000));
-        const decoded = decodeCollectionsByAuthority(authority, result, opts.expected);
+        let decoded = decodeCollectionsByAuthority(authority, result, opts.expected);
+        if (decoded.state === "failed" && opts.expected?.length && Array.isArray(result)) {
+          // The table is older than the chain: a collection it lists may have
+          // been closed or handed to another key since. Each one missing is
+          // asked for by itself, so that one of them leaving does not switch
+          // off this list, and with it every new drop, until the next release.
+          const returned = new Set(result.map((r) => (r as { pubkey?: unknown } | null)?.pubkey));
+          const missing = opts.expected.filter((a) => !returned.has(a));
+          const now = missing.length > 0 && missing.length < opts.expected.length ? await accountsRaw(missing, 33, AbortSignal.timeout(10_000)) : null;
+          const left = new Set(missing.filter((a) => {
+            const account = now?.get(a);
+            return account === null || (account !== undefined && account !== "unread" && (account.owner !== CORE_PROGRAM || account.bytes[0] !== 5 || base58Encode(account.bytes.subarray(1, 33)) !== authority));
+          }));
+          if (left.size > 0) decoded = decodeCollectionsByAuthority(authority, result, opts.expected.filter((a) => !left.has(a)));
+        }
         if (decoded.state !== "ok") {
           // A refused, partial or unusable answer is never kept as a list.
-          discoveryFailures.set(authority, { at: Date.now(), note: decoded.note, refused: decoded.state === "refused" });
+          discoveryFailed(authority, decoded.note, decoded.state === "refused");
           // The counts travel with the failure, so the weekly check can tell a slice too short from an outage.
           return kept(decoded.note) ?? { ...failed(decoded.note, decoded.state), unreadable: decoded.unreadable, accountsReturned: decoded.accountsReturned };
         }
@@ -3339,7 +3908,7 @@ export async function collectionsByAuthority(authority: string, opts: { signal?:
         return value;
       } catch (e) {
         const note = upstreamMessage(e instanceof Error ? e.message : String(e)).slice(0, 200);
-        discoveryFailures.set(authority, { at: Date.now(), note, refused: false });
+        discoveryFailed(authority, note, false);
         return kept(`the refresh just now failed (${note})`) ?? failed(`the chain's list could not be read just now (${note})`);
       } finally {
         discoveryInflight.delete(authority);
@@ -3347,7 +3916,8 @@ export async function collectionsByAuthority(authority: string, opts: { signal?:
     });
     discoveryInflight.set(authority, run);
   }
-  const signal = withAmbient(opts.signal);
+  const left = budgetLeftMs();
+  const signal = left === Number.POSITIVE_INFINITY ? withAmbient(opts.signal) : combineSignals(Math.max(0, Math.ceil(left)), withAmbient(opts.signal));
   if (!signal) return run;
   if (signal.aborted) return kept("this call ran out of time before a refresh") ?? failed("not read: this call ran out of time before the chain's list could be read");
   // The caller's deadline ends the caller's wait, never the shared read.
@@ -3380,6 +3950,8 @@ export async function walletAge(wallet: string, maxPages = 3) {
   let complete = false;
   /** Set when a later page could not be listed because no endpoint knew its cursor. */
   let cursorGap = false;
+  /** Set when a later page came back as something other than a list. */
+  let unreadPage = false;
   for (let page = 0; page < maxPages; page++) {
     let sigs: { signature: string; blockTime: number | null }[];
     try {
@@ -3394,7 +3966,14 @@ export async function walletAge(wallet: string, maxPages = 3) {
       if (e instanceof CursorUnknownError && before) { cursorGap = true; break; }
       throw e;
     }
-    if (!Array.isArray(sigs) || sigs.length === 0) {
+    // Anything but a list says nothing about the wallet. It used to be read as
+    // the end of the list: "0 transactions. Every signature was counted."
+    if (!Array.isArray(sigs)) {
+      if (page === 0) throw new Error("Solana RPC returned an unexpected signature list");
+      unreadPage = true;
+      break;
+    }
+    if (sigs.length === 0) {
       complete = true;
       break;
     }
@@ -3416,7 +3995,7 @@ export async function walletAge(wallet: string, maxPages = 3) {
   // precisely on the budget is reported as exact instead of being told its
   // "true first transaction is earlier" when it is not.
   let sentinelFailed = false;
-  if (!complete && before && !cursorGap) {
+  if (!complete && before && !cursorGap && !unreadPage) {
     try {
       const sentinel = await rpc<{ signature: string; blockTime: number | null }[]>(
         "getSignaturesForAddress",
@@ -3447,6 +4026,8 @@ export async function walletAge(wallet: string, maxPages = 3) {
       ? "Every signature was counted."
       : cursorGap
         ? `Stopped after ${count} signatures: no endpoint knew the signature the next page had to continue from. The wallet is AT LEAST this old and this busy; the true first transaction MAY be earlier.`
+        : unreadPage
+        ? `Stopped after ${count} signatures: the next page came back unreadable. The wallet is AT LEAST this old and this busy; the true first transaction MAY be earlier.`
         : `Stopped after ${count} signatures (${maxPages} pages)${sentinelFailed ? ", and the one extra signature that would have settled whether more exist could not be read" : ""}. ` +
           `The wallet is AT LEAST this old and this busy; the true first transaction MAY be earlier.`,
   };
@@ -3626,6 +4207,37 @@ export async function newestSignatures(address: string, limit: number, opts: { t
   return rpc<unknown>("getSignaturesForAddress", [address, { limit }], opts.trace, undefined, opts.signal);
 }
 
+/** One page of a thousand of an address's transactions, newest first, the failed ones marked. */
+export async function signaturePage(address: string, before?: string, signal?: AbortSignal): Promise<{ signature: string; failed: boolean }[]> {
+  // Older pages are kept, because they do not change. The newest is read each
+  // time: a copy of two minutes ago said "never sold" of an item sold since.
+  const { data } = await cached(
+    `sigpage:${address}:${before ?? ""}`,
+    600_000,
+    async (producer) => {
+      const rows = await rpc<unknown>("getSignaturesForAddress", [address, before ? { limit: 1000, before } : { limit: 1000 }], undefined, undefined, producer);
+      if (!Array.isArray(rows) || !rows.every((r: { signature?: unknown } | null) => plainId(r?.signature) !== null)) throw new Error("Solana RPC returned an unexpected signature list");
+      return rows.map((r: { signature: string; err?: unknown }) => ({ signature: r.signature, failed: Boolean(r.err) }));
+    },
+    { signal, fresh: !before },
+  );
+  return data;
+}
+
+/** An item's newest transactions from an endpoint with a short memory, about two days of them. For when no other lists any. */
+export async function recentSignatures(address: string, signal?: AbortSignal): Promise<{ signature: string; at: number }[]> {
+  for (const ep of endpoints().filter((x) => x.keepsHistory === false)) {
+    const rows = await askEndpoint(ep, "getSignaturesForAddress", [address, { limit: 1000 }], { signal, maxBytes: 2_000_000 }).catch(() => null);
+    if (!Array.isArray(rows)) continue;
+    const good = (rows as ({ signature?: unknown; err?: unknown; blockTime?: unknown } | null)[]).filter((r) => plainId(r?.signature) !== null && !r!.err && typeof r!.blockTime === "number");
+    if (good.length > 0) return good.map((r) => ({ signature: r!.signature as string, at: r!.blockTime as number }));
+  }
+  return [];
+}
+
+/** The marketplace whose program this is, or null. */
+export const marketplaceProgram = (program: string): string | null => (Object.hasOwn(MARKETPLACE_PROGRAMS, program) ? MARKETPLACE_PROGRAMS[program]! : null);
+
 // ------------------------------------------- every Core item, by collection or by owner
 
 /** Key, owner, update authority and a name of up to 90 bytes; every name in a 2,480-item Candy collection fit (2026-12-22). */
@@ -3701,16 +4313,18 @@ export interface ProgramAccounts {
 /**
  * Every account of one program that matches the filters, whole, in one
  * request. A row that is not the program's own refuses the whole answer, for
- * the reason decodeCoreCensus gives.
+ * the reason decodeCoreCensus gives. The size is not asked for: programs make
+ * their accounts longer, and a listing one byte longer would then be left out
+ * without a word instead of reaching the reader that can say it is unread.
  */
-export async function programAccounts(program: string, filters: { offset: number; bytes: string }[], size: number, opts: { signal?: AbortSignal; maxBytes?: number } = {}): Promise<ProgramAccounts> {
+export async function programAccounts(program: string, filters: { offset: number; bytes: string }[], opts: { signal?: AbortSignal; maxBytes?: number } = {}): Promise<ProgramAccounts> {
   const hit = await cached(
-    `accounts:${program}:${size}:${filters.map((f) => `${f.offset}=${f.bytes}`).join(",")}`,
+    `accounts:${program}:${filters.map((f) => `${f.offset}=${f.bytes}`).join(",")}`,
     60_000,
     async (producer) => {
       const rows = await rpc<unknown>(
         "getProgramAccounts",
-        [program, { encoding: "base64", commitment: "confirmed", filters: [{ dataSize: size }, ...filters.map((memcmp) => ({ memcmp }))] }],
+        [program, { encoding: "base64", commitment: "confirmed", filters: filters.map((memcmp) => ({ memcmp })) }],
         opts.maxBytes ? { maxBytes: opts.maxBytes } : undefined,
         undefined,
         combineSignals(CENSUS_TIMEOUT_MS, producer),
@@ -3719,7 +4333,7 @@ export async function programAccounts(program: string, filters: { offset: number
       return rows.map((row: unknown) => {
         const r = row as { pubkey?: unknown; account?: unknown } | null;
         const slice = sliceOf(r?.account);
-        if (typeof r?.pubkey !== "string" || !isBase58Address(r.pubkey) || !slice || slice.owner !== program || slice.bytes.length !== size) throw new Error("the account scan returned a row that was not asked for");
+        if (typeof r?.pubkey !== "string" || !isBase58Address(r.pubkey) || !slice || slice.owner !== program) throw new Error("the account scan returned a row that was not asked for");
         return { address: r.pubkey, bytes: slice.bytes };
       });
     },
@@ -3731,6 +4345,12 @@ export async function programAccounts(program: string, filters: { offset: number
 /** About 275 bytes of reply per item: the largest take about 10 MB, and CENSUS_BODY_BYTES leaves room above that. */
 export const HOLDER_SCAN_MAX_ITEMS = 37_000;
 export const CENSUS_BODY_BYTES = 12 * 1024 * 1024;
+
+/** How many items a scan is short of the collection's own count. A few minted or burned between the two reads are not a short scan. */
+export const scanShortBy = (read: number, size: number | null): number => {
+  const short = (size ?? 0) - read;
+  return short > Math.ceil((size ?? 0) * 0.01) ? short : 0;
+};
 
 export interface HolderScan {
   items: { id: string; owner: string }[];

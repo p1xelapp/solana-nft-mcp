@@ -64,7 +64,9 @@ try {
     assert.deepEqual(JSON.parse(r.content[0].text),r.structuredContent);
   });
   await check("validation gives a repair and the receipt schema names every verdict", async () => {
-    const bad=await call(c,"get_asset",{mint:null});
+    // Null is how some assistants leave a thing out.
+    assert.match((await call(c,"get_asset",{mint:null})).content[0].text,/"mint" is required/);
+    const bad=await call(c,"get_asset",{mint:{a:1}});
     assert.equal(bad.isError,true);
     assert.match(bad.content[0].text,/Use text for "mint"/);
     const tool=(await c.listTools()).tools.find(t=>t.name==="verify_claim");

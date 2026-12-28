@@ -7,6 +7,7 @@
  * The home folder is redirected so nothing the child writes lands in a real
  * profile. Nothing here reaches the network: an unexpected request is a 404.
  */
+import "./endpoint-probes.mjs";
 import os from "node:os";
 import { createHash } from "node:crypto";
 import { syncBuiltinESMExports } from "node:module";

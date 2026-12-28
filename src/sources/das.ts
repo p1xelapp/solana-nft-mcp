@@ -18,12 +18,15 @@
 
 import { createHash } from "node:crypto";
 
-import { AbortedError, assertOnline, cached, combineSignals, originGate, readBoundedJson, OversizedBodyError, requireSecureEndpoint, retryAfterMs, pauseOrigin, originPauseLeftMs, sourceName } from "../lib/http.js";
-import { noteSourceUse, withAmbient } from "../lib/context.js";
+import { AbortedError, assertOnline, attemptMs, cached, noConnection, noteNoReply, noteReach, outOfTime, turnAt, combineSignals, originGate, readBoundedJson, OversizedBodyError, requireSecureEndpoint, retryAfterMs, pauseOrigin, originPauseLeftMs, sleep, sourceName } from "../lib/http.js";
+import { noteAllowance, noteSent, untilRoomMs } from "../lib/allowance.js";
+import { ambientSignal, budgetLeftMs, noteSourceUse, withAmbient } from "../lib/context.js";
+import { BoundedMap } from "../lib/bounded.js";
 import { clean, safeHttpsUrl } from "../lib/untrusted.js";
 import { USER_AGENT } from "../lib/version.js";
+import { withSerial } from "../lib/item-name.js";
 import { objectRows } from "../lib/shapes.js";
-import { isBase58Address } from "./solana.js";
+import { isBase58Address, newestSignatures } from "./solana.js";
 import { DasUnsupported, UpstreamUnavailableError } from "../lib/errors.js";
 import { registerUrlCredentials, redactSecrets } from "../lib/secrets.js";
 
@@ -56,6 +59,11 @@ const gateFor = (url: string) => originGate(url, DAS_MIN_INTERVAL_MS);
 // the offline fixtures too; if getAsset stops answering for it, DAS is gone.
 const CANARY = "8BvHMsQZ2vihNBWFw3NcLYdpJzKsuz3kSrJUUwC5Lx4K";
 
+/** The same node under its newer name, for the day the older one stops resolving. Never asked while the first name works. */
+const PUBLIC_DAS_ALIAS = "https://api.mainnet.solana.com";
+/** Until when the other name is used, after the first one could not be reached. */
+let firstNameFailedUntil = 0;
+
 function endpoints(): { id: string; url: string }[] {
   const custom = process.env.DAS_RPC_URL?.trim();
   // Registered before the first request: an index that echoes the request
@@ -64,7 +72,7 @@ function endpoints(): { id: string; url: string }[] {
     registerUrlCredentials(custom);
     requireSecureEndpoint("DAS_RPC_URL", custom);
   }
-  const list = [{ id: "rpc-mainnet-beta", url: PUBLIC_DAS }];
+  const list = [{ id: "rpc-mainnet-beta", url: Date.now() < firstNameFailedUntil ? PUBLIC_DAS_ALIAS : PUBLIC_DAS }];
   return custom ? [{ id: "your DAS_RPC_URL", url: custom }, ...list] : list;
 }
 
@@ -86,13 +94,21 @@ async function call<T>(method: string, params: Record<string, unknown>, signal?:
   const withoutTheMethod: string[] = [];
   const missingAsset: string[] = [];
   const all = endpoints();
+  /** Endpoints that must all agree before "missing" or "not served" is said. A name that failed is replaced by the other one. */
+  let voices = all.length;
+  const tryOtherName = (ep: { id: string; url: string }) => {
+    if (ep.url !== PUBLIC_DAS) return;
+    firstNameFailedUntil = Date.now() + 60_000;
+    all.push({ id: ep.id, url: PUBLIC_DAS_ALIAS });
+    voices = all.length - 1;
+  };
   for (const ep of all) {
     assertOnline(ep.url);
     // A caller whose deadline has passed gets no further requests spent on it.
     if (signal?.aborted) throw new AbortedError(`${SOURCE} was not reached before the caller's deadline passed`);
     // A pause the host asked for binds this reader too: the plain RPC reads
     // share the host, and a 429 with a Retry-After was addressed to both.
-    const pausedFor = originPauseLeftMs(ep.url);
+    const pausedFor = originPauseLeftMs(ep.url, method);
     if (pausedFor > 0) {
       noteSourceUse(sourceName(ep.url), { skippedForPause: 1 });
       last = `${ep.id} asked for a pause after a rate limit; ${Math.ceil(pausedFor / 1000)} s of it is left, so it was not asked`;
@@ -100,14 +116,19 @@ async function call<T>(method: string, params: Record<string, unknown>, signal?:
     }
     // The signal goes INTO the gate. Checking it only after the turn arrived
     // meant a caller who had already left still waited out the whole queue.
-    await gateFor(ep.url)(signal);
+    await turnAt(gateFor(ep.url), "the asset index", signal);
     if (signal?.aborted) throw new AbortedError(`${SOURCE} was not reached before the caller's deadline passed`);
-    const queuedPause = originPauseLeftMs(ep.url);
+    for (let room = untilRoomMs(ep.url, method); room > 0 && room + 1_000 < budgetLeftMs(); room = untilRoomMs(ep.url, method)) await sleep(room, signal);
+    const queuedPause = Math.max(originPauseLeftMs(ep.url, method), untilRoomMs(ep.url, method));
     if (queuedPause > 0) {
-      last = `${ep.id} asked for a pause; ${Math.ceil(queuedPause / 1000)} s of it is left, so it was not asked`;
+      last = `${ep.id} has a rate limit, and it is used up for ${Math.ceil(queuedPause / 1000)} s more, so it was not asked`;
       continue;
     }
     let j: { result?: T; error?: RpcError } | null = null;
+    const ms = attemptMs(ep.url, 20_000);
+    if (ms <= 0) throw outOfTime("the asset index");
+    const limit = combineSignals(ms, signal);
+    noteSent(ep.url, method);
     try {
       const r = await fetch(ep.url, {
         method: "POST",
@@ -116,26 +137,35 @@ async function call<T>(method: string, params: Record<string, unknown>, signal?:
         // Never follow a 3xx: a 307 keeps the method and the body, so an
         // endpoint answering one could point an index read at another host.
         redirect: "manual",
-        signal: combineSignals(20_000, signal),
+        signal: limit,
       });
+      noteReach(ep.url, "headers");
+      noteAllowance(ep.url, method, r.headers);
       if (r.status >= 300 && r.status < 400) {
         await r.body?.cancel().catch(() => undefined);
         last = `${ep.id} answered HTTP ${r.status}, a redirect this server refuses to follow`;
+        tryOtherName(ep);
         continue;
       }
       if (r.status === 429 || r.status >= 500) {
         noteSourceUse(sourceName(ep.url), r.status === 429 ? { rateLimited: 1 } : { failed: 1 });
         const asked = r.status === 429 ? retryAfterMs(r.headers.get("retry-after")) : 0;
         await r.body?.cancel().catch(() => undefined);
-        last = asked > 0 ? `${ep.id} answered HTTP 429 and asked for a ${Math.round(pauseOrigin(ep.url, asked) / 1000)} s pause` : `${ep.id} answered HTTP ${r.status}`;
+        last = asked > 0 ? `${ep.id} answered HTTP 429 and asked for a ${Math.round(pauseOrigin(ep.url, asked, { kind: method, headers: r.headers }) / 1000)} s pause` : `${ep.id} answered HTTP ${r.status}`;
         continue;
       }
       // Bounded read: a hostile or broken endpoint answering a one-line
       // JSON-RPC request with gigabytes must not be buffered in full.
       j = await readBoundedJson<{ result?: T; error?: RpcError }>(r, ep.id);
+      noteReach(ep.url, "answered");
     } catch (e) {
       if (e instanceof OversizedBodyError) throw e;
       noteSourceUse(sourceName(ep.url), { failed: 1 });
+      if (limit.aborted && !signal?.aborted) {
+        if (!noteNoReply(ep.url, ms, 20_000) && budgetLeftMs() <= 0) throw outOfTime("the asset index", "was cut off");
+      }
+      else if (noConnection(e) && ep.url !== PUBLIC_DAS_ALIAS) noteReach(ep.url, "no-connection");
+      if (e instanceof TypeError && (e.cause as { code?: unknown } | undefined)?.code !== undefined) tryOtherName(ep);
       // `JSON.parse` puts a slice of the offending body into its own message,
       // so this text is partly written by the endpoint. It travels into the
       // capability note and from there into a successful status answer.
@@ -187,12 +217,12 @@ async function call<T>(method: string, params: Record<string, unknown>, signal?:
     }
     return { result: j.result as T, endpoint: ep.id };
   }
-  if (withoutTheMethod.length === all.length) {
+  if (withoutTheMethod.length === voices) {
     throw new DasUnsupported(`no configured endpoint serves ${method} (${withoutTheMethod.join(", ")})`);
   }
   // An endpoint that does not serve the method has no opinion about the
   // asset, so absence needs every endpoint that DOES serve it to say missing.
-  if (missingAsset.length > 0 && missingAsset.length + withoutTheMethod.length === all.length) throw new AssetMissingError("The asset index returned an explicit missing-asset response.");
+  if (missingAsset.length > 0 && missingAsset.length + withoutTheMethod.length === voices) throw new AssetMissingError("The asset index returned an explicit missing-asset response.");
   throw new UpstreamUnavailableError(
     `${SOURCE} did not answer (${last}). That is the asset index being busy or unreachable, not a problem with what you asked; the other sources still work.`,
     {
@@ -262,6 +292,11 @@ export async function capability(opts: { fresh?: boolean; signal?: AbortSignal }
             checkedAt,
           };
   } catch (e) {
+    // A question that was stopped, or ran out of its own time, learned nothing
+    // about the index, and must not tell the next one that it is down.
+    if (!(e instanceof DasUnsupported) && (opts.signal?.aborted || ambientSignal()?.aborted || budgetLeftMs() <= 0)) {
+      return { available: false, state: "temporarily-unreachable", endpoint: null, note: "the asset index was not checked: this question ended first", checkedAt };
+    }
     value =
       e instanceof DasUnsupported
         ? { available: false, state: "withdrawn", endpoint: null, note: "the public RPC no longer serves DAS methods", checkedAt }
@@ -293,12 +328,13 @@ interface RawAsset {
   id?: string;
   interface?: string;
   burnt?: boolean;
+  mutable?: boolean;
   content?: { metadata?: { name?: string; symbol?: string; attributes?: { trait_type?: string; value?: unknown }[] }; links?: { image?: string }; json_uri?: string };
   // `group_key` can also be "group" (membership in a Core group, not a
   // collection) and `group_value` can be null; only a "collection" key with
   // an address is read as a collection below.
   grouping?: { group_key?: string; group_value?: string | null; verified?: boolean }[];
-  ownership?: { owner?: string; frozen?: boolean; delegated?: boolean; delegate?: string | null; ownership_model?: string };
+  ownership?: { owner?: string; frozen?: boolean; non_transferable?: boolean; delegated?: boolean; delegate?: string | null; ownership_model?: string };
   royalty?: { percent?: number; basis_points?: number; basis_points_raw?: number | null; inherited?: boolean | null; primary_sale_happened?: boolean; locked?: boolean };
   compression?: { compressed?: boolean; tree?: string; leaf_id?: number };
   plugins?: Record<string, unknown>;
@@ -333,6 +369,8 @@ export interface DasAsset {
   /** On-chain or index metadata JSON URI (HTTPS only). */
   metadataUri?: string;
   attributes: DasTrait[];
+  /** The index's record came without a trait list, which is not the same as an item with no traits. */
+  attributesMissing?: true;
   /**
    * Traits the index served that are NOT in `attributes`: past the row cap.
    * A filter that finds no match while this is above zero has not proven a
@@ -345,7 +383,11 @@ export interface DasAsset {
   frozen: boolean | null;
   delegated: boolean | null;
   delegate: string | null;
+  /** Only on an item made so that it can never change wallets. */
+  neverTransferable?: true;
   royaltyPct: number | null;
+  /** Whether its metadata can still be changed, where the index says. */
+  mutable?: boolean;
   /** Set when royaltyPct is null on purpose: where the royalty actually lives. */
   royaltyNote?: string;
   burnt: boolean;
@@ -410,13 +452,34 @@ const READ_DEADLINE_MS = 25_000;
 /**
  * A census reads whole 1,000-row pages, and the public index answered one in
  * about a second on a quiet day and in twelve on a busy one (the
- * 2,000-row read was abandoned at 25 s). Clients allow four minutes; a
- * census that takes one of them is still an answer.
+ * 2,000-row read was abandoned at 25 s). It ends before the whole question
+ * does, so that the reason given is this list and not "the index is down".
  */
-const CENSUS_DEADLINE_MS = 60_000;
+const CENSUS_DEADLINE_MS = 45_000;
 
 /** The endpoints this read would have used, for an error that has to name them. */
 const endpointNames = (): string => endpoints().map((e) => e.id).join(", ");
+
+/** Lists that were cut off by the clock, by what they list. Their pages are kept longer, so asking again goes on from there. */
+const cutLists = new BoundedMap<true>(200, 5 * 60_000);
+const PAGE_TTL_MS = 60_000;
+const CUT_PAGE_TTL_MS = 5 * 60_000;
+const pageTtlMs = (list: string): number => (cutLists.get(list) ? CUT_PAGE_TTL_MS : PAGE_TTL_MS);
+
+/** A long list this server's own time limit cut off part-way. */
+export class ListCutError extends AbortedError {
+  readonly wording = {
+    headline: "That list is long, and this server's own time limit ended before all of it was read.",
+    next: "Ask again now: the pages already read are kept for five minutes, so the next try goes on from there.",
+  };
+}
+
+/** The error for a walk that ran out of time after `pages` pages, which are then kept for the next try. */
+function listCut(list: string, pages: number, what: string, ms: number): Error {
+  if (pages === 0) return deadlinePassed(what, ms);
+  cutLists.set(list, true);
+  return new ListCutError(`${SOURCE}: ${pages} page(s) of ${what} were read within ${ms / 1000} s, and there are more`);
+}
 
 const deadlinePassed = (what: string, ms = READ_DEADLINE_MS): Error =>
   new AbortedError(
@@ -451,6 +514,7 @@ function standardOf(iface: string, compressed: boolean, token?: RawAsset["token_
 const addr = (v: unknown): string | null => (typeof v === "string" && isBase58Address(v) ? v : null);
 const https = (v: unknown): string | null => safeHttpsUrl(v);
 const str = (v: unknown): string | null => (typeof v === "string" && v.length ? clean(v) : null);
+const itemName = (a: RawAsset): string | null => withSerial(str(a.content?.metadata?.name), a.content?.metadata?.attributes);
 
 /**
  * Traits an index served, reduced to the pairs that are safe to show.
@@ -574,12 +638,13 @@ function normalise(a: RawAsset, endpoint: string, readAt: string): DasAsset {
     interface: iface,
     standard,
     ...(zeroSupply ? { zeroSupply: true as const } : {}),
-    name: str(a.content?.metadata?.name),
+    name: itemName(a),
     symbol: str(a.content?.metadata?.symbol),
     image: https(a.content?.links?.image),
     ...(description ? { description } : {}),
     ...(metadataUri ? { metadataUri } : {}),
     attributes: traits.rows,
+    ...(a.content?.metadata?.attributes === undefined ? { attributesMissing: true as const } : {}),
     attributesOmitted: traits.omitted,
     collection: addr(collection?.group_value),
     // An absent `verified` is "the index did not say", not "verified". Reading
@@ -589,8 +654,10 @@ function normalise(a: RawAsset, endpoint: string, readAt: string): DasAsset {
     owner: iface === "MplCoreGroup" || zeroSupply ? null : addr(a.ownership?.owner),
     frozen: typeof a.ownership?.frozen === "boolean" ? a.ownership.frozen : null,
     delegated: typeof a.ownership?.delegated === "boolean" ? a.ownership.delegated : null,
+    ...(a.ownership?.non_transferable === true ? { neverTransferable: true as const } : {}),
     delegate: addr(a.ownership?.delegate),
     royaltyPct: pct !== null && Number.isFinite(pct) ? Math.round(pct * 100) / 100 : null,
+    ...(typeof a.mutable === "boolean" ? { mutable: a.mutable } : {}),
     ...(isCore
       ? { royaltyNote: "Not reported for Metaplex Core: a Core royalty lives in a Royalties plugin on the asset or its collection, which this index does not reflect. get_asset_trust decodes that plugin from the chain." }
       : bps !== null && (bps < 0 || bps > 10_000)
@@ -694,7 +761,7 @@ export interface DasAssetRead {
  * Ownership from a stale index entry is the previous owner, so `stale` travels
  * with the data rather than being dropped at this boundary.
  */
-export async function getAsset(id: string, opts: { signal?: AbortSignal } = {}): Promise<DasAssetRead> {
+export async function getAsset(id: string, opts: { signal?: AbortSignal; fresh?: boolean } = {}): Promise<DasAssetRead> {
   refuseIfWithdrawn(await capability({ signal: opts.signal }));
   const { data, stale, cachedAt } = await cached<{ raw: RawAsset; endpoint: string } | null>(`das:asset:${id}`, 60_000, async (producer) => {
     try {
@@ -720,7 +787,7 @@ export async function getAsset(id: string, opts: { signal?: AbortSignal } = {}):
       if (e instanceof AssetMissingError) return null;
       throw e;
     }
-  }, { signal: opts.signal });
+  }, { signal: opts.signal, fresh: opts.fresh });
   if (stale && data === null) {
     throw new Error(`The asset index could not refresh its missing record for ${id} from ${cachedAt}.`);
   }
@@ -738,6 +805,8 @@ export interface DasOwnerPage {
    * what could be identified, never the wallet's total.
    */
   rowsRejected: number;
+  /** True when an item came on two pages: the list changed while it was read, so the count is not a total. */
+  movedDuringRead: boolean;
   readFrom: string;
   /** True when any page came from cache after a failed refresh: the holdings may have moved since. */
   stale: boolean;
@@ -756,6 +825,8 @@ export async function getAssetsByOwner(owner: string, max = 2000, opts: { signal
   refuseIfWithdrawn(cap);
   const limit = 1000;
   const items: DasAsset[] = [];
+  const seen = new Set<string>();
+  let moved = false;
   let page = 1;
   let truncated = false;
   let rowsRejected = 0;
@@ -763,10 +834,10 @@ export async function getAssetsByOwner(owner: string, max = 2000, opts: { signal
   let stale = false;
   let cachedAt = new Date().toISOString();
   for (;;) {
-    if (deadline.aborted) throw deadlinePassed(`listing what ${owner} holds`);
+    if (deadline.aborted) throw listCut(`owner:${owner}`, page - 1, `listing what ${owner} holds`, READ_DEADLINE_MS);
     let hit;
     try {
-      hit = await cached<{ items: RawAsset[]; rejected: number; endpoint: string }>(`das:owner:${owner}:${page}:${limit}`, 60_000, async (producer) => {
+      hit = await cached<{ items: RawAsset[]; rejected: number; endpoint: string }>(`das:owner:${owner}:${page}:${limit}`, pageTtlMs(`owner:${owner}`), async (producer) => {
         const { result, endpoint } = await call<{ items?: unknown }>(
           "getAssetsByOwner",
           {
@@ -796,7 +867,8 @@ export async function getAssetsByOwner(owner: string, max = 2000, opts: { signal
         return { items: usable, rejected: rows.length - usable.length, endpoint };
       }, { signal: deadline });
     } catch (e) {
-      if (e instanceof AbortedError || deadline.aborted) throw deadlinePassed(`listing what ${owner} holds`);
+      if (opts.signal?.aborted && !(budgetLeftMs() <= 0)) throw deadlinePassed(`listing what ${owner} holds`);
+      if (e instanceof AbortedError || deadline.aborted || budgetLeftMs() <= 0) throw listCut(`owner:${owner}`, page - 1, `listing what ${owner} holds`, READ_DEADLINE_MS);
       throw e;
     }
     const data = hit.data;
@@ -809,7 +881,13 @@ export async function getAssetsByOwner(owner: string, max = 2000, opts: { signal
     if (hit.cachedAt < cachedAt) cachedAt = hit.cachedAt;
     for (const raw of data.items) {
       const asset = normalise(raw, data.endpoint, hit.cachedAt);
-      if (asset.standard !== "metaplex-core-group" && !asset.zeroSupply) items.push(asset);
+      // The list moved between two pages, so an item came twice and another may not have come at all.
+      if (seen.has(asset.id)) {
+        moved = true;
+        continue;
+      }
+      seen.add(asset.id);
+      if (asset.standard !== "metaplex-core-group" && !asset.zeroSupply && !asset.burnt) items.push(asset);
     }
     // A short page is short of the PAGE SIZE the endpoint was asked for, so
     // dropped rows are added back before deciding whether the walk is over -
@@ -821,7 +899,7 @@ export async function getAssetsByOwner(owner: string, max = 2000, opts: { signal
     }
     page++;
   }
-  return { items: items.slice(0, max), pagesRead: page, truncated: truncated || items.length > max, rowsRejected, readFrom: `${SOURCE} via ${readFrom}`, stale, cachedAt };
+  return { items: items.slice(0, max), pagesRead: page, truncated: truncated || items.length > max, movedDuringRead: moved, rowsRejected, readFrom: `${SOURCE} via ${readFrom}`, stale, cachedAt };
 }
 
 export interface DasGroupPage {
@@ -905,12 +983,12 @@ export async function getAssetsByGroup(
   let stale = false;
   let cachedAt = new Date().toISOString();
   for (;;) {
-    if (deadline.aborted) throw deadlinePassed(`listing what is in collection ${collection}`, deadlineMs);
+    if (deadline.aborted) throw listCut(`group:${collection}`, page - 1, `listing what is in collection ${collection}`, deadlineMs);
     let hit;
     try {
       hit = await cached<{ items: RawAsset[]; rejected: number; endpoint: string }>(
         `das:group:${collection}:${page}:${limit}`,
-        60_000,
+        pageTtlMs(`group:${collection}`),
         async (producer) => {
           const { result, endpoint } = await call<{ items?: unknown }>(
             "getAssetsByGroup",
@@ -930,7 +1008,7 @@ export async function getAssetsByGroup(
         { signal: deadline },
       );
     } catch (e) {
-      if (e instanceof AbortedError || deadline.aborted) throw deadlinePassed(`listing what is in collection ${collection}`, deadlineMs);
+      if (e instanceof AbortedError || deadline.aborted || budgetLeftMs() <= 0) throw listCut(`group:${collection}`, page - 1, `listing what is in collection ${collection}`, deadlineMs);
       throw e;
     }
     const data = hit.data;
@@ -1014,6 +1092,275 @@ export async function getAssetsByGroup(
   };
 }
 
+export interface NamedAsset {
+  name: string | null;
+  standard: DasAsset["standard"];
+  owner: string | null;
+  burnt: boolean;
+  traits?: DasTrait[];
+}
+
+/**
+ * The transactions of a compressed NFT, newest first. It has no account whose
+ * transactions could be listed, so the index's list is the only one there is.
+ */
+export async function signaturesForAsset(id: string, pages: number, signal?: AbortSignal): Promise<{ all: string[]; complete: boolean; burns: Set<string>; mints: Set<string> }> {
+  refuseIfWithdrawn(await capability({ signal }));
+  const limit = 1000;
+  const all: string[] = [];
+  const burns = new Set<string>();
+  const mints = new Set<string>();
+  for (let page = 1; page <= pages; page++) {
+    const read = await cached<[string, string][]>(
+      `das:asset-sigs:${id}:${page}`,
+      60_000,
+      async (producer) => {
+        const { result } = await call<{ items?: unknown }>("getSignaturesForAsset", { id, page, limit }, combineSignals(READ_DEADLINE_MS, producer));
+        if (!Array.isArray(result?.items)) throw new Error(`${SOURCE} returned an unexpected shape for getSignaturesForAsset (outage or API change)`);
+        return (result.items as unknown[]).filter((r): r is [string, string] => Array.isArray(r) && typeof r[0] === "string" && /^[1-9A-HJ-NP-Za-km-z]{64,90}$/.test(r[0]) && typeof r[1] === "string");
+      },
+      // The first page holds the newest: a copy of a minute ago misses the sale just made.
+      { signal, fresh: page === 1 },
+    ).catch((e: unknown) => {
+      // The pages that came are used, and the list is said to go no further.
+      if (page > 1) return null;
+      throw e;
+    });
+    if (!read) break;
+    const { data } = read;
+    for (const [signature, kind] of data) {
+      all.push(signature);
+      if (/^burn/i.test(kind)) burns.add(signature);
+      if (/^mint/i.test(kind)) mints.add(signature);
+    }
+    if (data.length < limit) return { all, complete: true, burns, mints };
+  }
+  return { all, complete: false, burns, mints };
+}
+
+/** Most items of one collection whose holders are read to find its listings. */
+export const HOLDERS_MAX_ITEMS = 20_000;
+/** Kept longer than other pages: a listing's own account is read each time, so an old page only misses the newest listings. */
+const HOLDERS_TTL_MS = 5 * 60_000;
+
+export interface GroupHolders {
+  items: { id: string; owner: string }[];
+  /** Items the index lists without naming who holds them. */
+  ownerless: number;
+  /** Rows a page came short of with more pages after it: items the index has and did not give. */
+  missing: number;
+  /** Items the index lists as burned, which are in no other count. */
+  burned: number;
+  /** Second copies of an item, counted once. */
+  duplicates: number;
+  /** Items whose copies disagree, left out. */
+  conflicting: number;
+  /** Rows left out: no usable address, a Core group, an item of another collection, one its collection has not verified. */
+  unreadable: number;
+  groups: number;
+  foreign: number;
+  unverified: number;
+  /** The creator royalty in percent, when every item read records the same one. */
+  royaltyPct: number | null;
+  /** Every kind of NFT found among the items. */
+  standards: DasAsset["standard"][];
+  stale: boolean;
+  cachedAt: string;
+}
+
+/**
+ * The day a collection's first item appeared on Solana: the oldest transaction
+ * of the item the index lists as made first. Null when either cannot be read,
+ * or when that item has more transactions than one page holds.
+ */
+export async function firstItemDay(collection: string, signal?: AbortSignal): Promise<string | null> {
+  refuseIfWithdrawn(await capability({ signal }));
+  const { result } = await call<{ items?: { id?: unknown }[] }>("getAssetsByGroup", { groupKey: "collection", groupValue: collection, sortBy: { sortBy: "created", sortDirection: "asc" }, limit: 1, page: 1 }, signal);
+  const id = result?.items?.[0]?.id;
+  if (typeof id !== "string") return null;
+  const rows = await newestSignatures(id, 1000, { signal });
+  if (!Array.isArray(rows) || rows.length === 0 || rows.length >= 1000) return null;
+  const at = (rows.at(-1) as { blockTime?: unknown }).blockTime;
+  return typeof at === "number" && at > 0 ? new Date(at * 1000).toISOString().slice(0, 10) : null;
+}
+
+/**
+ * The release date Candy writes on its items, from their "Created" values in
+ * seconds: the earliest day that one in fifty of them carries. Only a year where
+ * the items say the first of January at midnight, which is how a year is written.
+ *
+ * Part of a comic is often made days or weeks ahead: 38 legendary copies of
+ * "Justice League Unlimited" #1 on 25 October 2024 at 21:21, and the release on
+ * 27 November at 17:00 sharp. So a time on the full hour, at most two months
+ * later, is the release of a comic. All 32 dates this moved landed on a Tuesday,
+ * Wednesday or Thursday, as comics come out (2026-12-25). Not so for cards: a
+ * set of a player a month has its second month on the hour.
+ */
+export function earliestRelease(values: readonly unknown[], comic = false): string | null {
+  const all = values.map(Number).filter((n) => n > Date.UTC(2021, 0, 2) / 1000 && n < Date.now() / 1000 + 86_400).map((n) => new Date(n * 1000).toISOString());
+  const isYear = (d: string): boolean => d.endsWith("-01-01T00:00:00.000Z");
+  const year = all.filter(isYear).sort()[0]?.slice(0, 4);
+  const at = all.filter((d) => !isYear(d) && (year === undefined || d.slice(0, 4) >= year)).sort();
+  const firstOf = (length: number, fits: (d: string) => boolean = () => true): string | undefined => {
+    const count = new Map<string, number>();
+    for (const d of at) count.set(d.slice(0, length), (count.get(d.slice(0, length)) ?? 0) + 1);
+    return [...count].find(([d, n]) => n * 50 >= at.length && fits(d))?.[0];
+  };
+  const first = firstOf(10);
+  const onTheHour = comic && first ? firstOf(19, (d) => d.endsWith(":00:00") && Date.parse(d.slice(0, 10)) - Date.parse(first) <= 60 * 86_400_000) : undefined;
+  const day = onTheHour?.slice(0, 10) ?? first;
+  return (year !== undefined && !day?.startsWith(year) ? year : day) ?? null;
+}
+
+/** That date for a collection, from up to a thousand of its items. */
+export async function releaseDay(collection: string, comic: boolean, signal?: AbortSignal): Promise<string | null> {
+  refuseIfWithdrawn(await capability({ signal }));
+  const { result } = await call<{ items?: unknown }>("getAssetsByGroup", { groupKey: "collection", groupValue: collection, limit: 1000, page: 1 }, signal);
+  const rows = objectRows<RawAsset>(SOURCE, "getAssetsByGroup items", result?.items);
+  return earliestRelease(rows.flatMap((r) => (Array.isArray(r.content?.metadata?.attributes) ? r.content.metadata.attributes : []).filter((t) => t?.trait_type === "Created").map((t) => t.value)), comic);
+}
+
+/** Whether the index files any item under this address: what tells a collection's own token from a single item. */
+export async function groupHasItems(address: string, signal?: AbortSignal): Promise<boolean> {
+  refuseIfWithdrawn(await capability({ signal }));
+  const { data } = await cached<boolean>(
+    `das:has-items:${address}`,
+    HOLDERS_TTL_MS,
+    async (producer) => {
+      // A few rows of a small collection take the free index 5 to 15 s, or time out there, unless they are asked for in this order: then 0.2 s (2026-12-25).
+      const { result } = await call<{ items?: unknown }>("getAssetsByGroup", { groupKey: "collection", groupValue: address, sortBy: { sortBy: "created", sortDirection: "asc" }, page: 1, limit: 1, displayOptions: { showFungible: false } }, combineSignals(READ_DEADLINE_MS, producer));
+      return objectRows<RawAsset>(SOURCE, "getAssetsByGroup items", result?.items).some((r) => typeof r.id === "string" && r.id !== address && (Array.isArray(r.grouping) ? r.grouping : []).some((g) => g?.group_key === "collection" && g.group_value === address && g.verified !== false));
+    },
+    { signal },
+  );
+  return data;
+}
+
+/**
+ * Who holds each item of a collection, and nothing else about it: ten pages
+ * for Mad Lads, about 4 s side by side (2026-12-24). Reading the same pages
+ * as full records, one after the other, took 27 s.
+ */
+export async function holdersByGroup(collection: string, signal?: AbortSignal): Promise<GroupHolders | { tooLarge: true; items: GroupHolders["items"] }> {
+  refuseIfWithdrawn(await capability({ signal }));
+  const limit = 1000;
+  type Page = { rows: number; items: { id: string; owner: string | null }[]; aside: [string | null, "unreadable" | "group" | "foreign" | "unverified"][]; burned: string[]; royalties: (number | null)[]; standards: DasAsset["standard"][] };
+  // The index marks some burned items only by a supply of none: 94 of Lifinity Flares' 1,347 were counted as existing (2026-12-24).
+  const gone = (r: RawAsset): boolean => r.token_info?.supply === 0;
+  const read = (page: number, until = signal) =>
+    cached<Page>(
+      `das:holders:${collection}:${page}`,
+      HOLDERS_TTL_MS,
+      async (producer) => {
+        const { result } = await call<{ items?: unknown }>(
+          "getAssetsByGroup",
+          { groupKey: "collection", groupValue: collection, page, limit, displayOptions: { showFungible: false } },
+          combineSignals(READ_DEADLINE_MS, producer),
+        );
+        const rows = objectRows<RawAsset>(SOURCE, "getAssetsByGroup items", result?.items);
+        if (rows.length > limit) throw new Error(`${SOURCE} returned ${rows.length} items for a page of ${limit}, so the page was refused`);
+        const aside: Page["aside"] = [];
+        const kind = (r: RawAsset) => standardOf(typeof r.interface === "string" ? r.interface : "", r.compression?.compressed === true, r.token_info, Boolean(r.content?.metadata?.name));
+        const listed = rows.filter((r) => {
+          if (typeof r.id !== "string" || !isBase58Address(r.id)) { aside.push([null, "unreadable"]); return false; }
+          if (kind(r) === "metaplex-core-group") { aside.push([r.id, "group"]); return false; }
+          const named = (Array.isArray(r.grouping) ? r.grouping : []).filter((g) => g?.group_key === "collection");
+          const mine = named.some((g) => g.group_value === collection && g.verified !== false);
+          if (!mine) aside.push([r.id, named.some((g) => g.group_value === collection) ? "unverified" : "foreign"]);
+          return mine;
+        });
+        // A page of nothing but burned items is a good answer, and was refused as somebody else's.
+        const members = listed.filter((r) => r.burnt !== true && !gone(r));
+        if (rows.length > 0 && listed.length === 0) throw new Error(`${SOURCE} returned ${rows.length} row(s) for getAssetsByGroup and none is an item of the collection asked for`);
+        const items = members.map((r) => ({ id: r.id!, owner: typeof r.ownership?.owner === "string" && isBase58Address(r.ownership.owner) ? r.ownership.owner : null }));
+        const bps = (r: RawAsset) => (typeof r.royalty?.basis_points === "number" && r.royalty.basis_points >= 0 && r.royalty.basis_points <= 10_000 ? r.royalty.basis_points : null);
+        return { rows: rows.length, items, aside, burned: listed.filter((r) => !members.includes(r)).map((r) => r.id!), royalties: [...new Set(members.map(bps))], standards: [...new Set(members.map(kind))] };
+      },
+      { signal: until },
+    );
+  // The free index drops a page now and then; the pages that came are kept.
+  const page = (n: number, until = signal) =>
+    read(n, until).catch((e: unknown) => {
+      if (until?.aborted || budgetLeftMs() <= 0 || e instanceof DasUnsupported) throw e;
+      return read(n, until);
+    });
+  // One look past the end beside the first page, so a collection of millions
+  // costs two requests.
+  const look = new AbortController();
+  const beyond = page(HOLDERS_MAX_ITEMS / limit + 1, signal ? AbortSignal.any([signal, look.signal]) : look.signal);
+  beyond.catch(() => undefined);
+  const first = await page(1).catch((e: unknown) => {
+    look.abort();
+    throw e;
+  });
+  const got = [first];
+  let short = 0;
+  let next = 2;
+  const rows = new Map([[1, first.data.rows]]);
+  // A page that is not full is not yet the end: the index can leave rows out of
+  // one, and a count that stopped there was short by thousands with no word of
+  // it. The end is a page with nothing on it.
+  if (first.data.rows > 0 && first.data.rows < limit) {
+    // Two pages past it: the index can give one with nothing on it by mistake.
+    for (const [i, p] of (await Promise.all([page(2), page(3)])).entries()) {
+      if (p.data.rows > 0) got.push(p);
+      rows.set(i + 2, p.data.rows);
+    }
+    next = 4;
+  }
+  if (next === 4 && rows.get(2) === 0 && rows.get(3) === 0) look.abort();
+  else {
+    if ((await beyond).data.rows > 0) return { tooLarge: true, items: first.data.items.flatMap((i) => (i.owner === null ? [] : [{ id: i.id, owner: i.owner }])) };
+    const after = (n: number): boolean => [...rows].some(([m, count]) => m > n && count > 0);
+    const ended = (): boolean => [...rows].some(([n, count]) => count === 0 && rows.get(n + 1) === 0 && !after(n));
+    await Promise.all(
+      Array.from({ length: 3 }, async () => {
+        while (!ended() && next <= HOLDERS_MAX_ITEMS / limit) {
+          const n = next++;
+          const p = await page(n);
+          got.push(p);
+          rows.set(n, p.data.rows);
+        }
+      }),
+    );
+    for (const [n, count] of rows) if (count < limit && after(n)) short += limit - count;
+  }
+  const royalties = [...new Set(got.flatMap((p) => p.data.royalties))];
+  const standards = [...new Set(got.flatMap((p) => p.data.standards))];
+  // Pages are read side by side, and one that shifts in between gives an item
+  // twice. It counts once. Two copies that disagree about who holds it, or
+  // whether it is one of these at all, are both left out and counted.
+  const turnedAway = got.flatMap((p) => p.data.aside);
+  const away = new Set(turnedAway.flatMap(([id]) => (id ? [id] : [])));
+  const burned = new Set(got.flatMap((p) => p.data.burned));
+  const owners = new Map<string, string | null>();
+  const disagree = new Set<string>();
+  let duplicates = 0;
+  for (const { id, owner } of got.flatMap((p) => p.data.items)) {
+    if (owners.has(id)) duplicates++;
+    if (away.has(id) || burned.has(id) || (owners.has(id) && owners.get(id) !== owner)) disagree.add(id);
+    else owners.set(id, owner);
+  }
+  for (const id of disagree) owners.delete(id);
+  const asideAs = (why: Page["aside"][number][1]): number => turnedAway.filter(([, w]) => w === why).length;
+  return {
+    items: [...owners].flatMap(([id, owner]) => (owner === null ? [] : [{ id, owner }])),
+    ownerless: [...owners.values()].filter((o) => o === null).length,
+    missing: short,
+    burned: burned.size,
+    duplicates,
+    conflicting: disagree.size,
+    unreadable: asideAs("unreadable"),
+    groups: asideAs("group"),
+    foreign: asideAs("foreign"),
+    unverified: asideAs("unverified"),
+    royaltyPct: royalties.length === 1 && royalties[0] !== null ? royalties[0]! / 100 : null,
+    standards,
+    stale: got.some((p) => p.stale),
+    cachedAt: got.map((p) => p.cachedAt).sort()[0]!,
+  };
+}
+
 /**
  * Names and standards for many mints in one call.
  *
@@ -1026,11 +1373,11 @@ export async function getAssetsByGroup(
 export async function getAssetNames(
   ids: string[],
   /** maxAgeMs: names keep for ten minutes; a caller that reads the owner asks for less. */
-  opts: { signal?: AbortSignal; maxAgeMs?: number } = {},
-): Promise<{ names: Map<string, { name: string | null; standard: DasAsset["standard"]; owner: string | null; burnt: boolean }>; stale: boolean; unresolved: number; omitted: number }> {
+  opts: { signal?: AbortSignal; maxAgeMs?: number; /** Each item's traits too. */ traits?: boolean } = {},
+): Promise<{ names: Map<string, NamedAsset>; stale: boolean; unresolved: number; omitted: number }> {
   // One deadline for every chunk together: see READ_DEADLINE_MS.
   const deadline = combineSignals(READ_DEADLINE_MS, opts.signal);
-  const names = new Map<string, { name: string | null; standard: DasAsset["standard"]; owner: string | null; burnt: boolean }>();
+  const names = new Map<string, NamedAsset>();
   const maxAge = opts.maxAgeMs ?? 10 * 60_000;
   const all = [...new Set(ids.filter(isBase58Address))];
   const unique = all.slice(0, MAX_BATCH_IDS);
@@ -1076,7 +1423,7 @@ export async function getAssetNames(
       const id = chunk[idx];
       if (!id || !raw || typeof raw !== "object" || raw.id !== id) return;
       const iface = typeof raw.interface === "string" ? raw.interface : "unknown";
-      names.set(id, { name: str(raw.content?.metadata?.name), standard: standardOf(iface, raw.compression?.compressed === true, raw.token_info, Boolean(raw.content?.json_uri || raw.content?.metadata?.name)), owner: typeof raw.ownership?.owner === "string" ? raw.ownership.owner : null, burnt: raw.burnt === true });
+      names.set(id, { name: itemName(raw), standard: standardOf(iface, raw.compression?.compressed === true, raw.token_info, Boolean(raw.content?.json_uri || raw.content?.metadata?.name)), owner: typeof raw.ownership?.owner === "string" ? raw.ownership.owner : null, burnt: raw.burnt === true, ...(opts.traits ? { traits: normaliseAttributes(raw.content?.metadata?.attributes) } : {}) });
     });
   }
   return { names, stale, unresolved: unique.length - names.size + omitted, omitted };

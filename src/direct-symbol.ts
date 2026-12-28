@@ -46,6 +46,8 @@ export function symbolCandidates(name: string): string[] {
     .toLowerCase()
     .trim();
   const words = base.split(/[^a-z0-9]+/).filter(Boolean);
+  // A mail address is not one either, and it is somebody's.
+  if (/[^\s@]@[^\s@]+\.[^\s@]/.test(name)) return [];
   // A sentence is not a collection name. Probing one spends requests on a
   // question the venue was never going to answer.
   if (words.length === 0 || words.length > 4 || base.length > 60) return [];
@@ -131,6 +133,40 @@ const conflictNote = (name: string, c: DirectConflict): string =>
  */
 const PROBE_BUDGET_MS = 6_000;
 
+/**
+ * The name a listing gives the collection filed under a symbol, or null with
+ * nothing listed. Marketplace text, so it is cleaned here.
+ */
+export async function venueNameFor(symbol: string, opts: { signal?: AbortSignal } = {}): Promise<string | null> {
+  const listings = await me.collectionListings(symbol, { limit: 1, ...(opts.signal ? { signal: opts.signal } : {}) });
+  const token = (listings.listings?.[0] ?? listings.nextRows?.[0])?.token;
+  // Both of these are marketplace-authored text, and both end up quoted
+  // inside a note this server returns. Neutralised here, at the boundary,
+  // because a later equality test constrains WHICH string is emitted and
+  // not which characters it may contain.
+  const rawNamed = typeof token?.collectionName === "string" && token.collectionName.trim() ? token.collectionName : null;
+  const named = rawNamed ? clean(rawNamed).slice(0, 120) : null;
+  // "DeGods #1234" -> "DeGods". Trailing serials, and nothing else.
+  // Cleaned and capped BEFORE the serial is cut off. The pattern below has
+  // optional runs of spaces on both sides of the digits, and on a raw name
+  // of 4,000 spaces it ran for 29 seconds with nothing else being served.
+  const item = typeof token?.name === "string" ? clean(token.name) : "";
+  const fromItem = item.replace(/\s*[#(]?\s*\d+\s*(?:\/\s*\d+)?\s*\)?\s*$/, "").trim().slice(0, 120);
+  return named ?? (fromItem || null);
+}
+
+/**
+ * Where a name is alive when the directory's symbol for it is not. "Pixel
+ * Penguins" is filed as pixel_penguins_, which has nothing left, and was told to
+ * have no listings: nine were for sale as pixel_penguins, past the directory's end.
+ */
+export async function aliveUnderAnother(name: string, symbol: string, opts: { signal?: AbortSignal } = {}): Promise<DirectSymbolOutcome & { found: true } | null> {
+  // A check that could not be made is no sign that the symbol is dead.
+  if (await me.symbolIsKnown(symbol).catch(() => true)) return null;
+  const direct = await findSymbolByName(name, opts);
+  return direct.found && !direct.provisional && direct.symbol !== symbol ? direct : null;
+}
+
 export async function findSymbolByName(name: string, opts: { signal?: AbortSignal } = {}): Promise<DirectSymbolOutcome> {
   const deadline = Date.now() + PROBE_BUDGET_MS;
   const outOfTime = () => Date.now() > deadline;
@@ -187,21 +223,7 @@ export async function findSymbolByName(name: string, opts: { signal?: AbortSigna
     // name with a serial on the end.
     let venueName: string | null = null;
     try {
-      const listings = await me.collectionListings(symbol, { limit: 1 });
-      const token = (listings.listings?.[0] ?? listings.nextRows?.[0])?.token;
-      // Both of these are marketplace-authored text, and both end up quoted
-      // inside a note this server returns. Neutralised here, at the boundary,
-      // because a later equality test constrains WHICH string is emitted and
-      // not which characters it may contain.
-      const rawNamed = typeof token?.collectionName === "string" && token.collectionName.trim() ? token.collectionName : null;
-      const named = rawNamed ? clean(rawNamed).slice(0, 120) : null;
-      // "DeGods #1234" -> "DeGods". Trailing serials, and nothing else.
-      // Cleaned and capped BEFORE the serial is cut off. The pattern below has
-      // optional runs of spaces on both sides of the digits, and on a raw name
-      // of 4,000 spaces it ran for 29 seconds with nothing else being served.
-      const item = typeof token?.name === "string" ? clean(token.name) : "";
-      const fromItem = item.replace(/\s*[#(]?\s*\d+\s*(?:\/\s*\d+)?\s*\)?\s*$/, "").trim().slice(0, 120);
-      venueName = named ?? (fromItem || null);
+      venueName = await venueNameFor(symbol);
     } catch (e) {
       unreadable.push(`${symbol} listings (${upstreamText(e)})`);
       continue;

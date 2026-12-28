@@ -150,7 +150,7 @@ await check("a Magic Eden payment at a scale its token does not have is no amoun
   assert.equal(good.volumeSol, fill.price, "control: the captured fill is priced");
   const s = market.summarizeSales([bad], w);
   assert.equal(s.sales, 1);
-  assert.equal(s.volumeSol, 0);
+  assert.equal(s.volumeSol, null);
   assert.equal(s.coverage.malformedPrices, 1);
   const a = wallet.summarizeActivity(bad.buyer, [bad], false);
   assert.equal(a.buys.count, 1);
@@ -199,7 +199,9 @@ await check("a Tensor fill Magic Eden relays is a sale whose figure is a quote, 
   assert.equal(s.sales, clay.length, "every relayed fill is still a sale");
   assert.equal(s.coverage.tensorRelayed, clay.length - own.length);
   assert.equal(s.volumeSol, Math.round(own.reduce((a, e) => a + e.price, 0) * 1e9) / 1e9, "volume is Magic Eden's own fills only");
-  assert.equal(s.venues.find((v) => v.venue === "tensortrade")?.volumeSol, 0);
+  // Nothing about these sales says what was paid: unknown, not zero.
+  assert.equal(s.venues.find((v) => v.venue === "tensortrade")?.volumeSol, null);
+  assert.equal(s.venues.find((v) => v.venue === "tensortrade")?.unpricedSales, clay.length - own.length);
 });
 
 await check("one item's Magic Eden sales take a relayed Tensor figure as a quote, and never-traded says so", async () => {
@@ -232,6 +234,8 @@ await check("one item's Magic Eden sales take a relayed Tensor figure as a quote
   const verify = await load("verify");
   const claim = await verify.verifyClaim({ claim: "never-traded", subject: relayed.tokenMint });
   assert.equal(claim.verdict, "contradicted", claim.explanation);
+  // The one endpoint here cannot say whether its index is whole, so nothing is said about the item's standard.
+  assert.match(claim.caveats.join(" "), /The chain could not be read just now, so this rests on Magic Eden's record/);
   assert.match(claim.explanation, /a Tensor fill Magic Eden relays, at Tensor's quote of [\d.]+ SOL as Magic Eden passed it on, which is not what anyone paid/);
   assert.doesNotMatch(claim.explanation, new RegExp(`for ${relayed.price} SOL`));
 });
@@ -244,7 +248,7 @@ await check("a wallet's USDC spending is totalled in USDC, not named as an examp
   const usdc = events.filter((e) => e.buyer === USDC_BUYER && e.seller !== USDC_BUYER && e.priceInfo?.splPrice?.address === USDC_MINT);
   const total = usdc.reduce((s, e) => s + Number(e.priceInfo.splPrice.rawAmount) / 1e6, 0);
   assert.equal(total, 875, "the captured feed: 800 and 75 USDC");
-  assert.deepEqual(a.otherCurrencies, [{ currency: "USDC", paymentToken: USDC_MINT, buys: usdc.length, boughtAmount: total, sells: 0, soldAmount: 0, amountsUnread: 0 }]);
+  assert.deepEqual(a.otherCurrencies, [{ currency: "USDC", paymentToken: USDC_MINT, buys: usdc.length, boughtAmount: total, sells: 0, soldAmount: 0, amountsUnread: 0, buyAmountsUnread: 0 }]);
   assert.match(a.caveats.join(" "), /2 buys for 875 USDC/);
   assert.doesNotMatch(a.caveats.join(" "), /USDC, for example/);
   // Control: the SOL total is still the SOL purchases alone.
@@ -447,16 +451,35 @@ try {
   });
 
   const tensorian = await s.call("get_asset", { mint: "GDEC7TRDAdU1BUhSSAK2WLc5DqLSCCcq6W2b7rVpfHcS" });
+  // The holder in this captured record is Magic Eden's own account for listed
+  // compressed items. Until 2026-12-24 it was taken for a stranger's wallet.
+  await check("a compressed item in Magic Eden's holding account backs Magic Eden's listing", () => {
+    assert.equal(tensorian.market.listed, true);
+    assert.equal(tensorian.market.listingNotConfirmed, undefined);
+    assert.equal(tensorian.market.ownerDisagreesWithIndex, undefined);
+    assert.doesNotMatch(tensorian.ownerAgreement, /names another wallet|not confirmed|was not compared/);
+  });
+} finally {
+  await s.close();
+}
+
+const { isOnEd25519Curve } = await import("../dist/sources/solana.js");
+const { address } = await import("./helpers/core-bytes.mjs");
+/** A key somebody can sign with: half of all random addresses are not. */
+const stranger = Array.from({ length: 40 }, (_, n) => address(`a stranger ${n}`)).find((a) => isOnEd25519Curve(a));
+const moved = await session({ FEEDS_TEST_HOLDER: stranger });
+try {
+  const tensorian = await moved.call("get_asset", { mint: "GDEC7TRDAdU1BUhSSAK2WLc5DqLSCCcq6W2b7rVpfHcS" });
   await check("a non-Core item listed under one owner while the asset index names another is flagged", () => {
     assert.equal(tensorian.market.listed, true, "Magic Eden's record is shown as it is");
     assert.equal(tensorian.market.listingNotConfirmed, true);
-    assert.equal(tensorian.market.ownerDisagreesWithIndex.indexOwner, tensorian.chainIndex.owner);
+    assert.equal(tensorian.market.ownerDisagreesWithIndex.indexOwner, stranger);
     assert.equal(tensorian.market.ownerDisagreesWithIndex.indexOwnerIsWallet, true);
     assert.match(tensorian.ownerAgreement, /names another wallet .* not confirmed by the chain/);
     assert.doesNotMatch(tensorian.ownerAgreement, /was not compared/);
   });
 } finally {
-  await s.close();
+  await moved.close();
 }
 
 // The same Collector Crypt pages with Magic Eden's rows not there to check

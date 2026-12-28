@@ -2,6 +2,7 @@
 // with an empty page, so get_recent_sales with chainScan reads the chain and
 // finds nothing new. That is enough to run the chainScan answer path, which
 // compacts a reply the feeds path may already have compacted.
+import "./endpoint-probes.mjs";
 import "./feeds-and-groups-preload.mjs";
 
 const inner = globalThis.fetch;

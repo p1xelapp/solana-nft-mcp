@@ -10,6 +10,7 @@
  * comes back unread. The home folder is redirected and nothing reaches the
  * network.
  */
+import "./endpoint-probes.mjs";
 import os from "node:os";
 import { createHash } from "node:crypto";
 import { syncBuiltinESMExports } from "node:module";

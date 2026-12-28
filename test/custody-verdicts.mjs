@@ -2,6 +2,7 @@
 // The point of every case: a verdict is given only on what was actually read.
 // A failed read, a listing with no seller, or an owner that is a marketplace's
 // own account must never come out as "cannot be bought".
+import "./helpers/endpoint-probes.mjs";
 import assert from "node:assert/strict";
 import path from "node:path";
 import { createHash } from "node:crypto";

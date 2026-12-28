@@ -31,9 +31,16 @@ export function usableBlockTime(v: unknown): number | null {
   return v;
 }
 
+/**
+ * A time sent in milliseconds, in seconds. Read as seconds, today's in
+ * milliseconds is the year 58,000, so five real sales counted as none. Only a
+ * number that is a date of our time in milliseconds is taken for one.
+ */
+export const secondsFrom = (v: unknown): unknown => (typeof v === "number" && v >= 1_500_000_000_000 && v < 5_000_000_000_000 ? Math.floor(v / 1000) : v);
+
 /** ISO-8601 for a block time, or null when it cannot be represented. Never throws. */
 export function isoFromBlockTime(t: unknown): string | null {
-  const at = usableBlockTime(t);
+  const at = usableBlockTime(secondsFrom(t));
   if (at === null) return null;
   try {
     return new Date(at * 1000).toISOString();

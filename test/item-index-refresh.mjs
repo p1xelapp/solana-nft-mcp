@@ -16,10 +16,9 @@ for (const unavailable of [false, true]) {
     const observed = [];
     for (const mint of [missing, leaf]) {
       const reply = await client.callTool({ name: "get_asset_trust", arguments: { mint } });
-      assert.equal(reply.isError, true);
-      observed.push(reply.structuredContent?.error);
+      observed.push(reply.structuredContent?.error ?? reply.structuredContent?.standard);
     }
-    assert.deepEqual(observed, unavailable ? ["upstream-unavailable", "upstream-unavailable"] : ["not-found", "wrong-kind"]);
+    assert.deepEqual(observed, unavailable ? ["upstream-unavailable", "upstream-unavailable"] : ["not-found", "compressed"]);
     const identified = await client.callTool({ name: "identify", arguments: { query: missing } });
     const lookup = identified.structuredContent?.checked.find(entry => entry.source === "asset-index");
     assert.equal(lookup?.result, unavailable ? "error" : "not_found");

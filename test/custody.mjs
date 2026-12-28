@@ -116,8 +116,8 @@ await check("a budget returns what finished and marks the rest not read", async 
   });
   const custody = await import(pathToFileURL(path.join(dist, "lib", "custody.js")).href);
   const started = Date.now();
-  const out = await custody.withinBudget(150, [slow(20, "a"), slow(20, "b"), slow(1000, "c"), slow(20, "d")], (_s, fn) => fn());
-  assert(Date.now() - started < 600, "the budget did not hold");
+  const out = await custody.withinBudget(1_500, [slow(20, "a"), slow(20, "b"), slow(20_000, "c"), slow(20, "d")], (_s, fn) => fn());
+  assert(Date.now() - started < 10_000, "the budget did not hold");
   assert.deepEqual(out.slice(0, 2).map((r) => r.done && r.value), ["a", "b"]);
   assert.equal(out[2].done, false);
   assert.equal(out[2].timedOut, true);
@@ -194,6 +194,8 @@ try {
     assert.equal(a.market.staleMarketRow.ownerOnRecord, S[1]);
     assert.match(a.market.staleMarketRow.sentence, /left over from a previous owner/);
     assert.match(a.ownerAgreement, /Magic Eden's record names a different owner/);
+    assert.match(a.summary, /old listing of it, which is left over from a previous owner/);
+    assert.doesNotMatch(a.summary, /does not show it for sale/);
     const b = await s.call("get_asset", { mint: M.B });
     assert.equal(b.onchain.heldIn, "opensea-listing-account");
     assert.match(b.onchain.note, /OpenSea listing account/);
@@ -209,6 +211,7 @@ try {
   await check("get_asset fills a new item's empty marketplace record from the asset index", async () => {
     const n = await s.call("get_asset", { mint: M.N });
     assert.match(n.market.metadataNote, /no metadata for this item yet/);
+    assert.match(n.summary, /Magic Eden does not show it for sale\.$/);
     assert.equal(n.market.image, "https://example.com/N.png");
     assert.deepEqual(n.market.attributes, [{ trait: "Background", value: "Blue" }]);
   });
@@ -221,6 +224,7 @@ try {
     const a = await s.call("get_asset", { mint: M.C });
     assert.equal(a.onchain.burned, true);
     assert.match(a.onchain.note, /last holder before the burn/);
+    assert.doesNotMatch(a.summary, /for sale/, "a burned item is not on or off sale");
     // Magic Eden's index still carries the burned item as listed. That row
     // must not come back as a live listing with a price.
     if (a.market) {

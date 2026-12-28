@@ -6,10 +6,11 @@
 // first miss so anything newer than the snapshot is found on the next ask.
 // Run before a release: `npm run snapshot`. The date in the file is what the
 // tool reports as the snapshot's age.
-import { gzipSync } from "node:zlib";
+import { gunzipSync, gzipSync } from "node:zlib";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { keepOlder } from "./keep-older.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const me = await import(new URL("../dist/sources/magiceden.js", import.meta.url).href);
@@ -19,6 +20,11 @@ const read = await me.collectionsIndex(80);
 const collections = read.collections
   .filter((c) => typeof c.symbol === "string" && c.symbol.length > 0)
   .map((c) => ({ s: c.symbol, n: typeof c.name === "string" ? c.name.slice(0, 120) : "", b: c.isBadged === true ? 1 : 0 }));
+
+// What the last list had beyond the end of this one stays, with its own date.
+const file = path.join(root, "data", "me-collections.json.gz");
+const older = read.atVenuePagingLimit && !read.partial && fs.existsSync(file) ? keepOlder(JSON.parse(gunzipSync(fs.readFileSync(file)).toString("utf8")), collections) : [];
+collections.push(...older);
 
 // Complete means the CATALOGUE was covered, not that our page budget survived.
 // Magic Eden answers 400 past offset 30,000, so a walk that ends there is a
@@ -30,6 +36,7 @@ const out = {
   count: collections.length,
   complete: !read.partial && !read.atVenuePagingLimit,
   atVenuePagingLimit: read.atVenuePagingLimit,
+  fromEarlier: older.length,
   collections,
 };
 // A partial read must not REPLACE a good snapshot.
@@ -51,12 +58,10 @@ if (!out.complete && !force) {
   process.exit(1);
 }
 
-const dir = path.join(root, "data");
-fs.mkdirSync(dir, { recursive: true });
-const file = path.join(dir, "me-collections.json.gz");
+fs.mkdirSync(path.dirname(file), { recursive: true });
 fs.writeFileSync(file, gzipSync(Buffer.from(JSON.stringify(out)), { level: 9 }));
 console.log(
-  `wrote ${path.relative(root, file)}: ${collections.length} collections, ${read.pagesRead} pages, ` +
+  `wrote ${path.relative(root, file)}: ${collections.length} collections (${older.length} kept from earlier lists), ${read.pagesRead} pages, ` +
     `${Math.round((Date.now() - started) / 1000)}s, ${fs.statSync(file).size} bytes, complete=${out.complete}` +
     `, atVenuePagingLimit=${out.atVenuePagingLimit}` +
     (out.complete ? "" : " (WRITTEN PARTIAL - --allow-partial was passed)"),

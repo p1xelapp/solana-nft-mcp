@@ -25,14 +25,14 @@ async function check(name, fn) {
   catch (e) { failures++; console.log(`FAIL ${name}: ${e.message}`); }
 }
 await check('recent sales walks past a page with no sales', async () => {
-  route = url => json(url.searchParams.get('offset') === '0' ? Array.from({ length: 100 }, (_, i) => ({ type: 'list', signature: `${i}`, tokenMint: mint })) : url.searchParams.get('offset') === '100' ? [sale] : []);
+  route = url => json(url.searchParams.get('offset') === '0' ? Array.from({ length: 100 }, (_, i) => ({ type: 'list', signature: `${i}`, tokenMint: mint, blockTime: 1794092057 - i })) : url.searchParams.get('offset') === '100' ? [sale] : []);
   const r = await me.recentSales('audit-no-sales-first-page', 2);
   assert.equal(r.sales.length, 1, `expected the next page's sale, got ${r.sales.length}`);
   assert.equal(r.activitiesScanned, 101);
   assert.equal(r.coverage.venueReportedEnd, true);
 });
 await check('recent sales reports a page cap without calling the market quiet', async () => {
-  route = url => json(Array.from({ length: 100 }, (_, i) => ({ type: 'list', signature: `${url.searchParams.get('offset')}-${i}`, tokenMint: mint })));
+  route = url => json(Array.from({ length: 100 }, (_, i) => ({ type: 'list', signature: `${url.searchParams.get('offset')}-${i}`, tokenMint: mint, blockTime: 1794092057 - i })));
   const r = await me.recentSales('audit-five-full-no-sales', 2);
   assert.equal(r.activitiesScanned, 500);
   assert.equal(r.coverage.budgetReached, true);

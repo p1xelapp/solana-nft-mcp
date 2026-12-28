@@ -7,6 +7,7 @@
  * refused. The home folder is redirected so nothing the child writes lands in
  * a real profile. Nothing here reaches the network.
  */
+import "./endpoint-probes.mjs";
 import os from "node:os";
 import { syncBuiltinESMExports } from "node:module";
 

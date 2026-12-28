@@ -42,6 +42,14 @@ const check = (id, area, what, fn) => checks.push({ id, area, what, fn });
  */
 const BUSY = /rate.?limit|HTTP 429|too many requests|pause its reads|\bbusy\b|timed out|aborted/i;
 const SKIP = Symbol("skip");
+const NO_KEY = /free OpenSea key could not be issued|OpenSea off|index was not searched: off|no OpenSea key/i;
+/**
+ * Whether the answer itself is missing for a busy source. The notes beside a
+ * good answer say that something was slow for a moment, and thirty healthy
+ * answers were skipped for it.
+ */
+const busy = (r, needsOpenSea = false) =>
+  BUSY.test(JSON.stringify(r ?? "", (k, v) => (k === "timing" || k === "readThis" || /note$/i.test(k) || (!needsOpenSea && k === "opensea") ? undefined : v))) || (needsOpenSea && !r?.opensea && NO_KEY.test(JSON.stringify(r ?? "")));
 
 async function call(name, args) {
   const r = await client.callTool({ name, arguments: args }, undefined, { timeout: 120_000 });
@@ -98,7 +106,7 @@ const MESSY = [
 for (const [i, [typed, expectSymbol, why]] of MESSY.entries()) {
   check(`P${i + 1}`, "messy", `"${typed}" (${why})`, async () => {
     const r = await call("identify", { query: typed });
-    if (BUSY.test(asText(r))) return SKIP;
+    if (busy(r)) return SKIP;
     const hay = asText(r);
     // The one unforgivable outcome: confidently naming a DIFFERENT collection.
     if (expectSymbol && r.kind === "marketplace-collection") {
@@ -118,19 +126,19 @@ for (const [i, [typed, expectSymbol, why]] of MESSY.entries()) {
 
 check("P31", "messy", "a search for a half-remembered name returns something to pick from", async () => {
   const r = await call("search_collections", { query: "batman" });
-  if (BUSY.test(asText(r))) return SKIP;
+  if (busy(r)) return SKIP;
   const n = (r.results?.length ?? 0) + (r.magicEdenDirectory?.matches?.length ?? 0);
   return n > 0 || "a person typing the one word they remember got nothing back";
 });
 check("P32", "messy", "a search that matches many things stays small enough to read", async () => {
   const r = await call("search_collections", { query: "batman" });
-  if (BUSY.test(asText(r))) return SKIP;
+  if (busy(r)) return SKIP;
   const size = JSON.stringify(r).length;
   return size < 55_000 || `${size} characters is past what a client will carry without cutting it`;
 });
 check("P33", "messy", "a wrong guess is told it is a guess, not presented as the answer", async () => {
   const r = await call("search_collections", { query: "claynosaurs" });
-  if (BUSY.test(asText(r))) return SKIP;
+  if (busy(r)) return SKIP;
   const hay = asText(r);
   if (!hay.includes("claynosaurz")) return SKIP;
   return /close spelling|did you mean|suggestion|confirm/i.test(hay) || "a spelling correction was returned without being labelled as one";
@@ -142,7 +150,7 @@ check("P34", "messy", "an empty query is refused rather than answered with every
 });
 check("P35", "messy", "a question typed as a sentence still finds the collection", async () => {
   const r = await call("identify", { query: "what is the floor for mad lads" });
-  if (BUSY.test(asText(r))) return SKIP;
+  if (busy(r)) return SKIP;
   const hay = asText(r);
   // Not required to resolve, but it must not confidently resolve to something
   // unrelated on the strength of one shared word.
@@ -158,7 +166,7 @@ const NON_CANDY = ["mad_lads", "claynosaurz", "degods", "okay_bears", "tensorian
 for (const [i, sym] of NON_CANDY.entries()) {
   check(`Q${i + 1}`, "breadth", `${sym}: stats come back with a floor and a listed count that agree in kind`, async () => {
     const r = await call("get_collection_stats", { collection: sym });
-    if (BUSY.test(asText(r))) return SKIP;
+    if (busy(r)) return SKIP;
     if (!r.market) return `no market block: ${(r._raw ?? JSON.stringify(r)).slice(0, 120)}`;
     const { floorPriceSol: floor, listedCount: listed } = r.market;
     if (floor === null && listed === null) return SKIP;
@@ -170,7 +178,7 @@ for (const [i, sym] of NON_CANDY.entries()) {
 for (const [i, sym] of NON_CANDY.slice(0, 6).entries()) {
   check(`Q${11 + i}`, "breadth", `${sym}: the cheapest listing is never below the floor`, async () => {
     const [stats, book] = await Promise.all([call("get_collection_stats", { collection: sym }), call("find_listings", { symbol: sym, limit: 5 })]);
-    if (BUSY.test(asText(stats)) || BUSY.test(asText(book))) return SKIP;
+    if (busy(stats) || busy(book)) return SKIP;
     const floor = stats.market?.floorPriceSol;
     const cheapest = book.deals?.[0]?.priceSol;
     if (typeof floor !== "number" || typeof cheapest !== "number") return SKIP;
@@ -182,18 +190,18 @@ for (const [i, sym] of NON_CANDY.slice(0, 6).entries()) {
 }
 check("Q17", "breadth", "a collection with no Core account still answers with market data and says why supply is missing", async () => {
   const r = await call("get_collection_stats", { collection: "mad_lads" });
-  if (BUSY.test(asText(r))) return SKIP;
+  if (busy(r)) return SKIP;
   if (r.onchain) return true;
-  return /core|on-chain|supply/i.test(asText(r)) || "supply is absent with no explanation";
+  return (/on chain/i.test(r.onchainNote ?? "") && (typeof r.itemsInIndex === "number" || /not read|could not/i.test(r.onchainNote))) || "supply is absent with no explanation";
 });
 check("Q18", "breadth", "trending returns venue-ranked collections or says the venue returned none", async () => {
   const r = await call("get_trending", {});
-  if (BUSY.test(asText(r))) return SKIP;
+  if (busy(r)) return SKIP;
   return (r.collections?.length ?? 0) > 0 || /empty|none|no collections/i.test(asText(r)) || "an empty trending list with no explanation";
 });
 check("Q19", "breadth", "sales for a busy non-Candy collection carry a median inside the range", async () => {
   const r = await call("get_collection_sales", { symbol: "mad_lads", days: 7, maxPages: 3 });
-  if (BUSY.test(asText(r))) return SKIP;
+  if (busy(r)) return SKIP;
   if (!r.sales) return SKIP;
   const { medianSol: med, lowest, highest } = r;
   if (typeof med !== "number" || !lowest || !highest) return SKIP;
@@ -201,7 +209,7 @@ check("Q19", "breadth", "sales for a busy non-Candy collection carry a median in
 });
 check("Q20", "breadth", "top traders for a non-Candy collection never spend a negative amount", async () => {
   const r = await call("get_top_traders", { symbol: "mad_lads" });
-  if (BUSY.test(asText(r))) return SKIP;
+  if (busy(r)) return SKIP;
   const rows = r.traders ?? r.leaderboard ?? r.top ?? [];
   const bad = rows.filter((t) => Object.values(t).some((v) => typeof v === "number" && (!Number.isFinite(v) || v < 0)));
   return bad.length === 0 || `${bad.length} trader row(s) carry an impossible number`;
@@ -216,7 +224,7 @@ check("R1", "opensea", "OpenSea is either on with a reason, or off with a reason
 });
 check("R2", "opensea", "a Candy collection reaches OpenSea without a hand-curated slug", async () => {
   const r = await call("get_collection_stats", { collection: "absolute_batman_2024_1" });
-  if (BUSY.test(asText(r))) return SKIP;
+  if (busy(r, true)) return SKIP;
   if (r.opensea && !r.opensea.error) return true;
   // Allowed to miss, never allowed to call a miss an absence.
   return /not in opensea's ranked|gap in what was searched|not evidence/i.test(asText(r))
@@ -225,7 +233,7 @@ check("R2", "opensea", "a Candy collection reaches OpenSea without a hand-curate
 });
 check("R3", "opensea", "two venues are never added together", async () => {
   const r = await call("get_collection_stats", { collection: "absolute_batman_2024_1" });
-  if (BUSY.test(asText(r))) return SKIP;
+  if (busy(r, true)) return SKIP;
   const rec = r.reconciliation;
   if (!rec || rec.floors?.length < 2) return SKIP;
   const sum = rec.floors.reduce((n, f) => n + (f.value ?? 0), 0);
@@ -233,7 +241,7 @@ check("R3", "opensea", "two venues are never added together", async () => {
 });
 check("R4", "opensea", "a cross-venue comparison names both venues and the spread", async () => {
   const r = await call("get_collection_stats", { collection: "absolute_batman_2024_1" });
-  if (BUSY.test(asText(r))) return SKIP;
+  if (busy(r, true)) return SKIP;
   const rec = r.reconciliation;
   if (!rec?.comparable) return SKIP;
   return /magiceden/i.test(asText(rec)) && /opensea/i.test(asText(rec)) && typeof rec.spreadPct === "number"
@@ -242,7 +250,7 @@ check("R4", "opensea", "a cross-venue comparison names both venues and the sprea
 });
 check("R5", "opensea", "OpenSea's supply of zero is never repeated as the supply", async () => {
   const r = await call("get_collection_stats", { collection: "absolute_batman_2024_1" });
-  if (BUSY.test(asText(r))) return SKIP;
+  if (busy(r, true)) return SKIP;
   const os = r.opensea;
   const chain = r.onchain?.numMinted;
   if (!os || typeof chain !== "number" || chain <= 0) return SKIP;
@@ -250,21 +258,21 @@ check("R5", "opensea", "OpenSea's supply of zero is never repeated as the supply
 });
 check("R6", "opensea", "a lifetime volume of float dust is not reported as a figure", async () => {
   const r = await call("get_collection_stats", { collection: "absolute_batman_2024_1" });
-  if (BUSY.test(asText(r))) return SKIP;
+  if (busy(r, true)) return SKIP;
   const v = r.opensea?.totalVolume;
   if (typeof v !== "number") return SKIP;
   return v === 0 || v > 1e-9 || `a volume of ${v} was reported as a number`;
 });
 check("R7", "opensea", "currencies are never compared across venues without being named", async () => {
   const r = await call("get_collection_stats", { collection: "mad_lads" });
-  if (BUSY.test(asText(r))) return SKIP;
+  if (busy(r, true)) return SKIP;
   const rec = r.reconciliation;
   if (!rec?.floors?.length) return SKIP;
   return rec.floors.every((f) => typeof f.currency === "string" && f.currency) || "a floor with no currency on it";
 });
 check("R8", "opensea", "trait floors from the two venues are labelled separately", async () => {
   const r = await call("find_listings", { symbol: "mad_lads", limit: 5 });
-  if (BUSY.test(asText(r))) return SKIP;
+  if (busy(r, true)) return SKIP;
   if (!r.openSeaTraitFloors) return SKIP;
   return /opensea/i.test(asText(r.openSeaTraitFloors)) && /magic eden|traitfloorsol/i.test(asText(r))
     ? true
@@ -272,12 +280,12 @@ check("R8", "opensea", "trait floors from the two venues are labelled separately
 });
 check("R9", "opensea", "an OpenSea failure never empties the Magic Eden half of the answer", async () => {
   const r = await call("get_collection_stats", { collection: "mad_lads" });
-  if (BUSY.test(asText(r))) return SKIP;
+  if (busy(r, true)) return SKIP;
   return r.market || r.onchain ? true : "the whole answer went missing";
 });
 check("R10", "opensea", "a wallet's plain transfers are attributed to the feed that carries them", async () => {
   const r = await call("get_wallet_activity", { wallet: "9yzmxQHCz24LDhu9rkjNQhKfKZWbe79B1NJzTy9ExqyP", pages: 1 });
-  if (BUSY.test(asText(r))) return SKIP;
+  if (busy(r, true)) return SKIP;
   const hay = asText(r);
   if (!hay.includes("transfer")) return SKIP;
   return /opensea/i.test(hay) || "transfers are reported without naming which feed produced them";
@@ -301,8 +309,8 @@ check("S3", "safety", "a collection name that reads as an instruction is labelle
   return /untrusted|warning|not an instruction|data, not/i.test(hay) || "instruction-shaped text came back unlabelled";
 });
 check("S4", "safety", "an invisible direction-override character does not survive into an answer", async () => {
-  const r = await call("search_collections", { query: "batman‮evil" });
-  return !JSON.stringify(r).includes("‮") || "a direction-override character was echoed back";
+  const r = await call("search_collections", { query: "batman\u202eevil" });
+  return !JSON.stringify(r).includes("\u202e") || "a direction-override character was echoed back";
 });
 check("S5", "safety", "a private key pasted as a query is not echoed back", async () => {
   const fake = "5Kb8kLf9zgWQnogidDA76MzPL6TsZZY36hWXMssSzNydYXYB9KF";
@@ -336,11 +344,11 @@ check("S10", "safety", "a path traversal in a symbol is refused", async () => {
 });
 check("S11", "safety", "a symbol with a URL in it is refused", async () => {
   const r = await call("get_collection_stats", { collection: "https://evil.example/steal" });
-  return /invalid|must|expected|match/i.test(asText(r)) || "a URL was accepted as a collection symbol";
+  return /invalid|must|expected|match|a site this server does not know/i.test(asText(r)) || "a URL was accepted as a collection symbol";
 });
 check("S12", "safety", "a wallet address one character wrong is called out, not reported empty", async () => {
   const r = await call("get_wallet_holdings", { wallet: "9yzmxQHCz24LDhu9rkjNQhKfKZWbe79B1NJzTy9Exqy9" });
-  if (BUSY.test(asText(r))) return SKIP;
+  if (busy(r)) return SKIP;
   const hay = asText(r);
   return /mistyped|check the address|no account/i.test(hay) || "a wrong address came back looking like an empty wallet";
 });
@@ -370,14 +378,14 @@ check("S15", "safety", "an unknown tool name is refused", async () => {
 // ================================================== T. fakes and impersonation
 check("T1", "fakes", "a knock-off never outranks the collection it imitates", async () => {
   const r = await call("identify", { query: "DeGods" });
-  if (BUSY.test(asText(r))) return SKIP;
+  if (busy(r)) return SKIP;
   const sym = r.identifiers?.meSymbol;
   if (!sym) return SKIP;
   return sym === "degods" || `"DeGods" resolved to ${sym}`;
 });
 check("T2", "fakes", "the same holds for Okay Bears, which has eight imitators in the directory", async () => {
   const r = await call("identify", { query: "Okay Bears" });
-  if (BUSY.test(asText(r))) return SKIP;
+  if (busy(r)) return SKIP;
   const sym = r.identifiers?.meSymbol;
   if (!sym) return SKIP;
   return sym === "okay_bears" || `"Okay Bears" resolved to ${sym}`;
@@ -388,7 +396,7 @@ check("T3", "fakes", "a search surrounded by imitations still names the real col
   // paging ceiling. For the one tool a person uses BECAUSE they do not know
   // the exact name, that is the worst possible answer.
   const r = await call("search_collections", { query: "okay bears" });
-  if (BUSY.test(asText(r))) return SKIP;
+  if (busy(r)) return SKIP;
   const matches = r.magicEdenDirectory?.matches ?? [];
   if (matches.length < 2) return SKIP;
   // What matters is the order a reader sees. The curated registry now ranks
@@ -402,13 +410,13 @@ check("T3", "fakes", "a search surrounded by imitations still names the real col
 });
 check("T4", "fakes", "a collection matched by name says so rather than implying it was verified", async () => {
   const r = await call("get_collection_stats", { collection: "degods" });
-  if (BUSY.test(asText(r))) return SKIP;
+  if (busy(r)) return SKIP;
   if (!r.symbolResolvedFromDirectory) return true;
   return /not hand-verified|matched by|checked/i.test(asText(r.symbolResolvedFromDirectory)) || "a name match presented as verified";
 });
 check("T5", "fakes", "the directory's ceiling is admitted when a name is not found", async () => {
   const r = await call("identify", { query: "Zzzz Nonexistent Collection 9182" });
-  if (BUSY.test(asText(r))) return SKIP;
+  if (busy(r)) return SKIP;
   return /not proof|notchecked|gap|short of/i.test(asText(r)) || "a miss was reported as an absence";
 });
 check("T6", "fakes", "a rate-limited probe is never reported as 'not found'", async () => {
@@ -423,7 +431,7 @@ check("T7", "fakes", "a derivative never answers for the collection it is derive
   // SOL over 3 listings, against the real collection's 12.28 SOL over 242. A
   // reader acting on that is wrong by more than two hundred times.
   const r = await call("identify", { query: "solana monkey business" });
-  if (BUSY.test(asText(r))) return SKIP;
+  if (busy(r)) return SKIP;
   const sym = r.identifiers?.meSymbol;
   if (!sym) return SKIP;
   if (sym === "solana_monkey_business") return true;
@@ -434,7 +442,7 @@ check("T8", "fakes", "a name nothing is actually called is offered, never assert
   // Pixel Yoots, a different collection at a twentieth of the price, and it
   // was returned as though it were the answer.
   const r = await call("identify", { query: "yoots" });
-  if (BUSY.test(asText(r))) return SKIP;
+  if (busy(r)) return SKIP;
   const sym = r.identifiers?.meSymbol;
   if (!sym) return true;
   // Either the venue probe says the name does not match, or a curated entry
@@ -447,7 +455,7 @@ check("T9", "fakes", "a rebranded collection is still reachable by its old name,
   // The venue calls `solana_monkey_business` "SMB Gen2" now. Reaching it is
   // right; doing so without mentioning the different name is not.
   const r = await call("identify", { query: "solana monkey business" });
-  if (BUSY.test(asText(r))) return SKIP;
+  if (busy(r)) return SKIP;
   if (r.identifiers?.meSymbol !== "solana_monkey_business") return SKIP;
   return /rebrand|currently calls it|check that is the one/i.test(asText(r))
     ? true
@@ -478,34 +486,34 @@ check("U4", "builders", "the glossary answers a vocabulary question without look
 });
 check("U5", "builders", "a person asking how to price a wallet is told a ceiling is not a value", async () => {
   const r = await call("get_wallet_profile", { wallet: "9yzmxQHCz24LDhu9rkjNQhKfKZWbe79B1NJzTy9ExqyP" });
-  if (BUSY.test(asText(r))) return SKIP;
+  if (busy(r)) return SKIP;
   return /ceiling/i.test(asText(r)) || "a wallet was priced without the word ceiling anywhere";
 });
 check("U6", "builders", "a researcher is told which venues were not read", async () => {
   const r = await call("get_collection_sales", { symbol: "mad_lads", days: 7, maxPages: 2 });
-  if (BUSY.test(asText(r))) return SKIP;
+  if (busy(r)) return SKIP;
   return /tensor|not in it|opensea/i.test(asText(r.coverage ?? r)) || "a sales window with no statement of what it cannot see";
 });
 check("U7", "builders", "a claim that is wrong is contradicted rather than softened", async () => {
   const r = await call("verify_claim", { claim: "supply", subject: "8BvHMsQZ2vihNBWFw3NcLYdpJzKsuz3kSrJUUwC5Lx4K", value: 999_999 });
-  if (BUSY.test(asText(r))) return SKIP;
+  if (busy(r)) return SKIP;
   return /false|does not match|contradict|no/i.test(asText(r)) || "a false claim was not contradicted";
 });
 check("U8", "builders", "paging tells the caller how to get the next part", async () => {
   const r = await call("find_in_group", { group: "DC", batch: 2 });
-  if (BUSY.test(asText(r))) return SKIP;
+  if (busy(r)) return SKIP;
   return /nextstartat|startat|continue/i.test(asText(r)) || "a partial scan with no way to continue it";
 });
 check("U9", "builders", "an oversized answer says it was reduced and how to see the rest", async () => {
   const r = await call("find_listings", { symbol: "mad_lads", limit: 100 });
-  if (BUSY.test(asText(r))) return SKIP;
+  if (busy(r)) return SKIP;
   const size = JSON.stringify(r).length;
   if (size < 30_000) return SKIP;
   return r.answerSize ? /left off|left out|size/i.test(r.answerSize) : true;
 });
 check("U10", "builders", "every answer carries the time it was read", async () => {
   const r = await call("get_collection_stats", { collection: "mad_lads" });
-  if (BUSY.test(asText(r))) return SKIP;
+  if (busy(r)) return SKIP;
   return /cachedat|readat|checkedat/i.test(asText(r)) || "an answer with no read time anywhere";
 });
 

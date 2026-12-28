@@ -281,7 +281,8 @@ await check("OpenSea's floor is labelled as what a buyer pays, Magic Eden's as t
     { source: "magiceden", value: 0.0039, currency: "SOL", priceIs: "seller-ask" },
     { source: "opensea", value: 0.004368, currency: "SOL", priceIs: "buyer-pays-through-venue", currencyBasis: "symbol" },
   ]);
-  assert.match(labelled.verdict, /what a buyer pays to fill through it/);
+  assert.match(labelled.verdict, /magiceden 0\.0039 SOL plus its 2% fee and any royalty/);
+  assert.match(labelled.verdict, /opensea 0\.004368 SOL, everything included/);
   assert.ok(labelled.caveats.some((x) => /symbol only, with no token address/.test(x)));
   // Control: two quotes of the same kind get no such sentence.
   const plain = reconcile.reconcileFloors([

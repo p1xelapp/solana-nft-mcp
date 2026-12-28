@@ -138,6 +138,13 @@ export const RECIPES: Record<string, Recipe> = {
 const seen = await loadSeen();              // Set of identities, survives restarts
 const { sales } = await getRecentSales(symbol, 50);  // the newest 50 at most; there is no cursor
 const key = (s) => \`\${s.signature}:\${s.tokenMint}:buyNow\`;
+if (!(await baselineComplete())) {
+  // First run: these sales are history. Without this the bot greets the
+  // channel with 50 old sales as if they had just happened.
+  await saveSeen(new Set(sales.map(key)));
+  await markBaselineComplete();
+  return;
+}
 // The page should overlap what was already posted. If it does not, either
 // exactly 50 new sales happened (all here) or more did and the older ones
 // cannot be fetched back here. The page cannot tell which, so say a gap is
@@ -154,6 +161,7 @@ for (const s of [...sales].reverse()) {     // oldest first, so order reads true
   await saveSeen(seen);                     // save per item, not per batch:
 }                                            // a crash mid-batch must not skip`,
     beforeShipping: [
+      "Start it with an empty store. It must post nothing, and then post the next sale.",
       "Stop the bot long enough for more than 50 sales to happen, restart it, and confirm it reports the gap instead of looking complete.",
       "Kill the process mid-batch and restart it. Nothing may be skipped. The one sale posted just before the crash may repeat, because post-then-save is at-least-once; if the channel cannot tolerate that single repeat, make the receiver idempotent on the identity.",
       "Point it at a deliberately misspelled collection symbol. It must fail loudly, not go quiet.",

@@ -1,6 +1,6 @@
 {
-  "derivedAt": "2026-11-11T00:37:59.061Z",
-  "collectionsRead": 401,
+  "derivedAt": "2026-12-24T08:21:27.491Z",
+  "collectionsRead": 403,
   "collectionsUnreadable": 0,
   "unreadable": [],
   "issuers": [
@@ -8,7 +8,7 @@
       "address": "7wixESeixiY4f2A6JaDKNewNoiip9Tk9s5u1dze7nRwL",
       "issuer": "Candy Digital",
       "role": "update authority of the collections listed in data/candy-collections.json; signs the mints",
-      "collections": 401,
+      "collections": 403,
       "sample": [
         {
           "address": "5LQ7jqaxRFYmnsk72ejFZ2cuGRABuky9Rik5bY9KGrCr",
@@ -56,6 +56,7 @@
         "3AeD6XeeTgAg6gB5LknDmjXyadQop4qZ7Fymux4tPy3m",
         "3CXW7YWRMRaoNiPYMzxDrBQPg2BibvR28eYPcQRpyjFb",
         "3JvhMteLmaUmBDuetuU6Wi3YaBe7jYCG7Dzbo8EyegH9",
+        "3KQDEBqDnrnhXWHG4JMvX8XfNTHsqUB69pTs4x71Az94",
         "3YDFTwDiaA5MZTCGiMMjoE6EqyyfZ3KCUePaoEJDCcge",
         "3YGd4vD1KN7gFp7PcMj2d1rFzRxGcLDSfJM8wNeCR57D",
         "3gMrEMSnsBmcdABciVZufQcvGjs2j1Dhiwp3ptT7srE3",
@@ -288,6 +289,7 @@
         "DtogFnrgNkbbhi9qbNuC8sZG6NM8ea8iytK2CN9ezac8",
         "DxAtk4hd9MWFBRTypbmfPoP72TASX3CsicUNsqT35v7u",
         "E4euvm8NqMZZq2un1Gg7AVzjno6n5XFzKwJhBvUfpKBx",
+        "ECffcW9xU1vA75XuykVHhb1fRirj9G65XiCsEzyEW1kM",
         "ECgyzWwJXtFjnz1wLRwwH1G7uPNq58eEqtRyeZKyL3Sf",
         "EFkjs6eBbzJp3foo5xRCRdLQQs6keNe2aEwoSpHkJRdz",
         "EMQVY8PrpbT9XwNX9w4o3XNTFQZUd5UABAaseDv5CuN7",

@@ -38,7 +38,17 @@ const REGISTRY = "https://registry.npmjs.org/solana-nft-mcp/latest";
  * of somebody else's text in a line we print ("99.0.0-get.fix.at.some-site").
  */
 const SEMVER = /^\d{1,5}\.\d{1,5}\.\d{1,5}$/;
-const HOW_TO = "git pull && npm install && npm run build (or npm i -g solana-nft-mcp@latest if installed from npm), then restart your AI app";
+/**
+ * What to do depends on how this copy got here, and only the Claude Desktop
+ * bundle can say: its manifest sets SOLANA_NFT_MCP_INSTALLED_AS. Told to run
+ * npm, a Desktop user installed a second copy that Desktop never starts, and
+ * the notice stayed.
+ */
+function howToUpdate(): string {
+  return process.env.SOLANA_NFT_MCP_INSTALLED_AS === "mcpb"
+    ? "Download the newest .mcpb file from https://github.com/p1xelapp/solana-nft-mcp/releases and install it over this one in Claude Desktop's extension settings, then restart Claude Desktop"
+    : "Installed from npm: npm install -g solana-nft-mcp@latest. Built from source: git pull, then npm install, then npm run build. Restart your AI app afterwards";
+}
 
 /** Numeric semver compare on the dotted core only: 1 if a > b, -1 if a < b, 0 if equal or unreadable. */
 export function compareVersions(a: string, b: string): number {
@@ -105,7 +115,7 @@ async function run(current: string, doFetch: typeof fetch): Promise<UpdateInfo> 
     const latest = typeof body.version === "string" && SEMVER.test(body.version) ? body.version : null;
     if (!latest) return { ...base, checked: true, reason: "registry answer carried no usable version" };
     const behind = compareVersions(latest, current) > 0;
-    return { ...base, checked: true, latest, behind, howTo: behind ? HOW_TO : null };
+    return { ...base, checked: true, latest, behind, howTo: behind ? howToUpdate() : null };
   } catch (e) {
     // `JSON.parse` quotes part of the body it failed on, so this text is not
     // wholly ours when something sits between here and the registry.

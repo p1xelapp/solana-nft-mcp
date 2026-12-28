@@ -2,6 +2,7 @@
 // move as tokens, not as Metaplex Core assets. Five real fills, then the same
 // fills altered so that each one breaks a single rule. Accepts an optional
 // build root (process.argv[2]) so the checks can run against an earlier build.
+import "./helpers/endpoint-probes.mjs";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -689,6 +690,24 @@ await check("the summary says whose sales they are and what was not seen, and no
   const rows = [COLLECTION, "CCryptUfeFSZ3Fgc9FLeKrhLVAP67FSqi1GuVoj9CRac", "CCryptUfeFSZ3Fgc9FLeKrhLVAP67FSqi1GuVoj9CRac", STRANGER, null].map((collection) => ({ collection }));
   rows.push(...["burned", "unverified", "none-found"].map((collectionStatus) => ({ collection: null, collectionStatus })));
   assert.match(chainScanSummary(scan("marketplace", { olderNotListed: true }), rows), /found 8 additional sale\(s\) not in the marketplace rows above: 1 of older-collection cards, 2 of newer-collection cards, 1 in another collection, 1 burned since, as a redeemed card is, with no collection named on chain, 1 naming a collection that has not verified the card, 1 with no collection found, 1 whose collection could not be read\. Sales on Tensor or OpenSea are not part of this scan\. Only the newest 50 were listed, so sales may be missing\.$/);
+});
+
+await check("a buyer who takes the money out of their own escrow first, and tips a few lamports, has still paid the price", async () => {
+  const { decodeSale } = await load("lib/chain-sales");
+  const f = fx("buy-core-own-escrow");
+  const real = decodeSale(f.tx, f.item, f.signature);
+  assert.equal(real.status, "sale", real.reason);
+  assert.deepEqual([real.price, real.sellerReceived, real.currency.code], [14.83, 14.5334, "USDC"]);
+  assert.match(real.notes.join(" "), /their own Collector Crypt escrow/);
+  const { seller, buyer } = real;
+  const altered = (change) => { const tx = structuredClone(f.tx); change(tx, tx.transaction.message.instructions); return decodeSale(tx, f.item, f.signature).status; };
+  const market = (list) => list.findIndex((i) => i.programId === MARKET);
+  const tip = (list) => list.find((i) => i.parsed?.type === "transfer" && i.program === "system").parsed.info;
+  assert.equal(altered((tx, list) => { list[market(list)].accounts[3] = seller; }), "cannot-tell", "the seller has a part in the withdrawal");
+  assert.equal(altered((tx, list) => { list[market(list)].accounts[0] = seller; }), "cannot-tell", "it is not the buyer's withdrawal");
+  assert.equal(altered((tx, list) => { tip(list).destination = seller; }), "cannot-tell", "the few lamports go to the seller");
+  assert.equal(altered((tx, list) => { tip(list).lamports = 1_000_000_000; }), "cannot-tell", "1 SOL is no tip");
+  assert.equal(altered((tx, list) => { tip(list).source = seller; tip(list).destination = buyer; }), "cannot-tell", "the seller pays the buyer something back");
 });
 
 await check("get_recent_sales on an older card: its sale, its offer left out, and what could not be decided", async () => {

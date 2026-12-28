@@ -4,16 +4,12 @@
  * Offline: the chain's list and Magic Eden are stubs.
  */
 import assert from "node:assert";
-import fs from "node:fs";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
-import zlib from "node:zlib";
 import { address, collectionBytes, CORE } from "./helpers/core-bytes.mjs";
+import { collectionRows } from "./helpers/saved-collections.mjs";
 
 for (const k of ["SOLANA_RPC_URL", "DAS_RPC_URL", "OPENSEA_API_KEY", "SOLANA_NFT_MCP_OFFLINE"]) delete process.env[k];
 process.env.SOLANA_NFT_MCP_NO_AUTO_KEYS = "1";
-const here = path.dirname(fileURLToPath(import.meta.url));
-const recorded = JSON.parse(zlib.gunzipSync(fs.readFileSync(path.join(here, "fixtures", "collections-by-authority-2026-11-14.json.gz"))).toString());
+const recorded = { reply: { result: collectionRows } };
 const CANDY_ISSUER = "7wixESeixiY4f2A6JaDKNewNoiip9Tk9s5u1dze7nRwL";
 const NAMES = ["2026 MLB World Series ICONs", "2027 MLB All-Star Game ICONs"];
 /** Planted under Candy's address with the name of a collection that trades on Magic Eden. */
@@ -50,7 +46,8 @@ globalThis.fetch = async (url, init = {}) => {
   if (method === "getSignaturesForAddress") return ok([]);
   return reply({ jsonrpc: "2.0", id, error: { code: -32601, message: "not served by the test" } });
 };
-const { identify } = await import("../dist/identify.js");
+const { identify, newerThanTheList } = await import("../dist/identify.js");
+const { REGISTRY, newestAsked, familyAsked } = await import("../dist/registry.js");
 let failed = 0;
 const check = async (what, fn) => { try { await fn(); console.log(`  ok  ${what}`); } catch (e) { failed++; console.log(`  FAIL ${what}\n       ${String(e.message).slice(0, 400)}`); } };
 
@@ -81,6 +78,39 @@ await check("a new drop keeps the symbol its own items are listed under", async 
   const r = await identify(LISTED);
   assert.strictEqual(r.identifiers.coreCollection, at_(LISTED));
   assert.strictEqual(r.identifiers.meSymbol, "quiet_harbor_lanterns");
+});
+await check("the latest drop is answered by the day each collection was released, and by the chain", async () => {
+  const dated = REGISTRY.filter((e) => e.releasedOn).sort((a, b) => b.releasedOn.localeCompare(a.releasedOn));
+  assert.ok(dated.length > 0);
+  for (const q of ["what is the latest candy drop", "newest candy collection", "any new candy drops", "latest candy drop", "What did Candy release this week?", "new candy collections"]) {
+    assert.equal(newestAsked(q)?.entries[0]?.releasedOn, dated[0].releasedOn, q);
+    assert.equal(newestAsked(q).family, "candy", q);
+  }
+  assert.ok(newestAsked("new dc comics on candy").entries.every((e) => e.group === "DC"));
+  assert.ok(newestAsked("latest mlb cards").entries.every((e) => e.group === "MLB"));
+  // A sale, a price and a name with "new" in it are other questions.
+  for (const q of ["latest candy sales", "candy new york yankees", "new batman", "the latest mad lads", "candy", "newest", "new teen titans", "last sold candy card"]) assert.equal(newestAsked(q), null, q);
+  assert.equal(familyAsked("mlb candy cards").family, "mlb");
+  const r = await identify("what is the latest candy drop");
+  assert.match(r.summary, /^The newest of Candy Digital's collections on Solana, by the release date on their items: /);
+  // Six in this world only name the key: they are counted, and none is called a drop of Candy's.
+  assert.match(r.summary, /Nothing newer than the list bundled here of \d{4}-\d\d-\d\d was found under Candy's key on chain\. 6 other collection\(s\) name that key/);
+  for (const n of [...NAMES, ...PLANTED]) assert.ok(!r.summary.includes(`${n} (`), n);
+});
+await check("a drop its issuer signed for and the list does not have yet comes first", async () => {
+  const on = new Set(recorded.reply.result.map((r) => r.pubkey));
+  const at = REGISTRY.findIndex((e) => e.group === "MLB" && on.has(e.coreCollection));
+  const [gone] = REGISTRY.splice(at, 1);
+  try {
+    const read = await newerThanTheList({ family: "mlb" });
+    assert.deepEqual(read.found.map((f) => f.address), [gone.coreCollection]);
+    const r = await identify("newest mlb cards");
+    assert.ok(r.summary.startsWith("Newer than the list bundled here of "), r.summary);
+    assert.ok(r.summary.includes(gone.coreCollection), r.summary);
+    assert.deepEqual((await newerThanTheList({ family: "dc" })).found, []);
+  } finally {
+    REGISTRY.splice(at, 0, gone);
+  }
 });
 for (const [i, name] of NAMES.entries()) {
   try {

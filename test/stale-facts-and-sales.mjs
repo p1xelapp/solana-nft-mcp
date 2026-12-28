@@ -8,6 +8,7 @@
  *
  * Run: npm run build && node test/stale-facts-and-sales.mjs
  */
+import "./helpers/endpoint-probes.mjs";
 import assert from "node:assert";
 import fs from "node:fs";
 import path from "node:path";
@@ -87,11 +88,11 @@ await check("the current Candy key is named as current and the old one as former
   assert.ok(old && old.former === true && old.collections === 0, "the old key is kept, as former");
   const curText = describeIssuerKey(cur);
   const oldText = describeIssuerKey(old);
-  assert.match(curText, /current update authority of 401/);
+  assert.match(curText, new RegExp(`current update authority of ${registryAddresses.length} `));
   assert.match(oldText, /FORMER key/);
   assert.match(oldText, /2026-10-08/, "the last date it was seen as the authority");
   assert.match(oldText, /mint authority of FsrQuCFEGaokcnFtaSAM2zdczrPcRzcWeDHqZjzQu8ox/, "what it still controls");
-  assert.ok(!/authority of 401/.test(oldText), "the old key is not described as the authority of the collections");
+  assert.ok(!/authority of \d{3}/.test(oldText), "the old key is not described as the authority of the collections");
   // A key the table does not know stays unknown.
   assert.strictEqual(knownIssuer("11111111111111111111111111111111"), null);
   // As a holder of some other collection, the old key is named as former.
@@ -290,9 +291,12 @@ await check("a default wallet profile answers inside the budget and names the fl
   const r = await call("get_wallet_profile", { wallet: P.WALLET }, 120_000);
   const took = (Date.now() - t0) / 1000;
   assert.ok(took < 45, `took ${took.toFixed(1)} s`);
-  assert.deepStrictEqual(r.timeBudget.notPriced, ["slow_floor"]);
-  assert.ok(r.floorCeiling, "the ceiling is still computed from what was read");
+  // A source that does not answer is given up on before the whole answer's
+  // time is gone, so the floor is named among the failed reads.
+  assert.match(JSON.stringify([r.timeBudget, r.floorCeiling]), /slow_floor/);
+  assert.strictEqual(r.floorCeiling.figureSol, 2, "the ceiling is still computed from what was read");
   assert.strictEqual(r.holdings.totalItems, 3);
+  assert.match(r.summary, /each at the lowest ask Magic Eden reports for its collection, add up to 2 SOL\. Those asks were not checked/);
 });
 
 await check("control: with every floor answering, no time-budget note appears", async () => {

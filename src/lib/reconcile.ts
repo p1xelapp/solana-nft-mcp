@@ -51,7 +51,47 @@ export interface FloorQuote {
    * listing read from OpenSea's own program is its own, with every fee inside.
    */
   priceIs?: "seller-ask" | "buyer-pays-through-venue" | "buyer-pays-in-total";
+  /** What the buyer pays in all, when it can be worked out: the number the comparison ranks by. */
+  buyerPays?: number;
+  /** The figure is the marketplace's own and no listing behind it was checked, so it is never called the cheapest. */
+  unchecked?: boolean;
 }
+
+const VENUE_NAMES: Record<string, string> = { magiceden: "Magic Eden", tensor: "Tensor", opensea: "OpenSea", "opensea-onchain": "OpenSea" };
+export const venueName = (source: string): string => VENUE_NAMES[source] ?? source;
+
+/**
+ * A sentence for each marketplace whose only figure here is an old copy or a
+ * listing that is gone. Its price today is not known, so it counts as a
+ * marketplace that was not read: "OpenSea costs a buyer least" was said over
+ * a 1 SOL listing whose page was twelve minutes old.
+ */
+export function pricesNotCurrent(quotes: readonly FloorQuote[]): string[] {
+  const current = new Set(quotes.filter((q) => !q.stale && q.listingCustody !== "not-backed").map((q) => venueName(q.source)));
+  const said = new Set<string>();
+  return quotes.flatMap((q) => {
+    const name = venueName(q.source);
+    if (current.has(name) || said.has(name)) return [];
+    said.add(name);
+    return [`${name}'s price now is not known (${q.stale ? `${q.value} ${q.currency} is from an older copy` : `the item behind its ${q.value} ${q.currency} listing has moved`}), so a cheaper one may be there.`];
+  });
+}
+
+export interface CompareOptions {
+  /** The creator royalty in percent, from the collection's own record; null or absent when it was not read. */
+  royaltyPct?: number | null;
+  /** Why there is no single royalty to add, as the end of "the royalty, which ...". */
+  royaltyWhy?: string;
+  /** One sentence for each marketplace that was not read. With any, no floor is called the cheapest. */
+  notRead?: string[];
+}
+
+/** What Magic Eden and Tensor add to a seller's price, in percent, before any royalty (read off settled sales, 2026-12-23). */
+export const MARKETPLACE_FEE_PCT = 2;
+/** The highest royalty worth allowing for when none was read: real ones are 0 to 15. */
+const ROYALTY_CEILING_PCT = 15;
+
+const inAll = (q: FloorQuote, royaltyPct: number): number => (q.priceIs === "seller-ask" ? Number((q.value * (1 + (MARKETPLACE_FEE_PCT + royaltyPct) / 100)).toPrecision(9)) : q.value);
 
 /** The sentence for two floors that are not the same kind of number. */
 function basisSentence(quotes: FloorQuote[]): string | null {
@@ -62,7 +102,7 @@ function basisSentence(quotes: FloorQuote[]): string | null {
   const totals = quotes.filter((q) => q.priceIs === "buyer-pays-in-total").map((q) => q.source);
   if (totals.length) {
     const rest = quotes.filter((q) => q.priceIs && q.priceIs !== "buyer-pays-in-total").map((q) => q.source);
-    return `${totals.join(" and ")}'s figure is everything the buyer pays, fees and royalty included. ${asks.length ? `${asks.join(" and ")} quote${asks.length === 1 ? "s" : ""} the seller's asking price, with the buyer's fees and any royalty on top` : `${rest.join(" and ")} may add charges of its own`}, so compare what each would cost in total before calling one cheaper.`;
+    return `${totals.join(" and ")}'s figure is everything the buyer pays, fees and royalty included. ${asks.length ? `${asks.join(" and ")} quote${asks.length === 1 ? "s" : ""} the seller's asking price, with the buyer's fees and any royalty on top` : `${rest.join(" and ")} may add charges of its own`}.`;
   }
   return `${pays.join(" and ")}'s figure is what a buyer pays to fill through it, which for a listing relayed from another marketplace can include charges added to the seller's price; ${asks.join(" and ")}'s is the seller's asking price. Part or all of a gap between them can be those charges rather than a cheaper listing.`;
 }
@@ -116,7 +156,7 @@ export function oneListingTwoVenues(quotes: FloorQuote[]): { sentence: string; s
  * its slug is, or may be, a different set of items. What the other marketplaces
  * say about each other still stands.
  */
-export function withUnrankedQuote(quotes: FloorQuote[], unranked: FloorQuote, identity: { verdict: string; openseaCollection: string | null; note: string }, extra: string[]): Reconciliation {
+export function withUnrankedQuote(quotes: FloorQuote[], unranked: FloorQuote, identity: { verdict: string; openseaCollection: string | null; note: string }, extra: string[], opts: CompareOptions = {}): Reconciliation {
   const all = [...quotes, unranked];
   // Two reasons not to rank can apply at once. The currency verdict is the one
   // a reader acts on ("do not call one cheaper"), so when the currencies differ
@@ -125,10 +165,10 @@ export function withUnrankedQuote(quotes: FloorQuote[], unranked: FloorQuote, id
   // sale drops out, and must not leave this figure ranked against the rest.
   const live = all.filter((q) => !q.stale && q.listingCustody !== "not-backed");
   if (new Set(live.map((q) => q.currency)).size > 1) {
-    const full = reconcileFloors(all, extra);
+    const full = reconcileFloors(all, extra, opts);
     if (!full.comparable) return { ...full, caveats: [...full.caveats, identity.note] };
   }
-  const rec = reconcileFloors(quotes, extra);
+  const rec = reconcileFloors(quotes, extra, opts);
   const mirror = oneListingTwoVenues(all);
   const me = quotes.find((q) => q.source === "magiceden");
   return {
@@ -152,13 +192,17 @@ export interface Reconciliation {
   /** One plain sentence, safe to repeat verbatim to a person. */
   verdict: string;
   floors: FloorQuote[];
-  /** Only set when `comparable` - never guessed across currencies. */
+  /** Only set when `comparable`, every marketplace was read, and the royalty cannot change the order. Never guessed across currencies. */
   cheapest?: FloorQuote;
+  /** Two or more marketplaces whose total is the same and lowest, in place of `cheapest`. */
+  sameLowest?: FloorQuote[];
   /** Percentage the dearest venue sits above the cheapest, when comparable. */
   spreadPct?: number;
   /** Nuances that change how the numbers should be read. */
   caveats: string[];
 }
+
+const TIMING_CAVEAT = "Marketplace floors move independently and these were read seconds apart, so a small spread may be timing rather than a real arbitrage.";
 
 const pct = (a: number, b: number) => Math.round(((a - b) / b) * 1000) / 10;
 
@@ -169,7 +213,7 @@ const pct = (a: number, b: number) => Math.round(((a - b) / b) * 1000) / 10;
  * filter out errors and nulls rather than passing placeholders, so "one venue
  * answered" is distinguishable from "one venue exists".
  */
-export function reconcileFloors(allQuotes: FloorQuote[], extraCaveats: string[] = []): Reconciliation {
+export function reconcileFloors(allQuotes: FloorQuote[], extraCaveats: string[] = [], opts: CompareOptions = {}): Reconciliation {
   const mirror = oneListingTwoVenues(allQuotes);
   // The matching rows are evidence for the comparison, not another listing
   // page to repeat in both the text and structured answer.
@@ -205,11 +249,13 @@ export function reconcileFloors(allQuotes: FloorQuote[], extraCaveats: string[] 
     );
   }
   const lead = mirror ? `${mirror.sentence} ` : "";
+  const missing = [...(opts.notRead ?? []), ...pricesNotCurrent(allQuotes)];
+  const gaps = missing.length ? ` ${missing.join(" ")}` : "";
 
   if (quotes.length === 0) {
     return {
       comparable: false,
-      verdict: `${lead}${allQuotes.length ? "No current floor remains to compare after excluding the quotes shown below." : "No marketplace returned a floor price for this collection."}`,
+      verdict: `${lead}${allQuotes.length ? "No current floor remains to compare after excluding the quotes shown below." : "No marketplace returned a floor price for this collection."}${gaps}`,
       floors: allQuotes,
       caveats,
     };
@@ -221,7 +267,7 @@ export function reconcileFloors(allQuotes: FloorQuote[], extraCaveats: string[] 
       comparable: false,
       verdict:
         `${lead}Only ${only.source} returned a floor${deadQuotes.length ? " not excluded as stale" : ""} (${only.value} ${only.currency}), so there is nothing to compare it ` +
-        `against. This is one marketplace's view, not the market's.`,
+        `against. This is one marketplace's view, not the market's.${gaps}`,
       floors: allQuotes,
       caveats,
     };
@@ -231,7 +277,7 @@ export function reconcileFloors(allQuotes: FloorQuote[], extraCaveats: string[] 
   // other marketplace is still compared with it.
   const mirrored = mirror?.sameFloor && mirror.sources.every((s) => quotes.some((q) => q.source === s));
   if (mirror && mirrored && quotes.length === 2) {
-    return { comparable: false, verdict: mirror.sentence, floors: allQuotes, caveats };
+    return { comparable: false, verdict: `${mirror.sentence}${gaps}`, floors: allQuotes, caveats };
   }
 
   // The dearer of the two carries the relaying marketplace's own charges.
@@ -253,7 +299,7 @@ export function reconcileFloors(allQuotes: FloorQuote[], extraCaveats: string[] 
       comparable: false,
       verdict:
         `These floors are quoted in different currencies (${rendered}) and are NOT directly comparable as ` +
-        `printed. Do not call one cheaper than the other without converting them to a common denomination first.`,
+        `printed. Do not call one cheaper than the other without converting them to a common denomination first.${gaps}`,
       floors: allQuotes,
       caveats: [
         ...caveats,
@@ -262,28 +308,76 @@ export function reconcileFloors(allQuotes: FloorQuote[], extraCaveats: string[] 
     };
   }
 
-  const sorted = [...quotes].sort((a, b) => a.value - b.value);
+  // A seller's price and a buyer's total are two kinds of number. Ranked as
+  // printed, Magic Eden's 2.30 beat OpenSea's 2.50 on a collection with a 10%
+  // royalty, where it costs the buyer 2.58.
+  const mixed = basis !== null && quotes.some((q) => q.priceIs === "seller-ask");
+  const royalty = typeof opts.royaltyPct === "number" ? opts.royaltyPct : null;
+  if (mixed) for (const q of quotes) if (q.priceIs !== "seller-ask" || royalty !== null) q.buyerPays = inAll(q, royalty ?? 0);
+  const cost = (q: FloorQuote): number => (mixed ? inAll(q, royalty ?? 0) : q.value);
+  const sorted = [...quotes].sort((a, b) => cost(a) - cost(b));
   const cheapest = sorted[0]!;
   const dearest = sorted[sorted.length - 1]!;
-  const spreadPct = cheapest.value > 0 ? pct(dearest.value, cheapest.value) : 0;
+  const spreadPct = cost(cheapest) > 0 ? pct(cost(dearest), cost(cheapest)) : 0;
+
+  if (mixed) {
+    const say = (q: FloorQuote): string =>
+      q.priceIs !== "seller-ask"
+        ? `${q.source} ${q.value} ${q.currency}, everything included`
+        : royalty !== null
+          ? `${q.source} ${q.buyerPays} ${q.currency} (the seller asks ${q.value}, and the buyer adds the ${MARKETPLACE_FEE_PCT}% fee${royalty ? ` and the ${royalty}% royalty` : ""})`
+          : `${q.source} ${q.value} ${q.currency} plus its ${MARKETPLACE_FEE_PCT}% fee and any royalty`;
+    const flips = royalty === null && cheapest.priceIs === "seller-ask" && quotes.some((q) => q.priceIs !== "seller-ask" && q.value < inAll(cheapest, ROYALTY_CEILING_PCT));
+    // Two at the same total have no winner.
+    const tied = sorted.filter((q) => cost(q) === cost(cheapest));
+    const named = !flips && !gaps && !cheapest.unchecked && tied.length === 1;
+    return {
+      comparable: true,
+      verdict:
+        lead +
+        (flips
+          ? `Which one costs a buyer less depends on the royalty, which ${opts.royaltyWhy ?? "was not read here"}: ${sorted.map(say).join("; ")}.`
+          : `${gaps ? "Of the marketplaces read, the" : "The"} lowest total for a buyer is ${tied.map(say).join(", and the same on ")}.` +
+            (sorted.length > tied.length ? ` The rest: ${sorted.slice(tied.length).map(say).join("; ")}.` : "") +
+            (cheapest.unchecked ? ` No listing behind ${venueName(cheapest.source)}'s figure was checked, so it may not be for sale at that price.` : "")) +
+        gaps,
+      floors: [...sorted, ...(repeat ? [repeat] : []), ...staleQuotes, ...deadQuotes],
+      ...(named ? { cheapest } : {}),
+      ...(!flips && !gaps && tied.length > 1 ? { sameLowest: tied } : {}),
+      ...(flips ? {} : { spreadPct }),
+      caveats: [...caveats, TIMING_CAVEAT],
+    };
+  }
 
   return {
     comparable: true,
     verdict:
       lead +
-      (spreadPct === 0
+      (cost(cheapest) === cost(dearest)
         ? `${sorted.length === 2 ? "Both" : `All ${sorted.length}`} sources report the same floor (${cheapest.value} ${cheapest.currency}).${basis ? ` ${basis}` : ""}`
-        : `Lowest reported by ${cheapest.source} at ${cheapest.value} ${cheapest.currency}; ` +
-          `${sorted.slice(1, -1).map((q) => `${q.source} is at ${q.value} ${q.currency}; `).join("")}${dearest.source} is ${spreadPct}% higher at ${dearest.value} ${dearest.currency}.` +
-          (basis ? ` ${basis}` : "")),
-    floors: repeat ? [...sorted, repeat] : sorted,
-    cheapest,
+        : `${gaps ? "Of the marketplaces read, lowest" : "Lowest"} reported by ${cheapest.source} at ${cheapest.value} ${cheapest.currency}; ` +
+          `${sorted.slice(1, -1).map((q) => `${q.source} is at ${q.value} ${q.currency}; `).join("")}${dearest.source} is ${spreadPct > 0 ? `${spreadPct}%` : "less than 0.1%"} higher at ${dearest.value} ${dearest.currency}.` +
+          (basis ? ` ${basis}` : "")) +
+      gaps,
+    floors: [...sorted, ...(repeat ? [repeat] : []), ...staleQuotes, ...deadQuotes],
+    ...(gaps || cheapest.unchecked || cost(sorted[1]!) === cost(cheapest) ? {} : { cheapest }),
     spreadPct,
-    caveats: [
-      ...caveats,
-      "Marketplace floors move independently and these were read seconds apart, so a small spread may be timing rather than a real arbitrage.",
-    ],
+    caveats: [...caveats, TIMING_CAVEAT],
   };
+}
+
+/**
+ * "Counting fees and royalty, OpenSea costs a buyer least: 2.5 SOL in all."
+ * Empty when the comparison names no cheapest. `among` narrows what was compared.
+ */
+export function buyerCostSentence(r: Pick<Reconciliation, "cheapest" | "sameLowest">, among = ""): string {
+  const same = r.sameLowest ?? [];
+  const q = r.cheapest ?? same[0];
+  if (!q) return "";
+  const total = `${q.buyerPays ?? q.value} ${q.currency}${q.buyerPays === undefined ? " before them" : " in all"}`;
+  return same.length > 1
+    ? ` Counting fees and royalty, ${[...new Set(same.map((s) => venueName(s.source)))].join(" and ")} cost a buyer the same, the least${among}: ${total}.`
+    : ` Counting fees and royalty, ${venueName(q.source)} costs a buyer least${among}: ${total}.`;
 }
 
 // ------------------------------------------------------- payment currency

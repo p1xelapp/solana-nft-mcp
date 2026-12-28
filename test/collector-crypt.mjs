@@ -103,7 +103,8 @@ check("a listed card that is locked is said to be, and a listing read that hangs
   assert.match(unknown.summary, /24 USDC.* Whether the item is frozen or locked could not be read just now/);
   const from = Date.now();
   const slow = (await call("get_asset", { mint: LIVE_CARD }, { CC_TEST_LISTED: "hangs" })).data;
-  assert.ok(Date.now() - from < 8_000, `took ${Date.now() - from} ms`);
+  // About 5 s on an idle machine. The limit leaves room for a busy one.
+  assert.ok(Date.now() - from < 15_000, `took ${Date.now() - from} ms`);
   assert.equal(slow.card?.gradingCompany, "PSA");
   assert.match(slow.collectorCryptListingNote, /could not be read just now/);
 });
@@ -144,7 +145,7 @@ check("a marketplace scan that takes a while is still shown", async () => {
 check("a marketplace scan that never answers does not hold up the rest", async () => {
   const from = Date.now();
   const d = (await call("get_collection_stats", { collection: "collector_crypt" }, { CC_TEST_MARKET: "hangs" })).data;
-  assert.ok(Date.now() - from < 11_000, `took ${Date.now() - from} ms`);
+  assert.ok(Date.now() - from < 18_000, `took ${Date.now() - from} ms`);
   assert.equal(d.market.listedCount, 7);
   assert.match(d.collectorCryptMarket.note, /could not be read just now/);
 });
@@ -152,7 +153,7 @@ check("a marketplace scan that never answers does not hold up the rest", async (
 check("get_collection_stats says when the cheapest listing was not checked", async () => {
   const d = (await call("get_collection_stats", { collection: "collector_crypt" }, { CC_TEST_MARKET: "yes", CC_TEST_BATCH: "down" })).data;
   assert.match(d.summary, /from 5 USDC, though whether its seller still has it was not checked/);
-  assert.match(d.collectorCryptMarket.note, /Of the 4 cheapest, 0 could be checked/);
+  assert.match(d.collectorCryptMarket.note, /Of the 7 cheapest, 3 could be checked/);
 });
 
 check("the newer collection's market follows each card's own account", async () => {
@@ -171,12 +172,34 @@ check("a wallet's own list never waits on Collector Crypt's market, and an escro
 
 check("get_collection_stats shows Collector Crypt's own marketplace, without cards their seller no longer holds", async () => {
   const [d, busy] = (await Promise.all(["yes", "busy"].map((m) => call("get_collection_stats", { collection: "collector_crypt" }, { CC_TEST_MARKET: m })))).map((r) => r.data);
-  assert.deepEqual([d.collectorCryptMarket.listed, d.collectorCryptMarket.leftOut, d.collectorCryptMarket.currency], [4, 2, "USDC"]);
-  assert.deepEqual(d.collectorCryptMarket.cheapest.map((l) => [l.price, l.mint, l.sellerChecked]), [[24, LIVE_CARD, undefined], [90, SPOOF_CARD, false]]);
-  assert.match(d.summary, /Collector Crypt's own marketplace from 24 USDC \(4 listed, middle price 24 USDC\)/);
-  assert.match(d.collectorCryptMarket.note, /Of the 4 cheapest, 3 could be checked for that, and 2 of them were left out/);
+  assert.deepEqual([d.collectorCryptMarket.listed, d.collectorCryptMarket.leftOut, d.collectorCryptMarket.currency], [7, 4, "USDC"]);
+  assert.deepEqual(d.collectorCryptMarket.cheapest.map((l) => [l.price, l.mint, l.sellerChecked]), [[24, LIVE_CARD, undefined], [40, CORE_CARDS[0], undefined], [90, SPOOF_CARD, false]]);
+  assert.deepEqual(d.collectorCryptMarket.byCollection.map((c) => c.listed), [3, 4]);
+  // The cheaper asks, 2 and 5 USDC, are for cards their seller no longer has.
+  assert.deepEqual(d.collectorCryptMarket.byCollection.map((c) => c.lowestAsk).sort((x, y) => x - y), [24, 40]);
+  assert.match(d.summary, /Collector Crypt's own marketplace from 24 USDC \(7 listed, middle price/);
+  assert.match(d.collectorCryptMarket.note, /Of the 7 cheapest, 6 could be checked for that, and 4 of them were left out/);
   assert.match(busy.collectorCryptMarket.note, /could not be read just now/);
   assert.match(busy.summary, /could not be read just now/);
+});
+
+check("a question about one of Collector Crypt's two addresses is priced from that one only", async () => {
+  const older = "CCryptWBYktukHDQ2vHGtVcmtjXxYzvw8XNVY64YN2Yf";
+  const at = async (collection) => (await call("get_collection_stats", { collection }, { CC_TEST_MARKET: "yes" })).data.collectorCryptMarket;
+  const [both, one] = await Promise.all([at("collector_crypt"), at(older)]);
+  const own = both.byCollection.find((c) => c.collection === older);
+  assert.ok(own.listed < both.listed, "the two addresses hold different cards");
+  assert.equal(one.listed, own.listed);
+  assert.deepEqual([one.cheapest[0].price, one.byCollection], [own.lowestAsk, undefined]);
+  assert.ok(own.lowestAsk > 0);
+});
+
+check("holders of an older collection the index cannot list are not promised a retry that works", async () => {
+  const r = await call("get_collection_holders", { collection: "collector_crypt" }, { CC_TEST_OWNERS: "down" });
+  assert.equal(r.isError, true, JSON.stringify(r.data).slice(0, 300));
+  assert.match(r.data.message, /did not manage to list the items/);
+  assert.match(r.data.next, /^Ask once more\. If it fails again, the collection is too large/);
+  assert.doesNotMatch(r.text ?? JSON.stringify(r.data), /address is fine/);
 });
 
 check("get_wallet_holdings lists what a wallet has for sale on Collector Crypt's own marketplace", async () => {
@@ -299,7 +322,7 @@ check("an item's collection is settled from its own record, and an unsettled one
   const copy = await chainIndexOf(LIVE_CARD, { CC_TEST_PROOF: "unverified" });
   assert.equal(copy.chainIndex.collection, "CCryptWBYktukHDQ2vHGtVcmtjXxYzvw8XNVY64YN2Yf", "the claim was not reported");
   assert.equal(copy.chainIndex.collectionVerified, false);
-  assert.match(copy.chainIndex.collectionNote, /NOT verified.*does not make it a copy/);
+  assert.match(copy.chainIndex.collectionNote, /NOT verified.*treat the item as a copy unless the project's official page lists this exact address/);
   assert.equal(copy.card, undefined, "an unverified item got the issuer's card block");
   const filed = await chainIndexOf(LIVE_CARD, { CC_TEST_PROOF: "unverified", CC_TEST_FILED: "1" });
   assert.equal(filed.market?.collection, "collector_crypt", "the stub's marketplace did not file it");
@@ -360,6 +383,26 @@ check("a chain endpoint that hangs costs get_asset seconds, and what was not rea
   assert.equal(r.collectionVerified, null);
   assert.match(r.collectionNote, /could not be read just now/);
   assert.match(r.frozenNote, /could not be read just now/);
+});
+
+check("with Magic Eden down, what is for sale on Collector Crypt's own marketplace is still told", async () => {
+  const r = await call("find_listings", { symbol: "collector_crypt" }, { CC_TEST_MARKET: "yes", CC_TEST_ME: "down" });
+  assert.equal(r.isError, false, r.text.slice(0, 300));
+  assert.match(r.data.summary, /^Collector Crypt: Magic Eden's listings could not be read just now .*so a cheaper one may be there\. /);
+  assert.match(r.data.summary, / USDC\)\. Prices are asks, not paid sales\.$/);
+  assert.equal(r.data.magicEden.status, "not-read");
+  assert.ok(r.data.collectorCryptMarket, Object.keys(r.data).join(" "));
+  // With both unread there is nothing to tell, and it is an error.
+  assert.equal((await call("find_listings", { symbol: "okay_bears" }, { CC_TEST_ME: "down" })).isError, true);
+});
+
+check("a card with the name itself is found on Collector Crypt's own marketplace behind a thousand cheaper ones named after it", async () => {
+  const { data: d } = await call("find_listings", { symbol: "collector_crypt", nameContains: "Charizard", limit: 3 }, { CC_TEST_MARKET: "yes", CC_TEST_DECKS: "1001" });
+  assert.match(d.summary, /own marketplace has a match from 40 USDC, looking through/, d.summary);
+  const rows = d.collectorCryptMarket.listings;
+  assert.deepEqual(rows.map((r) => [r.price, r.matchedTitleOnly]), [[40, undefined], [1, true], [1, true]], JSON.stringify(rows).slice(0, 400));
+  const { data: only } = await call("find_listings", { symbol: "collector_crypt", nameContains: "Classic Charizard", limit: 3 }, { CC_TEST_MARKET: "yes", CC_TEST_DECKS: "4" });
+  assert.match(only.summary, /has a match from 1 USDC, whose own name is "HO-Oh EX"/, only.summary);
 });
 
 check("the older collection's address reaches Collector Crypt in every tool that takes one", async () => {

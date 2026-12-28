@@ -788,3 +788,37 @@ export function coreFreeze(b64: string | undefined): { by: string[]; permanent: 
 export function decodeCoreTrust(b64: string): CoreTrust {
   return deriveTrust(decodeCoreAccountPlugins(b64));
 }
+
+/** The royalty a Core collection's own record sets, in percent, or null when it sets none or could not be read: an item can still carry its own. */
+export function collectionRoyaltyPct(b64: string): number | null {
+  try {
+    const p = decodeCoreAccountPlugins(b64).plugins.find((x) => x.type === "Royalties");
+    const pct = (p?.data as { percent?: unknown } | undefined)?.percent;
+    return typeof pct === "number" && pct >= 0 && pct <= 100 ? pct : null;
+  } catch {
+    return null;
+  }
+}
+
+const POWERS: Record<string, string> = { PermanentTransferDelegate: "move", PermanentFreezeDelegate: "freeze", PermanentBurnDelegate: "burn" };
+/** What a holder can hand to somebody themselves: the shape of a scam's approval, and of a listing. */
+const APPROVED: Record<string, string> = { TransferDelegate: "move", FreezeDelegate: "freeze", BurnDelegate: "burn" };
+
+/**
+ * Who besides its holder can act on an item, in one clause. The issuer is
+ * named for powers held by the collection's own key only: the same power given
+ * to another key is another party, and one name must not stand for both.
+ */
+export function controlSentence(plugins: readonly DecodedPlugin[], who: { owner: string | null; updateAuthority: string | null; issuer: string | null }): string {
+  const powers = plugins.filter((p) => POWERS[p.type] !== undefined);
+  const of = (rows: readonly DecodedPlugin[]) => [...new Set(rows.map((p) => POWERS[p.type] ?? APPROVED[p.type]!))].join(", ");
+  // The decoder writes a named key as "address <key>".
+  const holder = (p: DecodedPlugin) => p.authority.replace(/^address /, "");
+  const own = powers.filter((p) => p.authority === "update authority" || (who.updateAuthority !== null && holder(p) === who.updateAuthority));
+  if (!who.issuer || own.length === 0) return "someone besides the owner can move, freeze or burn it (see the plugins below for who and whether the owner approved it)";
+  const others = powers.filter((p) => !own.includes(p) && p.authority !== "owner" && p.authority !== "none" && holder(p) !== who.owner);
+  const names = [...new Set(others.map(holder))];
+  const approved = plugins.filter((p) => APPROVED[p.type] !== undefined && p.authority.startsWith("address ") && holder(p) !== who.owner);
+  const alsoBy = approved.length ? `. ${[...new Set(approved.map(holder))].join(" and ")} can also ${of(approved)} it, by a permission its holder gave` : "";
+  return `${who.issuer}, with the collection's own key, can ${of(own)} it without the holder's signature${others.length ? `, and so can ${names.join(" and ")} (${of(others)})` : ""}${alsoBy} (the plugins below show each power)`;
+}

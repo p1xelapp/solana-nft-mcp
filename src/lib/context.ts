@@ -46,19 +46,62 @@ export interface SourceUse {
   failed: number;
 }
 
-const storage = new AsyncLocalStorage<{ signal: AbortSignal | undefined; uses?: Map<string, SourceUse> }>();
+export interface Budget {
+  until: number;
+}
+
+interface Store {
+  signal: AbortSignal | undefined;
+  uses?: Map<string, SourceUse>;
+  /** When this question stops asking sources, on the performance clock. Shared with the reads it starts. */
+  budget?: Budget;
+  /** Sources that did not answer and were answered for by an older copy, with the time the oldest one was read. */
+  oldCopies?: Map<string, number>;
+}
+
+const storage = new AsyncLocalStorage<Store>();
 
 /**
  * Run `fn` with `signal` as the ambient deadline for everything it awaits. `undefined` detaches from any outer one.
  * The call's source log, when there is one, carries on: a read started on a call's behalf is part of its wait.
  */
 export function runWithSignal<T>(signal: AbortSignal | undefined, fn: () => T): T {
-  return storage.run({ signal, uses: storage.getStore()?.uses }, fn);
+  return storage.run({ ...storage.getStore(), signal }, fn);
 }
 
-/** Run one tool call with its own source log. */
-export function runMeasured<T>(signal: AbortSignal | undefined, uses: Map<string, SourceUse>, fn: () => T): T {
-  return storage.run({ signal, uses }, fn);
+/** Run one tool call with its own source log and its own time to ask sources in. */
+export function runMeasured<T>(signal: AbortSignal | undefined, uses: Map<string, SourceUse>, fn: () => T, opts: { budgetMs?: number; oldCopies?: Map<string, number> } = {}): T {
+  return storage.run({ signal, uses, ...(opts.budgetMs === undefined ? {} : { budget: { until: performance.now() + opts.budgetMs } }), ...(opts.oldCopies ? { oldCopies: opts.oldCopies } : {}) }, fn);
+}
+
+/** Milliseconds this question may still spend asking sources. Endless outside one. */
+export function budgetLeftMs(): number {
+  const until = storage.getStore()?.budget?.until;
+  return until === undefined ? Number.POSITIVE_INFINITY : until - performance.now();
+}
+
+/** Work no question waits for, such as a list refreshed in the background: no caller, no time limit but its own. */
+export function runDetached<T>(fn: () => T): T {
+  return storage.run({ signal: undefined }, fn);
+}
+
+/**
+ * Run a read that several questions may share. It may take as long as the one
+ * with the most time left, so the first to ask cannot end it for the others.
+ */
+export function runShared<T>(signal: AbortSignal, budget: Budget, fn: () => T): T {
+  return storage.run({ ...storage.getStore(), signal, budget }, fn);
+}
+
+/** The time limit of the current question, for a read it is about to share. */
+export function shareBudget(): Budget {
+  return { until: storage.getStore()?.budget?.until ?? Number.POSITIVE_INFINITY };
+}
+
+/** Records that an older copy stood in for a source in the current question. */
+export function noteOldCopy(source: string, readAt: number): void {
+  const old = storage.getStore()?.oldCopies;
+  if (old) old.set(source, Math.min(old.get(source) ?? readAt, readAt));
 }
 
 function useOf(source: string): SourceUse | undefined {

@@ -11,7 +11,7 @@
  * not the wallet's whole life - because the wrong label is the expensive bug.
  */
 
-import type { MeWalletActivity, MeWalletToken } from "./sources/magiceden.js";
+import { type MeWalletActivity, type MeWalletToken, shownListed } from "./sources/magiceden.js";
 import type { OsAccountEvent } from "./sources/opensea.js";
 import { accountEventFingerprint } from "./sources/opensea.js";
 import { clean } from "./lib/untrusted.js";
@@ -54,7 +54,8 @@ export interface CollectionHolding {
   name: string | null;
   count: number;
   shareOfWalletPct: number;
-  listed: number;
+  /** Null when Magic Eden's records do not say in a way this version reads. */
+  listed: number | null;
   compressed: number;
   /** Creator royalty the metadata asks for, when every item agrees. */
   royaltyBps: number | null;
@@ -64,7 +65,8 @@ export interface CollectionHolding {
 export interface HoldingsSummary {
   totalItems: number;
   collections: number;
-  listed: number;
+  /** Null when Magic Eden's records do not say, for any of them, in a way this version reads. */
+  listed: number | null;
   compressed: number;
   byCollection: CollectionHolding[];
   concentration: {
@@ -75,6 +77,11 @@ export interface HoldingsSummary {
   };
   unnamed: number;
 }
+
+const listedIn = (items: MeWalletToken[]): number | null => {
+  const said = items.map(shownListed);
+  return said.length > 0 && said.every((s) => s === null) ? null : said.filter((s) => s === true).length;
+};
 
 export function summarizeHoldings(tokens: MeWalletToken[]): HoldingsSummary {
   const groups = new Map<string, MeWalletToken[]>();
@@ -99,7 +106,7 @@ export function summarizeHoldings(tokens: MeWalletToken[]): HoldingsSummary {
         })(),
         count: items.length,
         shareOfWalletPct: total ? round((items.length / total) * 100, 1) : 0,
-        listed: items.filter((i) => i.listStatus === "listed").length,
+        listed: listedIn(items),
         compressed: items.filter((i) => i.isCompressed).length,
         royaltyBps: bps.size === 1 ? [...bps][0]! : null,
         sampleMints: items
@@ -113,7 +120,7 @@ export function summarizeHoldings(tokens: MeWalletToken[]): HoldingsSummary {
   return {
     totalItems: total,
     collections: groups.size,
-    listed: tokens.filter((t) => t.listStatus === "listed").length,
+    listed: listedIn(tokens),
     compressed: tokens.filter((t) => t.isCompressed).length,
     byCollection,
     concentration: {
@@ -153,6 +160,8 @@ export interface OtherCurrencyTrades {
   soldAmount: number;
   /** Trades whose amount could not be read or whose copies disagreed. */
   amountsUnread: number;
+  /** How many of those were buys. */
+  buyAmountsUnread: number;
 }
 
 export interface ActivitySummary {
@@ -162,8 +171,9 @@ export interface ActivitySummary {
   window: { from: string | null; to: string | null; events: number; truncated: boolean };
   byType: Record<string, number>;
   venues: Record<string, number>;
-  buys: { count: number; totalSol: number; collections: Record<string, number> };
-  sells: { count: number; totalSol: number; collections: Record<string, number> };
+  /** pricedInSol: how many of `count` the SOL total is made of. The rest were paid in another token or have no usable amount. */
+  buys: { count: number; totalSol: number; pricedInSol: number; collections: Record<string, number> };
+  sells: { count: number; totalSol: number; pricedInSol: number; collections: Record<string, number> };
   netFlowSol: number;
   /**
    * Buys and sells paid in something other than SOL, one row per payment
@@ -233,9 +243,10 @@ export function summarizeActivity(
   stopReason: "end" | "page-cap" | "page-failed" = truncated ? "page-cap" : "end",
 ): ActivitySummary {
   const byType: Record<string, number> = {};
+  const holds: number[] = [];
   const venues: Record<string, number> = {};
-  const buys = { count: 0, totalSol: 0, collections: {} as Record<string, number> };
-  const sells = { count: 0, totalSol: 0, collections: {} as Record<string, number> };
+  const buys = { count: 0, totalSol: 0, pricedInSol: 0, collections: {} as Record<string, number> };
+  const sells = { count: 0, totalSol: 0, pricedInSol: 0, collections: {} as Record<string, number> };
   const perCollection: Record<string, number> = {};
   // Per mint, a FIFO of buys not yet matched to a later sell, so a wallet that
   // buys, sells and re-buys the same item gets one flip per cycle. Every buy
@@ -280,8 +291,12 @@ export function summarizeActivity(
   // read the inherited function and concatenate "1" onto its source text.
   const bump = (r: Record<string, number>, k: string) => (r[k] = (Object.hasOwn(r, k) ? r[k]! : 0) + 1);
 
-  // Feed is newest-first; walk oldest-first so "bought then sold" reads in time order.
-  const chrono = [...events].reverse();
+  // Feed is newest-first; walk oldest-first so "bought then sold" reads in time
+  // order. The feed's own order settles rows of the same second, and a row with
+  // no usable time stays beside its neighbour.
+  let last = -Infinity;
+  const timed = [...events].reverse().map((e, i) => ({ e, i, at: (last = usableBlockTime(e.blockTime) ?? last) }));
+  const chrono = timed.sort((a, b) => (a.at === b.at ? a.i - b.i : a.at - b.at)).map((x) => x.e);
   for (const e of chrono) {
     const type = e.type ? clean(e.type) : "unknown";
     if (e.blockTime !== undefined && e.blockTime !== null && usableBlockTime(e.blockTime) === null) unusableTimestamps++;
@@ -332,19 +347,22 @@ export function summarizeActivity(
         // Spending in USDC is spending: it is totalled in its own currency
         // rather than named only as an example of what was left out.
         const key = pay.paymentToken ?? "unknown";
-        const row = otherPaid.get(key) ?? { currency: pay.currency, paymentToken: pay.paymentToken, buys: 0, boughtAmount: 0, sells: 0, soldAmount: 0, amountsUnread: 0 };
+        const row = otherPaid.get(key) ?? { currency: pay.currency, paymentToken: pay.paymentToken, buys: 0, boughtAmount: 0, sells: 0, soldAmount: 0, amountsUnread: 0, buyAmountsUnread: 0 };
         if (side === "buy") row.buys++;
         else row.sells++;
         if (settled && pay.amount !== null) {
           if (side === "buy") row.boughtAmount = round(row.boughtAmount + pay.amount);
           else row.soldAmount = round(row.soldAmount + pay.amount);
-        } else row.amountsUnread++;
+        } else {
+          row.amountsUnread++;
+          if (side === "buy") row.buyAmountsUnread++;
+        }
         otherPaid.set(key, row);
       } else if (side && quoted) tensorRelayed++;
       else if (side && price === null) unpricedTrades++;
       if (side === "buy") {
         buys.count++;
-        if (price !== null) buys.totalSol += price;
+        if (price !== null) { buys.totalSol += price; buys.pricedInSol++; }
         if (col) bump(buys.collections, col);
         if (mintKey) {
           purchases++;
@@ -355,7 +373,7 @@ export function summarizeActivity(
         }
       } else if (side === "sell") {
         sells.count++;
-        if (price !== null) sells.totalSol += price;
+        if (price !== null) { sells.totalSol += price; sells.pricedInSol++; }
         if (col) bump(sells.collections, col);
         // A sale consumes the oldest open lot of that item whatever its price:
         // inventory moved. P&L is arithmetic on two prices and two times, so
@@ -366,6 +384,8 @@ export function summarizeActivity(
           cyclesClosed++;
           const boughtAt = usableBlockTime(lot.e.blockTime);
           const soldAt = usableBlockTime(e.blockTime);
+          // How long it was held needs the two times and no price.
+          if (boughtAt !== null && soldAt !== null && soldAt > boughtAt) holds.push(round((soldAt - boughtAt) / 86_400, 1));
           if (lot.price !== null && price !== null && boughtAt !== null && soldAt !== null && soldAt > boughtAt) {
             const delta = price - lot.price;
             rows.push({
@@ -391,7 +411,7 @@ export function summarizeActivity(
   rows.sort((a, b) => (b.flip.soldAt ?? "").localeCompare(a.flip.soldAt ?? ""));
   const flips: Flip[] = rows.map((r) => r.flip);
 
-  const holds = flips.map((f) => f.heldDays).filter((d): d is number => d !== null).sort((a, b) => a - b);
+  holds.sort((a, b) => a - b);
   // The median of an even-length sample is the mean of its two middle
   // values. Taking the upper one turned holds of 1 and 20 days into a median
   // of 20, and a flipper into "mixed".
@@ -420,15 +440,15 @@ export function summarizeActivity(
     label = "seller";
     why = `${sells.count} sells against ${buys.count} buys in the window - distributing inventory that was minted, transferred in, or bought earlier.`;
   } else if (boughtThenSoldPct !== null && purchases >= 3) {
-    if (boughtThenSoldPct >= 50 && (medianHold ?? 0) < 14) {
+    if (boughtThenSoldPct >= 50 && medianHold !== null && medianHold < 14) {
       label = "flipper";
-      why = `${cyclesClosed} of ${purchases} purchases were resold inside the window, median hold ${medianHold ?? "n/a"} days.`;
+      why = `${cyclesClosed} of ${purchases} purchases were resold inside the window, median hold ${medianHold} days.`;
     } else if (boughtThenSoldPct <= 15) {
       label = "holder";
       why = `Only ${cyclesClosed} of ${purchases} purchases were resold inside the window.`;
     } else {
       label = "mixed";
-      why = `${cyclesClosed} of ${purchases} purchases resold, median hold ${medianHold ?? "n/a"} days.`;
+      why = `${cyclesClosed} of ${purchases} purchases resold, ${medianHold === null ? "and how long they were held could not be worked out" : `median hold ${medianHold} days`}.`;
     }
   } else if (buys.count + sells.count > 0) {
     label = "mixed";
@@ -526,7 +546,7 @@ export function summarizeActivity(
   return {
     currency: "SOL",
     source: "magiceden",
-    window: { from: iso(chrono[0]?.blockTime), to: iso(events[0]?.blockTime), events: events.length, truncated },
+    window: { from: iso(chrono[0]?.blockTime), to: iso(chrono.at(-1)?.blockTime), events: events.length, truncated },
     byType,
     venues,
     buys: { ...buys, totalSol: round(buys.totalSol) },

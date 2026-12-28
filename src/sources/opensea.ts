@@ -76,7 +76,7 @@ function takeHourlySlot(): void {
  */
 const countedGate = async (signal?: AbortSignal, opts?: Parameters<typeof gate>[1]): Promise<void> => {
   await gate(signal, opts);
-  const left = nextReadAfter - now();
+  const left = pauseLeft();
   if (left > 0) throw new StopError("OpenSea asked readers to pause", left);
   takeHourlySlot();
 };
@@ -94,6 +94,12 @@ const READ_PAUSE_MAX_MS = 60 * 60_000;
 /** Test seam: forget a read pause. */
 export function clearReadPauseForTests(): void {
   nextReadAfter = 0;
+}
+/** Milliseconds left of a pause. More than the longest there is means the computer's clock was set back. */
+function pauseLeft(): number {
+  const left = nextReadAfter - now();
+  if (left > READ_PAUSE_MAX_MS) nextReadAfter = 0;
+  return left > 0 && left <= READ_PAUSE_MAX_MS ? left : 0;
 }
 function notePause(e: unknown): void {
   if (!(e instanceof HttpError) || e.status !== 429) return;
@@ -185,8 +191,10 @@ const ISSUE_COOLDOWN_FAILED_MS = 5 * 60_000;
 /** Ceiling on a Retry-After, so a hostile header cannot park OpenSea off for a year. */
 const ISSUE_COOLDOWN_MAX_MS = 24 * 60 * 60_000;
 
+/** Keys OpenSea issued to this server and then refused. In memory only, and never relayed. */
+const refusedKeys = new Set<string>();
 const usable = (k: StoredKey | null): k is StoredKey =>
-  Boolean(k?.key) && Date.parse(k?.expiresAt ?? "") - Date.now() > REFRESH_WINDOW_MS;
+  Boolean(k?.key) && !refusedKeys.has(k!.key) && Date.parse(k?.expiresAt ?? "") - Date.now() > REFRESH_WINDOW_MS;
 
 /** A key file is a few hundred bytes. Anything larger is not one, and is not parsed. */
 const MAX_KEY_FILE_BYTES = 16 * 1024;
@@ -250,9 +258,12 @@ function loadStoredKey(): StoredKey | null {
  * ~/.solana-nft-mcp" would never look for that.
  */
 function storeKey(k: StoredKey): boolean {
-  const tmp = `${keyFile()}.${process.pid}.${randomBytes(8).toString("hex")}.tmp`;
+  let tmp = "";
   let created = false;
   try {
+    // Inside the try: a container user with no home folder at all makes the
+    // path itself throw, and the answer that asked for the key was lost with it.
+    tmp = `${keyFile()}.${process.pid}.${randomBytes(8).toString("hex")}.tmp`;
     fs.mkdirSync(keyDir(), { recursive: true, mode: 0o700 });
     if (fs.lstatSync(keyDir()).isSymbolicLink()) return false;
     // Written to a private, random temporary file and renamed into place.
@@ -261,8 +272,15 @@ function storeKey(k: StoredKey): boolean {
     // through it into an unrelated file. A rename replaces the directory entry
     // and follows nothing; "wx" (O_CREAT|O_EXCL) closes the same hole on the
     // way in without touching any pre-existing path.
-    fs.writeFileSync(tmp, `${JSON.stringify(k, null, 2)}\n`, { mode: 0o600, flag: "wx" });
+    // Opened first: a full disk fails the write and not the open, and the
+    // empty file it left behind was never cleaned up.
+    const fd = fs.openSync(tmp, "wx", 0o600);
     created = true;
+    try {
+      fs.writeFileSync(fd, `${JSON.stringify(k, null, 2)}\n`);
+    } finally {
+      fs.closeSync(fd);
+    }
     // writeFile only applies the mode when it CREATES; a looser umask would
     // otherwise leave the file readable.
     fs.chmodSync(tmp, 0o600);
@@ -317,6 +335,11 @@ function readIssuedKey(body: unknown): StoredKey | null {
 }
 
 async function issueKey(): Promise<string | null> {
+  // Another app on this computer may have stored a key since this one looked,
+  // and OpenSea gives out only about two a day.
+  diskRead = false;
+  const stored = loadStoredKey();
+  if (usable(stored) && registerSecret(stored.key, MIN_NAMED_SECRET_LENGTH)) return stored.key;
   try {
     const body = await fetchJson<unknown>(
       "OpenSea",
@@ -419,7 +442,7 @@ export async function ensureKey(): Promise<string | null> {
  * startup banner and the status table; it never issues a key.
  */
 export function openSeaState(): OpenSeaState {
-  const pausedUntil = now() < nextReadAfter ? new Date(nextReadAfter).toISOString() : null;
+  const pausedUntil = pauseLeft() > 0 ? new Date(nextReadAfter).toISOString() : null;
   const env = process.env.OPENSEA_API_KEY;
   if (env) {
     if (env.trim().length < MIN_NAMED_SECRET_LENGTH) {
@@ -440,7 +463,7 @@ export function openSeaState(): OpenSeaState {
       // Read by the startup banner, which otherwise promised a key would be
       // requested on first use, contradicting the switch the operator set.
       unavailableReason: "turned off by SOLANA_NFT_MCP_NO_AUTO_KEYS=1",
-      note: "off - automatic key issue is disabled by SOLANA_NFT_MCP_NO_AUTO_KEYS=1. Set OPENSEA_API_KEY to turn OpenSea back on.",
+      note: "off - automatic key issue is disabled by SOLANA_NFT_MCP_NO_AUTO_KEYS=1. Set OPENSEA_API_KEY to turn OpenSea back on",
     };
   }
   if (usable(stored)) {
@@ -493,10 +516,15 @@ export function resetKeyCache(): void {
   issuing = null;
   nextIssueAfter = 0;
   nextReadAfter = 0;
+  refusedKeys.clear();
+  replacedAt = 0;
 }
 
-async function os<T>(route: string, signal?: AbortSignal): Promise<T> {
-  if (now() < nextReadAfter) {
+/** When a refused key was last replaced. Once a day: a second refusal is not about the key. */
+let replacedAt = 0;
+
+async function os<T>(route: string, signal?: AbortSignal, again = false): Promise<T> {
+  if (pauseLeft() > 0) {
     const secs = Math.ceil((nextReadAfter - now()) / 1000);
     throw new HttpError(
       `OpenSea asked this server to pause its reads; they resume in ${secs}s (${new Date(nextReadAfter).toISOString()}). Every other source still answers.`,
@@ -522,6 +550,15 @@ async function os<T>(route: string, signal?: AbortSignal): Promise<T> {
     );
   } catch (e) {
     notePause(e);
+    // A key this server was given and that no longer works is replaced, once.
+    // It used to be sent until its last day, with OpenSea missing all that time.
+    if (!again && e instanceof HttpError && (e.status === 401 || e.status === 403) && !process.env.OPENSEA_API_KEY && (replacedAt === 0 || now() - replacedAt > 86_400_000)) {
+      refusedKeys.add(key);
+      replacedAt = now();
+      if ((await ensureKey()) !== null) return os<T>(route, signal, true);
+      // None to be had: the old one may still be right, and the refusal about something else.
+      refusedKeys.delete(key);
+    }
     throw e;
   }
 }
@@ -1029,9 +1066,10 @@ export async function slugByNameForCollection(
 const OPENSEA_FEE_RECIPIENT = /^0x0000a26b/i;
 
 /** One collection's detail by slug: supply, on-chain address, royalty, links. */
-export async function collectionDetail(slug: string) {
-  const { data, stale, cachedAt } = await cached(`os:detail:${slug}`, 3_600_000, () =>
-    os<OsSolanaCollection>(`/collections/${encodeURIComponent(slug)}`),
+export async function collectionDetail(slug: string, opts: { signal?: AbortSignal } = {}) {
+  const { data, stale, cachedAt } = await cached(`os:detail:${slug}`, 3_600_000, (producer) =>
+    os<OsSolanaCollection>(`/collections/${encodeURIComponent(slug)}`, producer),
+    { signal: opts.signal },
   );
   if (!data?.collection) throw new NotFoundError(`OpenSea has no collection "${slug}"`);
   // Every field below is OpenSea's text or OpenSea's number, and each has a
@@ -1077,6 +1115,8 @@ export async function collectionDetail(slug: string) {
     // whether two floors may be ranked together.
     onchainCollection: onchainCollections[0] ?? null,
     onchainCollections,
+    /** The other chains OpenSea names when none of its contracts is on Solana. A slug can be any chain's: "boredapeyachtclub" is Ethereum's. */
+    elsewhere: onchainCollections.length > 0 || contracts.some((c) => c.chain === "solana") ? [] : [...new Set(contracts.map((c) => (typeof c.chain === "string" ? clean(c.chain).slice(0, 30) : "")).filter((c) => /^[a-z0-9_-]+$/i.test(c)))].slice(0, 5),
     creatorRoyaltyPct,
     listedOn: typeof data.created_date === "string" ? clean(data.created_date).slice(0, 40) : null,
     url: safeHttpsUrl(data.opensea_url, { host: "opensea.io" }),

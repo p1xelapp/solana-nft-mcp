@@ -236,6 +236,14 @@ export function containsSecret(text: string): boolean {
 }
 
 /**
+ * The text without any half of a character pair. Cutting a long name in the
+ * middle of an emoji leaves one, and a client whose JSON reader is strict (the
+ * Python SDK's is) then rejects the whole answer, not only the name.
+ */
+const HALF_PAIR = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
+const whole = (s: string): string => (/[\uD800-\uDFFF]/.test(s) ? s.replace(HALF_PAIR, "") : s);
+
+/**
  * A copy of `value` with every string leaf redacted, before it is serialised.
  *
  * Serialising first and searching second is what let the quoted key through.
@@ -243,13 +251,13 @@ export function containsSecret(text: string): boolean {
  * plain objects and strings are handled; anything else is returned as is.
  */
 export function redactDeep<T>(value: T): T {
-  if (secrets.size === 0) return value;
+  const redact = (s: string) => whole(secrets.size === 0 ? s : redactSecrets(s));
   const walk = (v: unknown, depth: number): unknown => {
-    if (typeof v === "string") return redactSecrets(v);
+    if (typeof v === "string") return redact(v);
     if (depth > 64 || v === null || typeof v !== "object") return v;
     if (Array.isArray(v)) return v.map((x) => walk(x, depth + 1));
     const out: Record<string, unknown> = {};
-    for (const [k, x] of Object.entries(v as Record<string, unknown>)) out[redactSecrets(k)] = walk(x, depth + 1);
+    for (const [k, x] of Object.entries(v as Record<string, unknown>)) out[redact(k)] = walk(x, depth + 1);
     return out;
   };
   return walk(value, 0) as T;

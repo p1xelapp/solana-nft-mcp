@@ -11,7 +11,7 @@ descriptions and picks the right one, chains several when it needs to, and shows
 the result. The names exist for people writing scripts; a collector never sees them.
 
 **I do not have an address. I only know the name of the project or the player.**
-Say the name. The server searches a 30,499-collection snapshot of the Magic Eden directory, then
+Say the name. The server searches a 30,922-collection snapshot of the Magic Eden directory and 70 busy collections that directory leaves out, then
 asks the marketplace directly for the exact symbol, and searches the OpenSea Solana index by name, tells you what matched, and carries the identifiers forward
 itself. For a single item, the collection name plus the card number or the trait
 ("Rex", "#1390", "Aaron Judge") is enough to find it in that collection's listings.
@@ -64,7 +64,9 @@ to an RPC of your own removes most of the chain wait.
 As far as the source keeps. Ownership history for Metaplex Core assets is walked from
 the chain itself, back to the mint, decoding up to 50 transactions a call; a longer history
 keeps its newest transactions and the mint, marks the unread middle with an `unread_gap`
-row in place, and says `historyComplete: false`. Marketplace feeds page back as far as the marketplace
+row in place, and says `historyComplete: false`. Older token NFTs and compressed ones are read
+the same way from their own transactions, and every stretch that was not read is marked too.
+Marketplace feeds page back as far as the marketplace
 serves; when a window is cut short the result says `truncated: true` and how far it got.
 It never fills a gap with a guess.
 
@@ -107,13 +109,28 @@ question never requests one.
 OpenSea caps key creation at about two a day per IP address, so on a shared or busy
 address it can refuse. Then OpenSea stays off exactly as it always could: every tool still
 answers, and what is missing is named rather than quietly dropped. OpenSea's own Solana listings
-are still read, from the chain: one item's, one wallet's, and a Core collection's cheapest for
-collections of up to 37,000 items. Its volume, history and top holders do need the key. `get_source_status` says which key is in use and when it expires.
+are still read, from the chain: one item's, one wallet's, and a collection's cheapest, for Core
+collections of up to 37,000 items and older ones of up to 20,000. Its volume, history and top holders do need the key. `get_source_status` says which key is in use and when it expires.
 
 **Can I use my own OpenSea key, or none at all?**
 Yes. `OPENSEA_API_KEY` (from the OpenSea developer portal) overrides the self-issued key
 completely - put it in the MCP config's `env` block, since clients launch servers with a
 clean environment. `SOLANA_NFT_MCP_NO_AUTO_KEYS=1` turns the self-issue off entirely.
+
+**I am on a company network and nothing connects.**
+
+Node ignores a proxy unless told to use it. Put these in the server's `env` block and restart
+the app. The first two are for a network that only lets traffic out through a proxy, the third
+for one that opens secure traffic with its own certificate; ask your IT team for both values.
+(Tested with Node 22.22.)
+
+```json
+"env": {
+  "NODE_USE_ENV_PROXY": "1",
+  "HTTPS_PROXY": "http://proxy.example.com:8080",
+  "NODE_EXTRA_CA_CERTS": "/path/to/company-ca.pem"
+}
+```
 
 **What about Tensor and Rarible?**
 
@@ -254,8 +271,9 @@ might be opened, unsold, or parked during the October wallet move.
 
 **Compressed NFTs? Legacy SPL NFTs?**
 Holdings and activity cover whatever Magic Eden indexes, which includes both. Provenance
-and trust decoding are Metaplex Core only, and they say so instead of returning an
-empty list.
+and trust decoding cover them too, from their own accounts and transactions. An older NFT
+can have thousands of transactions, so its history is often read in part, and the answer
+marks every stretch it left out.
 
 **Why Solana only?**
 Because the answer had to be honest. Keyless indexed NFT data on other chains went away
