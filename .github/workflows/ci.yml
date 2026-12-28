@@ -1,6 +1,7 @@
 # CI backstop: a secrets scan on EVERY push, plus strict build, lint and the
 # full offline suite on main, pull requests, release tags and manual runs.
-# Each full check runs on Linux, macOS and Windows.
+# A full check runs on Linux and Windows. macOS is added on a release tag and
+# on a manual run, and a draft pull request gets one Linux run.
 #
 # The live smoke suite (npm run test:smoke) talks to real endpoints, so it stays
 # a local/dev command - CI must not hammer public APIs on every push, that's the
@@ -15,13 +16,17 @@ on:
   # so the scan cannot wait for a pull request.
   push:
   pull_request:
+    # Leaving draft is when the full set is wanted, so it starts a run too.
+    types: [opened, synchronize, reopened, ready_for_review]
   # Run the full suite on demand.
   workflow_dispatch:
 
 permissions:
   contents: read
+# A manual run has a group of its own: it is the check before a release, and a
+# merge to main would cancel it.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'workflow_dispatch' && 'manual' || 'auto' }}
   cancel-in-progress: true
 
 jobs:
@@ -115,16 +120,22 @@ jobs:
     #
     # macOS matters because a large share of the people who install a Claude
     # Desktop extension are on it, and nothing else in this project ever runs
-    # there. Windows has one platform-specific path of its own (the key file is
+    # there. It runs on a release tag and on a manual run, not on every push: in
+    # December 2026 GitHub had no macOS machine for fourteen runs in a week, and
+    # each was reported as a failure with no test failed. So a manual run comes
+    # before a release. Windows has one platform-specific path of its own (the key file is
     # opened without O_NOFOLLOW there).
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { os: ubuntu-latest, node: 22 }
-          - { os: ubuntu-latest, node: 24 }
-          - { os: macos-latest, node: 24 }
-          - { os: windows-latest, node: 24 }
+        include: >-
+          ${{ fromJSON(
+            github.event_name == 'pull_request' && github.event.pull_request.draft
+            && '[{"os":"ubuntu-latest","node":24}]'
+            || (github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/'))
+            && '[{"os":"ubuntu-latest","node":22},{"os":"ubuntu-latest","node":24},{"os":"windows-latest","node":24},{"os":"macos-latest","node":24}]'
+            || '[{"os":"ubuntu-latest","node":22},{"os":"ubuntu-latest","node":24},{"os":"windows-latest","node":24}]'
+          ) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

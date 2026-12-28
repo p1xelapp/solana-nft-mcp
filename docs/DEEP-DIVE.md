@@ -152,8 +152,8 @@ Each defect this server has had is pinned by a test that failed before its fix.
 CI runs a full-history secrets scan on every push to every branch; the offline
 suite, lint, the tarball check and the dependency audit on `main`, on pull
 requests and on release tags; and a weekly live check that re-reads the real
-sources. Linux covers every run, and macOS is added on a release tag and on a
-manual run.
+sources. The suite runs on Linux and Windows, and macOS is added on a release tag
+and on a manual run.
 
 The hardest piece was extracting the new owner from a Core transfer whose
 account layout varies between two shapes. It was verified against a live

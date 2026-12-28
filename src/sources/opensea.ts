@@ -1527,7 +1527,7 @@ export async function trendingCollections(window: OsTrendingWindow = "1d", limit
   }
   const rows = kept.map((c, i) => ({
     rank: i + 1,
-    slug: clean(c.collection as string).slice(0, 80),
+    slug: clean(c.collection).slice(0, 80),
     name: typeof c.name === "string" ? clean(c.name).slice(0, 80) : null,
     verified: c.safelist_status === "verified",
     category: typeof c.category === "string" ? clean(c.category).slice(0, 32) : null,

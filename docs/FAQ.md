@@ -318,7 +318,7 @@ install it is the right instinct, whoever wrote it. This one is read-only by des
 tools, each declaring `readOnlyHint`, and no code that can sign, buy, sell, list or
 transfer. It is MIT licensed and open source. Item names are attacker-chosen text and
 are treated that way, as the entry above describes. `test/abuse.mjs` runs in CI on every
-push to main and every pull request, on Linux, macOS and Windows, and asserts that a
+push to main and every pull request, and on macOS too before a release, and asserts that a
 hostile marketplace cannot get a fake turn boundary, a reflected API key, or anything
 about the person running the server into an answer. Apart from the OpenSea key (sent only
 to OpenSea) and the startup version check, the only thing that leaves your machine is the

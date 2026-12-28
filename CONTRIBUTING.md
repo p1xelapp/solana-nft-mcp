@@ -52,7 +52,9 @@ It runs in CI too, so a missing build is caught before release day.
 
 Before a release, run the checks anyone can run from a clean clone: `npm test`,
 `npm run pack-check`, `npm run check:images` and `npm audit --audit-level=high`.
-Those four are the release gate; nothing else is required.
+Then start the `ci` workflow by hand on `main` and wait for it to pass: that is
+the run that includes macOS. Those five are the release gate; nothing else is
+required.
 
 Before releasing, also refresh the bundled directory snapshot with
 `npm run snapshot` - it refuses to overwrite a good snapshot with a partial
