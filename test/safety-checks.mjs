@@ -2,7 +2,7 @@
 // known collection and a bait item are named as such, and text written by
 // strangers cannot carry a link, a mail address or a broken character out.
 import assert from "node:assert/strict";
-import { createHash, generateKeyPairSync, randomBytes, randomUUID } from "node:crypto";
+import { createHash, generateKeyPairSync, randomBytes, randomUUID, randomInt } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -77,7 +77,7 @@ await check("a private key is told from a transaction signature, in every form i
 
 await check("a phrase with a word wrong, or told in a sentence, is still a phrase, and a key is one however it is broken up", async () => {
   const words = [...(await load("lib/recovery-words")).RECOVERY_WORDS];
-  const pick = (n) => Array.from({ length: n }, () => words[randomBytes(4).readUInt32LE() % words.length]);
+  const pick = (n) => Array.from({ length: n }, () => words[randomInt(words.length)]);
   const refused = (what, text) => assert.notEqual(walletSecretIn(text), null, `missed: ${what}`);
   for (let i = 0; i < 25; i++) {
     const wrong = pick(12);
