@@ -19,6 +19,19 @@ import dns from "node:dns/promises";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+// The saved listings have real end dates, so the clock starts on the day they were
+// saved and runs on from there. On the real one a listing here ended on 29 December
+// 2026, was rightly no longer counted, and the tests failed with nothing changed.
+const RealDate = Date;
+const BEHIND = RealDate.now() - RealDate.parse("2026-12-23T19:00:00Z");
+globalThis.Date = class extends RealDate {
+  constructor(...args) {
+    super(...(args.length > 0 ? args : [RealDate.now() - BEHIND]));
+  }
+  static now() {
+    return RealDate.now() - BEHIND;
+  }
+};
 const read = (name) => JSON.parse(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "fixtures", name), "utf8")).accounts;
 const saved = read("tensor-listings-2026-12-23.json");
 export const LISTINGS = saved;
