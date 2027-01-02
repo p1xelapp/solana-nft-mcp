@@ -531,6 +531,8 @@ Prices compared like for like
 
 When a source is slow, down or has changed
 
+- `get_collection_stats` names OpenSea in its first line when OpenSea's floor could not be
+  read. Only a field further down said so.
 - `get_collection_stats` says that the number of items was not read when the asset index
   was the one that did not answer. It said the collection has no supply record.
 - When no Solana node asked offers a lookup any more, most answers say that waiting will not

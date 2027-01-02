@@ -2665,7 +2665,12 @@ registerTool(
         () => undefined,
       );
       const [stats, history, top] = await Promise.all([
-        os.collectionStats(slug).catch((e: unknown) => ({ error: errText(e) })),
+        os.collectionStats(slug).catch((e: unknown) => {
+          // Said beside the block too: the error inside it was all there was, and the first line did not name OpenSea at all.
+          osOut.openseaStatus = "not-read";
+          osOut.openseaNote = `OpenSea's own floor, volume and owner figures were not read: ${plainReason(e).sentence}`;
+          return { error: errText(e) };
+        }),
         os.floorHistory(slug, "7d").catch((e: unknown) => ({ error: errText(e) })),
         os.holders(slug, 10, detail?.totalSupply ?? null).catch((e: unknown) => ({ error: errText(e) })),
       ]);
@@ -3106,7 +3111,7 @@ registerTool(
     if (osSum && typeof osSum.floor === "number" && osSum.floorCurrency) {
       const idTag = osSum.identity?.verdict && osSum.identity.verdict !== "verified" && osSum.identity.verdict !== "verified-by-source" ? ` (${osSum.identity.verdict})` : "";
       summaryParts.push(`OpenSea ${osSum.floor} ${osSum.floorCurrency} floor${idTag}${osOver ? ` (its listing ${osOver})` : ""}`);
-    }
+    } else if (osSum && "error" in osSum) summaryParts.push("OpenSea's own floor could not be read just now");
     if (book) {
       for (const v of VENUE_KEYS) {
         const { listed, cheapest } = book.venues[v];

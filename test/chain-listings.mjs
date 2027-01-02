@@ -396,6 +396,17 @@ check("an address that is no wallet is told as that by every wallet tool, and no
   }
 });
 
+check("an OpenSea floor that was not read is named in the first line and in a note, and not only inside its block", async () => {
+  const stats = (env) => call("get_collection_stats", { collection: COLLECTION, openseaSlug: "stub-os" }, { OPENSEA_API_KEY: ["made", "up", "for", "this", "test"].join("-"), LISTING_TEST_CORE: "1", LISTING_TEST_API: "sol", ...env });
+  const d = await stats({ LISTING_TEST_API_STATS: "refused" });
+  assert.match(d.summary, /OpenSea's own floor could not be read just now/);
+  assert.match(d.openseaNote, /^OpenSea's own floor, volume and owner figures were not read: /);
+  assert.equal(d.openseaStatus, "not-read");
+  const fine = await stats({});
+  assert.doesNotMatch(fine.summary, /could not be read just now/);
+  assert.equal(fine.openseaNote, undefined);
+});
+
 check("with one floor left, the one that was set aside is still named", () => {
   const r = reconcile.reconcileFloors([{ source: "tensor", value: 14, currency: "SOL", priceIs: "seller-ask", stale: false }], [], { setAside: "OpenSea's floor is over." });
   assert.match(r.verdict, /^OpenSea's floor is over\. Only tensor returned a floor that can be compared \(14 SOL\)/);
