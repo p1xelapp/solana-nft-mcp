@@ -3,7 +3,7 @@
  * every collection of the bundled lists exists under its own symbol and name,
  * and where a few symbols outside those lists belong to somebody else. Like the
  * real one, it answers 200 with nothing listed for a symbol it does not have.
- * The chain does not answer.
+ * The chain does not answer; with NAMES_CHAIN=empty it does, and has no account at any address.
  */
 import dns from "node:dns/promises";
 import fs from "node:fs";
@@ -25,9 +25,18 @@ market.set("pixel_penguins", ["Pixel Penguins", 0.697]);
 if (process.env.NAMES_LOG !== undefined) {
   dns.lookup = async () => [{ address: "93.184.216.34", family: 4 }];
   const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
-  globalThis.fetch = async (input) => {
+  globalThis.fetch = async (input, init) => {
     const url = new URL(typeof input === "string" ? input : (input.url ?? input.href));
     fs.appendFileSync(process.env.NAMES_LOG, `${url.href}\n`);
+    if (process.env.NAMES_CHAIN === "empty" && typeof init?.body === "string" && init.body.includes('"jsonrpc"')) {
+      const { id, method, params } = JSON.parse(init.body);
+      const context = { slot: 100 };
+      // What a node is asked to tell whether it holds every program's accounts is there; nothing else is.
+      if (method === "getMultipleAccounts") return json({ jsonrpc: "2.0", id, result: { context, value: params[0].map(() => ({ data: ["", "base64"], executable: false, lamports: 1, owner: "11111111111111111111111111111111", rentEpoch: 0 })) } });
+      if (method === "getAccountInfo") return json({ jsonrpc: "2.0", id, result: { context, value: null } });
+      if (/Asset/.test(method)) return json({ jsonrpc: "2.0", id, error: { code: -32000, message: "RecordNotFound Error: Asset Not Found" } });
+      return json({ jsonrpc: "2.0", id, result: [] });
+    }
     if (url.hostname !== "api-mainnet.magiceden.dev") return new Response("not here", { status: 503 });
     const m = /^\/v2\/collections\/([^/]+)(?:\/(\w+))?$/.exec(url.pathname);
     if (!m) return json([]);

@@ -728,6 +728,32 @@ try {
     assert.match(badRedir.reason ?? "", /redirect refused/i);
   });
 
+  await check("the item's file gets what is left of the question's time, and no more", async () => {
+    const { readSafeMetadataUri } = await load("lib/metadata-uri.js");
+    const { runMeasured } = await load("lib/context.js");
+    const url = LIVE_1209.candyMetadataJson.redirectedTo;
+    globalThis.fetch = async () => jsonRes(LIVE_1209.candyMetadataJson.reply);
+    const ask = async (hostTakesMs) => {
+      const from = Date.now();
+      let timer;
+      const lookup = () => new Promise((r) => { timer = setTimeout(() => r([{ address: "104.21.12.34" }]), hostTakesMs); });
+      try {
+        const file = await runMeasured(undefined, new Map(), () => readSafeMetadataUri(url, { lookup }), { budgetMs: 2_000 });
+        return { file, ms: Date.now() - from };
+      } finally {
+        clearTimeout(timer);
+      }
+    };
+    const slow = await ask(4_500);
+    assert.equal(slow.file.status, "skipped", `${slow.file.status} after ${slow.ms} ms`);
+    assert.ok(slow.ms < 2_500, `held for ${slow.ms} ms`);
+    assert.match(slow.file.reason, /the time for this file ran out/);
+    // Control: a quick host gives the file.
+    const quick = await ask(10);
+    assert.equal(quick.file.status, "ok", quick.file.reason);
+    assert.equal(quick.file.name, "Absolute Batman (2024-) #1 (131/600)");
+  });
+
   // --------------------------------------------------- 13. Candy mechanics reflect 2026-12-09 chain rules, take-backs and buyback
   await check("Candy mechanics cover PermanentFreezeDelegate, UpdateDelegate, 2026-11-20 take-back and ICON buyback within 80 words", () => {
     const custody = mechanics.MECHANICS.find((m) => m.id === "venue-candy-custody");

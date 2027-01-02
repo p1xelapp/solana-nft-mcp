@@ -100,11 +100,18 @@ export function tokenTrust(
     out.ownerIsNotSoleController = true;
     out.warnings.push(`${who(pauser)} can pause all transfers of it at any time.`);
   }
+  if (facts.startsFrozen && !facts.freezeAuthority) (out.first ??= []).push("It cannot be sold to a wallet that never held it: a new holder's account for it starts frozen, and nobody can unfreeze one.");
+  if (facts.startsFrozen)
+    out.warnings.push(
+      facts.freezeAuthority
+        ? `A new holder's account for it starts frozen, and a transfer into a frozen account fails, so a sale needs ${who(facts.freezeAuthority)} to unfreeze the buyer's account first. Some collections work this way to control where an item can go.`
+        : "A new holder's account for it starts frozen, a transfer into a frozen account fails, and nobody has the right to unfreeze one any more. So it cannot be sold to a wallet that never held it.",
+    );
   if (!forever && !hook && !pauser && !facts.takesFee && !feeSetter && !hookSetter && facts.mintAuthority === edition && facts.freezeAuthority === edition)
     out.assurances.push("Nobody can make another one of this token or freeze it on their own: both rights belong to the item's own edition account, which acts only by the Token Metadata program's rules.");
 
   if (programmable) {
-    if (lock === null && held) out.notRead.push("whether it is locked, which an item in a program's own account does not show in the usual place");
+    if (lock === null && held) unread("whether it is locked, which an item in a program's own account does not show in the usual place");
     else if (lock === "unread" || lock === null) unread("whether it is locked right now");
     else {
       out.frozen = lock.state === "locked";

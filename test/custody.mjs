@@ -292,5 +292,20 @@ try {
   await down.close();
 }
 
+// ------------------------------------------------------------ the trait list comes last
+const late = await server("slow-traits");
+try {
+  await check("a slow trait list does not hold back the chain check, and its floors are still checked against the rows", async () => {
+    const r = await late.call("find_listings", { symbol: "custody-fixture", limit: 20 });
+    assert.equal(r.traitFloorsError, undefined, "the chain was not asked before the trait list had come");
+    assert.equal(r.traitFloors.count, 2);
+    assert.equal(r.traitFloorCheck.replaced, 2);
+    assert.equal(r.deals.find((d) => d.tokenMint === M.D).traits.find((t) => t.value === "Gold").traitFloorSol, 0.2);
+    assert.equal(r.staleListings.count, 4);
+  });
+} finally {
+  await late.close();
+}
+
 console.log(`custody: ${passed} passed, ${failed} failed`);
 if (failed) process.exitCode = 1;

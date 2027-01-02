@@ -29,6 +29,11 @@ const [PAUSED, PAUSABLE, HOOKED, STUCK, TAXED, UNTAXED, MEMBER, POINTED, SMALL_S
 // A fee that ended, one that is still to come, and a fee and a hook that somebody can turn on.
 const [TAX_OVER, TAX_COMING, CAN_TAX, CAN_HOOK] = ["tax over", "tax coming", "can tax", "can hook"].map(id);
 const GROUP = address("a token-2022 group");
+// A new holder's account starts frozen, with somebody to unfreeze it and with nobody, and one that starts open.
+const [STARTS_FROZEN, FROZEN_FOR_GOOD, STARTS_OPEN] = ["starts frozen", "frozen for good", "starts open"].map(id);
+// Programmable ones in a program's own account, with a token record and without.
+const VAULT = Array.from({ length: 80 }, (_, n) => address(`a vault ${n}`)).find((a) => !sol.isOnEd25519Curve(a));
+const [VAULTED, NO_RECORD] = ["vaulted", "no record"].map(id);
 // One that writes Mad Lads' address into itself, and one Mad Lads signed for.
 const MAD_LADS = "J1S9H3QjnRtBbbuD4HjPV6RpRhwuk4zKbxsnCHuTgh9w";
 const [COPY, MEMBER_OF] = ["copy", "member of"].map(id);
@@ -85,6 +90,11 @@ export const accounts = new Map([
   token2022(CAN_HOOK, own(CAN_HOOK), [14, Buffer.concat([unbase58(VILLAIN), Buffer.alloc(32)])]),
   token2022(MEMBER, pointer(18, MEMBER), own(MEMBER), pointer(22, MEMBER), [23, Buffer.concat([unbase58(MEMBER), unbase58(GROUP), u64(1)])]),
   token2022(POINTED, pointer(18, RULES), pointer(22, HOME)),
+  [STARTS_FROZEN, [TOKEN_2022, newer(mint({ freeze: PROJECT }), [own(STARTS_FROZEN), [6, Buffer.of(2)]])]],
+  token2022(FROZEN_FOR_GOOD, own(FROZEN_FOR_GOOD), [6, Buffer.of(2)]),
+  [STARTS_OPEN, [TOKEN_2022, newer(mint({ freeze: PROJECT }), [own(STARTS_OPEN), [6, Buffer.of(1)]])]],
+  ...[VAULTED, NO_RECORD].flatMap((i) => [[i, [TOKEN, mint({ by: edition(i) })]], [metaAt(i), [META, metadata(i, { standard: 4, collection: HOME, rules: RULES })]]]),
+  [sol.tokenRecordAddress(VAULTED, VAULT), [META, Buffer.concat([Buffer.of(11, 255, 0, 0, 0, 0), Buffer.alloc(40)])]],
   [HOME, [TOKEN, mint({ by: edition(HOME) })]],
   [CORE_HOME, [CORE, keeper()]],
   [HOLDER, ["11111111111111111111111111111111", Buffer.alloc(0)]],
@@ -102,7 +112,8 @@ const records = new Map([
   [SMALL, record(SMALL, { ...small, grouping: grouped(HOME) })],
   [KEPT, record(KEPT, { ...small, grouping: grouped(CORE_HOME) })],
   ...[COPY, MEMBER_OF].map((i) => [i, record(i)]),
-  ...[PAUSED, PAUSABLE, HOOKED, STUCK, TAXED, UNTAXED, TAX_OVER, TAX_COMING, CAN_TAX, CAN_HOOK, MEMBER, POINTED].map((i) => [i, record(i)]),
+  ...[PAUSED, PAUSABLE, HOOKED, STUCK, TAXED, UNTAXED, TAX_OVER, TAX_COMING, CAN_TAX, CAN_HOOK, MEMBER, POINTED, STARTS_FROZEN, FROZEN_FOR_GOOD, STARTS_OPEN].map((i) => [i, record(i)]),
+  ...[VAULTED, NO_RECORD].map((i) => [i, record(i, { interface: "ProgrammableNFT", ownership: { frozen: true, delegated: false, owner: VAULT } })]),
   [SMALL_STUCK, record(SMALL_STUCK, { ...small, grouping: grouped(HOME), ownership: { frozen: false, non_transferable: true, delegated: false, owner: HOLDER } })],
   [SMALL_ALONE, record(SMALL_ALONE, small)],
   [HOME, record(HOME, { content: { json_uri: "", metadata: { name: "Verified Collection" }, links: {} } })],
@@ -252,6 +263,29 @@ if (process.env.OLDER_TRUST_WORLD) {
     assert.doesNotMatch(canTax.summary, /Do not buy it/);
     assert.equal(canHook.ownerIsNotSoleController, true);
     assert.match(canHook.warnings.join(" "), new RegExp(`${VILLAIN} can attach a program that every transfer has to pass`));
+  });
+
+  await check("an item whose new holders start frozen says what a sale of it needs", async () => {
+    const [kept, forGood, open] = await ask(trust(STARTS_FROZEN, FROZEN_FOR_GOOD, STARTS_OPEN));
+    assert.match(kept.warnings.join(" "), new RegExp(`account for it starts frozen.*a sale needs ${PROJECT} to unfreeze the buyer's account first\\. Some collections work this way`));
+    assert.doesNotMatch(kept.summary, /cannot be sold to a wallet that never held it/);
+    assert.match(forGood.warnings.join(" "), /starts frozen.*nobody has the right to unfreeze one any more\. So it cannot be sold to a wallet that never held it/);
+    assert.match(forGood.summary, /It cannot be sold to a wallet that never held it: a new holder's account for it starts frozen, and nobody can unfreeze one/);
+    // It is the next holder's account that starts frozen, not this one's.
+    for (const d of [kept, forGood]) assert.equal(d.frozen, false);
+    // Control: the same setting, switched to open.
+    assert.match(open.warnings.join(" "), /can freeze this item/, "the stub's freeze authority was not read");
+    assert.doesNotMatch(JSON.stringify(open), /starts frozen|never held it/);
+  });
+
+  await check("a programmable NFT in a program's account with no token record is not fully read", async () => {
+    const [none, kept] = await ask(trust(NO_RECORD, VAULTED));
+    assert.equal(none.incomplete, true);
+    assert.equal(none.ownerIsNotSoleController, null);
+    assert.match(none.summary, /could not be fully read.*Not read: whether it is locked/);
+    assert.doesNotMatch(none.summary, /Nobody but its holder/);
+    // Control: the same vault, with a record there.
+    assert.deepEqual([kept.incomplete, kept.ownerIsNotSoleController, kept.frozen], [false, false, false], JSON.stringify(kept).slice(0, 400));
   });
 
   await check("Magic Eden's escrow pasted as an item leads to a tool that answers", async () => {

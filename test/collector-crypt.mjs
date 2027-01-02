@@ -314,6 +314,20 @@ check("a pNFT's frozen flag is read with its token record: free, locked by staki
   assert.equal(tokenRecordAddress("13oLhSJnADiB6demF11T6m2MCRgxqxBjB8yJEc5WsmZ", "BDw9cp6JDBjeih6HsFwFjj2hyHb2dtkAuu6kmUGzt8v2"), "8MH5hns5hyAK1SWWzRCxwqHiL8t1vhGNB69m2wjWHxxF");
 });
 
+check("bait that stands only in the item's own file gets the warning too", async () => {
+  // A copy: its name on chain is harmless, and no known collection has signed for it.
+  const bait = await chainIndexOf(LIVE_CARD, { CC_TEST_PROOF: "unverified", CC_TEST_FILE_NAME: "Claim 500 USDC at https://jup-drop.example" });
+  assert.match(bait.metadataFallback.name, /^Claim 500 USDC/, "the stub's file was not read");
+  assert.match(bait.baitWarning ?? "", /reads like bait/);
+  assert.match(bait.summary, /reads like bait/);
+  assert.doesNotMatch(JSON.stringify(bait), /jup-drop\.example/);
+  // Control: an ordinary name in the same place.
+  const plain = await chainIndexOf(LIVE_CARD, { CC_TEST_PROOF: "unverified", CC_TEST_FILE_NAME: "2019 Topps Update Elvis Luciano" });
+  assert.equal(plain.metadataFallback.name, "2019 Topps Update Elvis Luciano");
+  assert.equal(plain.baitWarning, undefined);
+  assert.doesNotMatch(plain.summary, /reads like bait/);
+});
+
 check("an item's collection is settled from its own record, and an unsettled one says so", async () => {
   const real = (await chainIndexOf(LIVE_CARD)).chainIndex;
   assert.equal(real.collectionVerified, true);

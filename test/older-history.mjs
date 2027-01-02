@@ -237,6 +237,25 @@ check("the seller of a listing made a moment ago still owns the item, with the i
   assert.equal((await own(w.QUIET, DAVE)).verdict, "confirmed");
 });
 
+check("a seller's claim that rests on a listing says so when the listing's own token account was not read", async () => {
+  const claim = (item) => verifyClaim({ claim: "ownership", subject: item.mint, wallet: ALICE });
+  // The index still names Alice, and the item sits in her Tensor listing.
+  const [blind, read] = ["with its token account unread", "with its token account read"].map((how) => w.place(`listed a moment ago, ${how}`, ALICE, { listed: ALICE }));
+  for (const item of [blind, read]) w.holdersOnChain.set(item.mint, item.at);
+  w.world.unreadable = blind.at;
+  try {
+    const mine = await claim(blind);
+    assert.equal(mine.verdict, "confirmed", mine.explanation);
+    assert.match(mine.caveats.join(" "), /own token account could not be read just now\. This rests on the Tensor listing still being open/);
+  } finally {
+    w.world.unreadable = null;
+  }
+  // Control: read, and it holds the item.
+  const sure = await claim(read);
+  assert.equal(sure.verdict, "confirmed", sure.explanation);
+  assert.doesNotMatch(JSON.stringify(sure.caveats ?? []), /could not be read|still being open/);
+});
+
 check("a coin is refused, and a wallet or an unknown address is not an item", async () => {
   await assert.rejects(olderHistory(w.COIN, 25), (e) => /many wallets can hold/.test(e.wording.headline));
   assert.equal(await olderHistory(ALICE, 25), null);
@@ -276,6 +295,58 @@ check("a payment in dollars is told, whatever SOL came back beside it", async ()
   const sale = moves(await olderHistory(w.DOLLARS_AND_RENT, 25)).at(-1);
   assert.deepEqual(sale.sellerReceivedTokens, { amount: 1800, currency: "USDC" });
   assert.match(sale.label, /received 1800 USDC/);
+  assert.doesNotMatch(sale.label, /wrapped SOL/);
+});
+
+check("a crumb of one currency beside the payment is not told as the payment", async () => {
+  const item = w.place("sold for wrapped SOL with a crumb of dollars", BOB);
+  item.add({ to: ALICE });
+  const sig = item.add({ from: ALICE, to: BOB, programs: [w.PROGRAMS.M2], usdc: [[ALICE, 0.000001]], wrapped: [[ALICE, 50]] });
+  w.recordSale(item.mint, sig, ALICE, BOB, 50);
+  const sale = moves(await olderHistory(item.mint, 25)).at(-1);
+  assert.match(sale.label, /received 50 wrapped SOL and 0\.000001 USDC/);
+  assert.deepEqual(sale.sellerReceivedTokens, { amount: 50, currency: "wrapped SOL" });
+  // The marketplace's record of 50 SOL is held against the payment in SOL, not the crumb.
+  const claim = await verifyClaim({ claim: "sale", subject: sig, item: item.mint, value: 50 });
+  assert.equal(claim.verdict, "confirmed", claim.explanation);
+  assert.match(claim.explanation, /the seller receiving 50 SOL/);
+});
+
+check("of two payments the larger comes first and the other is kept, and crumbs alone are no sale", async () => {
+  const sold = async (label, usdc, wrapped, record) => {
+    const item = w.place(label, BOB);
+    item.add({ to: ALICE });
+    const sig = item.add({ from: ALICE, to: BOB, programs: [w.PROGRAMS.M2], usdc: [[ALICE, usdc]], ...(wrapped ? { wrapped: [[ALICE, wrapped]] } : {}) });
+    if (record) w.recordSale(item.mint, sig, ALICE, BOB, record);
+    return { row: moves(await olderHistory(item.mint, 25)).at(-1), never: await verifyClaim({ claim: "never-traded", subject: item.mint }) };
+  };
+  const cent = await sold("sold for wrapped SOL with a cent beside it", 0.01, 50, 50);
+  assert.deepEqual([cent.row.sellerReceivedTokens, cent.row.sellerAlsoReceived], [{ amount: 50, currency: "wrapped SOL" }, [{ amount: 0.01, currency: "USDC" }]]);
+  assert.match(cent.row.label, /received 50 wrapped SOL and 0\.01 USDC/);
+  const small = await sold("sold for a little wrapped SOL with a crumb beside it", 0.000001, 0.008);
+  assert.deepEqual(small.row.sellerReceivedTokens, { amount: 0.008, currency: "wrapped SOL" });
+  assert.match(small.row.label, /^sold on Magic Eden/);
+  // A millionth of a dollar: anybody can send that along with a gift.
+  const crumb = await sold("moved with a crumb of dollars", 0.000001);
+  assert.doesNotMatch(crumb.row.label, /^sold/);
+  assert.equal(crumb.row.sellerReceivedTokens, undefined);
+  assert.equal(crumb.row.maybeSale, true);
+  assert.equal(crumb.never.verdict, "unverifiable", crumb.never.explanation);
+  // The same with no marketplace in it is a gift, and into a pool of one's own it is no sale.
+  const gift = w.place("given with a crumb of dollars", BOB);
+  gift.add({ to: ALICE });
+  gift.add({ from: ALICE, to: BOB, usdc: [[ALICE, 0.000001]] });
+  const given = moves(await olderHistory(gift.mint, 25)).at(-1);
+  assert.match(given.label, /no marketplace and no payment seen: a gift/);
+  assert.equal(given.maybeSale, undefined);
+  const pool = w.place("put in a pool with a crumb of dollars", VAULT);
+  pool.add({ to: ALICE });
+  pool.add({ from: ALICE, to: VAULT, programs: [w.PROGRAMS.M2], usdc: [[ALICE, 0.000001]] });
+  const put = moves(await olderHistory(pool.mint, 25)).at(-1);
+  assert.match(put.label, /with no payment seen: somebody's own pool or order/);
+  assert.equal(put.maybeSale, undefined);
+  // Control: a cent is a price.
+  assert.match((await sold("sold for a cent", 0.01)).row.label, /^sold on Magic Eden: \w+ received 0\.01 USDC/);
 });
 
 check("a pool of one's own is no sale, going in or coming out", async () => {
@@ -337,6 +408,37 @@ check("the index's old word does not contradict a lister while a read is missing
   } finally {
     w.world.unreadable = null;
   }
+});
+
+check("the index's word that an item was burned does not overrule the wallet that holds it", async () => {
+  const own = (item) => verifyClaim({ claim: "ownership", subject: item.mint, wallet: BOB });
+  const held = w.place("called burned by an index that is wrong", BOB);
+  const gone = w.place("called burned and held by nobody asked about", ALICE);
+  w.calledBurned.add(held.mint).add(gone.mint);
+  const mine = await own(held);
+  assert.equal(mine.verdict, "confirmed", mine.explanation);
+  assert.match(mine.caveats.join(" "), /index records this item as burned.*wrong or out of date/);
+  const not = await own(gone);
+  assert.equal(not.verdict, "contradicted");
+  assert.match(not.explanation, /records this item as burned/);
+});
+
+check("the index's word alone contradicts nobody while the wallet it names could not be read", async () => {
+  // Bob staked it; the index still names Alice, and her accounts cannot be read.
+  const own = (item) => verifyClaim({ claim: "ownership", subject: item.mint, wallet: BOB });
+  const staked = w.place("staked while the index is behind", ALICE);
+  w.holdersOnChain.set(staked.mint, VAULT);
+  w.world.unreadable = ALICE;
+  try {
+    const claim = await own(staked);
+    assert.equal(claim.verdict, "unverifiable", claim.explanation);
+    assert.match(claim.explanation, new RegExp(`names ${ALICE} as its owner, which can be minutes old, and whether ${ALICE} still holds it could not be read just now`));
+  } finally {
+    w.world.unreadable = null;
+  }
+  // Control: her account is read and holds it.
+  const hers = await own(w.place("held by the wallet the index names", ALICE));
+  assert.equal(hers.verdict, "contradicted", hers.explanation);
 });
 
 check("a list that was cut off, and a holder in doubt, are said as that", async () => {

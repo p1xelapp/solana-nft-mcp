@@ -226,7 +226,32 @@ await check("a word with two readings is told by identify too", async () => {
 await check("with the chain down, the market of a known collection is still answered, and the gap is named", async () => {
   const s = await call("get_collection_stats", { collection: "Portals" });
   assert.ok(!s.isError, s.all.slice(0, 300));
-  assert.match(s.onchainNote, /chain did not answer just now/);
+  assert.match(s.onchainNote, /chain could not be read just now/);
+});
+
+await check("a supply that could not be read is not told as a collection with no supply record", async () => {
+  const s = await call("get_collection_stats", { collection: "Portals" });
+  assert.doesNotMatch(s.summary, /no on-chain supply record/);
+  assert.match(s.summary, /its on-chain supply could not be read just now/);
+  // Control: an older collection known by its symbol alone, with no address to read.
+  assert.match((await call("get_collection_stats", { collection: link("sac") })).summary, /no on-chain supply record/);
+});
+
+await check("a symbol that is an address: a chain that was not read has not been searched for its account", async () => {
+  // Hundreds of Magic Eden's symbols are the collection's own address.
+  const symbol = "68ZLqGdRVY3TEAweFPPZL7a1LYW5iVmN1exP3EvyDzwb";
+  const down = await identify(symbol);
+  assert.match(down.summary, /is a collection listed on Magic Eden\. Whether it has a collection account on chain could not be read just now/, down.summary);
+  assert.doesNotMatch(down.summary, /No collection account on chain was found/);
+  // Control: the chain answers, and has nothing there.
+  const other = new Client({ name: "names-test", version: "1" }, { capabilities: {} });
+  await other.connect(new StdioClientTransport({ command: process.execPath, args: ["--import", preload, path.join(build, "dist", "index.js")], env: { ...env, NAMES_CHAIN: "empty" }, stderr: "ignore" }));
+  try {
+    const { summary } = (await other.callTool({ name: "identify", arguments: { query: symbol } }, undefined, { timeout: 60_000 })).structuredContent;
+    assert.match(summary, /is a collection listed on Magic Eden\. No collection account on chain was found for it/, summary);
+  } finally {
+    await other.close();
+  }
 });
 
 await check("a link in a sentence to a site not known here is still refused", async () => {

@@ -256,7 +256,7 @@ export async function readBook(addresses: readonly string[], signal?: AbortSigna
     return book === "too-large" ? { read: false, why: BOOK_TOO_LARGE } : { read: true, book, ...olderRoyalty(book) };
   } catch (e) {
     if (e instanceof NothingUnderIt) return { read: false, why: "the asset index lists no items under that address" };
-    return { read: false, why: core ? "the chain did not answer in time" : "the asset index, which says who holds each item, did not answer in time" };
+    return { read: false, why: core ? "the chain could not be read just now" : "the asset index, which says who holds each item, did not answer in time" };
   }
 }
 

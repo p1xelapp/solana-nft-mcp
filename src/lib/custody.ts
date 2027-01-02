@@ -163,9 +163,11 @@ export async function custodyOfListings(
       // the seller's account with no delegate is not being offered through any
       // program that could fill the order.
       if (typeof r.seller === "string" && t.owner === r.seller) {
-        return t.delegate && t.amount === 1n
-          ? { state: "backed", heldBy: "seller", chainOwner: t.owner, why: "the seller's own token account still holds the item, with a delegate set for the listing" }
-          : { state: "not-checked", nonCore: true, why: "the seller's own token account holds the item but no listing delegate is set on it, so whether this listing can be filled was not checked" };
+        // Magic Eden leaves an item with its seller only when its own signer is the approved address
+        // (github.com/magicoss/m2, mip1_sell.rs and ocp_sell.rs). Such an item is frozen or locked by design,
+        // so neither says anything here. Staking, or a listing elsewhere, approves another address.
+        if (t.delegate === sol.MAGIC_EDEN_ESCROW && t.amount === 1n) return { state: "backed", heldBy: "seller", chainOwner: t.owner, why: "the seller's own token account still holds the item, with a delegate set for the listing" };
+        return { state: "not-checked", nonCore: true, why: `the seller's own token account holds the item but ${t.delegate === sol.MAGIC_EDEN_ESCROW ? `has ${t.amount} of it, where an NFT has one` : t.delegate ? `it is approved for ${short(t.delegate)}, not for Magic Eden` : "no listing delegate is set on it"}, so whether this listing can be filled was not checked` };
       }
       if (t.owner === sol.MAGIC_EDEN_ESCROW) return { state: "backed", heldBy: "magic-eden-escrow", chainOwner: t.owner, why: "the item sits in a token account of Magic Eden's escrow, where a live Magic Eden listing keeps it" };
       // An escrow is an address no key exists for: only its program can sign.

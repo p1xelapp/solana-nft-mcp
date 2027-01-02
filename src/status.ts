@@ -18,7 +18,7 @@ import { SOURCES, type SourceEntry } from "./sources/catalog.js";
 import * as me from "./sources/magiceden.js";
 import * as os from "./sources/opensea.js";
 import * as das from "./sources/das.js";
-import { rpcHealth } from "./sources/solana.js";
+import { NO_ACCOUNT_READS, rpcHealth } from "./sources/solana.js";
 import { clean } from "./lib/untrusted.js";
 
 export interface SourceStatusRow {
@@ -299,7 +299,8 @@ export async function sourceStatus(deps: { rpcHealth?: typeof rpcHealth } = {}):
         ...base(entry),
         ok: h.ok,
         latencyMs: h.latencyMs,
-        note: h.ok ? `answered in ${h.latencyMs}ms, ${h.note}` : `${h.endpoint} did not answer: ${h.note}`,
+        // "did not answer: answers, but" contradicted itself: a note that says what came back stands alone.
+        note: h.ok ? `answered in ${h.latencyMs}ms, ${h.note}` : /^(your SOLANA_RPC_URL )?(answers|answered|did not answer|not checked)\b/.test(h.note) ? `${h.endpoint}: ${h.note}` : `${h.endpoint} did not answer: ${h.note}`,
       });
     }
   }
@@ -365,10 +366,20 @@ function byId(id: string): SourceEntry {
 function summarize(rows: SourceStatusRow[]): string {
   const checked = rows.filter((r) => r.ok !== null);
   const answering = checked.filter((r) => r.ok);
-  const down = checked.filter((r) => !r.ok);
+  // Three things "not answering" is not: up without the one read needed here, which waiting will not
+  // change; up with an answer that is no use; and not asked at all.
+  const said = (what: RegExp) => (r: SourceStatusRow) => !r.ok && what.test(r.note);
+  const useless = checked.filter((r) => !r.ok && r.note.includes(NO_ACCOUNT_READS));
+  const badReply = checked.filter(said(/^[^:]*\): (your SOLANA_RPC_URL )?answered\b/));
+  const skipped = checked.filter(said(/^[^:]*\): not checked\b/));
+  const silent = checked.filter((r) => !r.ok && ![...useless, ...badReply, ...skipped].includes(r));
+  const names = (of: SourceStatusRow[]) => of.map((r) => r.name).join(", ");
   // By name: "is Magic Eden down" was answered with a count.
-  const parts = [`${answering.length} of ${checked.length} sources answering${answering.length ? ` (${answering.map((r) => r.name).join(", ")})` : ""}`];
-  if (down.length > 0) parts.push(`${down.map((r) => r.name).join(", ")} not answering`);
+  const parts = [`${answering.length} of ${checked.length - skipped.length} sources ${useless.length + badReply.length > 0 ? "of use now" : "answering"}${answering.length ? ` (${names(answering)})` : ""}`];
+  for (const r of useless) parts.push(`${r.name} ${NO_ACCOUNT_READS.replace(";", ", and")}`);
+  if (badReply.length > 0) parts.push(`${names(badReply)} up, with an answer that cannot be used`);
+  if (skipped.length > 0) parts.push(`${names(skipped)} not asked just now`);
+  if (silent.length > 0) parts.push(`${names(silent)} not answering`);
   for (const c of formatChanges()) parts.push(`${c.source} answers, but its ${c.what} came in a form this version does not read, so updating this server may help`);
   if (!os.openSeaEnabled()) parts.push(`OpenSea off (${os.openSeaState().source === "none" ? "no key" : "key unusable"})`);
   const planned = rows.filter((r) => r.ok === null && r.catalog.keyRequired && !r.catalog.wired).length;

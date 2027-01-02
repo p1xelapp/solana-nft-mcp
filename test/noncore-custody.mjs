@@ -38,10 +38,11 @@ function enc(b) {
   return s;
 }
 const addr = (label) => enc(createHash("sha256").update(label).digest());
-const cases = ["otherWallet", "closed", "empty", "movedElsewhere", "unconfirmed", "sellerDelegated", "sellerNoDelegate", "escrow", "perListing", "wrongMint", "token2022", "notToken", "noSource", "badBatch"];
+const cases = ["otherWallet", "closed", "empty", "movedElsewhere", "unconfirmed", "sellerDelegated", "sellerElsewhere", "sellerNoDelegate", "escrow", "perListing", "wrongMint", "token2022", "notToken", "noSource", "badBatch"];
 const mints = Object.fromEntries(cases.map((k) => [k, addr(`mint:${k}`)]));
 const accounts = Object.fromEntries(cases.map((k) => [k, addr(`token-account:${k}`)]));
-const DELEGATE = addr("listing-delegate");
+/** What a stake or a listing on another marketplace approves. */
+const OTHER_DELEGATE = addr("another program's delegate");
 /** An address without a key, as a program's escrow has, and one with a key: somebody's wallet. */
 const { isOnEd25519Curve } = await import(pathToFileURL(path.join(build, "dist", "sources", "solana.js")).href);
 const found = (label, onCurve) => { for (let n = 0; ; n++) if (isOnEd25519Curve(addr(`${label} ${n}`)) === onCurve) return addr(`${label} ${n}`); };
@@ -67,7 +68,8 @@ const byAccount = {
   [accounts.empty]: tokenAccount(mints.empty, SELLER, 0),
   [accounts.movedElsewhere]: null,
   [accounts.unconfirmed]: null,
-  [accounts.sellerDelegated]: tokenAccount(mints.sellerDelegated, SELLER, 1, { delegate: DELEGATE }),
+  [accounts.sellerDelegated]: tokenAccount(mints.sellerDelegated, SELLER, 1, { delegate: ME_ESCROW }),
+  [accounts.sellerElsewhere]: tokenAccount(mints.sellerElsewhere, SELLER, 1, { delegate: OTHER_DELEGATE }),
   [accounts.sellerNoDelegate]: tokenAccount(mints.sellerNoDelegate, SELLER, 1),
   [accounts.escrow]: tokenAccount(mints.escrow, ME_ESCROW, 1),
   [accounts.perListing]: tokenAccount(mints.perListing, PER_LISTING, 1),
@@ -147,9 +149,12 @@ await check("a closed account while the seller still holds the item elsewhere, o
   assert.equal(result.unconfirmed.state, "not-checked", result.unconfirmed.why);
 });
 
-await check("held by the seller counts only with a listing delegate; Magic Eden's escrow counts, Token-2022 included", () => {
+await check("held by the seller counts only when Magic Eden's own signer is approved; its escrow counts, Token-2022 included", () => {
   assert.equal(result.sellerDelegated.state, "backed", result.sellerDelegated.why);
   assert.equal(result.sellerNoDelegate.state, "not-checked", result.sellerNoDelegate.why);
+  // Staked, or for sale somewhere else: Magic Eden left the row behind, and nobody can buy through it.
+  assert.equal(result.sellerElsewhere.state, "not-checked", result.sellerElsewhere.why);
+  assert.match(result.sellerElsewhere.why, /approved for .*, not for Magic Eden/);
   assert.equal(result.escrow.state, "backed", result.escrow.why);
   assert.equal(result.token2022.state, "backed", result.token2022.why);
 });

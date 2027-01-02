@@ -1619,7 +1619,7 @@ export const MECHANICS: MechanicsEntry[] = [
     plain:
       "First claim the new Candy wallet at wallet.candy.io, with your Candy account's email and the one-time code sent to it; claiming has no deadline. Candy has said items can then go to any Solana wallet. On 30 October 2026 its Transfer NFT button still said Coming Soon, and no post read here says it is on, so look in the wallet itself. Connecting the wallet to Magic Eden, OpenSea or Tensor to sell works since 6 November.",
     pitfall:
-      "There is no private key to export: Candy says nobody holds it, \"not even you\", so an offer to export or recover it is a theft. Type the one-time code only at wallet.candy.io, and give it, or a recovery phrase, to nobody. Send one cheap item first and compare the whole address. A card never moved to Solana cannot be sent; Candy has said that move can be asked for up until 31 December 2026, for a fee.",
+      "There is no private key to export: Candy says nobody holds it, \"not even you\", so an offer to export or recover it is a theft. Type the one-time code only at wallet.candy.io, and give it, or a recovery phrase, to nobody. Send one cheap item first and compare the whole address. A card never moved to Solana cannot be sent; Candy took requests for that move, for a fee, until 31 December 2026; ask whether it still does.",
     documented:
       "Candy's post of 22 October 2026 has \"No private keys, by design\". Its post of 23 October lists transfers to other wallets as the last step, with no date. Its post of 6 November explains the connection to marketplaces, and the one of 17 November about its new site does not mention sending.",
     verified: true,
@@ -1635,7 +1635,7 @@ export const MECHANICS: MechanicsEntry[] = [
     plain:
       "Candy announced the move on 22 April 2026. Items of people who had signed in or bought something between 1 January 2024 and 20 May 2026 were moved without asking and without a fee, and in November Candy said all of those were on Solana. Items of anybody else, say somebody last there in 2022, move only when their owner asks, and until then no tool that reads the chain can show them.",
     pitfall:
-      "For those who have to ask, Candy has said it can be done up until 31 December 2026, for a fee, on its new site, and that items not moved stay visible on candy.io at least until then. After that date, read what Candy says now. Sales and supply from before the move are on another chain and are not counted here.",
+      "For those who have to ask, Candy had said it could be done up until 31 December 2026, for a fee, on its new site, and that items not moved stay visible on candy.io at least until then. That date has passed, and no later one was found on 2 January 2027: ask Candy. Sales and supply from before the move are on another chain and are not counted here.",
     documented:
       "Candy's post of 29 April 2026 gives the date and says a technical services fee applies. Before Solana the items were on Palm; its post of 16 July 2025 describes a move from there to The Root Network. On 17 November 2026 it said 1.3 million of over 5 million items had been reactivated.",
     verified: true,

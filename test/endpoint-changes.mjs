@@ -3,9 +3,13 @@
  * only recent transactions, or move to another name. None of that may turn
  * into a statement about an item or a wallet. Offline; each case runs in its
  * own process, because what is learned about an endpoint is kept for the run.
+ * Loaded into a server with ENDPOINT_WORLD set, this file is its endpoints.
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const OWN = "https://own-node.invalid/?key=made-up";
@@ -35,6 +39,33 @@ function serve(reply) {
   };
   return { asked, of: (method) => asked.filter((a) => a.endsWith(` ${method}`)).map((a) => a.split(" ")[0]), clear: () => { asked.length = 0; } };
 }
+/** What the endpoints of one server answer: the person's own, then the public ones. */
+const busy = 429;
+const nothingThere = (method, params) => at(method === "getMultipleAccounts" ? params[0].map(() => null) : null);
+const worlds = {
+  // It has no such account, and the check of how much it holds fails.
+  "own-unsure": (host, method) => (host !== new URL(OWN).hostname ? busy : method === "getAccountInfo" ? at(null) : 503),
+  "own-down": (host) => (host !== new URL(OWN).hostname ? busy : noSuchHost(host)),
+  // Here it is a public one that has no such account, and holds only some programs' accounts.
+  "own-down-public-unsure": (host, method, params) => (host === new URL(OWN).hostname ? noSuchHost(host) : host === BETA || host === NEW_NAME ? nothingThere(method, params) : busy),
+};
+/** The first sentence of get_asset_trust for an item, from a server in one of those worlds. */
+async function told(world) {
+  const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
+  const { StdioClientTransport } = await import("@modelcontextprotocol/sdk/client/stdio.js");
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "solana-nft-mcp-endpoints-"));
+  const env = { HOME: home, USERPROFILE: home, SOLANA_NFT_MCP_NO_AUTO_KEYS: "1", SOLANA_NFT_MCP_NO_UPDATE_CHECK: "1", SOLANA_RPC_URL: OWN, ENDPOINT_WORLD: world };
+  for (const k of ["PATH", "Path", "SystemRoot", "SYSTEMROOT", "TEMP", "TMP"]) if (process.env[k]) env[k] = process.env[k];
+  const client = new Client({ name: "endpoint-test", version: "1" }, { capabilities: {} });
+  await client.connect(new StdioClientTransport({ command: process.execPath, args: ["--import", import.meta.url, fileURLToPath(new URL("../dist/index.js", import.meta.url))], env, stderr: "ignore" }));
+  try {
+    const r = await client.callTool({ name: "get_asset_trust", arguments: { mint: ITEM } }, undefined, { timeout: 50_000 });
+    assert.equal(r.isError, true, JSON.stringify(r).slice(0, 300));
+    return r.structuredContent.message;
+  } finally {
+    await client.close();
+  }
+}
 const noSuchHost = (host) => { throw new TypeError("fetch failed", { cause: Object.assign(new Error(`getaddrinfo ENOTFOUND ${host}`), { code: "ENOTFOUND" }) }); };
 
 const cases = {
@@ -51,6 +82,98 @@ const cases = {
     serve(() => error(-32601, "Method not found"));
     const sol = await import("../dist/sources/solana.js");
     await assert.rejects(sol.getAccountRaw(ITEM), /none of the Solana RPC endpoints asked serves getAccountInfo.*Agave 4\.5.*5\.0/s);
+  },
+  async "a read no node serves any more is not one to wait for"() {
+    serve(() => error(-32601, "Method not found"));
+    const sol = await import("../dist/sources/solana.js?for-good");
+    await assert.rejects(sol.getAccountRaw(ITEM), (e) => {
+      assert.match(e.wording?.headline ?? "no wording of its own", /None of the Solana endpoints asked serves this kind of read/);
+      assert.match(e.wording.next, /^Waiting will not change that/);
+      return true;
+    });
+  },
+  async "with one node pausing after a rate limit, a read the other lacks is still worth asking for again"() {
+    const net = serve((host) => (host === BETA ? error(-32601, "Method not found") : 429));
+    const answer = globalThis.fetch;
+    globalThis.fetch = async (url, init) => {
+      const r = await answer(url, init);
+      return r.status === 429 ? new Response("", { status: 429, headers: { "retry-after": "45" } }) : r;
+    };
+    const sol = await import("../dist/sources/solana.js");
+    await assert.rejects(sol.getAccountRaw(ITEM));
+    net.clear();
+    // Now the pausing one is not even asked, and only the refusal is left.
+    await assert.rejects(sol.getAccountRaw(WALLET), (e) => {
+      assert.match(e.message, /asked for a pause after a rate limit/);
+      assert.equal(e.kind, "chain-unavailable");
+      assert.equal(e.wording, undefined, `told not to wait: ${e.wording?.next}`);
+      return true;
+    });
+    assert.deepEqual([...new Set(net.asked.map((a) => a.split(" ")[0]))], [BETA]);
+  },
+  async "a person's own node passed over for a history is no reason to call the read gone"() {
+    process.env.SOLANA_RPC_URL = OWN;
+    serve((host) => (host === new URL(OWN).hostname ? 503 : error(-32601, "Method not found")));
+    const sol = await import("../dist/sources/solana.js");
+    await assert.rejects(sol.newestSignatures(ITEM, 5), (e) => {
+      assert.match(e.message, /was not asked, because it did not say how far back it goes/);
+      assert.equal(e.wording, undefined, `told not to wait: ${e.wording?.next}`);
+      return true;
+    });
+  },
+  async "with a person's own node known to be short, a history no public node serves is not one to wait for"() {
+    process.env.SOLANA_RPC_URL = OWN;
+    serve((host, method) => (host !== new URL(OWN).hostname ? error(-32601, "Method not found") : method === "getFirstAvailableBlock" ? { result: 380_000_000 } : 503));
+    const sol = await import("../dist/sources/solana.js");
+    await assert.rejects(sol.newestSignatures(ITEM, 5), (e) => {
+      assert.match(e.message, /was not asked, because it keeps only recent transactions/);
+      assert.match(e.wording?.next ?? "no wording of its own", /^Waiting will not change that\. Your own endpoint \(SOLANA_RPC_URL\) keeps only recent transactions/);
+      return true;
+    });
+  },
+  async "a person's own node that answered is not said to be silent when its answer could not be checked"() {
+    const unsure = await told("own-unsure");
+    assert.doesNotMatch(unsure, /did not answer, and|a used-up plan or a wrong key/);
+    assert.match(unsure, /Your own Solana endpoint \(SOLANA_RPC_URL\) named no such account, which could not be double-checked just now/);
+  },
+  async "a person's own node that is down is said to be down, whatever a public one answered"() {
+    for (const world of ["own-down", "own-down-public-unsure"]) assert.match(await told(world), /^Your own Solana endpoint \(SOLANA_RPC_URL\) did not answer, and/, world);
+  },
+  async "a node is not called healthy when it no longer serves account reads, and a busy moment does not make it unhealthy"() {
+    const health = async (accountRead) => {
+      const sol = await import("../dist/sources/solana.js");
+      globalThis.fetch = async (_url, init) => {
+        const rows = JSON.parse(init.body).map(({ id, method }) => ({ jsonrpc: "2.0", id, ...(method === "getHealth" ? { result: "ok" } : method === "getSlot" ? { result: 9 } : accountRead) }));
+        return new Response(JSON.stringify(rows), { status: 200, headers: { "content-type": "application/json" } });
+      };
+      return sol.rpcHealth();
+    };
+    for (const row of await health(error(-32601, "Method not found"))) {
+      assert.equal(row.ok, false, `${row.endpoint} is called ${row.note}`);
+      assert.match(row.note, /no longer serves account reads/);
+    }
+    // Controls: the code a rate limit comes with, and an ordinary answer.
+    for (const fine of [error(-32429, "Too many requests"), at(account)]) for (const row of await health(fine)) assert.deepEqual([row.ok, row.note], [true, "healthy at slot 9"], row.endpoint);
+  },
+  async "a node that is up without account reads is not reported as silent, and a silent one is"() {
+    serve(() => 503);
+    const { sourceStatus } = await import("../dist/status.js");
+    const { NO_ACCOUNT_READS } = await import("../dist/sources/solana.js");
+    const row = (endpoint, note) => ({ endpoint, ok: false, latencyMs: 5, slot: null, note });
+    const r = await sourceStatus({ rpcHealth: async () => [row(`rpc-mainnet-beta (${BETA})`, NO_ACCOUNT_READS ?? "answers, but no longer serves account reads, which most answers here need; waiting will not change that"), row("rpc-publicnode (solana-rpc.publicnode.com)", "busy"), row("your SOLANA_RPC_URL (own-node.invalid)", "answered, but not with JSON")] });
+    const note = (id) => r.sources.find((s) => s.id === id).note;
+    assert.match(note("rpc-mainnet-beta"), /\): answers, but no longer serves account reads/);
+    assert.match(note("rpc-publicnode"), /did not answer: busy/);
+    assert.match(note("rpc-custom"), /\): answered, but not with JSON/);
+    assert.match(r.summary, /Solana public mainnet RPC answers, but no longer serves account reads/);
+    const silent = /; ([^;]*) not answering/.exec(r.summary)[1];
+    assert.match(silent, /PublicNode/);
+    assert.doesNotMatch(silent, /public mainnet RPC,|Your own/);
+    assert.match(r.summary, /^0 of \d sources of use now; .*Your own Solana RPC endpoint up, with an answer that cannot be used/);
+    // One that is pausing was not asked, which is neither of the two.
+    const paused = await sourceStatus({ rpcHealth: async () => [row(`rpc-mainnet-beta (${BETA})`, "not checked: it asked for a pause after a rate limit and 45 s of it is left")] });
+    assert.match(paused.sources.find((s) => s.id === "rpc-mainnet-beta").note, /\): not checked: it asked for a pause/);
+    assert.match(paused.summary, /^0 of \d sources answering; Solana public mainnet RPC not asked just now; /);
   },
   async "a node that does not index a program is passed over"() {
     const net = serve((host, method) => (host === BETA ? error(-32010, "excluded from account secondary indexes") : { result: [] }));
@@ -173,23 +296,29 @@ const cases = {
   },
 };
 
-const chosen = process.env.ENDPOINT_CASE;
-if (chosen) {
-  setInterval(() => undefined, 1_000);
-  await cases[chosen]();
-  process.exit(0);
-}
-let failed = 0;
-for (const name of Object.keys(cases)) {
-  const env = { ...process.env, ENDPOINT_CASE: name, SOLANA_NFT_MCP_NO_AUTO_KEYS: "1", SOLANA_NFT_MCP_NO_UPDATE_CHECK: "1" };
-  delete env.SOLANA_RPC_URL;
-  delete env.DAS_RPC_URL;
-  const r = spawnSync(process.execPath, [fileURLToPath(import.meta.url)], { env, encoding: "utf8", timeout: 60_000 });
-  if (r.status === 0) console.log(`PASS  ${name}`);
-  else {
-    failed++;
-    console.log(`FAIL  ${name}: ${(r.stderr || r.stdout || "timed out").split("\n").filter((l) => /Error|expected|actual|held/.test(l)).slice(0, 3).join(" ").slice(0, 300)}`);
+/** Runs one case of this file, or each of them in a process of its own. */
+async function main() {
+  const chosen = process.env.ENDPOINT_CASE;
+  if (chosen) {
+    setInterval(() => undefined, 1_000);
+    await cases[chosen]();
+    process.exit(0);
   }
+  let failed = 0;
+  for (const name of Object.keys(cases)) {
+    const env = { ...process.env, ENDPOINT_CASE: name, SOLANA_NFT_MCP_NO_AUTO_KEYS: "1", SOLANA_NFT_MCP_NO_UPDATE_CHECK: "1" };
+    delete env.SOLANA_RPC_URL;
+    delete env.DAS_RPC_URL;
+    const r = spawnSync(process.execPath, [fileURLToPath(import.meta.url)], { env, encoding: "utf8", timeout: 60_000 });
+    if (r.status === 0) console.log(`PASS  ${name}`);
+    else {
+      failed++;
+      console.log(`FAIL  ${name}: ${(r.stderr || r.stdout || "timed out").split("\n").filter((l) => /Error|expected|actual|held/.test(l)).slice(0, 3).join(" ").slice(0, 300)}`);
+    }
+  }
+  console.log(`endpoint-changes: ${Object.keys(cases).length - failed} passed, ${failed} failed`);
+  process.exit(failed ? 1 : 0);
 }
-console.log(`endpoint-changes: ${Object.keys(cases).length - failed} passed, ${failed} failed`);
-process.exit(failed ? 1 : 0);
+
+if (process.env.ENDPOINT_WORLD) serve(worlds[process.env.ENDPOINT_WORLD]);
+else await main();

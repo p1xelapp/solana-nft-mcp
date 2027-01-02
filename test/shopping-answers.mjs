@@ -142,7 +142,7 @@ check("the lowest serial is found wherever it is for sale", async () => {
 
 check("a marketplace that could not be searched is said, and nothing is then called cheapest", async () => {
   const [d, low] = await ask([["find_listings", { symbol: SYMBOL, nameContains: "Skenes" }], ["find_listings", { symbol: SYMBOL, lowestSerials: true }]], { VENUES_SCAN: "down" });
-  assert.match(d.summary, /cheapest at 201 SOL\. Tensor's and OpenSea's listings were not searched \(the chain did not answer in time\), so a cheaper one may be there/);
+  assert.match(d.summary, /cheapest at 201 SOL\. Tensor's and OpenSea's listings were not searched \(the chain could not be read just now\), so a cheaper one may be there/);
   assert.doesNotMatch(d.summary, /costs a buyer least/);
   assert.equal(d.otherMarketplaces.searched, false);
   assert.match(low.summary, /were not searched .*so a lower serial may be there/);

@@ -131,7 +131,7 @@ if (!mode) {
       hits.push(host);
       if (host === target) return new Response('', { status: 429, headers: { 'retry-after': '600' } });
       const request = JSON.parse(opts.body);
-      if (Array.isArray(request)) return json([{ jsonrpc: '2.0', id: 1, result: 'ok' }, { jsonrpc: '2.0', id: 2, result: 100 }]);
+      if (Array.isArray(request)) return json([{ jsonrpc: '2.0', id: 1, result: 'ok' }, { jsonrpc: '2.0', id: 2, result: 100 }, { jsonrpc: '2.0', id: 3, result: { context: { slot: 100 }, value: null } }]);
       return json({ jsonrpc: '2.0', id: request.id, result: { value: request.params[0].map(() => account([assetBytes, 'base64'])) } });
     };
     let jobs;

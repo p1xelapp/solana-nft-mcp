@@ -78,6 +78,8 @@ export function pricesNotCurrent(quotes: readonly FloorQuote[]): string[] {
 }
 
 export interface CompareOptions {
+  /** A floor a marketplace did give and that was left out, in a sentence: with it, "no marketplace returned a floor" is not true. */
+  setAside?: string;
   /** The creator royalty in percent, from the collection's own record; null or absent when it was not read. */
   royaltyPct?: number | null;
   /** Why there is no single royalty to add, as the end of "the royalty, which ...". */
@@ -255,7 +257,7 @@ export function reconcileFloors(allQuotes: FloorQuote[], extraCaveats: string[] 
   if (quotes.length === 0) {
     return {
       comparable: false,
-      verdict: `${lead}${allQuotes.length ? "No current floor remains to compare after excluding the quotes shown below." : "No marketplace returned a floor price for this collection."}${gaps}`,
+      verdict: `${lead}${allQuotes.length ? "No current floor remains to compare after excluding the quotes shown below." : opts.setAside ? `No floor is left to compare. ${opts.setAside}` : "No marketplace returned a floor price for this collection."}${gaps}`,
       floors: allQuotes,
       caveats,
     };
@@ -266,7 +268,7 @@ export function reconcileFloors(allQuotes: FloorQuote[], extraCaveats: string[] 
     return {
       comparable: false,
       verdict:
-        `${lead}Only ${only.source} returned a floor${deadQuotes.length ? " not excluded as stale" : ""} (${only.value} ${only.currency}), so there is nothing to compare it ` +
+        `${lead}${opts.setAside ? `${opts.setAside} ` : ""}Only ${only.source} returned a floor${deadQuotes.length ? " not excluded as stale" : opts.setAside ? " that can be compared" : ""} (${only.value} ${only.currency}), so there is nothing to compare it ` +
         `against. This is one marketplace's view, not the market's.${gaps}`,
       floors: allQuotes,
       caveats,

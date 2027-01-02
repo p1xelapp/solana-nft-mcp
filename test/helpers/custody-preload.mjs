@@ -7,7 +7,9 @@
  * getMultipleAccounts (with dataSlice), the asset index methods and one
  * listing transaction; Magic Eden and OpenSea answer from tables below.
  * CUSTODY_PROFILE=rpc-down refuses getMultipleAccounts, so every custody read
- * comes back unread. The home folder is redirected and nothing reaches the
+ * comes back unread. CUSTODY_PROFILE=slow-traits keeps the trait list back until
+ * the listings have been checked against the chain, and gives it up after eight
+ * seconds without that. The home folder is redirected and nothing reaches the
  * network.
  */
 import "./endpoint-probes.mjs";
@@ -171,13 +173,22 @@ function opensea(u) {
   return null;
 }
 
+let chainAsked = false;
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 globalThis.fetch = async (url, init = {}) => {
   const target = new URL(String(url));
   if (target.hostname === "registry.npmjs.org") return json({ version: "0.0.1" });
   if (target.hostname === "custody-rpc.invalid") {
     const body = JSON.parse(String(init.body ?? "{}"));
+    if (body.method === "getMultipleAccounts" && body.params[0].includes(M.D)) chainAsked = true;
     return json(Array.isArray(body) ? body.map(rpc) : rpc(body));
+  }
+  if (profile === "slow-traits" && target.pathname.endsWith("/attributes")) {
+    for (let waited = 0; !chainAsked; waited += 100) {
+      if (waited >= 8_000) return json({ message: "busy" }, 503);
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    await new Promise((r) => setTimeout(r, 1_500));
   }
   if (target.hostname.includes("magiceden")) return json(me(target));
   if (target.hostname.includes("opensea")) {

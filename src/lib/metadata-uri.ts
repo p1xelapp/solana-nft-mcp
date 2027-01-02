@@ -17,7 +17,8 @@
  *    returned string passes through clean() / safeHttpsUrl().
  */
 import dns from "node:dns/promises";
-import { assertOnline, combineSignals, OversizedBodyError } from "./http.js";
+import { assertOnline, combineSignals, OversizedBodyError, raceSignal } from "./http.js";
+import { budgetLeftMs, withAmbient } from "./context.js";
 import { clean, safeHttpsUrl } from "./untrusted.js";
 import { normaliseTraits, type DasTrait } from "../sources/das.js";
 import { USER_AGENT } from "./version.js";
@@ -26,6 +27,8 @@ const METADATA_MAX_BYTES = 256 * 1024;
 const METADATA_TIMEOUT_MS = 5_000;
 
 const METADATA_DNS_TIMEOUT_MS = 3_000;
+/** Two lookups and two requests, all at their own limits. */
+const METADATA_TOTAL_MS = 16_000;
 /** How much of an untrusted URI or refusal reason is echoed back, after cleaning. */
 const SHOWN_MAX = 200;
 
@@ -146,7 +149,7 @@ const defaultLookup: DnsLookupFn = (hostname) =>
     new Promise<never>((_, reject) => setTimeout(() => reject(new Error("DNS lookup timed out")), METADATA_DNS_TIMEOUT_MS).unref()),
   ]);
 
-async function validateMetadataTarget(rawUrl: string, lookup: DnsLookupFn): Promise<{ url: URL } | { refused: string }> {
+async function validateMetadataTarget(rawUrl: string, lookup: DnsLookupFn, signal: AbortSignal): Promise<{ url: URL } | { refused: string }> {
   let u: URL;
   try {
     u = new URL(rawUrl.trim());
@@ -163,7 +166,7 @@ async function validateMetadataTarget(rawUrl: string, lookup: DnsLookupFn): Prom
   try {
     records = await lookup(host);
   } catch {
-    return { refused: `DNS lookup failed for ${host}` };
+    return { refused: signal.aborted ? `the time for this file ran out before ${host} was looked up` : `DNS lookup failed for ${host}` };
   }
   if (!records.length) return { refused: `DNS returned no addresses for ${host}` };
   for (const r of records) {
@@ -201,8 +204,11 @@ export async function readSafeMetadataUri(
   } catch (e) {
     return { status: "skipped", url: shown(uri), reason: shown(e instanceof Error ? e.message : "offline") };
   }
-  const lookup = opts.lookup ?? defaultLookup;
-  const first = await validateMetadataTarget(uri, lookup);
+  // The file only adds to an answer, so it gets what is left of the question's time and no more.
+  const signal = combineSignals(Math.ceil(Math.max(1, Math.min(METADATA_TOTAL_MS, budgetLeftMs()))), withAmbient(opts.signal));
+  const ask = opts.lookup ?? defaultLookup;
+  const lookup: DnsLookupFn = (host) => raceSignal(ask(host), signal, "the time for this file ran out");
+  const first = await validateMetadataTarget(uri, lookup, signal);
   if ("refused" in first) return { status: "skipped", url: shown(uri), reason: shown(first.refused) };
 
   const fetchOnce = (target: string) =>
@@ -213,7 +219,7 @@ export async function readSafeMetadataUri(
       // header, so every read there failed (measured 2026-12-22).
       headers: { Accept: "*/*", "User-Agent": USER_AGENT },
       redirect: "manual",
-      signal: combineSignals(METADATA_TIMEOUT_MS, opts.signal),
+      signal: combineSignals(METADATA_TIMEOUT_MS, signal),
     });
 
   try {
@@ -229,7 +235,7 @@ export async function readSafeMetadataUri(
       } catch {
         return { status: "failed", url: first.url.href, reason: "redirect target is not a valid URL" };
       }
-      const next = await validateMetadataTarget(resolved, lookup);
+      const next = await validateMetadataTarget(resolved, lookup, signal);
       if ("refused" in next) return { status: "skipped", url: first.url.href, reason: shown(`redirect refused: ${next.refused}`) };
       finalUrl = next.url.href;
       res = await fetchOnce(finalUrl);

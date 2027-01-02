@@ -45,6 +45,8 @@ export interface OlderEvent {
   sellerReceivedSol?: number;
   /** The same in USDC, USDT or wrapped SOL, from its token balance. */
   sellerReceivedTokens?: { amount: number; currency: string };
+  /** The other tokens it gained in the same transaction, when there was more than one. */
+  sellerAlsoReceived?: { amount: number; currency: string }[];
   /** How many items moved in this transaction, when more than one: the label says how many of them the payment covers. */
   itemsMoved?: number;
   /** It looks like a sale and could not be settled as one, so it is counted apart from the sales. */
@@ -187,14 +189,19 @@ function itemsGained(tx: Tx, wallet: string, mint: string, receiver: string | nu
   return [...new Set([...held(tx.meta?.postTokenBalances), ...[...leafOwners(tx)].filter(([, owner]) => owner === wallet).map(([id]) => id)])].filter((id) => id !== mint && !was.has(id) && !fromAThird(id));
 }
 
-/** What a wallet gained in a token that prices are set in. */
-function gainedTokens(tx: Tx, wallet: string): { amount: number; currency: string } | null {
+/** Under about a cent in a token that prices are set in. It is no payment: anybody can send it along with a gift. */
+const isCrumb = (t: { amount: number; currency: string }): boolean => t.amount < (t.currency === "wrapped SOL" ? 0.0001 : 0.01);
+
+/**
+ * What a wallet gained in each token that prices are set in, the larger number
+ * first and a crumb last: 0.000001 USDC was told as what a 50 SOL sale paid.
+ */
+function gainedTokens(tx: Tx, wallet: string): { amount: number; currency: string }[] {
   const total = (list: Balance[] | undefined, mint: string): bigint => (list ?? []).filter((b) => b.owner === wallet && b.mint === mint && /^\d+$/.test(b.uiTokenAmount?.amount ?? "")).reduce((n, b) => n + BigInt(b.uiTokenAmount!.amount!), 0n);
-  for (const [mint, { name, decimals }] of Object.entries(CURRENCIES)) {
-    const gained = total(tx.meta?.postTokenBalances, mint) - total(tx.meta?.preTokenBalances, mint);
-    if (gained > 0n) return { amount: Number(gained) / 10 ** decimals, currency: name };
-  }
-  return null;
+  return Object.entries(CURRENCIES)
+    .map(([mint, { name, decimals }]) => ({ amount: Number(total(tx.meta?.postTokenBalances, mint) - total(tx.meta?.preTokenBalances, mint)) / 10 ** decimals, currency: name }))
+    .filter((g) => g.amount > 0)
+    .sort((a, b) => Number(isCrumb(a)) - Number(isCrumb(b)) || b.amount - a.amount);
 }
 
 /** The one person most of a transaction's SOL went to, which in a sale is the seller: fees and royalties are the smaller shares. */
@@ -210,9 +217,13 @@ function mostlyPaid(tx: Tx, buyer: string | null | undefined): { wallet: string;
 function couldHavePaid(tx: Tx, mint: string): boolean {
   const [pre, post] = [tx.meta?.preBalances ?? [], tx.meta?.postBalances ?? []];
   if (post.some((lamports, i) => lamports - (pre[i] ?? 0) > 10_000_000)) return true;
-  const held = (list: Balance[] | undefined) => new Map((list ?? []).filter((b) => b.mint !== mint).map((b) => [b.accountIndex, b.uiTokenAmount?.amount]));
+  const held = (list: Balance[] | undefined) => new Map((list ?? []).filter((b) => b.mint !== mint).map((b) => [b.accountIndex, b]));
   const [was, is] = [held(tx.meta?.preTokenBalances), held(tx.meta?.postTokenBalances)];
-  return [...is].some(([at, amount]) => amount !== (was.get(at) ?? "0"));
+  return [...is].some(([at, b]) => {
+    const [now, before] = [b.uiTokenAmount?.amount, was.get(at)?.uiTokenAmount?.amount ?? "0"];
+    const coin = b.mint ? CURRENCIES[b.mint] : undefined;
+    return now !== before && !(coin && isCrumb({ amount: Math.abs(Number(now) - Number(before)) / 10 ** coin.decimals, currency: coin.name }));
+  });
 }
 
 const venueAccount = (owner: string | null | undefined, mint: string): string | null => {
@@ -245,7 +256,7 @@ export async function recordedSaleOf(mint: string, signature: string) {
   const items = itemsMoved(r.tx).all;
   const tokens = gainedTokens(r.tx, record.seller);
   const inSol = record.currency === "SOL";
-  const gained = inSol ? (gainedSol(r.tx, record.seller, items) ?? (tokens && /SOL/.test(tokens.currency) ? tokens.amount : null)) : tokens?.currency === record.currency ? tokens.amount : null;
+  const gained = inSol ? (gainedSol(r.tx, record.seller, items) ?? tokens.find((t) => /SOL/.test(t.currency))?.amount ?? null) : (tokens.find((t) => t.currency === record.currency)?.amount ?? null);
   // Rent that comes back can stand on top of a price, and never be most of what is called one.
   const rent = inSol ? Math.min(0.02, record.price === null ? 0 : record.price * 0.25) : 0;
   const paid = record.price !== null && gained !== null && gained >= record.price * 0.7 && gained <= record.price * 1.02 + rent;
@@ -601,9 +612,10 @@ export async function olderHistory(mint: string, depth: number, budgetMs = 42_00
       const seller: string | null = record?.seller ?? payee?.wallet ?? (held ? from : (giver ?? null));
       const gained: number | null = payee ? payee.sol : seller && seller !== r.after ? gainedSol(r.tx, seller, items) : null;
       // Rent that comes back in SOL was told as the payment of a sale for 1,800 USDC.
-      const tokens = seller && seller !== r.after ? gainedTokens(r.tx, seller) : null;
+      const tokens = seller && seller !== r.after ? gainedTokens(r.tx, seller) : [];
       const where = outOf ?? venues[0] ?? null;
-      const got = tokens ? `${tokens.amount} ${tokens.currency}${gained !== null ? ` and ${gained} SOL` : ""}` : gained !== null ? `${gained} SOL` : null;
+      const wasPaid = gained !== null || tokens.some((t) => !isCrumb(t));
+      const got = wasPaid && [...tokens.map((t) => `${t.amount < 1e-6 ? t.amount.toFixed(9) : t.amount} ${t.currency}`), ...(gained !== null ? [`${gained} SOL`] : [])].join(" and ") || null;
       const gave = itemsMoved(r.tx, seller);
       // This item came out of a listing, a pool or a stake, or straight from the seller.
       const its = gave.sellers + (giver === seller ? 0 : 1);
@@ -612,7 +624,8 @@ export async function olderHistory(mint: string, depth: number, budgetMs = 42_00
       if (outOf) e.listing = "out_of";
       if (record && record.price !== null) e.magicEdenRecord = { price: record.price, currency: record.currency };
       if (gained !== null) e.sellerReceivedSol = gained;
-      if (tokens) e.sellerReceivedTokens = tokens;
+      if (wasPaid && tokens[0]) e.sellerReceivedTokens = tokens[0];
+      if (wasPaid && tokens.length > 1) e.sellerAlsoReceived = tokens.slice(1);
       if (d?.status === "sale") {
         e.sale = { venue: d.venue, instruction: d.instruction, layout: d.layout, price: d.price ?? null, currency: d.currency ?? null, sellerReceived: d.sellerReceived ?? null, seller: d.seller, buyer: d.buyer };
       }

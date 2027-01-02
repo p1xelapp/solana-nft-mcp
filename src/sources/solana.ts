@@ -556,6 +556,8 @@ async function rpc<T>(method: string, params: unknown[], trace?: RpcTrace, pin?:
   let list = [...all.filter((ep) => !isCooling(ep)), ...all.filter(isCooling)];
   /** Said when the person's own endpoint was left out of a history read, which is not "it did not answer". */
   let passedOver = "";
+  /** That endpoint may keep the full history after all: it did not say. */
+  let passedOverUnsure = false;
   if (HISTORY_METHODS.has(method)) {
     // A pinned walk that landed on an endpoint without history restarts on
     // another one (pinnedWalk does that once) instead of reading nothing.
@@ -566,12 +568,14 @@ async function rpc<T>(method: string, params: unknown[], trace?: RpcTrace, pin?:
     // The person's own endpoint is asked how far back it goes before its list
     // is read as a history. Short, or no answer: the public node is read.
     const own = list.find((ep) => ep.id === OWN_ENDPOINT);
-    if (own && (await orGivenUp(keepsFullHistory(own), signal)) !== true) {
+    const full = own ? await orGivenUp(keepsFullHistory(own), signal) : true;
+    if (own && full !== true) {
       if (pin?.ep === own || pin?.ep?.id === OWN_ENDPOINT) {
         throw new NoHistoryPinError(`${own.id} keeps only recent transactions, so this walk restarts on an endpoint that keeps them all`);
       }
       list = list.filter((ep) => ep !== own);
-      passedOver = `${label(own)} was not asked, because it keeps only recent transactions or did not say how far back it goes`;
+      passedOverUnsure = full !== false;
+      passedOver = `${label(own)} was not asked, because it ${passedOverUnsure ? "did not say how far back it goes" : "keeps only recent transactions"}`;
     }
   }
   if (pin) {
@@ -792,7 +796,7 @@ async function rpc<T>(method: string, params: unknown[], trace?: RpcTrace, pin?:
         // No answer about itself is no reason to believe the person's own
         // endpoint about an absence: a partial index says "no such account".
         if (holdsAll === false || (holdsAll === null && ep.id === OWN_ENDPOINT)) {
-          throw new PartialIndexAtEndpoint("does not hold the accounts of every program, and had no such account");
+          throw new PartialIndexAtEndpoint(holdsAll === false ? "does not hold the accounts of every program, and had no such account" : "had no such account, and whether it holds every program's accounts could not be checked just now");
         }
         // publicnode kept about two days of transactions on 2026-12-22 and
         // answers null for anything older, exactly as for a signature that
@@ -949,8 +953,19 @@ async function rpc<T>(method: string, params: unknown[], trace?: RpcTrace, pin?:
     throw new ChainUnavailableError(`no Solana endpoint asked would serve this transaction in a format the request allowed (${problems.join("; ")})`);
   }
   if (endpointsAsked > 0 && methodUnsupported === endpointsAsked) {
-    throw new ChainUnavailableError(
+    // One that was only pausing, or passed over because it did not say how far back it goes, may serve it: then waiting does help.
+    const forGood = pausedHere.size === 0 && !passedOverUnsure;
+    throw new TypedError(
       `none of the Solana RPC endpoints asked serves ${method} (Solana's node software is dropping older reads: Agave 4.5 deprecated them and 5.0 removes them; ${problems.join("; ")}). An update of this server may know a new endpoint. Until then, point SOLANA_RPC_URL at an endpoint that serves it.`,
+      "chain-unavailable",
+      forGood
+        ? {
+            headline: "None of the Solana endpoints asked serves this kind of read.",
+            next: passedOver
+              ? "Waiting will not change that. Your own endpoint (SOLANA_RPC_URL) keeps only recent transactions, so it was not asked; one that keeps the full (archive) history would be used here. A newer version of this server may also know another endpoint."
+              : "Waiting will not change that. A newer version of this server may know another endpoint; until then, set SOLANA_RPC_URL to one that serves it.",
+          }
+        : undefined,
     );
   }
   // Every endpoint asked said it was overloaded: the reason is that, in the
@@ -1185,6 +1200,9 @@ export interface RpcEndpointHealth {
   note: string;
 }
 
+/** The health note of a node that is up and has dropped the one read nearly everything here starts with. */
+export const NO_ACCOUNT_READS = "answers, but no longer serves account reads, which most answers here need; waiting will not change that";
+
 /**
  * Per-endpoint health for the status tool: getHealth and getSlot in one
  * batched request each, so the whole check is one round trip per endpoint.
@@ -1236,6 +1254,8 @@ export async function rpcHealth(timeoutMs = 6_000, signal?: AbortSignal): Promis
         body: JSON.stringify([
           { jsonrpc: "2.0", id: 1, method: "getHealth" },
           { jsonrpc: "2.0", id: 2, method: "getSlot" },
+          // No data, one small account: whether the reads the answers rest on are served at all.
+          { jsonrpc: "2.0", id: 3, method: "getAccountInfo", params: [TOKEN_PROGRAM_ID, { encoding: "base64", dataSlice: { offset: 0, length: 0 } }] },
         ]),
         redirect: "manual",
         signal: combineSignals(timeoutMs, signal),
@@ -1264,7 +1284,7 @@ export async function rpcHealth(timeoutMs = 6_000, signal?: AbortSignal): Promis
           ok: false,
           latencyMs,
           slot: null,
-          note: e instanceof OversizedBodyError ? "answered a two-method health batch with a body over the 4 MB ceiling; refused unread" : "answered, but not with JSON",
+          note: e instanceof OversizedBodyError ? "answered a three-method health batch with a body over the 4 MB ceiling; refused unread" : "answered, but not with JSON",
         });
         continue;
       }
@@ -1274,11 +1294,13 @@ export async function rpcHealth(timeoutMs = 6_000, signal?: AbortSignal): Promis
         out.push({ endpoint: label(ep), ok: false, latencyMs, slot: null, note: "answered, but not with a JSON-RPC batch (shape change or proxy page)" });
         continue;
       }
-      const rows = body as { id?: number; result?: unknown; error?: { message?: string } }[];
+      const rows = body as { id?: number; result?: unknown; error?: { code?: number; message?: string } }[];
       const health = rows.find((r) => r.id === 1);
       const slotRow = rows.find((r) => r.id === 2);
       const slot = typeof slotRow?.result === "number" ? slotRow.result : null;
-      const healthy = health?.result === "ok";
+      // Only "no such method" counts. A rate limit on this one read is an ordinary busy day.
+      const servesReads = rows.find((r) => r.id === 3)?.error?.code !== METHOD_NOT_FOUND;
+      const healthy = health?.result === "ok" && servesReads;
       out.push({
         endpoint: label(ep),
         ok: healthy && slot !== null,
@@ -1290,9 +1312,11 @@ export async function rpcHealth(timeoutMs = 6_000, signal?: AbortSignal): Promis
         // where no error guard would ever see it.
         note: healthy && slot !== null
           ? `healthy at slot ${slot}`
+          : health?.result === "ok" && !servesReads
+            ? NO_ACCOUNT_READS
           : ep.url === process.env.SOLANA_RPC_URL?.trim()
             ? "your SOLANA_RPC_URL answered but did not report itself healthy; provider text withheld"
-            : (upstreamMessage(health?.error?.message) || "answered but did not report itself healthy"),
+            : "answered but did not report itself healthy" + (upstreamMessage(health?.error?.message) ? `: ${upstreamMessage(health?.error?.message)}` : ""),
       });
     } catch (e) {
       out.push({
@@ -1768,6 +1792,8 @@ export interface MintFacts {
   extensions: Map<number, string | null>;
   /** All transfers of it are stopped at this moment. */
   paused: boolean;
+  /** Every new token account for it starts frozen, and a transfer into a frozen account fails. */
+  startsFrozen: boolean;
   /** A transfer fee above zero is set, for now or from a coming epoch. The program rounds a fee up, so on a single unit it is the whole unit. */
   takesFee: boolean;
   /** Who can turn on a transfer fee, or a program every transfer has to pass, where none is set now. */
@@ -1815,7 +1841,7 @@ export function mintFacts(account: { data: string; owner: string; slot?: number 
   if (!isSplTokenProgram(account.owner) || (b.length !== 82 && (b.length < 170 || b[165] !== 1)) || b[45] !== 1) return null;
   const authority = (at: number): string | null => (b.readUInt32LE(at) === 1 ? base58Encode(b.subarray(at + 4, at + 36)) : null);
   const extensions = new Map<number, string | null>();
-  const facts: Pick<MintFacts, "paused" | "takesFee" | "canTurnOn" | "own" | "group" | "holds" | "pointsTo"> = { paused: false, takesFee: false, canTurnOn: { fee: null, hook: null }, own: null, group: null, holds: null, pointsTo: { metadata: null, membership: null } };
+  const facts: Pick<MintFacts, "paused" | "startsFrozen" | "takesFee" | "canTurnOn" | "own" | "group" | "holds" | "pointsTo"> = { paused: false, startsFrozen: false, takesFee: false, canTurnOn: { fee: null, hook: null }, own: null, group: null, holds: null, pointsTo: { metadata: null, membership: null } };
   // Each extension: its number, its length, its data. A permanent delegate and
   // a pause authority are the address itself; a transfer hook is its
   // authority, then its program, and so is a pointer to another account.
@@ -1829,6 +1855,7 @@ export function mintFacts(account: { data: string; owner: string; slot?: number 
     const data = b.subarray(o + 4, o + 4 + length);
     const authorityOf = data.length >= 32 && data.subarray(0, 32).some((x) => x !== 0) ? base58Encode(data.subarray(0, 32)) : null;
     if (kind === 26 && data[32] === 1) facts.paused = true;
+    if (kind === 6 && data[0] === 2) facts.startsFrozen = true;
     // Two authorities, what was withheld, then the present fee and the coming one: epoch, most it takes, rate.
     if (kind === 1 && data.length >= 108) {
       // Once the coming fee's epoch has begun, the one before it is over.

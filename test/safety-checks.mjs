@@ -292,6 +292,41 @@ await check("a pasted private key or phrase reaches no source, no answer and no 
   for (const i of [9, 10, 13, 17]) assert.match(answers[i].text, /recovery phrase/, `call ${i}`);
 });
 
+await check("a key or a phrase behind a huge field, or inside fields sent as text, goes nowhere either", async () => {
+  const key = base58(madeUpKey());
+  const pad = "a".repeat(60_005);
+  const { answers, sent, stderr } = await ask([
+    ["find_listings", { symbol: "okay_bears", traits: JSON.stringify(PHRASE.split(" ").map((value) => ({ traitType: "word", value }))) }],
+    // A field no tool has: it is dropped before the tool runs, and what stood behind it is not.
+    ["get_collection_stats", { explanation: pad, collection: "okay_bears", openseaSlug: key }],
+    ["find_listings", JSON.stringify({ symbol: "okay_bears", traits: PHRASE.split(" ").map((value) => ({ traitType: "word", value })) })],
+    ["get_collection_stats", JSON.stringify({ explanation: pad.slice(0, 20_100), collection: "okay_bears", openseaSlug: key })],
+  ]);
+  assert.ok(!sent.includes(key) && !sent.includes("zebra") && sent.trim() === "", `it was sent to a source: ${sent.split("\n").length - 1} request(s)`);
+  assert.ok(!stderr.includes(key) && !stderr.includes("zebra"), "it is in the log");
+  for (const [i, a] of answers.entries()) {
+    assert.ok(a.isError, `call ${i} was answered`);
+    assert.ok(!a.all.includes(key) && !a.all.includes("zebra"), `call ${i} repeats it`);
+    assert.match(a.text, i % 2 ? /wallet's private key/ : /recovery phrase/, `call ${i}`);
+  }
+  // Control: 32 serials under another name look like a seed until they are read as serials.
+  const serials = Array.from({ length: 32 }, (_, n) => (n * 97 + 41) % 256 || 1);
+  const fine = await ask([["find_in_group", { collections: ["okay_bears"], numbers: serials }], ["get_collection_stats", { explanation: pad, collection: "okay_bears" }]]);
+  for (const [i, a] of fine.answers.entries()) assert.doesNotMatch(a.all, /private key|recovery phrase|make a new wallet/, `control ${i}`);
+  assert.match(fine.sent, /okay_bears/);
+});
+
+await check("a key sent as the name of a field is not written to the log", async () => {
+  const key = base58(madeUpKey());
+  const { answers, stderr } = await ask([["get_collection_stats", { [key]: "x", collection: "okay_bears" }], ["explain_mechanics", { topic: "royalties" }]]);
+  assert.ok(answers[0].isError && !answers[0].all.includes(key));
+  assert.ok(!stderr.includes(key), "the log has the key");
+  const lines = stderr.split("\n").filter((l) => l.startsWith("{")).map((l) => JSON.parse(l));
+  assert.deepEqual(lines.find((l) => l.tool === "get_collection_stats")?.args, [], "the refusal itself is logged");
+  // Control: an ordinary call still logs the names of its fields.
+  assert.deepEqual(lines.find((l) => l.tool === "explain_mechanics")?.args, ["topic"]);
+});
+
 await check("a key in hexadecimal, an API key and a mail address are refused, not sent and not repeated", async () => {
   const seed = randomBytes(32).toString("hex");
   const uuid = randomUUID();

@@ -14,6 +14,11 @@
 // LISTING_TEST_ME gives it a Magic Eden row from the same seller at that price,
 // LISTING_TEST_ITEM (burned or moved) empties the listing, LISTING_TEST_MANY
 // gives the seller that many listings.
+// LISTING_TEST_API=<ended, sol or reserved> has OpenSea's API name that listing as its floor, at
+// 0.2 SOL, which is then its price on the chain too; reserved is the open one kept for one buyer.
+// LISTING_TEST_API_MAKER names another seller for it, as when OpenSea shows another marketplace's
+// listing; LISTING_TEST_API_GROUP=1 files a second collection under the slug and prices it in USDC,
+// and LISTING_TEST_API_GROUP=other files only another collection there.
 import "./endpoint-probes.mjs";
 import dns from "node:dns/promises";
 import fs from "node:fs";
@@ -40,6 +45,16 @@ export const WALLET = "6ggBSZLxX84WS1V2CebW6F2H2MDCTG5swWWNwLrBnrSX";
 export const TENSOR = "TCMPhJdwDryooaGtiocG1u3xcYbRpiJzb283XfCZsDp";
 export const OPENSEA = "7Aru291A64wrTkUDaRv6HqxVBre6ivXWL94cUoCtQF9V";
 const SYSTEM = "11111111111111111111111111111111";
+const API_FLOOR = process.env.LISTING_TEST_API ? OPENSEA_LISTINGS[process.env.LISTING_TEST_API === "reserved" ? "sol" : process.env.LISTING_TEST_API] : null;
+if (API_FLOOR) {
+  let b = Buffer.from(API_FLOOR.data, "base64");
+  if (b[82] !== 0 || b[91] !== 0) throw new Error("this listing is not in SOL, or is kept for one buyer already");
+  b.writeBigUInt64LE(200_000_000n, 74);
+  // An optional address: 1, then its 32 bytes, which move the rest along.
+  if (process.env.LISTING_TEST_API === "reserved") b = Buffer.concat([b.subarray(0, 91), Buffer.of(1), Buffer.alloc(32, 5), b.subarray(92)]).subarray(0, b.length);
+  API_FLOOR.data = b.toString("base64");
+}
+const API_COIN = process.env.LISTING_TEST_API_GROUP ? "USDC" : "SOL";
 const modeAt = (program) => (!process.env.LISTING_TEST_ONLY || process.env.LISTING_TEST_ONLY === program ? (process.env.LISTING_TEST_LISTING ?? "ok") : "ok");
 const holderMode = process.env.LISTING_TEST_HOLDER ?? "listing";
 const all = [...Object.values(saved), ...Object.values(OPENSEA_LISTINGS)];
@@ -131,6 +146,14 @@ globalThis.fetch = async (input, init) => {
       return answer({ context: { slot: 1 }, value: accounts });
     }
     return answer(null);
+  }
+  if (API_FLOOR && new URL(url).hostname === "api.opensea.io") {
+    const at = new URL(url).pathname;
+    if (at.endsWith("/collections/stub-os/stats")) return json({ total: { floor_price: 0.2, floor_price_symbol: API_COIN, volume: 1, volume_symbol: "SOL", sales: 1, num_owners: 5 } });
+    if (at.endsWith("/listings/collection/stub-os/best")) return json({ listings: [{ chain: "solana", asset: { identifier: API_FLOOR.mint }, svm_order: { asset_id: API_FLOOR.mint, maker: process.env.LISTING_TEST_API_MAKER ?? API_FLOOR.seller }, price: { current: { currency: API_COIN, ...(API_COIN === "USDC" ? { decimals: 6, value: "200000" } : { decimals: 9, value: "200000000" }) } }, status: "ACTIVE" }] });
+    if (at.endsWith("/collections/stub-os")) return json({ collection: "stub-os", name: "Stub collection", contracts: [...(process.env.LISTING_TEST_API_GROUP === "other" ? [] : [{ address: COLLECTION, chain: "solana" }]), ...(process.env.LISTING_TEST_API_GROUP ? [{ address: encode(Buffer.alloc(32, 78)), chain: "solana" }] : [])], total_supply: 12, fees: [] });
+    if (at.includes("/floor_prices")) return json({ floor_prices: [] });
+    if (at.endsWith("/holders")) return json({ holders: [] });
   }
   if (process.env.LISTING_TEST_ME && url.includes("/tokens/")) {
     const l = all.find((x) => url.includes(x.mint));

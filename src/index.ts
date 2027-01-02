@@ -554,15 +554,16 @@ function explain(err: unknown, tool = ""): { headline: string; next: string; kin
           return { kind: "upstream-unavailable", headline: "Every Solana endpoint refused the secure (TLS) connection from this machine.", next: "That points at this machine's network (a proxy, firewall or blocked address), not at what you asked. Try another network. On a company network that inspects secure traffic, set NODE_EXTRA_CA_CERTS to the company's certificate file in this server's env settings." };
         }
         // Someone with an endpoint of their own was told to set one.
-        if (/was not asked, because it keeps only recent transactions/.test(msg)) {
+        if (/was not asked, because it (?:keeps only recent transactions|did not say how far back it goes)/.test(msg)) {
           return {
             kind: "upstream-unavailable",
-            headline: "This needs the full history, and the public Solana endpoint that keeps it did not answer just now. Your own endpoint (SOLANA_RPC_URL) was not asked for this part: it keeps only recent transactions, or did not say how far back it goes.",
+            headline: `This needs the full history, and the public Solana endpoint that keeps it did not answer just now. Your own endpoint (SOLANA_RPC_URL) was not asked for this part: it ${/did not say how far back it goes/.test(msg) ? "did not say how far back it goes" : "keeps only recent transactions"}.`,
             next: `Try again in ${chainPauseText()}. An endpoint of your own that keeps full (archive) history would be used here.`,
           };
         }
         if (process.env.SOLANA_RPC_URL?.trim() && /^public Solana RPC is not answering right now/.test(msg)) {
-          return { kind: "upstream-unavailable", headline: `${ownEndpointErrorCode(msg) ? "Your own Solana endpoint (SOLANA_RPC_URL) answered with an error" : "Your own Solana endpoint (SOLANA_RPC_URL) did not answer"}, and the public ones did not answer either.`, next: `Try again in ${chainPauseText()}. If it goes on, look at that endpoint's own dashboard: a used-up plan or a wrong key looks like this. get_source_status asks each endpoint how it is doing.` };
+          const namedNone = !ownEndpointErrorCode(msg) && /your SOLANA_RPC_URL \([^;]* had no such account\b/.test(msg);
+          return { kind: "upstream-unavailable", headline: `${ownEndpointErrorCode(msg) ? "Your own Solana endpoint (SOLANA_RPC_URL) answered with an error" : namedNone ? "Your own Solana endpoint (SOLANA_RPC_URL) named no such account, which could not be double-checked just now" : "Your own Solana endpoint (SOLANA_RPC_URL) did not answer"}, and the public ones did not answer either.`, next: `Try again in ${chainPauseText()}. ${namedNone ? "Some endpoints keep only part of the chain, so its word alone was not taken as final." : "If it goes on, look at that endpoint's own dashboard: a used-up plan or a wrong key looks like this."} get_source_status asks each endpoint how it is doing.` };
         }
         return { kind: "upstream-unavailable", headline: "The public Solana endpoint did not answer just now (their service, not your setup).", next: `Try again in ${chainPauseText()}. For heavy use, set SOLANA_RPC_URL to an RPC of your own; ownership history needs one that keeps transaction history.` };
       case "upstream-unavailable":
@@ -2467,7 +2468,7 @@ registerTool(
         out.onchainNote = `${r.coreCollection} decoded as a Metaplex Core ${acct?.kind ?? "account"}, not a collection, so no supply counters were read from it.`;
       }
     } else if (collectionFound === "unread") {
-      out.onchainNote = "The chain did not answer just now, so the supply and the listings kept there are missing here. That is their service, not your setup: ask again in a minute.";
+      out.onchainNote = "The chain could not be read just now, so the supply and the listings kept there are missing here. That is their service, not your setup. Ask again in a minute; if it stays like this, get_source_status says what the endpoints serve.";
     } else {
       // Silence about supply read as "unknown" or "zero" depending on the
       // reader. Say what was and was not inspected.
@@ -2507,7 +2508,7 @@ registerTool(
       if (f.address === null) return { read: false, why: "no address of this collection could be found from an item listed on Magic Eden" };
       bookFoundBy = f.detail;
       return readBook([f.address], bookStop);
-    }).catch((): BookRead => ({ read: false, why: "the chain did not answer in time" }));
+    }).catch((): BookRead => ({ read: false, why: "the chain could not be read just now" }));
     // Collector Crypt's own marketplace, where most of its listings are.
     const ccCollections = r.coreCollection && CC_LISTED_COLLECTIONS.includes(r.coreCollection) ? [r.coreCollection] : CC_LISTED_COLLECTIONS.includes(collection.trim()) ? [collection.trim()] : r.meSymbol === "collector_crypt" ? CC_CARD_COLLECTIONS : null;
     const ccStop = new AbortController();
@@ -2835,7 +2836,7 @@ registerTool(
         note: (unreadSentence(book) ? `${unreadSentence(book)} The counts are of what was read. ` : "") + "Fixed-price listings held by each marketplace's own program, read from the chain with no key. listed counts what anybody can buy now; restricted ones are reserved or need another signature; ended ones cannot be bought. Tensor's pools and bids are not included" + (older ? ". Who holds each item is the asset index's word, up to five minutes old, so a listing made since then may be missing." : ", and whether an item is frozen was not checked."),
       };
     } else if (!bookRead.read) {
-      out.chainListings = { note: `Tensor's and OpenSea's listings were not read: ${bookRead.why}.${bookRead.why === BOOK_TOO_LARGE ? " get_asset shows one item's listing." : / in time$/.test(bookRead.why) ? " What was read is kept for a few minutes, so asking again is quicker." : ""}` };
+      out.chainListings = { note: `Tensor's and OpenSea's listings were not read: ${bookRead.why}.${bookRead.why === BOOK_TOO_LARGE ? " get_asset shows one item's listing." : / (in time|just now)$/.test(bookRead.why) ? " What was read is kept for a few minutes, so asking again is quicker." : ""}` };
     }
     // It only adds to the answer, which is ready now: two seconds more. The newer
     // collection has little else to read, so its scan gets six from its own start.
@@ -2888,6 +2889,8 @@ registerTool(
       });
     }
     const osBlock = out.opensea as { floor?: number | null; floorCurrency?: string | null; stale?: boolean; onchainCollection?: string | null; onchainCollections?: unknown[] } | undefined;
+    /** Why the listing behind OpenSea's floor can no longer be bought, when the chain shows that. */
+    let osOver: string | null = null;
     let osQuote: FloorQuote | null =
       osBlock && typeof osBlock.floor === "number" && osBlock.floor > 0 && osBlock.floorCurrency
         ? // OpenSea's stats name the floor's currency by symbol alone, and its
@@ -2904,7 +2907,16 @@ registerTool(
     if (osQuote && slug && osBestListing && !osBestListing.stale && osBestListing.price !== null && Math.abs(osBestListing.price - osQuote.value) < 1e-9 && osBestListing.currency === osQuote.currency) {
       const [c] = await custodyOfListings([{ mint: osBestListing.mint, seller: osBestListing.maker }], { venue: "opensea", explainOwners: 1 });
       osQuote = { ...osQuote, listing: { mint: osBestListing.mint, maker: osBestListing.maker }, listingCustody: c!.state };
-      (out.opensea as Record<string, unknown>).floorListing = { mint: osBestListing.mint, maker: osBestListing.maker, custody: c!.state, why: c!.why };
+      // An ended listing keeps its item in the same account until it is withdrawn, so the account itself is read.
+      // Who holds an older or compressed item is not settled by the check above, but the address of its OpenSea
+      // listing follows from the item alone. Such a listing counts only when it is the same seller's: the one
+      // OpenSea names can be another marketplace's, which OpenSea shows too.
+      const inOpenSea = c!.state === "backed" && c!.heldBy === "opensea-listing-account";
+      const read = inOpenSea || c!.state === "not-checked" ? await readListing("opensea", osBestListing.mint, AbortSignal.timeout(5_000)).catch(() => "unread" as const) : null;
+      const there = inOpenSea || (read !== null && read !== "unread" && read.seller === osBestListing.maker) ? read : null;
+      if (there !== null && there !== "unread" && (there.expired || there.reservedFor !== null)) osOver = there.expired ? `ended on ${there.expiresAt}` : "is kept for one buyer";
+      const why = osOver ? `the item is still in its OpenSea listing account, but that listing ${osOver}, so ${osOver.startsWith("ended") ? "nobody" : "nobody else"} can buy it` : there === "unread" ? "the item sits in an OpenSea listing account; whether that listing is still open could not be read just now" : c!.why;
+      (out.opensea as Record<string, unknown>).floorListing = { mint: osBestListing.mint, maker: osBestListing.maker, custody: osOver ? "listing-over" : c!.state, why };
     }
     // A slug names an OpenSea collection. Nothing about it proves that is
     // THIS collection, and a caller can pass any slug: one that resolved to
@@ -3006,7 +3018,7 @@ registerTool(
       else notRead.push(`${said}, so a cheaper one may be there.`);
     }
     if (!bookRead.read) {
-      const missing = osBlock && typeof osBlock.floor === "number" ? "Tensor's listings were" : "Tensor's and OpenSea's listings were";
+      const missing = osBlock && typeof osBlock.floor === "number" && !osOver ? "Tensor's listings were" : "Tensor's and OpenSea's listings were";
       notRead.push(
         `${missing} not read (${bookRead.why}), so a cheaper one may be there.`,
       );
@@ -3015,7 +3027,9 @@ registerTool(
     // The collection's own royalty record: what a buyer adds to a seller's price.
     const compare = { royaltyPct: bookRead.read ? bookRead.royaltyPct : collectionRead?.data ? collectionRoyaltyPct(collectionRead.data) : null, ...(bookRead.read && bookRead.royaltyWhy ? { royaltyWhy: bookRead.royaltyWhy } : {}), notRead: bookGap ? [...notRead, bookGap] : notRead };
     const rankable = !identity || identity.verdict === "verified" || identity.verdict === "verified-by-source";
-    const osRanked = osQuote && rankable ? osQuote : null;
+    const osRanked = osQuote && rankable && !osOver ? osQuote : null;
+    const setAside = osQuote && osOver ? `OpenSea's API gives a floor of ${osQuote.value} ${osQuote.currency}, and the chain shows that this listing ${osOver}. It is not compared.${rankable ? "" : ` ${identity!.note}`}` : "";
+    if (setAside) extra.push(setAside);
     if (book) {
       const added = withBookQuotes(quotes, osRanked, book);
       quotes.splice(0, quotes.length, ...added.quotes);
@@ -3040,7 +3054,8 @@ registerTool(
     }
     if (ccBlock) extra.push("Collector Crypt's own marketplace prices in USDC, so it is in collectorCryptMarket and not in this comparison.");
     if (quotes.length > 0 || osQuote) {
-      out.reconciliation = osQuote && !rankable && identity ? { ...withUnrankedQuote(quotes, osQuote, identity, extra, compare), identity } : reconcileFloors(quotes, extra, compare);
+      // A listing that is over is not set beside the others in any currency, whatever its slug stands for.
+      out.reconciliation = osQuote && !osOver && !rankable && identity ? { ...withUnrankedQuote(quotes, osQuote, identity, extra, compare), identity } : { ...reconcileFloors(quotes, extra, setAside ? { ...compare, setAside } : compare), ...(osOver && !rankable ? { identity } : {}) };
     }
     out.readThis = NOT_ADVICE;
     const colLabel =
@@ -3055,7 +3070,7 @@ registerTool(
     if (oc && typeof oc.currentSize === "number" && typeof oc.numMinted === "number") {
       summaryParts.push(`on-chain supply ${oc.currentSize} current / ${oc.numMinted} minted`);
     } else {
-      summaryParts.push(older && book ? `${book.itemsRead + book.notReturned} items by the asset index` : "no on-chain supply record");
+      summaryParts.push(older && book ? `${book.itemsRead + book.notReturned} items by the asset index` : collectionFound === "unread" ? "its on-chain supply could not be read just now" : "no on-chain supply record");
     }
     if (mk) {
       // The floor the chain check settled on, or the venue's own figure named as
@@ -3084,7 +3099,7 @@ registerTool(
     }
     if (osSum && typeof osSum.floor === "number" && osSum.floorCurrency) {
       const idTag = osSum.identity?.verdict && osSum.identity.verdict !== "verified" && osSum.identity.verdict !== "verified-by-source" ? ` (${osSum.identity.verdict})` : "";
-      summaryParts.push(`OpenSea ${osSum.floor} ${osSum.floorCurrency} floor${idTag}`);
+      summaryParts.push(`OpenSea ${osSum.floor} ${osSum.floorCurrency} floor${idTag}${osOver ? ` (its listing ${osOver})` : ""}`);
     }
     if (book) {
       for (const v of VENUE_KEYS) {
@@ -4431,11 +4446,13 @@ registerTool(
       ? { ...cleanedCard, vault: null, status: null, burnedNote: "The token has zero supply, so vault and status are left out: the traits that remain describe the card as last written, not where it is now." }
       : cleanedCard;
     const itemCollection = inCollection ?? shownCollection ?? null;
-    const bait = baitWarning(
-      { name: itemLabel === mint ? null : itemLabel, description: indexed?.description ?? null, compressed: indexed?.compressed ?? null, collection: itemCollection, collectionVerified: inCollection !== null || (collectionProof ?? indexed?.collectionVerified) === true },
+    const baitIn = (name: string | null) => baitWarning(
+      { name, description: indexed?.description ?? null, compressed: indexed?.compressed ?? null, collection: itemCollection, collectionVerified: inCollection !== null || (collectionProof ?? indexed?.collectionVerified) === true },
       // Anybody can write a known collection's address into an item, so it counts only once proven.
       itemCollection !== null && registryByAddress(itemCollection) !== undefined && (inCollection !== null || (collectionProof ?? indexed?.collectionVerified) === true),
     );
+    // The name in the item's own file is shown as well, and bait can stand there alone.
+    const bait = baitIn(itemLabel === mint ? null : itemLabel) ?? (metadataFallback?.name ? baitIn(metadataFallback.name) : undefined);
     // The item names a well-known collection, and that collection has not signed for it: "Mad Lads #786" stood at 77 SOL with only a nested field to say so.
     const claimed = named && !named.verified ? registryByAddress(named.key) : named === null && indexed?.collectionVerified === false && indexed.collection ? registryByAddress(indexed.collection) : undefined;
     const notAMember = claimed && !gone ? `This item names ${claimed.name} as its collection, and that collection has NOT verified it: treat it as a copy, whatever its name and picture say, unless the project's official page lists this exact address.` : undefined;
@@ -6593,8 +6610,6 @@ registerTool(
 
     let listings = first!;
     const elsewhereAsked = elsewhereFrom(listings.listings);
-    const attrsRes = await attrsPromise;
-    const attrs = attrsRes.ok ? attrsRes.value : null;
     // The marketplace filtered the book; each returned row is checked against
     // the filter anyway, and a row whose own metadata contradicts it is
     // dropped and counted rather than presented under the filter it fails.
@@ -6650,6 +6665,9 @@ registerTool(
       alive = await judgeRows();
       await takePassedOver();
     }
+    // Waited for only here: nothing above needs it, and it can take ten seconds.
+    const attrsRes = await attrsPromise;
+    const attrs = attrsRes.ok ? attrsRes.value : null;
     const searchTruncated = stopReason !== "end";
     const checkedRows = traitCheck.rows.map((l) => ({ l, c: judged.get(l)! }));
     const liveRows = checkedRows.filter(({ c }) => c.state !== "not-backed");
@@ -7720,7 +7738,8 @@ function secretRefusal(args: unknown, tool: string): ToolResult | null {
   } catch (e) {
     if (!(e instanceof WalletSecretError)) throw e;
     const { headline, next } = e.wording!;
-    logCall(TOOL_NAMES.has(tool) ? tool : "a tool", args, Math.round(performance.now() - started), { ok: false, kind: e.kind });
+    // Not even the field names: a key can stand where a name does.
+    logCall(TOOL_NAMES.has(tool) ? tool : "a tool", null, Math.round(performance.now() - started), { ok: false, kind: e.kind });
     return { content: [{ type: "text", text: `${headline} ${next}` }], structuredContent: { error: e.kind, message: headline, next, detail: e.message }, isError: true };
   }
 }
@@ -7743,14 +7762,19 @@ function tolerateMissingPromptArguments(transport: StdioServerTransport): void {
     const m = message as unknown as { id?: unknown; method?: unknown; params?: { name?: unknown; arguments?: unknown } };
     if (m.method === "prompts/get" && m.params && m.params.arguments === undefined) m.params.arguments = {};
     if (m.method === "tools/call") {
-      const refusal = secretRefusal(m.params?.arguments, typeof m.params?.name === "string" ? m.params.name : "a tool");
-      if (refusal) {
-        if (m.id !== undefined) transport.send({ jsonrpc: "2.0", id: m.id, result: refusal } as unknown as JSONRPCMessage).catch(() => undefined);
-        return;
-      }
+      const tool = typeof m.params?.name === "string" ? m.params.name : "a tool";
+      const refused = (args: unknown): boolean => {
+        const refusal = secretRefusal(args, tool);
+        if (refusal && m.id !== undefined) transport.send({ jsonrpc: "2.0", id: m.id, result: refusal } as unknown as JSONRPCMessage).catch(() => undefined);
+        return refusal !== null;
+      };
+      if (refused(m.params?.arguments)) return;
       const takes = typeof m.params?.name === "string" ? takesOf(m.params.name) : null;
       if (takes && m.params) {
         const { args, unused } = settle(m.params.arguments, takes);
+        // Looked at again as the tool will get them: fields sent as text are
+        // open now, and a huge field that hid the rest is gone.
+        if (refused(args)) return;
         m.params.arguments = args;
         const note = unusedNote(unused, takes);
         if (note !== null && (typeof m.id === "string" || typeof m.id === "number")) unusedBy.set(m.id, note);

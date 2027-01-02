@@ -567,11 +567,13 @@ async function olderOwnership(mint: string, wallet: string, claim: string): Prom
   const say = (verdict: VerificationResult["verdict"], explanation: string, caveats: string[] = []) => ({ ...base, verdict, explanation, evidence, caveats });
   const MAGIC_EDEN_SAYS = ["get_asset shows whom Magic Eden's own record names as the seller."];
   if (item?.standard === "fungible") return say("unverifiable", `${mint} is a token many wallets can hold, not a single item, so it has no one owner to check.`);
-  if (item?.burnt || item?.zeroSupply) return say("contradicted", `Contradicted: the asset index records this item as burned, so nobody owns it now.`);
+  // A wallet that holds the unit settles it: the index has an old or wrong record then.
+  const burned = Boolean(item?.burnt || item?.zeroSupply);
+  if (burned && holds !== true) return say("contradicted", `Contradicted: the asset index records this item as burned, so nobody owns it now.`);
   if (holds !== true) {
     // The index is minutes behind at times, and the seller of a fresh listing was told the item is not theirs.
     const listed = await sellerThere(mint, wallet, { tokens: item?.compressed !== true });
-    if (listed) return say(listed.verdict, listed.explanation);
+    if (listed) return say(listed.verdict, listed.explanation, listed.caveats);
   }
   if (item?.compressed && indexed === sol.MAGIC_EDEN_COMPRESSED_ESCROW)
     return say(
@@ -588,7 +590,7 @@ async function olderOwnership(mint: string, wallet: string, claim: string): Prom
     );
   if (holds === true)
     return item
-      ? say("confirmed", `Confirmed: a token account of ${wallet} holds this item right now.`, ["An item that is staked or listed can stay in its owner's wallet while locked, so holding it is not proof that it can be moved. get_asset shows its lock."])
+      ? say("confirmed", `Confirmed: a token account of ${wallet} holds this item right now.`, ["An item that is staked or listed can stay in its owner's wallet while locked, so holding it is not proof that it can be moved. get_asset shows its lock.", ...(burned ? ["The asset index records this item as burned. The wallet's own token account, read now, holds it, so that record is wrong or out of date."] : [])])
       : say("unverifiable", `A token account of ${wallet} holds this token right now. Whether it is a single item rather than a token many wallets hold could not be read just now.`);
   if (holds === false) {
     const other = indexed && indexed !== wallet && sol.isOnEd25519Curve(indexed) ? indexed : null;
@@ -597,9 +599,8 @@ async function olderOwnership(mint: string, wallet: string, claim: string): Prom
     const listedBy = atMagicEden ? await me.sellerInEscrow(mint, AbortSignal.timeout(8_000)) : null;
     if (listedBy) return say("unverifiable", `${listedBy === wallet ? `Most likely yes: the item is in Magic Eden's escrow account, where a listing keeps an item until it sells, and Magic Eden's own record names ${wallet} as its seller. It stays theirs until then.` : `Most likely not: the item is in Magic Eden's escrow account, where a listing keeps an item until it sells, and Magic Eden's own record names another wallet, ${listedBy}, as its seller.`} The escrow account does not name the seller, so this rests on Magic Eden's word.`, MAGIC_EDEN_SAYS);
     if (atMagicEden) return say("unverifiable", `No token account of ${wallet} holds this item right now: it is in Magic Eden's escrow account, where a listing keeps an item until it sells. That account does not name the seller, so whether ${wallet} listed it, and so still owns it, cannot be told from the chain.`, MAGIC_EDEN_SAYS);
-    // The index is minutes behind at times, so its word counts only once the item is known not to have been listed since.
-    if (other && otherHolds === null && atMagicEden === false) return say("contradicted", `Contradicted: no token account of ${wallet} holds this item right now, and the asset index names ${other} as its owner.`);
-    if (other && otherHolds === null) return say("unverifiable", `No token account of ${wallet} holds this item right now. The asset index names ${other} as its owner, which can be minutes old, and whether the item was listed since could not be read just now.`, ["Ask again in a minute."]);
+    // The index is minutes behind at times, and a stake or a loan keeps an item for its owner, so its word alone contradicts nobody.
+    if (other && otherHolds === null) return say("unverifiable", `No token account of ${wallet} holds this item right now. The asset index names ${other} as its owner, which can be minutes old, and whether ${other} still holds it could not be read just now.`, ["Ask again in a minute."]);
     if (!item) return say("unverifiable", `No token account of ${wallet} holds ${mint} right now, so it is not in that wallet. Who does hold it, and whether a marketplace or another program holds it for this wallet, could not be read just now.`, ["Ask again in a minute."]);
     if (indexed && indexed !== wallet && !other) {
       return say("unverifiable", `No token account of ${wallet} holds this item right now. The asset index names ${indexed}, an account only a program can sign for, which can be a marketplace, a staking or a lending program holding it for somebody. Whether that is ${wallet} cannot be told from here.`);
@@ -619,17 +620,20 @@ async function olderOwnership(mint: string, wallet: string, claim: string): Prom
  * seller that listing names. `holder` is the item's holder where the chain names
  * one; `tokens` asks the listing's own token accounts instead.
  */
-async function sellerThere(mint: string, wallet: string, known: { holder?: string; tokens?: boolean }): Promise<{ verdict: "confirmed" | "contradicted"; explanation: string } | null> {
+async function sellerThere(mint: string, wallet: string, known: { holder?: string; tokens?: boolean }): Promise<{ verdict: "confirmed" | "contradicted"; explanation: string; caveats?: string[] } | null> {
   const venues = VENUE_KEYS.filter((venue) => !known.holder || listingAddress(venue, mint) === known.holder);
   const read = await Promise.all(venues.map((venue) => readListing(venue, mint).catch(() => null)));
   for (const [n, venue] of venues.entries()) {
     const l = read[n];
+    if (!l) continue;
     // The marketplace closes the account when it lets the item go, and its own token account says so too.
-    if (!l || (known.tokens && (await sol.walletHoldsMint(l.account, mint)) === false)) continue;
+    const holds = known.tokens ? await sol.walletHoldsMint(l.account, mint) : true;
+    if (holds === false) continue;
     const name = LISTING_VENUES[venue].name;
+    const caveats = holds === null ? [`The listing's own token account could not be read just now. This rests on the ${name} listing still being open: ${name}'s program closes it when the item leaves.`] : undefined;
     return l.seller === wallet
-      ? { verdict: "confirmed", explanation: `Confirmed: ${wallet} is the seller of the ${name} listing that holds this item right now. The item is theirs until it sells, and comes back to them if they withdraw it.` }
-      : { verdict: "contradicted", explanation: `Contradicted: the item is held by a ${name} listing whose seller is ${l.seller}, not ${wallet}.` };
+      ? { verdict: "confirmed", explanation: `Confirmed: ${wallet} is the seller of the ${name} listing that holds this item right now. The item is theirs until it sells, and comes back to them if they withdraw it.`, ...(caveats ? { caveats } : {}) }
+      : { verdict: "contradicted", explanation: `Contradicted: the item is held by a ${name} listing whose seller is ${l.seller}, not ${wallet}.`, ...(caveats ? { caveats } : {}) };
   }
   return null;
 }

@@ -241,6 +241,15 @@ Items and addresses
 
 Older NFTs
 
+- A Magic Eden listing of an item still in the seller's wallet counts as confirmed only
+  when Magic Eden is the one approved to hand it over.
+- A seller paid in two currencies is shown with both. Only one was named, and it could be
+  a crumb beside the real payment. Less than about a cent is no longer taken for a sale.
+- An ownership answer that rests on a listing says when one of the reads behind it
+  failed. The owner an index names no longer contradicts a claim by itself, and its word
+  that an item was burned no longer overrules a wallet that holds it.
+- An item that starts frozen for every new holder says so, and says it first when nobody
+  can unfreeze it. One in a program's account whose lock could not be read says that.
 - The holder in a history comes from the wallets' own token accounts. When the
   newest transaction and the chain disagree, nobody is named instead of the wrong
   wallet. A move for a price, a private sale and a failed read are told apart.
@@ -385,6 +394,9 @@ Listings
 
 Pasted secrets
 
+- A recovery phrase or key is also looked for after a question's fields have been put in
+  order, which catches one sent as text inside another field or behind a very long one.
+  Field names a tool does not know are not written to the log.
 - An address that a sentence calls a key, a password or a recovery phrase ("pk: ...",
   "my phantom pass is ...", in some 25 languages) is not sent and not repeated until it
   is asked alone. "I lost my password, my wallet is ..." is looked up.
@@ -424,6 +436,8 @@ Busy sources
 
 Floors
 
+- An OpenSea floor whose listing has ended or is kept for one buyer is not ranked
+  against the others, and the answer says why. That goes for older and compressed items too.
 - Listings of Token Metadata and programmable NFTs are now checked against
   the chain, not only Metaplex Core items: the token account a Magic Eden
   order or pool listing names is read at "confirmed" (one batched call for up
@@ -512,6 +526,15 @@ Prices compared like for like
 
 When a source is slow, down or has changed
 
+- When no Solana node asked offers a lookup any more, most answers say that waiting will not
+  help and what will. Before, they said to try again in a minute. The source check looks for
+  this too.
+- A collection whose supply could not be read is no longer told as having "no on-chain
+  supply record".
+- The file behind an item's name and picture gets only what is left of the time for the
+  question.
+- A search for listings no longer waits for a slow trait list before it checks the
+  listings on the chain.
 - An answer comes within 50 seconds, with what is ready, and names what was
   not read. One silent marketplace used to hold it for up to three minutes, and
   most apps stop listening after one.

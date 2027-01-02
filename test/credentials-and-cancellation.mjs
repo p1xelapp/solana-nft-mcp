@@ -214,7 +214,7 @@ const serverEnvBase = () => {
   const pad = "x".repeat(4 * 1024 * 1024 + 1024);
   globalThis.fetch = async (url) => {
     const custom = String(url).includes("health-mock.invalid");
-    return json([{ id: 1, result: "ok", ...(custom ? { pad } : {}) }, { id: 2, result: 123 }]);
+    return json([{ id: 1, result: "ok", ...(custom ? { pad } : {}) }, { id: 2, result: 123 }, { id: 3, result: { context: { slot: 123 }, value: null } }]);
   };
   const health = await sol.rpcHealth(2_000);
   const custom = health.find((h) => h.endpoint.startsWith("your SOLANA_RPC_URL"));
@@ -413,7 +413,7 @@ const serverEnvBase = () => {
     starts++;
     await new Promise((r) => setTimeout(r, 15));
     if (init?.signal?.aborted) throw new Error("aborted");
-    return json([{ id: 1, result: "ok" }, { id: 2, result: 123 }]);
+    return json([{ id: 1, result: "ok" }, { id: 2, result: 123 }, { id: 3, result: { context: { slot: 123 }, value: null } }]);
   };
   const request = new AbortController();
   const pending = runWithSignal(request.signal, () => sol.rpcHealth(500));

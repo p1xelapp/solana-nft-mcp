@@ -94,7 +94,7 @@ export async function searchElsewhere(collections: readonly string[], opts: { fi
       readAt: book.readAt,
     };
   } catch {
-    return { read: false, why: "the chain did not answer in time" };
+    return { read: false, why: "the chain could not be read just now" };
   }
 }
 

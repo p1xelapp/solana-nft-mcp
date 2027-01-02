@@ -124,6 +124,7 @@ const realFetch = globalThis.fetch;
       return json([
         { jsonrpc: "2.0", id: 1, result: "ok" },
         { jsonrpc: "2.0", id: 2, result: fx.slot },
+        { jsonrpc: "2.0", id: 3, result: { context: { slot: fx.slot }, value: null } },
       ]);
     }
     const assetFx = JSON.parse(fs.readFileSync(path.join(here, "fixtures", "candy-oracle-2026-11-08.json"), "utf8")).asset;

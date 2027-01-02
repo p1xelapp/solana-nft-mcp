@@ -273,7 +273,7 @@ check("a collection too large, not read, or with unreadable listings says so", a
   const big = await call("get_collection_stats", { collection: COLLECTION }, { LISTING_TEST_SIZE: "37001" });
   assert.match(big.chainListings.note, /not read: this collection is too large to read them all from the chain/);
   const down = await call("get_collection_stats", { collection: COLLECTION }, { LISTING_TEST_LISTING: "busy", LISTING_TEST_ONLY: "CoREENxT6tW1HoK8ypY1SxRMZTcVPm7R94rH4PZNhX7d" });
-  assert.match(down.chainListings.note, /were not read: the chain did not answer in time/);
+  assert.match(down.chainListings.note, /were not read: the chain could not be read just now/);
   const junk = await call("get_collection_stats", { collection: COLLECTION }, { LISTING_TEST_LISTING: "junk", LISTING_TEST_ONLY: OPENSEA });
   assert.deepEqual([junk.chainListings.opensea.listed, junk.chainListings.unread, junk.chainListings.tensor.listed], [0, 5, 3]);
   assert.match(junk.reconciliation.verdict, /5 account\(s\) that hold items of this collection could not be read just now, so a cheaper/);
@@ -318,6 +318,78 @@ check("an ended OpenSea listing is not called listed now", async () => {
   const d = await call("get_asset", { mint: O.ended.mint }, { LISTING_TEST_CORE: "1", LISTING_TEST_ME: "10" });
   assert.match(d.market.staleMarketRow.sentence, /OpenSea listing account \(\w+\), where its listing has ended/);
   assert.doesNotMatch(JSON.stringify(d), /it is listed on OpenSea now/);
+});
+
+check("OpenSea's floor is not compared when the chain shows that its listing is over", async () => {
+  const stats = (env) => call("get_collection_stats", { collection: COLLECTION, openseaSlug: "stub-os" }, { OPENSEA_API_KEY: ["made", "up", "for", "this", "test"].join("-"), LISTING_TEST_CORE: "1", ...env });
+  // An ended listing keeps its item in the same account until the seller takes it back.
+  for (const [which, next, why] of [["ended", 0.27, /ended on 20\d\d-/], ["reserved", 2.082, /is kept for one buyer/]]) {
+    const d = await stats({ LISTING_TEST_API: which });
+    assert.equal(d.opensea.floor, 0.2, which);
+    assert.deepEqual([d.reconciliation.cheapest.source, d.reconciliation.cheapest.value], ["opensea-onchain", next], `${which}: ${d.reconciliation.verdict}`);
+    assert.ok(!d.reconciliation.floors.some((q) => q.source === "opensea"), which);
+    assert.equal(d.opensea.floorListing.custody, "listing-over");
+    assert.match(d.opensea.floorListing.why, why);
+    assert.match(d.summary, new RegExp(`OpenSea 0\\.2 SOL floor \\(its listing ${why.source}`));
+    // The seller still has it, so nothing says otherwise.
+    assert.doesNotMatch(JSON.stringify(d.reconciliation), /no longer held by its seller/);
+  }
+  // Too big to scan: OpenSea's floor is out and nothing took its place, and the verdict says that.
+  for (const which of ["ended", "reserved"]) {
+    const big = (await stats({ LISTING_TEST_API: which, LISTING_TEST_SIZE: "37001" })).reconciliation;
+    assert.equal(big.cheapest, undefined);
+    assert.match(big.verdict, /^No floor is left to compare\. OpenSea's API gives a floor of 0\.2 SOL/, which);
+    assert.match(big.verdict, /Tensor's and OpenSea's listings were not read/);
+    assert.doesNotMatch(big.verdict, /No marketplace returned a floor/);
+  }
+  // Controls: one that is still open stays the cheapest, and so does one that could not be read, which is said.
+  const open = await stats({ LISTING_TEST_API: "sol" });
+  assert.deepEqual([open.reconciliation.cheapest.source, open.reconciliation.cheapest.value, open.opensea.floorListing.custody], ["opensea", 0.2, "backed"]);
+  assert.doesNotMatch(open.opensea.floorListing.why, /could not be read/);
+  const unread = await stats({ LISTING_TEST_API: "sol", LISTING_TEST_LISTING: "busy", LISTING_TEST_ONLY: OPENSEA });
+  assert.deepEqual([unread.reconciliation.cheapest.source, unread.reconciliation.cheapest.value], ["opensea", 0.2]);
+  assert.match(unread.opensea.floorListing.why, /whether that listing is still open could not be read just now/);
+});
+
+check("OpenSea's floor on an older or compressed item is held against its own listing account too", async () => {
+  const stats = (env) => call("get_collection_stats", { collection: COLLECTION, openseaSlug: "stub-os" }, { OPENSEA_API_KEY: ["made", "up", "for", "this", "test"].join("-"), ...env });
+  for (const [which, next, why] of [["ended", 0.27, /ended on 20\d\d-/], ["reserved", 2.082, /is kept for one buyer/]]) {
+    const d = await stats({ LISTING_TEST_API: which });
+    assert.deepEqual([d.reconciliation.cheapest.source, d.reconciliation.cheapest.value], ["opensea-onchain", next], `${which}: ${d.reconciliation.verdict}`);
+    assert.equal(d.opensea.floorListing.custody, "listing-over");
+    assert.match(d.opensea.floorListing.why, why);
+  }
+  // Controls: one still open, one whose account could not be read, and another seller's, which that account says nothing about.
+  for (const env of [{ LISTING_TEST_API: "sol" }, { LISTING_TEST_API: "ended", LISTING_TEST_LISTING: "busy", LISTING_TEST_ONLY: OPENSEA }, { LISTING_TEST_API: "ended", LISTING_TEST_API_MAKER: WALLET }]) {
+    const d = await stats(env);
+    assert.deepEqual([d.reconciliation.cheapest.source, d.reconciliation.cheapest.value, d.opensea.floorListing.custody], ["opensea", 0.2, "not-checked"], `${JSON.stringify(env)}: ${d.reconciliation.verdict}`);
+  }
+});
+
+check("a listing that is over does not stop the others from being compared, in another currency or under a shared slug", async () => {
+  const stats = (which) => call("get_collection_stats", { collection: COLLECTION, openseaSlug: "stub-os" }, { OPENSEA_API_KEY: ["made", "up", "for", "this", "test"].join("-"), LISTING_TEST_CORE: "1", LISTING_TEST_API_GROUP: "1", LISTING_TEST_API: which });
+  const over = await stats("ended");
+  assert.equal(over.opensea.identity.verdict, "group");
+  assert.equal(over.reconciliation.comparable, true, over.reconciliation.verdict);
+  assert.deepEqual([over.reconciliation.cheapest.source, over.reconciliation.cheapest.value], ["opensea-onchain", 0.27]);
+  assert.match(over.reconciliation.caveats.join(" "), /floor of 0\.2 USDC, and the chain shows that this listing ended on/);
+  // What the slug stands for is still said, where the comparison is read.
+  assert.equal(over.reconciliation.identity.verdict, "group");
+  assert.match(over.reconciliation.caveats.join(" "), /files 2 Solana contracts under the slug/);
+  for (const size of ["12", "37001"]) {
+    const other = (await call("get_collection_stats", { collection: COLLECTION, openseaSlug: "stub-os" }, { OPENSEA_API_KEY: ["made", "up", "for", "this", "test"].join("-"), LISTING_TEST_CORE: "1", LISTING_TEST_API_GROUP: "other", LISTING_TEST_API: "ended", LISTING_TEST_SIZE: size })).reconciliation;
+    assert.equal(other.identity.verdict, "conflict", size);
+    assert.match(size === "12" ? other.caveats.join(" ") : other.verdict, /It is not compared\. OpenSea's record of the slug "stub-os" names on-chain collection \w+, which is not/, size);
+  }
+  // Control: open, so the two currencies are still not ranked against each other.
+  const open = await stats("sol");
+  assert.equal(open.reconciliation.comparable, false);
+  assert.match(open.reconciliation.verdict, /different currencies/);
+});
+
+check("with one floor left, the one that was set aside is still named", () => {
+  const r = reconcile.reconcileFloors([{ source: "tensor", value: 14, currency: "SOL", priceIs: "seller-ask", stale: false }], [], { setAside: "OpenSea's floor is over." });
+  assert.match(r.verdict, /^OpenSea's floor is over\. Only tensor returned a floor that can be compared \(14 SOL\)/);
 });
 
 const listing = (venue, price, currency = "SOL") => ({ venue, price, currency, amountRaw: String((price ?? 1) * 1e9), mint: `item-${venue}-${price}`, seller: "s" });

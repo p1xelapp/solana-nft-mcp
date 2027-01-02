@@ -95,7 +95,8 @@ function asset(id, { supply, owner, name, attributes }) {
 }
 
 // The card's own metadata file, with the insured value lowered since the index
-// copied it. CC_TEST_FILE switches it off or makes it describe another card.
+// copied it. CC_TEST_FILE switches it off or makes it describe another card;
+// CC_TEST_FILE_NAME gives it another name.
 dns.lookup = async () => [{ address: "93.184.216.34", family: 4 }];
 const fileMode = process.env.CC_TEST_FILE ?? "ok";
 const fileTraits = traits.map((t) => (t.trait_type === "Insured Value" ? { ...t, value: "6" } : fileMode === "other-card" && t.trait_type === "Grading ID" ? { ...t, value: "11111111" } : t));
@@ -221,6 +222,6 @@ globalThis.fetch = async (input, init) => {
     if (fileMode === "down") return json({}, 503);
     return new Headers(init?.headers).get("accept")?.includes("json") ? json({ body: "Redirecting" }, 302) : new Response(null, { status: 302, headers: { location: "//itemsubdomain.arweave.net/x" } });
   }
-  if (new URL(url).hostname === "itemsubdomain.arweave.net") return json({ name: "Card", attributes: fileTraits });
+  if (new URL(url).hostname === "itemsubdomain.arweave.net") return json({ name: process.env.CC_TEST_FILE_NAME ?? "Card", attributes: fileTraits });
   return new Response("blocked offline", { status: 503 });
 };

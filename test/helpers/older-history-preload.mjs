@@ -18,6 +18,7 @@ const ESCROW = "1BWutmTvYPwDtmw9abTkS4Ssr8no61spGAvW1X6NDix";
 const SMALL_ESCROW = "2aSJBUGpWWUZty3dafov1Z8Edw3YPA6Z1e2X3aqXu27i";
 const [M2, M3, TENSOR, OPENSEA] = ["M2mx93ekt1fmXSVkTrUL9xVFHkmME8HTUi5Cyc5aF7K", "M3mxk5W2tt27WGT7THox7PmgRDp4m6NEhL5xvxrBfS1", "TCMPhJdwDryooaGtiocG1u3xcYbRpiJzb283XfCZsDp", "7Aru291A64wrTkUDaRv6HqxVBre6ivXWL94cUoCtQF9V"];
 const USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
+const WRAPPED_SOL = "So11111111111111111111111111111111111111112";
 const TOKEN = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
 const BUBBLEGUM = "BGUMAp9Gq7iTEuizy4pqaxsTyUCBK68MDfK752saRPUY";
 const NOOP = "noopb9bkMVfRPU8AsbpTUg8AQkHtKwMYZiFUjNRtMmV";
@@ -32,14 +33,14 @@ const DAY = 86_400;
 let clock = 1_750_000_000;
 /** The slot an account is read at; a transaction added while it stands higher than 100 is newer than what was read before. */
 export const chain = { slot: 100 };
-/** Adds a transaction to an item's list, oldest first. `pays`: who gained how much SOL; `usdc`: the same in USDC; `beside`: other items that moved in it. `from` or `to`: a holder, null for an account whose owner the record leaves out, undefined for none. */
-const add = (mint, { from, to, programs = [], pays, name = `${mint} ${transactions.size}`, instructions = [], inner, unread, records = true, kind = "Transfer", token = true, usdc = [], beside = [] }) => {
+/** Adds a transaction to an item's list, oldest first. `pays`: who gained how much SOL; `usdc`: the same in USDC, `wrapped`: in wrapped SOL; `beside`: other items that moved in it. `from` or `to`: a holder, null for an account whose owner the record leaves out, undefined for none. */
+const add = (mint, { from, to, programs = [], pays, name = `${mint} ${transactions.size}`, instructions = [], inner, unread, records = true, kind = "Transfer", token = true, usdc = [], wrapped = [], beside = [] }) => {
   const sig = signature(name);
   clock += DAY;
   const keys = ["fee payer", "source", "target"].map((k) => address(`${name} ${k}`));
   const [pre, post] = [[1e9, 2e6, 2e6], [1e9 - 5000, 2e6, 2e6]];
   for (const [who, amount] of pays ? (Array.isArray(pays[0]) ? pays : [pays]) : []) { keys.push(who); pre.push(1e9); post.push(1e9 + Math.round(amount * 1e9)); }
-  const extra = (after) => [...usdc.map(([owner, amount], n) => ({ accountIndex: 20 + n, mint: USDC, owner, uiTokenAmount: { amount: String(after ? amount * 1e6 : 0), decimals: 6 } })), ...beside.map(([id, a, b], n) => ({ accountIndex: (after ? 40 : 30) + n, mint: id, owner: after ? b : a, uiTokenAmount: { amount: "1", decimals: 0 } }))];
+  const extra = (after) => [...usdc.map(([owner, amount], n) => ({ accountIndex: 20 + n, mint: USDC, owner, uiTokenAmount: { amount: String(after ? amount * 1e6 : 0), decimals: 6 } })), ...wrapped.map(([owner, amount], n) => ({ accountIndex: 25 + n, mint: WRAPPED_SOL, owner, uiTokenAmount: { amount: String(after ? amount * 1e9 : 0), decimals: 9 } })), ...beside.map(([id, a, b], n) => ({ accountIndex: (after ? 40 : 30) + n, mint: id, owner: after ? b : a, uiTokenAmount: { amount: "1", decimals: 0 } }))];
   const balance = (owner, accountIndex) => (owner === undefined ? [] : [{ accountIndex, mint, ...(owner === null ? {} : { owner }), uiTokenAmount: { amount: "1", decimals: 0 } }]);
   const outer = [...programs.map((programId) => ({ programId, accounts: [], data: "", stackHeight: 1 })), ...instructions];
   transactions.set(sig, unread ? undefined : {
@@ -229,7 +230,9 @@ for (const m of [...Object.values(FRESH).flat(), SWEPT_FROM_PEOPLE, DOLLARS_AND_
 for (const [v, program] of [["tensor", TENSOR], ["opensea", OPENSEA]]) for (const m of FRESH[v]) accounts.set(listingAddress(v, m), [program, listingBytes(v, m, ALICE)]);
 for (const [m, who] of [[CARD, CAROL], [CARD_LISTED, ESCROW]]) accounts.set(m, [CORE, assetBytes(who, null, "Card #7")]);
 const compressed = new Set([SMALL_SOLD, SMALL, SMALL_BURNED, SMALL_JUST_SOLD, SMALL_SHORT, CHEAP]);
-const record = (id) => holders.has(id) ? { interface: "V1_NFT", id, content: { json_uri: "", metadata: { name: "Older #1", symbol: "", attributes: [] }, links: {} }, grouping: [], ownership: { frozen: false, delegated: false, owner: holders.get(id), ownership_model: "single" }, compression: { compressed: compressed.has(id) }, burnt: id === BURNED || id === SMALL_BURNED, creators: [], authorities: [], ...(compressed.has(id) ? {} : { token_info: { supply: id === BURNED ? 0 : 1, decimals: 0 } }) } : null;
+/** Items the index has down as burned, whatever the chain says. */
+export const calledBurned = new Set();
+const record = (id) => holders.has(id) ? { interface: "V1_NFT", id, content: { json_uri: "", metadata: { name: "Older #1", symbol: "", attributes: [] }, links: {} }, grouping: [], ownership: { frozen: false, delegated: false, owner: holders.get(id), ownership_model: "single" }, compression: { compressed: compressed.has(id) }, burnt: id === BURNED || id === SMALL_BURNED || calledBurned.has(id), creators: [], authorities: [], ...(compressed.has(id) ? {} : { token_info: { supply: id === BURNED ? 0 : 1, decimals: 0 } }) } : null;
 
 /** A new item in this world, with the holder the index names; `listed` puts a real listing account of that seller where it sits. */
 export const place = (label, holder, { listed } = {}) => {
