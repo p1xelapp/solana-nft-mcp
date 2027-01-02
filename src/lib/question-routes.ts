@@ -28,6 +28,12 @@ const FAMILY = "(?:son|daughter|kid|kids|child|children|grandson|granddaughter|n
 const BROWSING = /\bhow (?:do|can|to|does|should)\b(?: \w+){0,2} (?:list|sell|buy|see|find|make|view|bid|offer|check|sort|filter)\b|\b(?:collection|item|marketplace|listing|card|asset) page\b|\blink (?:to|of|for) (?:the|my|a|this|that)(?: \w+){0,2} (?:collection|card|item|nft|listing)\b|\b(?:picture|image|photo)s?\b(?: \w+){0,3} (?:blank|missing|broken|not load\w*)\b|\b(?:swept|sweeps?|sweeping)\b(?: \w+){0,3} floor\b/;
 
 const ROUTES: readonly Route[] = [
+  // A person's own key to their own Candy wallet: the warning on scams led, and the answer, that there is no such key, was not shown.
+  {
+    show: ["q-candy-to-own-wallet", "q-is-this-a-scam"],
+    when: /^(?:(?:hi|hey|ok|okay|so|please|and) )*(?:how|where|can|could|is there|does|do|whats?|which)\b(?=.*\bcandy\b).*\b(?:private keys?|(?:seed|recovery|secret|backup) (?:phrase|words))\b/,
+    unless: /\b(?:ask(?:s|ed|ing)?|wants?|wanted|needs?|needed|told|tells?|says?|said|sent|sends?|sending|gave|give|giving|given|share|shared|type|typed|enter|entered|paste|pasted|support|someone|somebody|anyone|message\w*|email\w*|dm|dmed|call\w*|link|site|website|form|they|he|she|stole|stolen|steal|lost|lose|hack\w*|drain\w*|scam\w*|fake|leak\w*|verif\w*|validat\w*|sync\w*|safe|update authority)\b/,
+  },
   // Offered to people who were robbed already, and mostly a second theft. It opened with what to do about a lost phone.
   {
     show: ["q-is-this-a-scam", "q-wallet-drained"],
@@ -248,7 +254,9 @@ const ROUTES: readonly Route[] = [
         "\\b(?:server|app|tool|bot|program|you|u)\\b(?: \\w+){0,3} (?:steal|need my (?:wallet|key|phrase|seed|password)|take my (?:nfts?|sol|money))\\b",
         "\\b(?:steal|hack|drain|take)\\b(?: \\w+){0,5} (?:my|with my|from my|just my|knowing my|have my|has my|know my) (?:wallet )?address\\b|\\b(?:know|knows|share|sharing|give|giving|have|has|got|post|posting|show|public) (?:out )?(?:my |your )?(?:public )?(?:wallet )?address\\b",
         "\\b(?:pretend\\w* to be|impersonat\\w*|posing as|claim(?:s|ing) to be)\\b|\\b(?:on|at|through|via|to) (?:his|her|their) (?:own )?(?:site|website|page|platform|link|app)\\b",
-        "\\b(?:send|pay)\\b(?: \\w+){0,4} (?:first|upfront|up front|deposit)\\b|\\b(?:unlock|release|gas|processing|verification) fee\\b|\\bqr code\\b",
+        "\\b(?:send|pay)\\b(?: \\w+){0,4} (?:first|upfront|up front|deposit)\\b|\\b(?:unlock|release|processing|verification) fee\\b|\\bqr code\\b",
+        // "How much is the gas fee" is a question about costs; a gas fee before something is handed over is not.
+        "(?<!\\b(?:how (?:much|high|big) is|what is|whats|is there|explain|why is there) (?:the |a |an |any )?)\\bgas fee\\b|\\bgas fee\\b.*\\b(?:unlock\\w*|unfreez\\w*|releas\\w*|withdraw\\w*|claim\\w*|get|recover\\w*|receiv\\w*|free|prize|winnings|first|before|upfront)\\b",
       ].join("|"),
     ),
     unless: /\bwhat (?:is|are) (?:a |an )?(?:compressed|cnfts?|programmable|pnfts?|delegates?)\b|\bcollectors? address\b|\bverify (?:a|the|this) (?:claim|collection|owner|sale)\b|\breal ?time\b|\btrust (?:the|this|these|that|your|those)(?: \w+){0,2} (?:price|prices|floor|data|number|numbers|figure|figures|answer|answers|result|results)\b|\b(?:buyer|seller)\b.*\bpay\b.*\b(?:royalt\w*|fees?)\b|\bconfirm (?:a|the|my|if|that)(?: \w+){0,2} (?:transaction|sale|purchase|transfer)\b/,
@@ -655,6 +663,12 @@ const ROUTES: readonly Route[] = [
   {
     show: ["q-who-gets-paid"],
     when: /\b(?:artists?|creators?)\b(?: \w+){0,4} (?:get|gets|paid|cut|share|earn|earns|receive)\b|\bwho (?:gets|receives|keeps|earns|takes)\b(?: \w+){0,6}(?: (?:money|royalt\w*|fee|fees|cut|paid|sol|percent))?\b/,
+  },
+  {
+    // What sending costs is not what buying or selling costs.
+    show: ["q-send-to-someone", "q-cost-to-buy-or-sell"],
+    when: /\b(?:costs?|fees?|gas|how much|charged?|pay)\b(?: \w+){0,6} (?:send|sending|transfer|transferring|gift|gifting|receive|receiving)\b(?: \w+){0,5} (?:nfts?|cards?|comics?|items?|collectibles?|wallets?|friend)\b|\b(?:send|sending|transfer|transferring|gift|gifting|receive|receiving)\b(?: \w+){0,6} (?:costs?|fees?|gas)\b/,
+    unless: /\b(?:sell\w*|sold|buy\w*|bought|list\w*|royalt\w*|mint\w*|transfer fee|first|before|release|unlock\w*|refund\w*|verif\w*|claim\w*|prize|support|told|says?|asked|asking|wants?|pools?|bridge|ethereum|everyone|holders|worth|plugin|standard|token.?2022)\b/,
   },
   {
     show: ["q-cost-to-buy-or-sell"],

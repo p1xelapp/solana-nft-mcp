@@ -387,6 +387,15 @@ check("a listing that is over does not stop the others from being compared, in a
   assert.match(open.reconciliation.verdict, /different currencies/);
 });
 
+check("an address that is no wallet is told as that by every wallet tool, and not as an empty wallet", async () => {
+  for (const tool of ["get_wallet_holdings", "get_wallet_profile", "get_wallet_activity"]) {
+    const d = await call(tool, { wallet: COLLECTION });
+    assert.match(d.summary, /^This address is not a wallet: it is a Metaplex Core item or collection\. get_asset says/, tool);
+    // Control: an address the chain has nothing at is not called an item.
+    assert.doesNotMatch((await call(tool, { wallet: WALLET })).summary, /not a wallet/, tool);
+  }
+});
+
 check("with one floor left, the one that was set aside is still named", () => {
   const r = reconcile.reconcileFloors([{ source: "tensor", value: 14, currency: "SOL", priceIs: "seller-ask", stale: false }], [], { setAside: "OpenSea's floor is over." });
   assert.match(r.verdict, /^OpenSea's floor is over\. Only tensor returned a floor that can be compared \(14 SOL\)/);

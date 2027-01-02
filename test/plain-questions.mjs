@@ -83,7 +83,7 @@ const WANT = {
 
 /** The entry that has to stand first. */
 const FIRST = {
-  "q-candy-to-own-wallet": ["how do i move my candy cards to my own wallet", "how do i transfer my candy cards to phantom", "can i withdraw my cards from candy", "send my candy card to my phantom wallet", "how do i get my nfts out of candy", "can i export my candy wallet", "can i connect phantom to candy", "where is the transfer button in my candy wallet"],
+  "q-candy-to-own-wallet": ["how do i move my candy cards to my own wallet", "how do i transfer my candy cards to phantom", "can i withdraw my cards from candy", "send my candy card to my phantom wallet", "how do i get my nfts out of candy", "can i export my candy wallet", "can i connect phantom to candy", "where is the transfer button in my candy wallet", "can i export the private key of my candy wallet", "how do i get my candy private key", "does my candy wallet have a recovery phrase"],
   "q-candy-moved-to-solana": ["how do i move my candy items to solana", "can i still transfer my old candy cards to solana"],
   "q-is-it-still-running": ["is tensor still open", "is magic eden down right now", "is candy still in business", "is candy digital dead or what", "does magic eden still work", "is phantom down", "is magic eden down today or is it only my internet", "is collector crypt still active"],
   "q-closed-marketplaces": ["is hyperspace still open", "is exchange art still open"],

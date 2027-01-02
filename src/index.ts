@@ -940,6 +940,12 @@ function walletRole(wallet: string): { walletRole?: string; walletRoleNote?: str
   return {};
 }
 
+/** For an answer that came back empty: says so first when the address is an NFT, a token or a program's account. Empty when it is a wallet or was not read. */
+async function notAWalletNote(address: string): Promise<string> {
+  const nature = await sol.accountNature(address, { signal: AbortSignal.timeout(4_000) }).catch(() => null);
+  return nature?.looksLikeAWallet === false ? `${nature.note} ` : "";
+}
+
 /** Said before a wallet's counts when the address is not somebody's wallet: the role was in a field below them, and a marketplace's account read like a rich collector. */
 function roleLead(wallet: string): string {
   const venue = sol.knownVenueAccount(wallet);
@@ -3070,7 +3076,7 @@ registerTool(
     if (oc && typeof oc.currentSize === "number" && typeof oc.numMinted === "number") {
       summaryParts.push(`on-chain supply ${oc.currentSize} current / ${oc.numMinted} minted`);
     } else {
-      summaryParts.push(older && book ? `${book.itemsRead + book.notReturned} items by the asset index` : collectionFound === "unread" ? "its on-chain supply could not be read just now" : "no on-chain supply record");
+      summaryParts.push(older && book ? `${book.itemsRead + book.notReturned} items by the asset index` : collectionFound === "unread" ? "its on-chain supply could not be read just now" : !bookRead.read && /asset index/.test(bookRead.why) ? "how many items it has was not read just now" : "no on-chain supply record");
     }
     if (mk) {
       // The floor the chain check settled on, or the venue's own figure named as
@@ -5678,11 +5684,12 @@ registerTool(
           );
         })()}`
       : "";
+    const notAWallet = holdings.totalItems === 0 ? await notAWalletNote(wallet) : "";
     return ok({
       wallet,
       ownershipVerifiedOnchain: chainOnly !== null,
       ...(chainOnly ? { holdingsReadFrom: "chain", ownersReadAtSlot: chainOnly.slot } : {}),
-      summary: roleLead(wallet) + (chainOnly
+      summary: roleLead(wallet) + notAWallet + (chainOnly
         ? `This wallet holds ${holdings.totalItems} Metaplex Core item(s), read from the chain because ${chainOnly.why}. Other standards, and items listed in a marketplace's escrow, are not in this count.${worth}`
         : `Magic Eden's ${held.stale ? "cached " : ""}index pages contained ${holdings.totalItems} item(s) for this wallet. Current ownership was not checked.${worth}`),
       ...walletRole(wallet),
@@ -5825,10 +5832,11 @@ registerTool(
       openseaNote = `OpenSea sales and plain transfers (the only feed that shows airdrops and gifts) are missing: ${state.note}`;
       opensea = { status: "not-read", reason: state.source === "none" && /NO_AUTO_KEYS/.test(state.note) ? "auto-keys-disabled" : "missing-key", note: openseaNote };
     }
+    const notAWallet = feed.events.length === 0 ? await notAWalletNote(wallet) : "";
     return ok({
       wallet,
       ...walletRole(wallet),
-      summary: `${roleLead(wallet)}${activityLead(summary)}Magic Eden returned ${feed.events.length} activity record(s) in the pages read${feed.stale ? " from cache" : ""}.${feed.truncated ? ` That is only its newest: anything older is missing${pages < 5 ? ", and pages (up to 5) reads further back" : ""}.` : ""}${feed.unknownTypes ? ` ${feed.unknownTypes} of them are of a kind this version does not know and are in no count, so buys or sales may be missing.` : ""} OpenSea is reported separately.`,
+      summary: `${roleLead(wallet)}${notAWallet}${activityLead(summary)}Magic Eden returned ${feed.events.length} activity record(s) in the pages read${feed.stale ? " from cache" : ""}.${feed.truncated ? ` That is only its newest: anything older is missing${pages < 5 ? ", and pages (up to 5) reads further back" : ""}.` : ""}${feed.unknownTypes ? ` ${feed.unknownTypes} of them are of a kind this version does not know and are in no count, so buys or sales may be missing.` : ""} OpenSea is reported separately.`,
       magiceden: {
         ...summary,
         currency: "SOL",

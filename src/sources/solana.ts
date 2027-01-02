@@ -4088,6 +4088,15 @@ export interface AccountNature {
   note: string;
 }
 
+/** What owning program an address has, in words. An NFT's own address was called an account that holds items for somebody. */
+function natureNote(owner: string, named: string | undefined): string {
+  if (owner === SYSTEM_PROGRAM) return "Owned by the System Program, which is what a person's wallet looks like.";
+  if (owner === OPENSEA_SOLANA_PROGRAM) return `This is ${OPENSEA_LISTING_ACCOUNT_LABEL}.`;
+  if (isSplTokenProgram(owner)) return "This address is not a wallet: it is an NFT or a token itself, or the account a wallet keeps one in. get_asset says what an NFT is and who holds it.";
+  if (owner === CORE_PROGRAM) return "This address is not a wallet: it is a Metaplex Core item or collection. get_asset says what an item is and who holds it, and get_collection_stats reads a collection.";
+  return `Owned by ${named ?? `the program ${owner}`}, so it is a program account rather than a person's wallet. Items counted here are most likely held on someone else's behalf.`;
+}
+
 /**
  * Whether an address is a person's wallet or a program's account.
  *
@@ -4146,11 +4155,7 @@ export async function accountNature(address: string, opts: { signal?: AbortSigna
       ownerProgram: owner,
       looksLikeAWallet: isWallet,
       ...(named ? { ownerName: named } : {}),
-      note: isWallet
-        ? "Owned by the System Program, which is what a person's wallet looks like."
-        : owner === OPENSEA_SOLANA_PROGRAM
-          ? `This is ${OPENSEA_LISTING_ACCOUNT_LABEL}.`
-          : `Owned by ${named ?? `the program ${owner}`}, so it is a program account rather than a person's wallet. Items counted here are most likely held on someone else's behalf.`,
+      note: natureNote(owner, named),
     });
   } catch {
     return {
@@ -4206,11 +4211,7 @@ export async function accountNatures(addresses: string[], opts: { fresh?: boolea
           ownerProgram: owner,
           looksLikeAWallet: isWallet,
           ...(named ? { ownerName: named } : {}),
-          note: isWallet
-            ? "Owned by the System Program, which is what a person's wallet looks like."
-            : owner === OPENSEA_SOLANA_PROGRAM
-              ? `This is ${OPENSEA_LISTING_ACCOUNT_LABEL}.`
-              : `Owned by ${named ?? `the program ${owner}`}, so it is a program account rather than a person's wallet. Items counted here are most likely held on someone else's behalf.`,
+          note: natureNote(owner, named),
         };
         natureCache.set(address, value);
         byAddress.set(address, value);

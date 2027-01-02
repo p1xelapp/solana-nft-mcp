@@ -241,6 +241,9 @@ Items and addresses
 
 Older NFTs
 
+- `get_asset_provenance` goes by the supply on the chain when the asset index calls an
+  older item burned and the chain still shows one. A move with a crumb to the giver and
+  real money to somebody else now says that something else of value moved.
 - A Magic Eden listing of an item still in the seller's wallet counts as confirmed only
   when Magic Eden is the one approved to hand it over.
 - A seller paid in two currencies is shown with both. Only one was named, and it could be
@@ -296,6 +299,8 @@ Older NFTs
 
 Holders and wallets
 
+- `get_wallet_holdings`, `get_wallet_profile` and `get_wallet_activity` say so when the
+  address is an NFT or a token and not a wallet. Two of them reported an empty wallet.
 - `get_collection_holders` reads a Metaplex Core collection of up to 8,000
   items whole from the items' own accounts, in one request: every owner, all
   from one slot, with no page limit. Absolute Batman #1 now lists all 2,480
@@ -526,6 +531,8 @@ Prices compared like for like
 
 When a source is slow, down or has changed
 
+- `get_collection_stats` says that the number of items was not read when the asset index
+  was the one that did not answer. It said the collection has no supply record.
 - When no Solana node asked offers a lookup any more, most answers say that waiting will not
   help and what will. Before, they said to try again in a minute. The source check looks for
   this too.
@@ -582,6 +589,9 @@ Safety
 
 Everyday questions
 
+- What it costs to send an NFT has its own answer, with the deposit an older NFT needs in
+  a wallet new to it. "How much is the gas fee" no longer opens with a warning on scams.
+- "Can I export the private key of my Candy wallet" is answered: the new wallet has none.
 - `explain_mechanics` answers "my wallet was drained", "is this a scam", "what does
   buying cost me" and "why is it not in my wallet", and knows Phygitals, Beezie and
   Courtyard. It gives the best three entries and lists the rest by name, and says

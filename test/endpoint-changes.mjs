@@ -170,6 +170,13 @@ const cases = {
     assert.match(silent, /PublicNode/);
     assert.doesNotMatch(silent, /public mainnet RPC,|Your own/);
     assert.match(r.summary, /^0 of \d sources of use now; .*Your own Solana RPC endpoint up, with an answer that cannot be used/);
+    // A node on a port of this computer, and a marketplace that answers with nothing usable.
+    const offline = globalThis.fetch;
+    globalThis.fetch = async (url, init) => (String(url).includes("api-mainnet.magiceden.dev") ? new Response(JSON.stringify({ symbol: "mad_lads", floorPrice: null, listedCount: null }), { status: 200, headers: { "content-type": "application/json" } }) : offline(url, init));
+    const local = await sourceStatus({ rpcHealth: async () => [row("your SOLANA_RPC_URL (localhost:8899)", "answered, but not with a JSON-RPC batch (shape change or proxy page)")] });
+    assert.match(local.summary, /Your own Solana RPC endpoint, Magic Eden v2 up, with an answer that cannot be used/);
+    assert.match((await sourceStatus({ rpcHealth: async () => [row("your SOLANA_RPC_URL (localhost:8899)", "not checked: it asked for a pause after a rate limit and 45 s of it is left")] })).summary, /Your own Solana RPC endpoint not asked just now/);
+    globalThis.fetch = offline;
     // One that is pausing was not asked, which is neither of the two.
     const paused = await sourceStatus({ rpcHealth: async () => [row(`rpc-mainnet-beta (${BETA})`, "not checked: it asked for a pause after a rate limit and 45 s of it is left")] });
     assert.match(paused.sources.find((s) => s.id === "rpc-mainnet-beta").note, /\): not checked: it asked for a pause/);

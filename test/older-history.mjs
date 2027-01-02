@@ -339,6 +339,11 @@ check("of two payments the larger comes first and the other is kept, and crumbs 
   const given = moves(await olderHistory(gift.mint, 25)).at(-1);
   assert.match(given.label, /no marketplace and no payment seen: a gift/);
   assert.equal(given.maybeSale, undefined);
+  // With real money to somebody else beside the crumb, the move is not left without a word, and is not called a sale.
+  const aside = w.place("given while a third wallet was paid", BOB);
+  aside.add({ to: ALICE });
+  aside.add({ from: ALICE, to: BOB, usdc: [[ALICE, 0.000001], [CAROL, 20]] });
+  assert.match(moves(await olderHistory(aside.mint, 25)).at(-1).label, /Something else of value moved in the same transaction/);
   const pool = w.place("put in a pool with a crumb of dollars", VAULT);
   pool.add({ to: ALICE });
   pool.add({ from: ALICE, to: VAULT, programs: [w.PROGRAMS.M2], usdc: [[ALICE, 0.000001]] });
@@ -418,6 +423,10 @@ check("the index's word that an item was burned does not overrule the wallet tha
   const mine = await own(held);
   assert.equal(mine.verdict, "confirmed", mine.explanation);
   assert.match(mine.caveats.join(" "), /index records this item as burned.*wrong or out of date/);
+  // Its history goes by the supply on the chain too, so the two answers agree.
+  const trail = await olderHistory(held.mint, 25);
+  assert.notEqual(trail.burned, true);
+  assert.equal(trail.currentOwner, BOB);
   const not = await own(gone);
   assert.equal(not.verdict, "contradicted");
   assert.match(not.explanation, /records this item as burned/);

@@ -504,8 +504,8 @@ export async function olderHistory(mint: string, depth: number, budgetMs = 42_00
     record = index !== null && !("failed" in index) ? index : null;
     item = record?.asset ?? null;
   }
-  /** No longer an item anybody can hold, by its own supply or the index's record. */
-  const gone = item?.burnt === true || item?.zeroSupply === true || (!compressed && (facts === null || facts.supply === 0n));
+  /** No longer an item anybody can hold: by its supply on the chain, or by the index's record where there is no such account to read. */
+  const gone = facts !== null ? facts.supply === 0n : !compressed || item?.burnt === true || item?.zeroSupply === true;
   // Oldest first, with a row wherever something between two reads is unknown.
   const events: OlderEvent[] = [];
   const order = [...reads.keys()].sort((a, b) => b - a);
@@ -650,6 +650,7 @@ export async function olderHistory(mint: string, depth: number, budgetMs = 42_00
       else if (program(giver)) e.label = `left a program's account${from ? ", for another wallet than the one that put it there" : ""}. Which program it was, and why, was not decoded${got ? `. ${paid}, so it may have been a sale` : ""}`;
       else if (got) e.label = `moved between two wallets, and ${paid}. No marketplace this server knows ran in it, so it may have been a sale on another one`;
       else if (giver && r.after && !couldHavePaid(r.tx, mint)) e.label = "moved from one wallet to another, with no marketplace and no payment seen: a gift, or one person's own wallets";
+      else if (giver && r.after) e.label = "moved from one wallet to another, with no marketplace in it. Something else of value moved in the same transaction, and whether that was for this item was not worked out";
       if (got && !e.label?.startsWith("sold") && !e.sale && r.after !== seller) e.maybeSale = true;
       const given = `${swapped.length === 1 ? `another item, ${swapped[0]}` : `${swapped.length} other items`}`;
       // A stake can hand back a receipt, which is an item too and no price.
