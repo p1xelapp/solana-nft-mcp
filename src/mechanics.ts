@@ -1625,7 +1625,7 @@ export const MECHANICS: MechanicsEntry[] = [
     verified: true,
     source: "https://blog.candy.io/candy-community-update-your-new-candy-wallet-is-ready-to-claim/",
     sourceRead: "2026-12-25",
-    keywords: ["out of candy", "candy to phantom", "candy wallet", "wallet.candy.io", "claim my candy wallet", "withdraw from candy", "export candy wallet", "private key of my candy wallet", "candy private key", "candy wallet private key", "export the private key", "transfer nft button", "own wallet"],
+    keywords: ["out of candy", "candy to phantom", "candy wallet", "wallet.candy.io", "claim my candy wallet", "withdraw from candy", "export candy wallet", "transfer nft button", "own wallet"],
   },
   {
     id: "q-candy-moved-to-solana",
@@ -1995,15 +1995,15 @@ export const MECHANICS: MechanicsEntry[] = [
     category: "question",
     title: "How do I send an NFT to a friend, or to another wallet of mine?",
     plain:
-      "Open the item in your wallet app, choose Send, paste the other Solana address, compare all of it, the middle too, and send one cheap item first. The sender pays a network fee, about 0.000005 SOL and up, and for an older NFT also about 0.00075 SOL when the other wallet has no account for it yet. Receiving costs nothing. The item keeps its address and history. This server cannot send anything.",
+      "Open the item in your wallet app, choose Send, paste the other Solana address, compare all of it, the middle too, and send one cheap item first. The sender pays a network fee, about 0.000005 SOL and up, and for an older NFT also 0.00075 SOL or a little more when the other wallet has no account for it yet. Receiving costs nothing. The item keeps its address and history. This server cannot send anything.",
     pitfall:
       "A sent item cannot be called back. An item that is listed, staked, locked for a loan or frozen will not send: take the listing down or unstake it first, and get_asset_trust says whether a project has locked it. An address in your own history can be a lookalike, made to match at both ends, so copy it from the other wallet itself.",
     documented:
-      "Only the owner or a transfer delegate can move a Core item, and a transfer fails while the item is frozen. An NFT that is not Metaplex Core or compressed sits in a token account, and a new one needs a deposit: 754,475 lamports for the usual 165 bytes, read from two Solana nodes on 2 January 2027. Many pages still give the older figure of about 0.002 SOL.",
+      "Only the owner or a transfer delegate can move a Core item, and a transfer fails while the item is frozen. An NFT that is not Metaplex Core or compressed sits in a token account, and a new one needs a deposit: 754,475 lamports for the usual 165 bytes, read from two Solana nodes on 2 January 2027. A programmable NFT also keeps a small record for each wallet that holds it, which needs a deposit of its own. Many pages still give the older figure of about 0.002 SOL.",
     verified: true,
     source: "https://www.metaplex.com/docs/smart-contracts/core/transfer",
     sourceRead: "2026-12-24",
-    keywords: ["cost to send", "fee to send", "pay to send", "sending cost", "cost to transfer", "send to a friend", "transfer to a friend", "to a friend", "send my nft", "send nft", "send it", "gift", "give away", "transfer nft", "another wallet", "move to my other wallet", "move to another wallet", "send to someone", "receive"],
+    keywords: ["send to a friend", "transfer to a friend", "to a friend", "send my nft", "send nft", "send it", "gift", "give away", "transfer nft", "another wallet", "move to my other wallet", "move to another wallet", "send to someone", "receive"],
   },
   {
     id: "q-make-an-offer",

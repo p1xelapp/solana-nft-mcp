@@ -243,7 +243,7 @@ Older NFTs
 
 - `get_asset_provenance` goes by the supply on the chain when the asset index calls an
   older item burned and the chain still shows one. A move with a crumb to the giver and
-  real money to somebody else now says that something else of value moved.
+  real money to somebody else now says that money moved, and counts as a possible sale.
 - A Magic Eden listing of an item still in the seller's wallet counts as confirmed only
   when Magic Eden is the one approved to hand it over.
 - A seller paid in two currencies is shown with both. Only one was named, and it could be
@@ -300,7 +300,8 @@ Older NFTs
 Holders and wallets
 
 - `get_wallet_holdings`, `get_wallet_profile` and `get_wallet_activity` say so when the
-  address is an NFT or a token and not a wallet. Two of them reported an empty wallet.
+  address is an NFT or a token and not a wallet, and when the chain has no account there,
+  as with a compressed NFT. Two of them reported an empty wallet.
 - `get_collection_holders` reads a Metaplex Core collection of up to 8,000
   items whole from the items' own accounts, in one request: every owner, all
   from one slot, with no page limit. Absolute Batman #1 now lists all 2,480

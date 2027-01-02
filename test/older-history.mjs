@@ -343,7 +343,9 @@ check("of two payments the larger comes first and the other is kept, and crumbs 
   const aside = w.place("given while a third wallet was paid", BOB);
   aside.add({ to: ALICE });
   aside.add({ from: ALICE, to: BOB, usdc: [[ALICE, 0.000001], [CAROL, 20]] });
-  assert.match(moves(await olderHistory(aside.mint, 25)).at(-1).label, /Something else of value moved in the same transaction/);
+  const asideRow = moves(await olderHistory(aside.mint, 25)).at(-1);
+  assert.match(asideRow.label, /No marketplace this server knows ran in it\. Money moved in the same transaction too/);
+  assert.equal(asideRow.maybeSale, true);
   const pool = w.place("put in a pool with a crumb of dollars", VAULT);
   pool.add({ to: ALICE });
   pool.add({ from: ALICE, to: VAULT, programs: [w.PROGRAMS.M2], usdc: [[ALICE, 0.000001]] });

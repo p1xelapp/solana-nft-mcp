@@ -391,19 +391,21 @@ check("an address that is no wallet is told as that by every wallet tool, and no
   for (const tool of ["get_wallet_holdings", "get_wallet_profile", "get_wallet_activity"]) {
     const d = await call(tool, { wallet: COLLECTION });
     assert.match(d.summary, /^This address is not a wallet: it is a Metaplex Core item or collection\. get_asset says/, tool);
-    // Control: an address the chain has nothing at is not called an item.
-    assert.doesNotMatch((await call(tool, { wallet: WALLET })).summary, /not a wallet/, tool);
+    // An address the chain has nothing at is not called an item, and not simply an empty wallet: a compressed NFT looks like that.
+    const nothing = (await call(tool, { wallet: WALLET })).summary;
+    assert.doesNotMatch(nothing, /not a wallet/, tool);
+    assert.match(nothing, /The chain has no account at this address\..*a mistyped one and the address of a compressed NFT/, tool);
   }
 });
 
 check("an OpenSea floor that was not read is named in the first line and in a note, and not only inside its block", async () => {
   const stats = (env) => call("get_collection_stats", { collection: COLLECTION, openseaSlug: "stub-os" }, { OPENSEA_API_KEY: ["made", "up", "for", "this", "test"].join("-"), LISTING_TEST_CORE: "1", LISTING_TEST_API: "sol", ...env });
   const d = await stats({ LISTING_TEST_API_STATS: "refused" });
-  assert.match(d.summary, /OpenSea's own floor could not be read just now/);
+  assert.match(d.summary, /OpenSea's own floor was not read/);
   assert.match(d.openseaNote, /^OpenSea's own floor, volume and owner figures were not read: /);
   assert.equal(d.openseaStatus, "not-read");
   const fine = await stats({});
-  assert.doesNotMatch(fine.summary, /could not be read just now/);
+  assert.doesNotMatch(fine.summary, /own floor was not read/);
   assert.equal(fine.openseaNote, undefined);
 });
 

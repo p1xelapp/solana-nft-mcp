@@ -213,8 +213,8 @@ function mostlyPaid(tx: Tx, buyer: string | null | undefined): { wallet: string;
   return sol.isOnEd25519Curve(top.wallet) ? top : null;
 }
 
-/** Whether anything in it could have paid for an item: a SOL balance that rose by more than rent, or another token that moved. */
-function couldHavePaid(tx: Tx, mint: string): boolean {
+/** Whether anything in it could have paid for an item: a SOL balance that rose by more than rent, or another token that moved. With `money`, only a token that prices are set in counts. */
+function couldHavePaid(tx: Tx, mint: string, money = false): boolean {
   const [pre, post] = [tx.meta?.preBalances ?? [], tx.meta?.postBalances ?? []];
   if (post.some((lamports, i) => lamports - (pre[i] ?? 0) > 10_000_000)) return true;
   const held = (list: Balance[] | undefined) => new Map((list ?? []).filter((b) => b.mint !== mint).map((b) => [b.accountIndex, b]));
@@ -222,7 +222,7 @@ function couldHavePaid(tx: Tx, mint: string): boolean {
   return [...is].some(([at, b]) => {
     const [now, before] = [b.uiTokenAmount?.amount, was.get(at)?.uiTokenAmount?.amount ?? "0"];
     const coin = b.mint ? CURRENCIES[b.mint] : undefined;
-    return now !== before && !(coin && isCrumb({ amount: Math.abs(Number(now) - Number(before)) / 10 ** coin.decimals, currency: coin.name }));
+    return now !== before && (coin !== undefined || !money) && !(coin && isCrumb({ amount: Math.abs(Number(now) - Number(before)) / 10 ** coin.decimals, currency: coin.name }));
   });
 }
 
@@ -650,7 +650,11 @@ export async function olderHistory(mint: string, depth: number, budgetMs = 42_00
       else if (program(giver)) e.label = `left a program's account${from ? ", for another wallet than the one that put it there" : ""}. Which program it was, and why, was not decoded${got ? `. ${paid}, so it may have been a sale` : ""}`;
       else if (got) e.label = `moved between two wallets, and ${paid}. No marketplace this server knows ran in it, so it may have been a sale on another one`;
       else if (giver && r.after && !couldHavePaid(r.tx, mint)) e.label = "moved from one wallet to another, with no marketplace and no payment seen: a gift, or one person's own wallets";
-      else if (giver && r.after) e.label = "moved from one wallet to another, with no marketplace in it. Something else of value moved in the same transaction, and whether that was for this item was not worked out";
+      else if (giver && r.after) {
+        const money = couldHavePaid(r.tx, mint, true);
+        e.label = `moved from one wallet to another. No marketplace this server knows ran in it. ${money ? "Money" : "Another token"} moved in the same transaction too, and whether that was for this item was not worked out`;
+        if (money) e.maybeSale = true;
+      }
       if (got && !e.label?.startsWith("sold") && !e.sale && r.after !== seller) e.maybeSale = true;
       const given = `${swapped.length === 1 ? `another item, ${swapped[0]}` : `${swapped.length} other items`}`;
       // A stake can hand back a receipt, which is an item too and no price.

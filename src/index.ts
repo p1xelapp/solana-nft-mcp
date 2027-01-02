@@ -940,10 +940,15 @@ function walletRole(wallet: string): { walletRole?: string; walletRoleNote?: str
   return {};
 }
 
-/** For an answer that came back empty: says so first when the address is an NFT, a token or a program's account. Empty when it is a wallet or was not read. */
+/** For a wallet answer that came back empty: what the address is when it is no wallet, or that this could not be checked. Empty for a wallet, and where the role is said already. */
 async function notAWalletNote(address: string): Promise<string> {
+  if (roleLead(address)) return "";
   const nature = await sol.accountNature(address, { signal: AbortSignal.timeout(4_000) }).catch(() => null);
-  return nature?.looksLikeAWallet === false ? `${nature.note} ` : "";
+  if (nature?.looksLikeAWallet) return "";
+  if (nature?.looksLikeAWallet === false) return `${nature.note.replace(" Items counted here are most likely held on someone else's behalf.", "")} `;
+  return nature?.noAccount
+    ? "The chain has no account at this address. A never-used address looks like that, and so do a mistyped one and the address of a compressed NFT: check it before calling this wallet empty. get_asset says whether it is an NFT. "
+    : "Whether this address is a wallet could not be checked just now. ";
 }
 
 /** Said before a wallet's counts when the address is not somebody's wallet: the role was in a field below them, and a marketplace's account read like a rich collector. */
@@ -3081,7 +3086,7 @@ registerTool(
     if (oc && typeof oc.currentSize === "number" && typeof oc.numMinted === "number") {
       summaryParts.push(`on-chain supply ${oc.currentSize} current / ${oc.numMinted} minted`);
     } else {
-      summaryParts.push(older && book ? `${book.itemsRead + book.notReturned} items by the asset index` : collectionFound === "unread" ? "its on-chain supply could not be read just now" : !bookRead.read && /asset index/.test(bookRead.why) ? "how many items it has was not read just now" : "no on-chain supply record");
+      summaryParts.push(older && book ? `${book.itemsRead + book.notReturned} items by the asset index` : collectionFound === "unread" ? "its on-chain supply could not be read just now" : !bookRead.read && /did not answer|could not be read/.test(bookRead.why) ? "how many items it has was not read just now" : "no on-chain supply record");
     }
     if (mk) {
       // The floor the chain check settled on, or the venue's own figure named as
@@ -3111,7 +3116,7 @@ registerTool(
     if (osSum && typeof osSum.floor === "number" && osSum.floorCurrency) {
       const idTag = osSum.identity?.verdict && osSum.identity.verdict !== "verified" && osSum.identity.verdict !== "verified-by-source" ? ` (${osSum.identity.verdict})` : "";
       summaryParts.push(`OpenSea ${osSum.floor} ${osSum.floorCurrency} floor${idTag}${osOver ? ` (its listing ${osOver})` : ""}`);
-    } else if (osSum && "error" in osSum) summaryParts.push("OpenSea's own floor could not be read just now");
+    } else if (osSum && "error" in osSum) summaryParts.push("OpenSea's own floor was not read");
     if (book) {
       for (const v of VENUE_KEYS) {
         const { listed, cheapest } = book.venues[v];
@@ -4741,17 +4746,7 @@ registerTool(
     // chain can tell them apart: an address that has never been used has no
     // account at all. Only asked when the answer is empty, so it costs nothing
     // on the normal path.
-    let addressNote: string | undefined;
-    if ((meCount ?? 0) === 0 && (idxCount ?? 0) === 0) {
-      const nature = await sol.accountNature(wallet);
-      if (nature.ownerProgram === null && nature.looksLikeAWallet === null && /no account/i.test(nature.note)) {
-        addressNote =
-          "Both readers came back empty AND the chain has no account at this address. That is what a never-used address looks like, " +
-          "and it is also what a mistyped one looks like: check the address before reporting this wallet as empty.";
-      } else if (nature.looksLikeAWallet === false) {
-        addressNote = nature.note;
-      }
-    }
+    const addressNote = (meCount ?? 0) === 0 && (idxCount ?? 0) === 0 ? (await notAWalletNote(wallet)).trim() || undefined : undefined;
     // Both readers are indexes, and both keep a row after the item leaves: a
     // wallet emptied by an issuer's migration came back with 91 rows and held
     // none of them. Every Core row shown is checked against its account bytes
