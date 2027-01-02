@@ -4,7 +4,8 @@
  * VENUES_ROYALTY sets the collection's royalty in basis points ("none" leaves
  * the record out). VENUES_ME: ok, down, unknown-item, or shared (Magic Eden
  * files another collection's items under the same symbol). VENUES_SCAN=down and
- * VENUES_INDEX=down fail the account scan and the asset index. VENUES_TITLE=1
+ * VENUES_INDEX=down fail the account scan and the asset index. VENUES_INDEX=list-down
+ * fails only the list of a collection's items, and =empty has nothing in it. VENUES_TITLE=1
  * adds a cheap card of somebody else from a "Paul Skenes Deck".
  * VENUES_KIND makes it an older collection, whose items only the asset index
  * lists: pnft (royalty enforced), legacy (buyer's choice), mixed (Tensor's and
@@ -120,6 +121,8 @@ globalThis.fetch = async (input, init) => {
     if (process.env.VENUES_INDEX === "down" && /^getAsset/.test(method)) return json({ jsonrpc: "2.0", id, error: { code: -32603, message: "internal error" } });
     if (method === "getAsset") { const a = asset(params.id); return a ? answer(a) : json({ jsonrpc: "2.0", id, error: { code: -32000, message: "RecordNotFound Error: Asset Not Found" } }); }
     if (method === "getAssetBatch") return answer(params.ids.map(asset));
+    if (method === "getAssetsByGroup" && process.env.VENUES_INDEX === "list-down") return json({ jsonrpc: "2.0", id, error: { code: -32000, message: "server error" } });
+    if (method === "getAssetsByGroup" && process.env.VENUES_INDEX === "empty") return answer({ total: 0, limit: 1000, page: params.page, items: [] });
     if (method === "getAssetsByGroup") { process.stderr.write(`GROUP PAGE ${params.page}\n`); if (process.env.VENUES_PAST === "hang" && params.page > 20) return new Promise((_, no) => init.signal?.addEventListener("abort", () => no(init.signal.reason), { once: true })); return answer({ total: 0, limit: params.limit, page: params.page, items: page(params) }); }
     if (method === "getSignaturesForAddress") return answer([]);
     if (method === "getTransaction") return answer(null);

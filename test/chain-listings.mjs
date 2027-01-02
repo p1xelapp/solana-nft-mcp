@@ -387,6 +387,28 @@ check("a listing that is over does not stop the others from being compared, in a
   assert.match(open.reconciliation.verdict, /different currencies/);
 });
 
+check("an address that is no wallet is told as that by every wallet tool, and not as an empty wallet", async () => {
+  for (const tool of ["get_wallet_holdings", "get_wallet_profile", "get_wallet_activity"]) {
+    const d = await call(tool, { wallet: COLLECTION });
+    assert.match(d.summary, /^This address is not a wallet: it is a Metaplex Core item or collection\. get_asset says/, tool);
+    // An address the chain has nothing at is not called an item, and not simply an empty wallet: a compressed NFT looks like that.
+    const nothing = (await call(tool, { wallet: WALLET })).summary;
+    assert.doesNotMatch(nothing, /not a wallet/, tool);
+    assert.match(nothing, /The chain has no account at this address\..*a mistyped one and the address of a compressed NFT/, tool);
+  }
+});
+
+check("an OpenSea floor that was not read is named in the first line and in a note, and not only inside its block", async () => {
+  const stats = (env) => call("get_collection_stats", { collection: COLLECTION, openseaSlug: "stub-os" }, { OPENSEA_API_KEY: ["made", "up", "for", "this", "test"].join("-"), LISTING_TEST_CORE: "1", LISTING_TEST_API: "sol", ...env });
+  const d = await stats({ LISTING_TEST_API_STATS: "refused" });
+  assert.match(d.summary, /OpenSea's own floor was not read/);
+  assert.match(d.openseaNote, /^OpenSea's own floor, volume and owner figures were not read: /);
+  assert.equal(d.openseaStatus, "not-read");
+  const fine = await stats({});
+  assert.doesNotMatch(fine.summary, /own floor was not read/);
+  assert.equal(fine.openseaNote, undefined);
+});
+
 check("with one floor left, the one that was set aside is still named", () => {
   const r = reconcile.reconcileFloors([{ source: "tensor", value: 14, currency: "SOL", priceIs: "seller-ask", stale: false }], [], { setAside: "OpenSea's floor is over." });
   assert.match(r.verdict, /^OpenSea's floor is over\. Only tensor returned a floor that can be compared \(14 SOL\)/);

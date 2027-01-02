@@ -940,6 +940,17 @@ function walletRole(wallet: string): { walletRole?: string; walletRoleNote?: str
   return {};
 }
 
+/** For a wallet answer that came back empty: what the address is when it is no wallet, or that this could not be checked. Empty for a wallet, and where the role is said already. */
+async function notAWalletNote(address: string): Promise<string> {
+  if (roleLead(address)) return "";
+  const nature = await sol.accountNature(address, { signal: AbortSignal.timeout(4_000) }).catch(() => null);
+  if (nature?.looksLikeAWallet) return "";
+  if (nature?.looksLikeAWallet === false) return `${nature.note.replace(" Items counted here are most likely held on someone else's behalf.", "")} `;
+  return nature?.noAccount
+    ? "The chain has no account at this address. A never-used address looks like that, and so do a mistyped one and the address of a compressed NFT: check it before calling this wallet empty. get_asset says whether it is an NFT. "
+    : "Whether this address is a wallet could not be checked just now. ";
+}
+
 /** Said before a wallet's counts when the address is not somebody's wallet: the role was in a field below them, and a marketplace's account read like a rich collector. */
 function roleLead(wallet: string): string {
   const venue = sol.knownVenueAccount(wallet);
@@ -2659,7 +2670,12 @@ registerTool(
         () => undefined,
       );
       const [stats, history, top] = await Promise.all([
-        os.collectionStats(slug).catch((e: unknown) => ({ error: errText(e) })),
+        os.collectionStats(slug).catch((e: unknown) => {
+          // Said beside the block too: the error inside it was all there was, and the first line did not name OpenSea at all.
+          osOut.openseaStatus = "not-read";
+          osOut.openseaNote = `OpenSea's own floor, volume and owner figures were not read: ${plainReason(e).sentence}`;
+          return { error: errText(e) };
+        }),
         os.floorHistory(slug, "7d").catch((e: unknown) => ({ error: errText(e) })),
         os.holders(slug, 10, detail?.totalSupply ?? null).catch((e: unknown) => ({ error: errText(e) })),
       ]);
@@ -3070,7 +3086,7 @@ registerTool(
     if (oc && typeof oc.currentSize === "number" && typeof oc.numMinted === "number") {
       summaryParts.push(`on-chain supply ${oc.currentSize} current / ${oc.numMinted} minted`);
     } else {
-      summaryParts.push(older && book ? `${book.itemsRead + book.notReturned} items by the asset index` : collectionFound === "unread" ? "its on-chain supply could not be read just now" : "no on-chain supply record");
+      summaryParts.push(older && book ? `${book.itemsRead + book.notReturned} items by the asset index` : collectionFound === "unread" ? "its on-chain supply could not be read just now" : !bookRead.read && /did not answer|could not be read/.test(bookRead.why) ? "how many items it has was not read just now" : "no on-chain supply record");
     }
     if (mk) {
       // The floor the chain check settled on, or the venue's own figure named as
@@ -3100,7 +3116,7 @@ registerTool(
     if (osSum && typeof osSum.floor === "number" && osSum.floorCurrency) {
       const idTag = osSum.identity?.verdict && osSum.identity.verdict !== "verified" && osSum.identity.verdict !== "verified-by-source" ? ` (${osSum.identity.verdict})` : "";
       summaryParts.push(`OpenSea ${osSum.floor} ${osSum.floorCurrency} floor${idTag}${osOver ? ` (its listing ${osOver})` : ""}`);
-    }
+    } else if (osSum && "error" in osSum) summaryParts.push("OpenSea's own floor was not read");
     if (book) {
       for (const v of VENUE_KEYS) {
         const { listed, cheapest } = book.venues[v];
@@ -4730,17 +4746,7 @@ registerTool(
     // chain can tell them apart: an address that has never been used has no
     // account at all. Only asked when the answer is empty, so it costs nothing
     // on the normal path.
-    let addressNote: string | undefined;
-    if ((meCount ?? 0) === 0 && (idxCount ?? 0) === 0) {
-      const nature = await sol.accountNature(wallet);
-      if (nature.ownerProgram === null && nature.looksLikeAWallet === null && /no account/i.test(nature.note)) {
-        addressNote =
-          "Both readers came back empty AND the chain has no account at this address. That is what a never-used address looks like, " +
-          "and it is also what a mistyped one looks like: check the address before reporting this wallet as empty.";
-      } else if (nature.looksLikeAWallet === false) {
-        addressNote = nature.note;
-      }
-    }
+    const addressNote = (meCount ?? 0) === 0 && (idxCount ?? 0) === 0 ? (await notAWalletNote(wallet)).trim() || undefined : undefined;
     // Both readers are indexes, and both keep a row after the item leaves: a
     // wallet emptied by an issuer's migration came back with 91 rows and held
     // none of them. Every Core row shown is checked against its account bytes
@@ -5678,11 +5684,12 @@ registerTool(
           );
         })()}`
       : "";
+    const notAWallet = holdings.totalItems === 0 ? await notAWalletNote(wallet) : "";
     return ok({
       wallet,
       ownershipVerifiedOnchain: chainOnly !== null,
       ...(chainOnly ? { holdingsReadFrom: "chain", ownersReadAtSlot: chainOnly.slot } : {}),
-      summary: roleLead(wallet) + (chainOnly
+      summary: roleLead(wallet) + notAWallet + (chainOnly
         ? `This wallet holds ${holdings.totalItems} Metaplex Core item(s), read from the chain because ${chainOnly.why}. Other standards, and items listed in a marketplace's escrow, are not in this count.${worth}`
         : `Magic Eden's ${held.stale ? "cached " : ""}index pages contained ${holdings.totalItems} item(s) for this wallet. Current ownership was not checked.${worth}`),
       ...walletRole(wallet),
@@ -5825,10 +5832,11 @@ registerTool(
       openseaNote = `OpenSea sales and plain transfers (the only feed that shows airdrops and gifts) are missing: ${state.note}`;
       opensea = { status: "not-read", reason: state.source === "none" && /NO_AUTO_KEYS/.test(state.note) ? "auto-keys-disabled" : "missing-key", note: openseaNote };
     }
+    const notAWallet = feed.events.length === 0 ? await notAWalletNote(wallet) : "";
     return ok({
       wallet,
       ...walletRole(wallet),
-      summary: `${roleLead(wallet)}${activityLead(summary)}Magic Eden returned ${feed.events.length} activity record(s) in the pages read${feed.stale ? " from cache" : ""}.${feed.truncated ? ` That is only its newest: anything older is missing${pages < 5 ? ", and pages (up to 5) reads further back" : ""}.` : ""}${feed.unknownTypes ? ` ${feed.unknownTypes} of them are of a kind this version does not know and are in no count, so buys or sales may be missing.` : ""} OpenSea is reported separately.`,
+      summary: `${roleLead(wallet)}${notAWallet}${activityLead(summary)}Magic Eden returned ${feed.events.length} activity record(s) in the pages read${feed.stale ? " from cache" : ""}.${feed.truncated ? ` That is only its newest: anything older is missing${pages < 5 ? ", and pages (up to 5) reads further back" : ""}.` : ""}${feed.unknownTypes ? ` ${feed.unknownTypes} of them are of a kind this version does not know and are in no count, so buys or sales may be missing.` : ""} OpenSea is reported separately.`,
       magiceden: {
         ...summary,
         currency: "SOL",

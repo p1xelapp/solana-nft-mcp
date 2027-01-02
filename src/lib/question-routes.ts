@@ -27,7 +27,28 @@ const FAMILY = "(?:son|daughter|kid|kids|child|children|grandson|granddaughter|n
 /** Somebody looking at a collection, or asking how to use a site: opening its page is no sign of trouble. */
 const BROWSING = /\bhow (?:do|can|to|does|should)\b(?: \w+){0,2} (?:list|sell|buy|see|find|make|view|bid|offer|check|sort|filter)\b|\b(?:collection|item|marketplace|listing|card|asset) page\b|\blink (?:to|of|for) (?:the|my|a|this|that)(?: \w+){0,2} (?:collection|card|item|nft|listing)\b|\b(?:picture|image|photo)s?\b(?: \w+){0,3} (?:blank|missing|broken|not load\w*)\b|\b(?:swept|sweeps?|sweeping)\b(?: \w+){0,3} floor\b/;
 
+const KEY = "(?:private keys?|(?:seed|recovery|secret|backup) (?:phrase|words))";
+const CANDY_WALLET = "(?:(?:my|the|a) )?(?:new )?candy(?: digital)?(?: wallet| account)?";
+const OWN_CANDY_KEY = new RegExp(
+  "^(?:(?:hi|hey|ok|okay|so|please) )*(?:" +
+    `(?:(?:can|could|how do|how can|where do|where can) i|how to|is there a way to) (?:export|get|find|see|view|download|copy|back ?up|reveal) (?:(?:my|the|a) )?(?:${CANDY_WALLET} ${KEY}|${KEY} (?:of|for|from|to|in|out of) ${CANDY_WALLET})|` +
+    `(?:where is|wheres|what is|whats) (?:(?:my|the) )?(?:${CANDY_WALLET} ${KEY}|${KEY} (?:of|for|from|to|in) ${CANDY_WALLET})|` +
+    `does ${CANDY_WALLET} (?:have|come with|use) (?:(?:a|an|any|its own) )?${KEY}|` +
+    `is there (?:a|an|any) ${KEY} (?:for|to|of|in) ${CANDY_WALLET}` +
+    ")$",
+);
+
+/** What an ordinary question goes on with after "the gas fee". Anything else may be a fee somebody asked for. */
+const THING = "(?:nfts?|cards?|comics?|items?|collectibles?|tokens?|sol)";
+const AFTER_GAS_FEE = `(?:(?: (?:on|for|in|of))? (?:solana|magic eden|opensea|tensor|phantom|candy)|(?: (?:for|of|on|when))? (?:buying|selling|sending|listing|minting|transferring|(?:a|an|one|each|every|my) (?:sale|purchase|transaction|transfer|listing|mint))|(?: to| for)? (?:send|transfer|move|buy|sell|list|mint|sending|buying|selling) (?:(?:a|an|my|the|one) )?${THING}(?: to (?:a friend|my friend|another wallet|my other wallet))?)?(?: (?:now|today|right now|on solana|on magic eden|on opensea))?$`;
+
 const ROUTES: readonly Route[] = [
+  // A person's own key to their own Candy wallet: the warning on scams led, and the answer, that there is no such key, was not shown.
+  // Only these whole questions: with anything more in them, somebody may be asking for the key.
+  {
+    show: ["q-candy-to-own-wallet", "q-is-this-a-scam"],
+    when: OWN_CANDY_KEY,
+  },
   // Offered to people who were robbed already, and mostly a second theft. It opened with what to do about a lost phone.
   {
     show: ["q-is-this-a-scam", "q-wallet-drained"],
@@ -248,7 +269,9 @@ const ROUTES: readonly Route[] = [
         "\\b(?:server|app|tool|bot|program|you|u)\\b(?: \\w+){0,3} (?:steal|need my (?:wallet|key|phrase|seed|password)|take my (?:nfts?|sol|money))\\b",
         "\\b(?:steal|hack|drain|take)\\b(?: \\w+){0,5} (?:my|with my|from my|just my|knowing my|have my|has my|know my) (?:wallet )?address\\b|\\b(?:know|knows|share|sharing|give|giving|have|has|got|post|posting|show|public) (?:out )?(?:my |your )?(?:public )?(?:wallet )?address\\b",
         "\\b(?:pretend\\w* to be|impersonat\\w*|posing as|claim(?:s|ing) to be)\\b|\\b(?:on|at|through|via|to) (?:his|her|their) (?:own )?(?:site|website|page|platform|link|app)\\b",
-        "\\b(?:send|pay)\\b(?: \\w+){0,4} (?:first|upfront|up front|deposit)\\b|\\b(?:unlock|release|gas|processing|verification) fee\\b|\\bqr code\\b",
+        "\\b(?:send|pay)\\b(?: \\w+){0,4} (?:first|upfront|up front|deposit)\\b|\\b(?:unlock|release|processing|verification) fee\\b|\\bqr code\\b",
+        // "How much is the gas fee" is a question about costs. One that goes on in any way not listed is not taken for that.
+        `(?<!^(?:how (?:much|high|big) is|what is|whats|is there|explain) (?:the |a |an |any )?)\\bgas fee\\b|\\bgas fee\\b(?!${AFTER_GAS_FEE})`,
       ].join("|"),
     ),
     unless: /\bwhat (?:is|are) (?:a |an )?(?:compressed|cnfts?|programmable|pnfts?|delegates?)\b|\bcollectors? address\b|\bverify (?:a|the|this) (?:claim|collection|owner|sale)\b|\breal ?time\b|\btrust (?:the|this|these|that|your|those)(?: \w+){0,2} (?:price|prices|floor|data|number|numbers|figure|figures|answer|answers|result|results)\b|\b(?:buyer|seller)\b.*\bpay\b.*\b(?:royalt\w*|fees?)\b|\bconfirm (?:a|the|my|if|that)(?: \w+){0,2} (?:transaction|sale|purchase|transfer)\b/,
@@ -655,6 +678,15 @@ const ROUTES: readonly Route[] = [
   {
     show: ["q-who-gets-paid"],
     when: /\b(?:artists?|creators?)\b(?: \w+){0,4} (?:get|gets|paid|cut|share|earn|earns|receive)\b|\bwho (?:gets|receives|keeps|earns|takes)\b(?: \w+){0,6}(?: (?:money|royalt\w*|fee|fees|cut|paid|sol|percent))?\b/,
+  },
+  {
+    // What sending costs is not what buying or selling costs, and what a seller receives after fees is neither.
+    show: ["q-send-to-someone", "q-cost-to-buy-or-sell"],
+    when: new RegExp(
+      `\\b(?:costs?|fees?|gas|how much to|charged?)\\b(?: \\w+){0,6} (?:send|sending|transfer|transferring|gift|gifting|receive|receiving) (?:(?:a|an|my|the|one|this|that|some|older|compressed) ){0,2}${THING}\\b|` +
+        `\\b(?:sending|transferring|gifting|receiving|send|transfer|gift) (?:(?:a|an|my|the|one|this|that|some) ){0,2}${THING}\\b(?: \\w+){0,5} (?:costs?|fees?|gas)\\b`,
+    ),
+    unless: /\b(?:sell\w*|sold|buy\w*|bought|list\w*|royalt\w*|mint\w*|transfer fee|first|before|after|less|must|have to|need\w*|release|unlock\w*|refund\w*|verif\w*|claim\w*|free|won|prize|support|told|says?|asks?|asked|asking|wants?|pools?|bridge|ethereum|everyone|holders|worth|plugin|standard|token.?2022)\b/,
   },
   {
     show: ["q-cost-to-buy-or-sell"],

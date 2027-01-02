@@ -41,6 +41,14 @@ async function ask(calls, extra = {}) {
   }
 }
 
+check("an item count is called unread only when the index did not answer, and not when it lists none", async () => {
+  const first = async (index) => (await ask([["get_collection_stats", { collection: SYMBOL }]], { VENUES_KIND: "pnft", VENUES_INDEX: index })).out[0].summary;
+  const down = await first("list-down");
+  assert.match(down, /how many items it has was not read just now/);
+  assert.doesNotMatch(down, /no on-chain supply record/);
+  assert.doesNotMatch(await first("empty"), /was not read just now/);
+});
+
 check("an older collection's Tensor and OpenSea listings are read, by symbol and by address", async () => {
   const { out } = await ask([["get_collection_stats", { collection: SYMBOL }], ["get_collection_stats", { collection: COLLECTION }]], { VENUES_KIND: "pnft" });
   for (const d of out) {

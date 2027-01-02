@@ -154,6 +154,8 @@ check("B4", "collections", "a made-up symbol is refused, never reported as a qui
 check("B5", "collections", "floors from two venues in different currencies are never ranked", async () => {
   const r = await call("get_collection_stats", { collection: "collector_crypt", openseaSlug: "collector-crypt" });
   if (!r.opensea && NO_KEY.test(text(r))) return SKIP;
+  // OpenSea refused its figures just now. There is nothing to rank then, and the answer has to say why.
+  if (r.openseaStatus === "not-read" && has(r.openseaNote)) return SKIP;
   if (r.reconciliation?.comparable !== false) return `comparable was ${r.reconciliation?.comparable}`;
   return /NOT directly comparable/i.test(r.reconciliation.verdict) || "the verdict does not warn against comparing them";
 });

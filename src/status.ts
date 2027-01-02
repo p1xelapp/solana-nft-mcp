@@ -370,8 +370,8 @@ function summarize(rows: SourceStatusRow[]): string {
   // change; up with an answer that is no use; and not asked at all.
   const said = (what: RegExp) => (r: SourceStatusRow) => !r.ok && what.test(r.note);
   const useless = checked.filter((r) => !r.ok && r.note.includes(NO_ACCOUNT_READS));
-  const badReply = checked.filter(said(/^[^:]*\): (your SOLANA_RPC_URL )?answered\b/));
-  const skipped = checked.filter(said(/^[^:]*\): not checked\b/));
+  const badReply = checked.filter(said(/^(?:[^()]*\([^)]*\): )?(?:your SOLANA_RPC_URL )?answered\b/));
+  const skipped = checked.filter(said(/^(?:[^()]*\([^)]*\): )?not checked\b/));
   const silent = checked.filter((r) => !r.ok && ![...useless, ...badReply, ...skipped].includes(r));
   const names = (of: SourceStatusRow[]) => of.map((r) => r.name).join(", ");
   // By name: "is Magic Eden down" was answered with a count.

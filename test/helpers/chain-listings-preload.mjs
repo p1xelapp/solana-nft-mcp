@@ -18,7 +18,8 @@
 // 0.2 SOL, which is then its price on the chain too; reserved is the open one kept for one buyer.
 // LISTING_TEST_API_MAKER names another seller for it, as when OpenSea shows another marketplace's
 // listing; LISTING_TEST_API_GROUP=1 files a second collection under the slug and prices it in USDC,
-// and LISTING_TEST_API_GROUP=other files only another collection there.
+// and LISTING_TEST_API_GROUP=other files only another collection there. LISTING_TEST_API_STATS=refused
+// has the API refuse its floor and volume figures and answer everything else.
 import "./endpoint-probes.mjs";
 import dns from "node:dns/promises";
 import fs from "node:fs";
@@ -149,6 +150,7 @@ globalThis.fetch = async (input, init) => {
   }
   if (API_FLOOR && new URL(url).hostname === "api.opensea.io") {
     const at = new URL(url).pathname;
+    if (at.endsWith("/collections/stub-os/stats") && process.env.LISTING_TEST_API_STATS === "refused") return json({ errors: ["no"] }, 400);
     if (at.endsWith("/collections/stub-os/stats")) return json({ total: { floor_price: 0.2, floor_price_symbol: API_COIN, volume: 1, volume_symbol: "SOL", sales: 1, num_owners: 5 } });
     if (at.endsWith("/listings/collection/stub-os/best")) return json({ listings: [{ chain: "solana", asset: { identifier: API_FLOOR.mint }, svm_order: { asset_id: API_FLOOR.mint, maker: process.env.LISTING_TEST_API_MAKER ?? API_FLOOR.seller }, price: { current: { currency: API_COIN, ...(API_COIN === "USDC" ? { decimals: 6, value: "200000" } : { decimals: 9, value: "200000000" }) } }, status: "ACTIVE" }] });
     if (at.endsWith("/collections/stub-os")) return json({ collection: "stub-os", name: "Stub collection", contracts: [...(process.env.LISTING_TEST_API_GROUP === "other" ? [] : [{ address: COLLECTION, chain: "solana" }]), ...(process.env.LISTING_TEST_API_GROUP ? [{ address: encode(Buffer.alloc(32, 78)), chain: "solana" }] : [])], total_supply: 12, fees: [] });
